@@ -6,13 +6,14 @@ Plot es una app web móvil para participar en las predicciones de un stream. El 
 
 - La página del canal vive en `/s/twitch/:login`. El enlace para compartir, `/join/twitch/:login`, abre el canal en el teléfono y muestra un QR en escritorio.
 - El streamer puede usar `/overlay/twitch/:login` como fuente de navegador en OBS.
-- En el flujo Byte, el espectador elige una opción y un importe en SOL de devnet. En un navegador móvil sin proveedor inyectado, Plot abre el mercado en el navegador de Phantom y vuelve a validar la selección antes de solicitar la firma.
 
-## Qué ocurre en Solana
+## Apuestas y saldo
 
-**Mercados Byte.** Las apuestas usan SOL de devnet. Byte administra el pozo y la liquidación. La configuración del operador y las credenciales necesarias para crear mercados se describen en la [guía de Byte](BYTE_MARKETS.md).
+La app web que abre por defecto en `/app` usa puntos de Plot. Cada apuesta, premio y cobro se registra en el saldo interno. Cuando la tesorería está habilitada, el usuario puede comprar o retirar puntos con transferencias en Solana desde `/app#balance`. Ver [compra y retiro de puntos](docs/points-funding.md).
 
-**Puntos de Plot.** Las apuestas, premios y movimientos de puntos se registran en el saldo interno. La compra y el retiro de puntos usan transferencias en Solana cuando el operador habilita la tesorería. El perfil web permite consultar el saldo en `/app#balance`. Ver [compra y retiro de puntos](docs/points-funding.md).
+## Integración opcional con Byte
+
+El repositorio también incluye un modo de mercados en SOL de devnet, disponible en `/byte`. En ese modo Byte administra el pozo y la liquidación. Ver la [guía de Byte](BYTE_MARKETS.md).
 
 ## Desarrollo local
 

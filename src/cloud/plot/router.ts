@@ -3,6 +3,7 @@ import {Router,type Request} from 'express';
 import {z} from 'zod';
 import type {PaymentReconciler} from './reconcile.js';
 import type {PostgresMockPaymentProvider} from './payment.js';
+import type {SolPaymentProvider} from './sol-payment.js';
 import type {TwitchProjection} from './twitch.js';
 import type {Pool} from 'pg';
 import {twitchMarketHash} from './identity.js';
@@ -17,6 +18,7 @@ export interface PlotRouterDependencies {
  twitch?:TwitchProjection;
  read?:{pool:Pool;namespace:string};
  mock:PostgresMockPaymentProvider;
+ sol?:SolPaymentProvider;
  actor:(req:Request)=>Promise<PlotActor>;
  /** Explicitly enabled in test deployments only. */
  allowMockConfirmation:boolean;
@@ -41,9 +43,18 @@ export function plotRouter(deps:PlotRouterDependencies){
   const actor=await deps.actor(req);if(!actor.wallet){res.sendStatus(403);return;}
   const id=key(actor.id,String(req.params.idempotencyKey));await deps.mock.confirm(id,actor.wallet);res.json({status:'paid',simulated:true});
  }catch{res.status(400).json({error:'No se pudo confirmar la orden'});}});
+ router.post('/orders/:idempotencyKey/prepare',async(req,res)=>{try{
+  if(!deps.sol){res.sendStatus(404);return;}const actor=await deps.actor(req);if(!actor.wallet){res.sendStatus(403);return;}
+  res.json(await deps.sol.prepare(key(actor.id,String(req.params.idempotencyKey)),actor.wallet));
+ }catch{res.status(409).json({error:'No se pudo preparar el pago'});}});
+ router.post('/orders/:idempotencyKey/payment',async(req,res)=>{try{
+  if(!deps.sol){res.sendStatus(404);return;}const actor=await deps.actor(req);if(!actor.wallet){res.sendStatus(403);return;}
+  const body=z.object({signature:z.string().min(80).max(90)}).strict().parse(req.body),id=key(actor.id,String(req.params.idempotencyKey));
+  await deps.sol.confirm(id,actor.wallet,body.signature);res.json(await deps.payments.reconcile(id));
+ }catch{res.status(409).json({error:'Pago pendiente de verificación o conciliación'});}});
  router.post('/orders/:idempotencyKey/reconcile',async(req,res)=>{try{
   const actor=await deps.actor(req);if(!actor.wallet){res.sendStatus(403);return;}
-  const id=key(actor.id,String(req.params.idempotencyKey));const order=await deps.mock.getOrder(id);
+  const id=key(actor.id,String(req.params.idempotencyKey));const order=await (deps.sol??deps.mock).getOrder(id);
   if(!order||order.wallet!==actor.wallet){res.sendStatus(404);return;}
   res.json(await deps.payments.reconcile(id));
  }catch{res.status(409).json({error:'Pago pendiente de verificación o conciliación'});}});

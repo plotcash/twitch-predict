@@ -27,11 +27,18 @@ export class PaymentReconciler {
   await this.pool.query("UPDATE plot_private.plot_payment_orders SET status=CASE WHEN status='pending' THEN 'verified' ELSE status END,updated_at=now() WHERE namespace=$1 AND id=$2",[this.namespace,id]);
   const receipt=await this.chain.findPaymentReceipt(expected.key);
   if(receipt){verifyReceipt(receipt,expected);await this.pool.query("UPDATE plot_private.plot_payment_orders SET status=CASE WHEN status='finalized' THEN status ELSE $3 END,signature=COALESCE($4,signature),updated_at=now() WHERE namespace=$1 AND id=$2",[this.namespace,id,receipt.finalized?'finalized':'submitted',receipt.signature]);return receipt;}
-  // Persist intent before submission; retries use the same on-chain receipt key.
-  const claim=await this.pool.query("UPDATE plot_private.plot_payment_orders SET status='submitted',updated_at=now() WHERE namespace=$1 AND id=$2 AND status='verified' RETURNING id",[this.namespace,id]);
-  if(!claim.rowCount)return {...expected,signature:row.signature??'',finalized:false};
-  const signature=await this.chain.submitCredit(expected);
-  await this.pool.query('UPDATE plot_private.plot_payment_orders SET signature=COALESCE(signature,$3),updated_at=now() WHERE namespace=$1 AND id=$2',[this.namespace,id,signature]);
-  return { ...expected,signature,finalized:false };
+  // A session lock serializes retries across processes. The on-chain receipt key makes
+  // resubmission safe after a crash between transmission and persistence.
+  const client=await this.pool.connect();
+  try{
+   await client.query('SELECT pg_advisory_lock(hashtextextended($1, 0))',[`${this.namespace}:${id}`]);
+   const existing=await this.chain.findPaymentReceipt(expected.key);
+   if(existing){verifyReceipt(existing,expected);await client.query("UPDATE plot_private.plot_payment_orders SET status=$3,signature=COALESCE($4,signature),updated_at=now() WHERE namespace=$1 AND id=$2",[this.namespace,id,existing.finalized?'finalized':'submitted',existing.signature]);return existing;}
+   const claim=await client.query("UPDATE plot_private.plot_payment_orders SET status='submitted',updated_at=now() WHERE namespace=$1 AND id=$2 AND status<>'finalized' RETURNING id",[this.namespace,id]);
+   if(!claim.rowCount)throw new Error('Finalized receipt unavailable');
+   const signature=await this.chain.submitCredit(expected);
+   await client.query('UPDATE plot_private.plot_payment_orders SET signature=$3,updated_at=now() WHERE namespace=$1 AND id=$2',[this.namespace,id,signature]);
+   return {...expected,signature,finalized:false};
+  }finally{await client.query('SELECT pg_advisory_unlock(hashtextextended($1, 0))',[`${this.namespace}:${id}`]).catch(()=>{});client.release();}
  }
 }

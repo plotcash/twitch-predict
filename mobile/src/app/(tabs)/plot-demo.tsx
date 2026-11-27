@@ -8,12 +8,12 @@ import { estimatePayout, type PlotIntent, type PlotSnapshot, type PlotPort } fro
 
 const fixture = new PlotFixtureClient(AsyncStorage);
 export default function PlotDemo() {
-  const [mode, setMode] = useState<'choose' | 'fixture' | 'read'>('choose');
-  if (mode === 'fixture') return <PlotFixtureScreen client={fixture} />;
+  const [mode, setMode] = useState<'choose' | 'fixture' | 'read'>('read');
+  if (__DEV__ && process.env.EXPO_PUBLIC_PLOT_E2E_FIXTURE === '1' && mode === 'fixture') return <PlotFixtureScreen client={fixture} />;
   return <Screen>
     <Title>PLOT</Title>
     <Notice>Los puntos PLOT se mantienen separados de Byte y del saldo retirable.</Notice>
-    {mode === 'choose' ? <><Action title="Consultar mercados" onPress={() => setMode('read')} /><Action title="Abrir simulación local" secondary onPress={() => setMode('fixture')} /></> : <><Action title="Cambiar modo" secondary onPress={() => setMode('choose')} /><PlotReal /></>}
+    {mode === 'choose' ? <><Action title="Consultar mercados" onPress={() => setMode('read')} />{__DEV__ && process.env.EXPO_PUBLIC_PLOT_E2E_FIXTURE === '1' && <Action title="Abrir simulación local" secondary onPress={() => setMode('fixture')} />}</> : <>{__DEV__ && process.env.EXPO_PUBLIC_PLOT_E2E_FIXTURE === '1' && <Action title="Cambiar modo" secondary onPress={() => setMode('choose')} />}<PlotReal /></>}
   </Screen>;
 }
 export function PlotFixtureScreen({ client }: { client: PlotPort }) {

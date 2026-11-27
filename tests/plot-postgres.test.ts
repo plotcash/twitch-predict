@@ -11,9 +11,9 @@ test('Postgres mock survives restart and duplicate reconciliation credits once',
  const d=new Documents(url!,`plot_test_${randomUUID()}`);await d.migrate();try{
   let receipt:CreditReceipt|null=null,submissions=0;
   const chain:PlotChain={async findPaymentReceipt(){return receipt;},async submitCredit(input){submissions++;receipt={...input,signature:null,finalized:true};return 'test-signature';}};
-  let provider=new PostgresMockPaymentProvider(d.pool,d.namespace);let service=new PaymentReconciler(d.pool,d.namespace,provider,chain);
+  let provider=new PostgresMockPaymentProvider(d.pool,d.namespace);let service=new PaymentReconciler(d.pool,d.namespace,provider,chain,true);
   await service.create({id:'purchase',wallet:'wallet',amount:'600'});await provider.confirm('purchase','wallet');
-  provider=new PostgresMockPaymentProvider(d.pool,d.namespace);service=new PaymentReconciler(d.pool,d.namespace,provider,chain);
+  provider=new PostgresMockPaymentProvider(d.pool,d.namespace);service=new PaymentReconciler(d.pool,d.namespace,provider,chain,true);
   await Promise.all([service.reconcile('purchase'),service.reconcile('purchase')]);await service.reconcile('purchase');
   assert.equal(submissions,1);assert.equal((await provider.getOrder('purchase'))?.status,'paid');
   const stored=await d.pool.query('SELECT signature FROM plot_private.plot_payment_orders WHERE namespace=$1 AND id=$2',[d.namespace,'purchase']);assert.equal(stored.rows[0].signature,'test-signature');
@@ -35,7 +35,7 @@ test('HTTP order, duplicate confirmation and reconciliation through cloud app', 
  const {cloudApp}=await import('../src/cloud/app.js');const d=new Documents(url!,`plot_test_${randomUUID()}`);await d.migrate();
  let receipt:CreditReceipt|null=null,submissions=0;
  const chain:PlotChain={async findPaymentReceipt(){return receipt;},async submitCredit(input){submissions++;receipt={...input,signature:'fixture',finalized:true};return 'fixture';}};
- const mock=new PostgresMockPaymentProvider(d.pool,d.namespace),payments=new PaymentReconciler(d.pool,d.namespace,mock,chain);
+ const mock=new PostgresMockPaymentProvider(d.pool,d.namespace),payments=new PaymentReconciler(d.pool,d.namespace,mock,chain,true);
  const {Router}=await import('express');const sponsor=Router();sponsor.get('/probe',(_req,res)=>res.json({ok:true}));
  const app=cloudApp(d,{AUTH_ORIGIN:'https://plot.example',DATABASE_URL:url!,PLOT_NAMESPACE:d.namespace},{mock,payments,intentsRouter:sponsor,accountRead:async wallet=>({wallet,balance:'600',positions:[],readStatus:'finalized'}),allowMockConfirmation:true,actor:async req=>{if(req.get('authorization')!=='Bearer fixture')throw new Error('unauthorized');return {id:'user',wallet:'wallet',twitch:null};}});
  const server=app.listen(Number(process.env.PORT),'127.0.0.1');await new Promise<void>(resolve=>server.once('listening',resolve));
@@ -95,7 +95,7 @@ test('Helix requires scoped broadcaster token and preserves labels without treat
 test('market HTTP enriches only verified option mappings', {skip:!url||!process.env.PORTLESS_URL},async()=>{
  const {cloudApp}=await import('../src/cloud/app.js');const d=new Documents(url!,`plot_test_${randomUUID()}`);await d.migrate();
  const projection=new TwitchProjection(d.pool,d.namespace);await projection.register({wallet:'w',twitch:{id:'b'}},{broadcaster:'b',prediction:'p',outcomes:['yes','no'],closesAt:'2030-01-01T00:00:00Z',timeoutAt:'2030-01-02T00:00:00Z'});
- const mock=new PostgresMockPaymentProvider(d.pool,d.namespace),chain:PlotChain={async findPaymentReceipt(){return null;},async submitCredit(){return 'fixture';}},payments=new PaymentReconciler(d.pool,d.namespace,mock,chain);
+ const mock=new PostgresMockPaymentProvider(d.pool,d.namespace),chain:PlotChain={async findPaymentReceipt(){return null;},async submitCredit(){return 'fixture';}},payments=new PaymentReconciler(d.pool,d.namespace,mock,chain,true);
  const app=cloudApp(d,{AUTH_ORIGIN:'https://plot.example',DATABASE_URL:url!,PLOT_NAMESPACE:d.namespace,PLOT_ONCHAIN_TWITCH_ENABLED:'true',PLOT_TWITCH_EVENTSUB_SECRET:'fixture-secret-only'},{mock,payments,allowMockConfirmation:false,actor:async()=>({id:'u',wallet:'w',twitch:null}),chainMarketRead:async()=>({chainStatus:'resolved',treasuryBps:200,streamerBps:200,options:[{id:'yes',optionIndex:0,stake:'600'},{id:'no',optionIndex:1,stake:'400'}],treasuryFee:'20',streamerFee:'20'})});
  const server=app.listen(Number(process.env.PORT),'127.0.0.1');await new Promise<void>(resolve=>server.once('listening',resolve));try{
   const response=await fetch(`${process.env.PORTLESS_URL}/api/plot/v1/markets`),result=await response.json() as {markets:{chainStatus:string;treasuryFee:string;options:{optionIndex:number;stake:string}[]}[]};

@@ -49,7 +49,7 @@ export async function createPlotRuntime(documents:Documents,options:RuntimeOptio
   },
  };
  const intentsRouter=createPlotSponsorRouter(guardedService,resolveUser),mock=new PostgresMockPaymentProvider(documents.pool,documents.namespace);
- const dependencies:PlotRouterDependencies={actor:async req=>actor(req),payments:new PaymentReconciler(documents.pool,documents.namespace,mock,chain),mock,intentsRouter,twitch:new TwitchProjection(documents.pool,documents.namespace),read:{pool:documents.pool,namespace:documents.namespace},allowMockConfirmation:options.allowMockConfirmation,chainMarketRead:(b,p)=>chain.marketView(b,p),accountRead:async wallet=>chain.account(wallet,await allMarkets())};
+ const dependencies:PlotRouterDependencies={actor:async req=>actor(req),payments:new PaymentReconciler(documents.pool,documents.namespace,mock,chain,options.allowMockConfirmation),mock,intentsRouter,twitch:new TwitchProjection(documents.pool,documents.namespace),read:{pool:documents.pool,namespace:documents.namespace},allowMockConfirmation:options.allowMockConfirmation,chainMarketRead:(b,p)=>chain.marketView(b,p),accountRead:async wallet=>chain.account(wallet,await allMarkets())};
  return {dependencies,chain,service};
 }
 const required=(env:NodeJS.ProcessEnv,key:string)=>{const value=env[key];if(!value)throw new Error(`Missing ${key}`);return value;};
@@ -79,7 +79,7 @@ export async function createPlotRuntimeFromEnv(documents:Documents,env:NodeJS.Pr
   const binding=async(broadcaster:string,prediction:string)=>{const {rows}=await documents.pool.query('SELECT outcomes FROM plot_private.plot_twitch_markets WHERE namespace=$1 AND broadcaster=$2 AND prediction=$3',[documents.namespace,broadcaster,prediction]);if(!rows.length)throw new Error('Unknown market');return {identity:twitchMarketHash(broadcaster,prediction),optionHashes:Object.fromEntries((rows[0].outcomes as string[]).map(id=>[id,twitchOutcomeHash(broadcaster,prediction,id)]))};};
   const chain=new SolanaPlotAdapter(transport,{program,mint,paymentAuthority:payment.publicKey,resolver:resolver.publicKey,binding});
   const policy:SponsorPolicy={programId:program,maxFee:limit(env,'PLOT_SPONSOR_MAX_FEE'),maxRent:limit(env,'PLOT_SPONSOR_MAX_RENT'),maxPerUser:limit(env,'PLOT_SPONSOR_MAX_PER_USER'),maxGlobal:limit(env,'PLOT_SPONSOR_MAX_GLOBAL'),maxNewAccounts:count(env,'PLOT_SPONSOR_MAX_NEW_ACCOUNTS'),maxAccountsPerUser:count(env,'PLOT_SPONSOR_MAX_ACCOUNTS_PER_USER'),maxAccountsGlobal:count(env,'PLOT_SPONSOR_MAX_ACCOUNTS_GLOBAL'),maxRequestsPerHour:count(env,'PLOT_SPONSOR_MAX_REQUESTS_PER_HOUR'),discriminators:{place_prediction:discriminator('place_prediction'),claim:discriminator('claim')}};
-  const runtime=await createPlotRuntime(documents,{connection,genesis,program,mint,payment,resolver,sponsor,idl,sponsorPool,policy,chain,allowMockConfirmation:env.PLOT_MOCK_CONFIRM_ENABLED==='true'});
+  const runtime=await createPlotRuntime(documents,{connection,genesis,program,mint,payment,resolver,sponsor,idl,sponsorPool,policy,chain,allowMockConfirmation:false});
   return {...runtime,close:()=>sponsorPool.end()};
  }catch(error){await sponsorPool.end();throw error;}
 }

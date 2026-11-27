@@ -5,8 +5,10 @@ import {verifyReceipt,type PlotChain} from './chain.js';
 
 /** Persistence and chain are separate: the receipt is authoritative after an ambiguous submission. */
 export class PaymentReconciler {
- constructor(private pool:Pool,private namespace:string,private provider:PaymentProvider,private chain:PlotChain){}
+ constructor(private pool:Pool,private namespace:string,private provider:PaymentProvider,private chain:PlotChain,private allowMock=false){}
+ private assertProviderAllowed(){if(this.provider.name==='mock'&&!this.allowMock)throw new Error('Mock payments disabled');}
  async create(input:{id:string;wallet:string;amount:string}) {
+  this.assertProviderAllowed();
   if(!input.id||!input.wallet||!/^([1-9][0-9]*)$/.test(input.amount)||BigInt(input.amount)>18446744073709551615n)throw new Error('Invalid order');
   const key=paymentReceiptKey(this.provider.name,'test',input.id);
   const {rows}=await this.pool.query(`INSERT INTO plot_private.plot_payment_orders(namespace,id,provider,environment,wallet,amount,receipt_key,status)
@@ -16,6 +18,7 @@ export class PaymentReconciler {
   return this.provider.createOrder(input);
  }
  async reconcile(id:string) {
+  this.assertProviderAllowed();
   const {rows}=await this.pool.query('SELECT * FROM plot_private.plot_payment_orders WHERE namespace=$1 AND id=$2',[this.namespace,id]);
   const row=rows[0];if(!row||row.provider!==this.provider.name)throw new Error('Unknown order');
   const expected={key:row.receipt_key as string,wallet:row.wallet as string,amount:String(row.amount)};

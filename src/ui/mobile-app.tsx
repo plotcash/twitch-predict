@@ -7,7 +7,6 @@ import {PreviewHeader} from './components/preview-header.js';
 import {PlotLogo} from './components/plot.js';
 import {UserMarketCard,BetSheet,type Selection} from './components/user-market-card.js';
 import {useCallback,useEffect,useId,useMemo,useRef,useState} from 'react';
-import {createRoot} from 'react-dom/client';
 import {Search,X,Check,ArrowUpRight,UserRound,Layers3,Plus,Loader2,Wallet} from 'lucide-react';
 import {TwitchIcon,GoogleIcon,PhantomIcon} from './brand-icons.js';
 import {AnimatedBackdrop,backdropOptions,isBackdrop,type Backdrop} from './vendor/backgrounds/animated-backdrop.js';
@@ -183,6 +182,8 @@ function BackgroundOptions(){
  const [choice,setChoice]=useState<Backdrop|'all'>('all'),[wide,setWide]=useState(false);
  return <div className="phone-lab"><PreviewHeader/><h1>Cuatro fondos para Plot.</h1><div className="phone-lab-controls"><div role="group" aria-label="Fondo">{[{id:'all',name:'Los cuatro'},...backdropOptions].map(option=><button key={option.id} aria-pressed={choice===option.id} onClick={()=>setChoice(option.id as Backdrop|'all')}>{option.name}</button>)}</div><div role="group" aria-label="Ancho"><button aria-pressed={!wide} onClick={()=>setWide(false)}>Teléfono</button><button aria-pressed={wide} onClick={()=>setWide(true)}>700 px</button></div></div><div className={`phone-comparison background-comparison ${wide?'phone-comparison-wide':''} ${choice!=='all'?'phone-comparison-single':''}`}>{backdropOptions.filter(option=>choice==='all'||option.id===choice).map(option=><section key={option.id} aria-label={option.name}><div className="phone-theme-description"><h2>{option.name}</h2><p>{option.description}</p></div><div className="phone-preview-frame"><PhoneApp demo embedded background={option.id}/></div><a href={`/mobile-preview.html?background=${option.id}`}>Abrir a pantalla completa<ArrowUpRight size={14}/></a><a className="background-source" href={option.source} target="_blank" rel="noreferrer">Referencia de 21st.dev<ArrowUpRight size={14}/></a></section>)}</div><footer>Datos de ejemplo · Sin transacciones. Las animaciones se detienen con movimiento reducido.</footer></div>;
 }
+export function PhonePage(){
 const params=new URLSearchParams(location.search),theme=params.get('theme');
 const mode=document.body.dataset.mode;
-createRoot(document.getElementById('phone-root')!).render(mode==='backgrounds'?<BackgroundOptions/>:mode==='details'?<DetailOptions/>:mode==='options'?<AppOptions/>:<PhoneApp theme={isAppTheme(theme)?theme:'ember'} demo={mode==='demo'} background={mode==='demo'?(isBackdrop(params.get('background'))?params.get('background') as Backdrop:'sparks'):undefined} detailLayout={mode==='demo'&&isDetailLayout(params.get('layout'))?params.get('layout') as DetailLayout:'hybrid'}/>);
+return mode==='backgrounds'?<BackgroundOptions/>:mode==='details'?<DetailOptions/>:mode==='options'?<AppOptions/>:<PhoneApp theme={isAppTheme(theme)?theme:'ember'} demo={mode==='demo'} background={mode==='demo'?(isBackdrop(params.get('background'))?params.get('background') as Backdrop:'sparks'):undefined} detailLayout={mode==='demo'&&isDetailLayout(params.get('layout'))?params.get('layout') as DetailLayout:'hybrid'}/>;
+}

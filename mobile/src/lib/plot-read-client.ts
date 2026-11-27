@@ -23,7 +23,7 @@ export function parsePlotMarkets(body: unknown): PlotReadMarket[] {
   });
 }
 export class PlotHttpReadClient implements PlotReadPort {
-  constructor(private readonly base: string, private readonly request: Fetcher = fetch) {}
+  constructor(private readonly base: string, private readonly request: Fetcher = (url,init) => fetch(url,init)) {}
   async markets() {
     const response = await this.request(`${this.base}/api/plot/v1/markets`, { headers: { accept: 'application/json' } });
     if (!response.ok) throw new Error('No se pudieron consultar los mercados PLOT.');

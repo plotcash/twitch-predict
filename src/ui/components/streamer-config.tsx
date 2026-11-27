@@ -14,10 +14,22 @@ export function StreamerTools({login}:{login:string}){
   await drawQr(canvas,`${origin}/s/twitch/${login}`);
   const link=document.createElement('a');link.download=`plot-qr-${login}.png`;link.href=canvas.toDataURL('image/png');link.click();
  };
+ const downloadOverlay=()=>{
+  const url=new URL(`/overlay/twitch/${encodeURIComponent(login)}`,origin).href;
+  const html=`<!doctype html><html lang="es"><head><meta charset="utf-8"><title>Overlay de Plot</title><meta http-equiv="refresh" content="0; url=${url.replaceAll('&','&amp;').replaceAll('"','&quot;')}"></head><body></body></html>`;
+  const objectUrl=URL.createObjectURL(new Blob([html],{type:'text/html'}));
+  const link=document.createElement('a');link.download=`plot-overlay-${login}.html`;link.href=objectUrl;link.click();
+  setTimeout(()=>URL.revokeObjectURL(objectUrl),1000);
+ };
  return <div className="streamer-tools">
   <Button variant="ghost" onClick={()=>void copy(`${origin}/join/twitch/${login}`,'el enlace del canal')}><Share2 size={15}/>Copiar enlace para compartir</Button>
   <Button variant="ghost" onClick={()=>void downloadQr()}><Download size={15}/>Descargar QR</Button>
-  <Button variant="ghost" onClick={()=>void copy(`${origin}/overlay/twitch/${login}`,'la URL para OBS')}><Link2 size={15}/>Copiar URL para OBS</Button>
+  <section aria-label="Overlay para OBS">
+   <h3>Overlay para OBS</h3>
+   <p>En OBS agregá una fuente de navegador, activá «Archivo local» y elegí el archivo descargado. También podés pegar la URL en una fuente de navegador.</p>
+   <Button variant="ghost" onClick={downloadOverlay}><Download size={15}/>Descargar overlay para OBS</Button>
+   <Button variant="ghost" onClick={()=>void copy(`${origin}/overlay/twitch/${login}`,'la URL para OBS')}><Link2 size={15}/>Copiar URL para OBS</Button>
+  </section>
   <a href={`/s/twitch/${login}`}><MonitorSmartphone size={15}/>Ver mis predicciones</a>
  </div>;
 }

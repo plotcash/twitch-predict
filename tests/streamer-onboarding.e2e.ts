@@ -2,6 +2,7 @@ import {test,expect} from '@playwright/test';
 import {writeFile} from 'node:fs/promises';
 import {resolve} from 'node:path';
 import {randomUUID} from 'node:crypto';
+import {pathToFileURL} from 'node:url';
 import {phantomProvider} from './fixtures/phantom.js';
 
 // The app is the only entry: connecting and managing a streamer channel happens in Mi perfil.
@@ -34,6 +35,22 @@ test('signed-in account links Twitch from the profile and manages its channel th
  const block=page.getByRole('region',{name:'Tu canal de streamer'});
  await expect(block).toBeVisible({timeout:20000});
  await expect(block.getByText(`@${login}`,{exact:true})).toBeVisible();
+ const overlay=block.getByRole('region',{name:'Overlay para OBS'});
+ const downloadPromise=page.waitForEvent('download');
+ await overlay.getByRole('button',{name:'Descargar overlay para OBS'}).click();
+ const download=await downloadPromise;
+ expect(download.suggestedFilename()).toBe(`plot-overlay-${login}.html`);
+ const downloaded=await download.createReadStream();
+ let html='';for await(const chunk of downloaded!)html+=chunk.toString();
+ expect(html).toContain(`${new URL(page.url()).origin}/overlay/twitch/${login}`);
+ await expect(overlay.getByRole('button',{name:'Copiar URL para OBS'})).toBeVisible();
+ const htmlPath=resolve('test-results',download.suggestedFilename());
+ await download.saveAs(htmlPath);
+ const preview=await page.context().newPage();
+ await preview.goto(pathToFileURL(htmlPath).href);
+ await preview.waitForURL(`**/overlay/twitch/${login}`);
+ await expect(preview.locator('.overlay-card')).toBeVisible();
+ await preview.close();
  await block.getByRole('button',{name:/Activar seguimiento/}).click();
  await expect(block.getByRole('status').filter({hasText:'Tu canal está en seguimiento'})).toBeVisible({timeout:20000});
  expect(await page.evaluate(async()=>{const r=await fetch('/api/byte/twitch/channels');return (await r.json()).channels;})).toContain(login);

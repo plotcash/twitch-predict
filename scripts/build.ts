@@ -23,6 +23,7 @@ await build({entryPoints:['src/ui/static-brand.ts'],outfile:'public/brand-ui.js'
 await build({entryPoints:['src/ui/streamer-app.tsx'],outfile:'public/streamer-ui.js',platform:'browser',format:'esm',bundle:true,minify:true,define:{'process.env.NODE_ENV':'"production"'}});
 await build({entryPoints:['src/ui/extension-search.tsx'],outfile:'extension/channel-search.js',platform:'browser',format:'esm',bundle:true,minify:true,define:{'process.env.NODE_ENV':'"production"'}});
 await build({entryPoints:['src/ui/byte-market.tsx'],outfile:'extension/byte-ui.js',platform:'browser',format:'esm',bundle:true,minify:true,define:{'process.env.NODE_ENV':'"production"'}});
+await build({entryPoints:['src/ui/shared-market-entry.tsx'],outfile:'public/shared-market-preview.js',platform:'browser',format:'esm',bundle:true,minify:true,define:{'process.env.NODE_ENV':'"production"'}});
 await build({entryPoints:['src/ui/mobile-entry.tsx'],outfile:'public/mobile-app.js',platform:'browser',format:'esm',bundle:true,minify:true,define:{'process.env.NODE_ENV':'"production"'}});
 await build({entryPoints:['src/ui/navbar-options.tsx'],outfile:'public/navbar-options.js',platform:'browser',format:'esm',bundle:true,minify:true,define:{'process.env.NODE_ENV':'"production"'}});
 await build({entryPoints:['src/ui/catalog.tsx'],outfile:'public/catalog.js',platform:'browser',format:'esm',bundle:true,minify:true,define:{'process.env.NODE_ENV':'"production"'}});

@@ -88,7 +88,7 @@ Las apuestas aceptan puntos enteros dentro del saldo, cierran al vencer el plazo
 
 ## UI y validación
 
-Popup nativo de 700px; Button/Input/Badge de shadcn, React 18, Tailwind, Inter local. Taste Skill está instalado en `.agents/skills/taste-skill`; la dirección visual está en DESIGN.md. Taste Labs privado no está conectado.
+Popup nativo de 700px; Button/Input/Badge de shadcn, React 18, Tailwind, Inter local. Taste Skill está instalado en `.agents/skills/taste-skill`; la dirección visual está en [DESIGN.md](../../docs/history/DESIGN.md). Taste Labs privado no está conectado.
 
 ```sh
 npm run check

@@ -41,4 +41,4 @@ npm run test:e2e
 
 Playwright inicia un servidor de pruebas aislado con Portless. El modo predeterminado usa Chromium. La suite incluye recorridos web y pruebas específicas de la extensión histórica. Para interpretar las firmas y confirmaciones de prueba, distinguí el RPC simulado de una transacción pública en devnet.
 
-La [documentación histórica de la extensión](docs/legacy/browser-extension.md) conserva las instrucciones de instalación, operación local y publicación en Chrome Web Store.
+La [documentación histórica de la extensión](docs/legacy/browser-extension.md) conserva las instrucciones de instalación, operación local y publicación en Chrome Web Store. El historial de fases y recibos está en [docs/history/](docs/history/); los recibos de despliegue, en [docs/deployment/](docs/deployment/).

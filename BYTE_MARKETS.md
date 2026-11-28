@@ -62,6 +62,6 @@ Las pruebas unitarias e integración verifican codificación de instrucciones y 
 
 La prueba contra byte requiere una key habilitada y fondos devnet en las wallets. Con la key vacía la creación permanece deshabilitada. Los E2E legacy de Doppler están excluidos del modo offchain/byte y no constituyen validación de este contrato.
 
-La UI compartida del panel y la extensión, el flujo de selección y la validación están en [docs/byte-shared-ui.md](docs/byte-shared-ui.md).
+La UI compartida del panel y la extensión, el flujo de selección y la validación están en [docs/history/byte-shared-ui.md](docs/history/byte-shared-ui.md).
 
-La réplica de Twitch, las ventanas admitidas y las pruebas están en [docs/byte-twitch-mirror.md](docs/byte-twitch-mirror.md).
+La réplica de Twitch, las ventanas admitidas y las pruebas están en [docs/history/byte-twitch-mirror.md](docs/history/byte-twitch-mirror.md).

@@ -1,4 +1,5 @@
 import {PhantomHandoff} from './phantom-handoff.js';
+import {mobileBrowser} from '../lib/phantom-browser.js';
 import {useEffect,useRef,useState} from 'react';
 import {PlotMascot} from './plot.js';
 import {Button} from './button.js';
@@ -98,7 +99,7 @@ export function AuthGate({onSignedIn}:{onSignedIn:()=>Promise<void>|void}){
   if(!wanted)return;
   deepLinkStarted.current=true;
   if(wanted==='twitch'||wanted==='google'){void social(wanted);return;}
-  if(wanted==='phantom'){void connect();}
+  if(wanted==='phantom'&&(!mobileBrowser()||phantomWallet()?.isPhantom)){void connect();}
  },[]);
  useEffect(()=>{let active=true;const timer=setInterval(()=>setInstalled(!!phantomWallet()?.isPhantom),500);if(flowId)void request('/api/auth/flow/'+encodeURIComponent(flowId)).then(()=>{if(active)setFlowReady(true);}).catch(problem=>{if(active)setError((problem as Error).message);});return()=>{active=false;clearInterval(timer);};},[]);
  const autoStarted=useRef(false);

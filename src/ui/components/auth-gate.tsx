@@ -1,5 +1,6 @@
 import {PhantomHandoff} from './phantom-handoff.js';
 import {mobileBrowser} from '../lib/phantom-browser.js';
+import {startPhantomMobile} from '../lib/phantom-mobile.js';
 import {useEffect,useRef,useState} from 'react';
 import {PlotMascot} from './plot.js';
 import {Button} from './button.js';
@@ -117,7 +118,7 @@ export function AuthGate({onSignedIn}:{onSignedIn:()=>Promise<void>|void}){
    <Button className="auth-primary" disabled={busy} onClick={()=>void social('twitch')}>{phase==='connecting'?<Loader2 size={16} className="animate-spin"/>:<TwitchIcon size={18}/>}<span>{phase==='connecting'?'Abriendo Twitch…':'Continuar con Twitch'}</span>{phase==='connecting'?null:<ArrowRight size={16}/>}</Button>
   </div>
   {flowId?(installed?<Button className="auth-primary" disabled={busy||!flowReady} onClick={()=>void connect()}>{busy?<Loader2 size={16} className="animate-spin"/>:null}{labels[phase]}{!busy&&<ArrowRight size={16}/>}</Button>:<><PhantomHandoff className="auth-primary" allowMobile={false}/><Button variant="ghost" onClick={()=>location.reload()}>Ya la instalé · volver a detectar</Button></>)
-   :installed?<Button className="auth-phantom" variant="outline" disabled={busy} onClick={()=>void connect()}><PhantomIcon size={20}/><span>{labels[phase]}</span><ArrowRight size={16}/></Button>:<PhantomHandoff className="auth-phantom" showIcon/>}
+   :installed?<Button className="auth-phantom" variant="outline" disabled={busy} onClick={()=>void connect()}><PhantomIcon size={20}/><span>{labels[phase]}</span><ArrowRight size={16}/></Button>:mobileBrowser()?<Button className="auth-phantom" variant="outline" onClick={()=>startPhantomMobile(null)}><PhantomIcon size={20}/>Conectar Phantom</Button>:<PhantomHandoff className="auth-phantom" showIcon/>}
   {error&&<p className="auth-error" role="alert">{error}</p>}
  </section>;
 }

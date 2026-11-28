@@ -1,4 +1,4 @@
-import {Download,Link2,MonitorSmartphone,Share2} from 'lucide-react';
+import {Download,Link2,Share2} from 'lucide-react';
 import {drawQr} from '../streamer-page.js';
 
 export function StreamerChannelConfig({login}:{login:string}){
@@ -23,6 +23,5 @@ export function StreamerChannelConfig({login}:{login:string}){
   <div className="phone-connected-row"><span className="phone-connected-icon"><Download size={20}/></span><span className="phone-connected-label">Código QR</span><small className="phone-connected-status">Para compartir tus predicciones</small><button type="button" className="phone-connected-action" onClick={()=>void downloadQr()}>Descargar</button></div>
   <div className="phone-connected-row"><span className="phone-connected-icon"><Link2 size={20}/></span><span className="phone-connected-label">URL para OBS</span><small className="phone-connected-status">{`${origin}/overlay/twitch/${login}`}</small><button type="button" className="phone-connected-action" onClick={()=>void copy(`${origin}/overlay/twitch/${login}`,'la URL para OBS')}>Copiar</button></div>
   <div className="phone-connected-row"><span className="phone-connected-icon"><Download size={20}/></span><span className="phone-connected-label">Overlay para OBS</span><small className="phone-connected-status">Descargá el archivo para agregarlo como fuente de navegador</small><button type="button" className="phone-connected-action" onClick={downloadOverlay}>Descargar</button></div>
-  <div className="phone-connected-row"><span className="phone-connected-icon"><MonitorSmartphone size={20}/></span><span className="phone-connected-label">Tus predicciones</span><a className="phone-connected-action" href={`/app?channel=${encodeURIComponent(login)}#markets`}>Ver</a></div>
  </section>;
 }

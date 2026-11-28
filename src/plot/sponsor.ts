@@ -137,11 +137,25 @@ export class PlotSponsor {
     });
   }
   async reconcile(userId: string, id: string): Promise<string> {
-    const q = await this.pool.query('SELECT status,signature,block_height FROM plot_sponsor_intents WHERE id=$1 AND user_id=$2',[id,userId]);
+    const q = await this.pool.query('SELECT status,signature,block_height,signed_tx FROM plot_sponsor_intents WHERE id=$1 AND user_id=$2',[id,userId]);
     if (!q.rowCount) throw new Error('Intent not found');
     const row = q.rows[0]; if (row.status !== 'submitted') return row.status;
     const outcome = await this.deps.outcome(row.signature, Number(row.block_height));
     if (outcome !== 'unknown') await this.pool.query("UPDATE plot_sponsor_intents SET status=$1 WHERE id=$2 AND status='submitted'",[outcome,id]);
+    else {
+      // An ambiguous send can be retried only with the exact persisted signed bytes.
+      // A new signature is never requested, and an expired blockhash is never resent.
+      let height: number | null = null;
+      try { height = await this.deps.finalizedBlockHeight(); } catch { /* Retried on the next reconciliation. */ }
+      if (height !== null && Number.isSafeInteger(height) && height >= 0) {
+        if (height > Number(row.block_height)) {
+          // Past the blockhash validity window the transaction can never land; release the user to retry.
+          await this.pool.query("UPDATE plot_sponsor_intents SET status='expired_absent' WHERE id=$1 AND status='submitted'",[id]);
+        } else if (row.signed_tx) {
+          try { await this.deps.send(row.signed_tx as Buffer); } catch { /* The outcome remains unknown; a later reconciliation can retry. */ }
+        }
+      }
+    }
     const latest = await this.pool.query('SELECT status FROM plot_sponsor_intents WHERE id=$1',[id]);
     return latest.rows[0].status;
   }

@@ -14,13 +14,13 @@ test('persistent sponsor binds messages, serializes budgets and retries identica
   const sponsor = Keypair.generate(), user = Keypair.generate(), program = Keypair.generate().publicKey;
   const discriminator = Buffer.from('12345678');
   const sends: Buffer[] = [];
-  let failSend = true;
+  let failSend = true, finalizedHeight=99;
   const deps: SponsorDependencies = {
     async build() { return { transaction: new Transaction({ feePayer: sponsor.publicKey, recentBlockhash: Keypair.generate().publicKey.toBase58() }).add(new TransactionInstruction({programId: program, keys: [{pubkey:user.publicKey,isSigner:true,isWritable:true}],data: Buffer.concat([discriminator,Buffer.from([1])])})), lastValidBlockHeight: 100, rentLamports: 20n, newAccounts: 1 }; },
     async fee() { return 5n; },
     async send(raw) { sends.push(raw); if (failSend) throw new Error('ambiguous RPC'); },
     async outcome() { return 'unknown'; },
-    async finalizedBlockHeight() { return 101; },
+    async finalizedBlockHeight() { return finalizedHeight; },
   };
   const policy = {programId:program,maxFee:5n,maxRent:20n,maxGlobal:25n,maxPerUser:25n,maxNewAccounts:1,maxAccountsPerUser:2,maxAccountsGlobal:2,maxRequestsPerHour:5,discriminators:{place_prediction:discriminator,claim:Buffer.from('87654321')}};
   const service = new PlotSponsor(pool,sponsor,policy,deps);
@@ -41,10 +41,12 @@ test('persistent sponsor binds messages, serializes budgets and retries identica
     await assert.rejects(service.submit('other',a.id,tx.serialize({requireAllSignatures:false}).toString('base64')),/not found/);
     await assert.rejects(service.submit('u',a.id,tx.serialize({requireAllSignatures:false}).toString('base64')),/ambiguous/);
     assert.equal(await service.reconcile('u',a.id),'submitted');
+    assert.equal(sends.length,2);assert.deepEqual(sends[0],sends[1]);
+    finalizedHeight=101;assert.equal(await service.reconcile('u',a.id),'submitted');assert.equal(sends.length,2);
     failSend = false;
     const restarted = new PlotSponsor(pool,sponsor,policy,deps);
     const sig = await restarted.submit('u',a.id,tx.serialize({requireAllSignatures:false}).toString('base64'));
-    assert.ok(sig); assert.equal(sends.length,2); assert.deepEqual(sends[0],sends[1]);
+    assert.ok(sig); assert.equal(sends.length,3); assert.deepEqual(sends[0],sends[2]);
     deps.outcome = async () => 'confirmed';
     assert.equal(await restarted.reconcile('u',a.id),'confirmed');
     await assert.rejects(service.prepare({...req,idempotencyKey:'three'}),/budget/);

@@ -3,7 +3,7 @@ import {Router,type Request} from 'express';
 import {z} from 'zod';
 import type {PaymentReconciler} from './reconcile.js';
 import type {PostgresMockPaymentProvider} from './payment.js';
-import type {SolPaymentProvider} from './sol-payment.js';
+import {SolPreflightRejectedError,type SolPaymentProvider} from './sol-payment.js';
 import type {TwitchProjection} from './twitch.js';
 import type {Pool} from 'pg';
 import {twitchMarketHash} from './identity.js';
@@ -28,6 +28,10 @@ const input=z.object({idempotencyKey:z.string().min(1).max(128),package:z.enum([
 const key=(actor:string,id:string)=>createHash('sha256').update(JSON.stringify([actor,id])).digest('hex');
 export function plotRouter(deps:PlotRouterDependencies){
  const router=Router();
+ router.get('/packages',(_req,res)=>{
+  const configured=deps.sol?.packages()??[];
+  res.json({network:'devnet',solEnabled:!!deps.sol,packages:(['small','medium'] as const).map(id=>({id,plot:packages[id],lamports:configured.find(p=>p.plot===packages[id])?.lamports??null}))});
+ });
  router.get('/account',async(req,res)=>{try{
   const actor=await deps.actor(req);if(!actor.wallet){res.status(403).json({error:'Wallet no verificada'});return;}
   if(!deps.accountRead){res.status(503).json({error:'Lectura PLOT no disponible'});return;}
@@ -52,6 +56,20 @@ export function plotRouter(deps:PlotRouterDependencies){
   const body=z.object({signature:z.string().min(80).max(90)}).strict().parse(req.body),id=key(actor.id,String(req.params.idempotencyKey));
   await deps.sol.confirm(id,actor.wallet,body.signature);res.json(await deps.payments.reconcile(id));
  }catch{res.status(409).json({error:'Pago pendiente de verificación o conciliación'});}});
+ router.post('/sol/broadcast',async(req,res)=>{try{
+  if(!deps.sol){res.sendStatus(404);return;}const actor=await deps.actor(req);if(!actor.wallet){res.sendStatus(403);return;}
+  const body=z.object({transaction:z.string().min(64).max(3000)}).strict().parse(req.body);
+  const signature=await deps.sol.broadcast(actor.wallet,body.transaction);
+  res.json({signature});
+ }catch(error){
+  if(error instanceof SolPreflightRejectedError){res.status(422).json({code:'preflight_rejected',error:error.message});return;}
+  res.status(409).json({error:'No se pudo enviar el pago a Solana Devnet'});
+ }});
+ router.post('/sol/expired-absent',async(req,res)=>{try{
+  if(!deps.sol){res.sendStatus(404);return;}const actor=await deps.actor(req);if(!actor.wallet){res.sendStatus(403);return;}
+  const body=z.object({signature:z.string().min(80).max(90),blockhash:z.string().min(32).max(48)}).strict().parse(req.body);
+  res.json({expiredAbsent:await deps.sol.expiredAbsent(body.signature,body.blockhash)});
+ }catch{res.status(409).json({error:'No se pudo verificar el vencimiento del pago'});}});
  router.post('/orders/:idempotencyKey/reconcile',async(req,res)=>{try{
   const actor=await deps.actor(req);if(!actor.wallet){res.sendStatus(403);return;}
   const id=key(actor.id,String(req.params.idempotencyKey));const order=await (deps.sol??deps.mock).getOrder(id);

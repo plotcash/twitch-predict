@@ -38,3 +38,5 @@ artifacts/
 public/downloads/*.apk
 public/streamer-ui.js
 .e2e-fixtures/
+.codegraph/
+mobile/public/

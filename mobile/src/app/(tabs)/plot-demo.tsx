@@ -1,20 +1,30 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { TextInput, View } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { Action, Copy, Notice, Screen, Title, styles } from '../../components/ui';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { Action, Copy, Notice, Screen, Title, colors, styles } from '../../components/ui';
 import { PlotReal } from '../../components/plot-real';
 import { PlotFixtureClient } from '../../lib/plot-fixture-client';
 import { estimatePayout, type PlotIntent, type PlotSnapshot, type PlotPort } from '../../lib/plot-onchain';
 
 const fixture = new PlotFixtureClient(AsyncStorage);
+const fixtureAllowed = __DEV__ && process.env.EXPO_PUBLIC_PLOT_E2E_FIXTURE === '1';
 export default function PlotDemo() {
+  const inset = useSafeAreaInsets();
   const [mode, setMode] = useState<'choose' | 'fixture' | 'read'>('read');
-  if (__DEV__ && process.env.EXPO_PUBLIC_PLOT_E2E_FIXTURE === '1' && mode === 'fixture') return <PlotFixtureScreen client={fixture} />;
-  return <Screen>
-    <Title>PLOT</Title>
-    <Notice>Los puntos PLOT se mantienen separados de Byte y del saldo retirable.</Notice>
-    {mode === 'choose' ? <><Action title="Consultar mercados" onPress={() => setMode('read')} />{__DEV__ && process.env.EXPO_PUBLIC_PLOT_E2E_FIXTURE === '1' && <Action title="Abrir simulación local" secondary onPress={() => setMode('fixture')} />}</> : <>{__DEV__ && process.env.EXPO_PUBLIC_PLOT_E2E_FIXTURE === '1' && <Action title="Cambiar modo" secondary onPress={() => setMode('choose')} />}<PlotReal /></>}
-  </Screen>;
+  if (fixtureAllowed && mode === 'fixture') return <PlotFixtureScreen client={fixture} />;
+  if (fixtureAllowed && mode === 'choose') {
+    return <Screen>
+      <Title>PLOT</Title>
+      <Notice>Los puntos PLOT se mantienen separados de Byte y del saldo retirable.</Notice>
+      <Action title="Consultar mercados" onPress={() => setMode('read')} />
+      <Action title="Abrir simulación local" secondary onPress={() => setMode('fixture')} />
+    </Screen>;
+  }
+  return <View style={{ flex: 1, paddingTop: inset.top, backgroundColor: colors.ground }}>
+    {fixtureAllowed && <View style={{ paddingHorizontal: 16, paddingVertical: 8 }}><Action title="Cambiar modo" secondary onPress={() => setMode('choose')} /></View>}
+    <PlotReal />
+  </View>;
 }
 export function PlotFixtureScreen({ client }: { client: PlotPort }) {
   const [amount, setAmount] = useState('600');

@@ -9,7 +9,18 @@ if (process.platform === "darwin") {
   const jdk = "/opt/homebrew/opt/openjdk@17/libexec/openjdk.jdk/Contents/Home";
   if (!env.JAVA_HOME && existsSync(jdk)) env.JAVA_HOME = jdk;
 }
-// Expo inlines public variables. A new profile must not reuse the prior JS bundle.
+// Expo inlines public variables and copies mobile/public into www.bundle.
+const mobilePublicFonts = new URL("../public/fonts/", import.meta.url);
+const mobilePublicBrand = new URL("../public/brand/", import.meta.url);
+mkdirSync(mobilePublicFonts, { recursive: true });
+mkdirSync(mobilePublicBrand, { recursive: true });
+for (const font of ["inter.ttf", "fraunces.ttf", "space-grotesk.ttf", "OFL.txt", "Fraunces-OFL.txt", "spacegrotesk-OFL.txt"]) {
+  copyFileSync(new URL(`../../public/fonts/${font}`, import.meta.url), new URL(font, mobilePublicFonts));
+}
+copyFileSync(
+  new URL("../../public/brand/plot-logo-transparent.png", import.meta.url),
+  new URL("plot-logo-transparent.png", mobilePublicBrand),
+);
 rmSync(
   new URL(
     "../android/app/build/generated/assets/react/release",

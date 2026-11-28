@@ -12,7 +12,7 @@ export function validatePlotChallenge(value: unknown, origin: string, wallet: st
   return { challengeId:value.challengeId, message:value.message };
 }
 export class PlotSessionClient {
-  constructor(private readonly base: string, private readonly wallet: PlotMessageWallet, private readonly store: PlotSessionStore, private readonly request: Fetch = fetch) {}
+  constructor(private readonly base: string, private readonly wallet: PlotMessageWallet, private readonly store: PlotSessionStore, private readonly request: Fetch = (url,init) => fetch(url,init)) {}
   private key(wallet: string) { return `plot.session.v1.${Buffer.from(this.base, 'utf8').toString('base64').replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')}.${wallet}`; }
   private async post(path: string, body: unknown) { const r=await this.request(`${this.base}${path}`,{method:'POST',headers:{'content-type':'application/json',accept:'application/json'},body:JSON.stringify(body)}); if (!r.ok) throw new Error('No se pudo iniciar sesión en Plot.'); return r.json(); }
   async login() {

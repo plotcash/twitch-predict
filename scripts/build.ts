@@ -37,10 +37,13 @@ await cp('node_modules/@paper-design/shaders/NOTICE','public/brand/Paper-Shaders
 await cp('src/ui/components/LICENSE.materials','public/brand/Materials-LICENSE.txt');
 await cp('src/ui/vendor/opaline/LICENSE','public/brand/Opaline-LICENSE.txt');
 await cp('public/brand','extension/brand',{recursive:true});
-// Native packages use the same source artwork as the web and extension.
+// Native packages use the same source artwork and canonical fonts as the web and extension.
 await cp('public/brand/plot-logo-transparent.png','mobile/assets/brand/plot-logo-transparent.png');
 await cp('public/brand/plot-logo-128.png','mobile/assets/plot-icon.png');
 await cp('public/brand/mascot-watching.png','mobile/assets/brand/mascot-watching.png');
+await mkdir('mobile/public/brand',{recursive:true});
+await cp('public/fonts','mobile/public/fonts',{recursive:true});
+await cp('public/brand/plot-logo-transparent.png','mobile/public/brand/plot-logo-transparent.png');
 await cp('public/surfaces.js','extension/surfaces.js');
 await cp('public/fonts','extension/fonts',{recursive:true});
 await cp('public/points-ui.js', 'extension/points-ui.js');

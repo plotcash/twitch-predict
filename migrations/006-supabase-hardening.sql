@@ -1,0 +1,30 @@
+REVOKE ALL ON SCHEMA plot_private FROM PUBLIC;
+REVOKE ALL ON ALL TABLES IN SCHEMA plot_private FROM PUBLIC;
+REVOKE ALL ON ALL SEQUENCES IN SCHEMA plot_private FROM PUBLIC;
+REVOKE ALL ON ALL FUNCTIONS IN SCHEMA plot_private FROM PUBLIC;
+ALTER DEFAULT PRIVILEGES IN SCHEMA plot_private REVOKE ALL ON TABLES FROM PUBLIC;
+ALTER DEFAULT PRIVILEGES IN SCHEMA plot_private REVOKE ALL ON SEQUENCES FROM PUBLIC;
+ALTER DEFAULT PRIVILEGES IN SCHEMA plot_private REVOKE ALL ON FUNCTIONS FROM PUBLIC;
+
+DO $$
+DECLARE
+  role_name text;
+  tbl record;
+BEGIN
+  FOREACH role_name IN ARRAY ARRAY['anon', 'authenticated'] LOOP
+    IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = role_name) THEN
+      EXECUTE format('REVOKE ALL ON SCHEMA plot_private FROM %I', role_name);
+      EXECUTE format('REVOKE ALL ON ALL TABLES IN SCHEMA plot_private FROM %I', role_name);
+      EXECUTE format('REVOKE ALL ON ALL SEQUENCES IN SCHEMA plot_private FROM %I', role_name);
+      EXECUTE format('REVOKE ALL ON ALL FUNCTIONS IN SCHEMA plot_private FROM %I', role_name);
+      EXECUTE format('ALTER DEFAULT PRIVILEGES IN SCHEMA plot_private REVOKE ALL ON TABLES FROM %I', role_name);
+      EXECUTE format('ALTER DEFAULT PRIVILEGES IN SCHEMA plot_private REVOKE ALL ON SEQUENCES FROM %I', role_name);
+      EXECUTE format('ALTER DEFAULT PRIVILEGES IN SCHEMA plot_private REVOKE ALL ON FUNCTIONS FROM %I', role_name);
+    END IF;
+  END LOOP;
+
+  FOR tbl IN SELECT tablename FROM pg_tables WHERE schemaname = 'plot_private' LOOP
+    EXECUTE format('ALTER TABLE plot_private.%I ENABLE ROW LEVEL SECURITY', tbl.tablename);
+  END LOOP;
+END
+$$;

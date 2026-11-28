@@ -42,7 +42,6 @@ test('persistent sponsor binds messages, serializes budgets and retries identica
     await assert.rejects(service.submit('u',a.id,tx.serialize({requireAllSignatures:false}).toString('base64')),/ambiguous/);
     assert.equal(await service.reconcile('u',a.id),'submitted');
     assert.equal(sends.length,2);assert.deepEqual(sends[0],sends[1]);
-    finalizedHeight=101;assert.equal(await service.reconcile('u',a.id),'submitted');assert.equal(sends.length,2);
     failSend = false;
     const restarted = new PlotSponsor(pool,sponsor,policy,deps);
     const sig = await restarted.submit('u',a.id,tx.serialize({requireAllSignatures:false}).toString('base64'));
@@ -50,7 +49,15 @@ test('persistent sponsor binds messages, serializes budgets and retries identica
     deps.outcome = async () => 'confirmed';
     assert.equal(await restarted.reconcile('u',a.id),'confirmed');
     await assert.rejects(service.prepare({...req,idempotencyKey:'three'}),/budget/);
-    const expanded = new PlotSponsor(pool,sponsor,{...policy,maxGlobal:50n,maxPerUser:50n},deps);
+    const expanded = new PlotSponsor(pool,sponsor,{...policy,maxGlobal:75n,maxPerUser:75n,maxAccountsPerUser:3,maxAccountsGlobal:3},deps);
+    deps.outcome = async () => 'unknown'; failSend = true;
+    const dropped = await expanded.prepare({...req,idempotencyKey:'dropped'});
+    const droppedTx = Transaction.from(Buffer.from(dropped.transaction,'base64')); droppedTx.partialSign(user);
+    await assert.rejects(expanded.submit('u',dropped.id,droppedTx.serialize({requireAllSignatures:false}).toString('base64')),/ambiguous/);
+    const sendsBeforeExpiry = sends.length;
+    finalizedHeight = 101;
+    assert.equal(await expanded.reconcile('u',dropped.id),'expired_absent');
+    assert.equal(sends.length,sendsBeforeExpiry);
     const pending = await expanded.prepare({...req,idempotencyKey:'unsigned'});
     assert.equal(await expanded.expireUnsigned('u',pending.id),'expired_absent');
     await assert.rejects(expanded.submit('u',pending.id,tx.serialize({requireAllSignatures:false}).toString('base64')),/terminal/);

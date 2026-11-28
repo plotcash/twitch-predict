@@ -2,7 +2,7 @@ import {cloudConfig} from './config.js';
 import {Documents} from './documents.js';
 import {cloudApp} from './app.js';
 import {createPlotRuntimeFromEnv} from './plot/runtime.js';
-const config=cloudConfig(),documents=new Documents(config.database,config.namespace);
+const config=cloudConfig(),documents=new Documents(config.database,config.namespace,{directUrl:config.directDatabase});
 await documents.migrate();
 const runtime=await createPlotRuntimeFromEnv(documents,process.env).catch(()=>{console.error('PLOT test runtime configuration or RPC unavailable');process.exit(1);});
 const app=cloudApp(documents,process.env,runtime?.dependencies);

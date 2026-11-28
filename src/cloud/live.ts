@@ -21,10 +21,10 @@ export class LiveMarkets {
   if(this.connecting||this.listener||!this.clients.size)return;this.connecting=true;
   let client:PoolClient|undefined;
   try{
-   client=await this.documents.pool.connect();
+   client=await this.documents.directPool.connect();
    if(!this.clients.size){client.release();return;}
    const active=client;
-   active.on('notification',message=>{try{const event=JSON.parse(message.payload??'');if(event.namespace===this.documents.namespace&&['byte','byte-twitch'].includes(event.name))for(const res of this.clients)if(!res.write('event: markets\ndata: {}\n\n'))res.end();}catch{/* Ignore malformed external notifications. */}});
+   active.on('notification',message=>{try{const event=JSON.parse(message.payload??'');if(event.namespace===this.documents.namespace&&['points','byte','byte-twitch'].includes(event.name))for(const res of this.clients)if(!res.write('event: markets\ndata: {}\n\n'))res.end();}catch{/* Ignore malformed external notifications. */}});
    active.on('error',()=>{if(this.listener===active){this.listener=undefined;active.release(true);for(const res of this.clients)res.end();}});
    await active.query('LISTEN plot_market_events');
    if(!this.clients.size){active.release(true);return;}

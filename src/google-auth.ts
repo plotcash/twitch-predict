@@ -62,24 +62,31 @@ export class GoogleAuth {
     try{url.search=new URLSearchParams({client_id:this.config.clientId,redirect_uri:`${typeof this.config.origin==='function'?this.config.origin():this.config.origin}/auth/google/callback`,response_type:'code',scope:'openid profile email',state,nonce:userNonce,prompt:'select_account'}).toString();}catch(e){throw new Error('No se pudo armar la URL de Google',{cause:e});}
     return {url:url.href,cookie};
   }
-  consume(state:string,cookie:string,code:string|undefined,denied=false){
+  consumeFlow(state:string,cookie:string){
     this.prune();const flow=this.flows.get(state);
     if(!flow||!cookie||!equal(flow.cookieHash,hash(cookie)))throw new Error('La conexión venció o se abrió en otro navegador. Volvé a conectar Google.');
     this.flows.delete(state);
+    return flow;
+  }
+  consume(state:string,cookie:string,code:string|undefined,denied=false){
+    const flow=this.consumeFlow(state,cookie);
     if(denied)throw new Error('Cancelaste la conexión con Google. Podés volver a intentar.');
     if(!code||code.length>2048)throw new Error('Google no devolvió un código de autorización válido');
     return flow;
   }
-  /** Exchanges the code, validates the ID token fully and stages the verified identity. */
-  async callback(state:string,cookie:string,code:string|undefined,denied=false){
-    const flow=this.consume(state,cookie,code,denied);
-    const tokenResponse=await this.request('https://oauth2.googleapis.com/token',{method:'POST',headers:{'content-type':'application/x-www-form-urlencoded'},body:new URLSearchParams({client_id:this.config.clientId,...(this.config.clientSecret?{client_secret:this.config.clientSecret}:{}),code:code!,grant_type:'authorization_code',redirect_uri:`${typeof this.config.origin==='function'?this.config.origin():this.config.origin}/auth/google/callback`,nonce:flow.nonceHash.slice(0,0)}),signal:AbortSignal.timeout(10000)});
+  async exchange(flow:Flow,code:string){
+    const tokenResponse=await this.request('https://oauth2.googleapis.com/token',{method:'POST',headers:{'content-type':'application/x-www-form-urlencoded'},body:new URLSearchParams({client_id:this.config.clientId,...(this.config.clientSecret?{client_secret:this.config.clientSecret}:{}),code,grant_type:'authorization_code',redirect_uri:`${typeof this.config.origin==='function'?this.config.origin():this.config.origin}/auth/google/callback`,nonce:flow.nonceHash.slice(0,0)}),signal:AbortSignal.timeout(10000)});
     if(!tokenResponse.ok)throw new Error('Google no pudo confirmar el acceso. Volvé a conectar.');
     const tokens={id_token:z.string().min(1).parse(((await tokenResponse.json().catch(e=>{throw new Error('Respuesta de Google inválida',{cause:e});})) as {id_token?:string}).id_token)};
     const claims=await verifyIdToken(tokens.id_token,this.config,flow.nonceHash,this.request,this.clock);
     // Identity proof only: the authorization code is single-use and no refresh token is requested or stored.
     const ticket=nonce();this.pending.set(ticket,{...flow,expires:this.clock()+5*60_000,identity:{id:claims.sub,email:typeof claims.email==='string'&&claims.email.length<=254?claims.email:undefined,displayName:(typeof claims.name==='string'&&claims.name.length<=100?claims.name:'Cuenta de Google'),linkedAt:new Date(this.clock()).toISOString()}});
     return ticket;
+  }
+  /** Exchanges the code, validates the ID token fully and stages the verified identity. */
+  async callback(state:string,cookie:string,code:string|undefined,denied=false){
+    const flow=this.consume(state,cookie,code,denied);
+    return this.exchange(flow,code!);
   }
   /** complete(token?, ticket, cookie) — same dual login/link contract as TwitchAuth.complete. */
   async complete(token:string|undefined,ticket:string,cookie:string){

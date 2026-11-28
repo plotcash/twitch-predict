@@ -35,12 +35,13 @@ test('signed-in account links Twitch from the profile and manages its channel th
  await expect(accountsAfter.getByText(`@${login}`,{exact:true})).toBeVisible({timeout:20000});
  const share=page.getByRole('region',{name:'Compartir canal'});
  await expect(share.getByText(`/app?channel=${login}#markets`,{exact:false})).toBeVisible();
- await expect(share.getByRole('button',{name:'Descargar'})).toBeVisible();
+ await expect(share.getByRole('button',{name:'Descargar'}).first()).toBeVisible();
  await expect(page.getByText('Activar seguimiento')).toHaveCount(0);
  await expect(page.getByText('Comprar y retirar puntos')).toHaveCount(0);
  await expect.poll(async()=>page.evaluate(async()=>{const r=await fetch('/api/channels');return (await r.json()).channels;})).toContain(login);
  for(const width of [360,700]){await page.setViewportSize({width,height:600});expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);}
- const download=page.waitForEvent('download');await share.getByRole('button',{name:'Descargar'}).click();expect((await download).suggestedFilename()).toBe(`plot-qr-${login}.png`);
+ const download=page.waitForEvent('download');await share.getByRole('button',{name:'Descargar'}).first().click();expect((await download).suggestedFilename()).toBe(`plot-qr-${login}.png`);
+ const overlayDownload=page.waitForEvent('download');await share.getByRole('button',{name:'Descargar'}).last().click();expect((await overlayDownload).suggestedFilename()).toBe(`plot-overlay-${login}.html`);
  await page.reload();await expect(share).toBeVisible();
 
 });

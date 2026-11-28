@@ -4,7 +4,7 @@ La funcionalidad parte de `origin/main` en `07157a0`. Usa el saldo actual, las i
 
 ## Acceso y operaciones
 
-La extensión ofrece **Buy / withdraw** y el perfil de la app ofrece **Comprar y retirar puntos**. Ambos abren `/app#balance`, la sección Saldo de la app actual, con la sesión del usuario en ese navegador. `/wallet.html` redirige a esa misma sección para conservar enlaces anteriores. Si la cuenta entró con Twitch y todavía no tiene wallet, el acceso a Phantom usa el vínculo de cuentas existente. Para comprar o retirar se necesita una wallet vinculada; para apostar los puntos existentes sigue bastando la identidad admitida por la app.
+La extensión ofrece **Buy / withdraw**, que abre `/app#balance`, la sección Saldo de la app actual, con la sesión del usuario en ese navegador. `/wallet.html` redirige a esa misma sección para conservar enlaces anteriores. Si la cuenta entró con Twitch y todavía no tiene wallet, el acceso a Phantom usa el vínculo de cuentas existente. Para comprar o retirar se necesita una wallet vinculada; para apostar los puntos existentes sigue bastando la identidad admitida por la app.
 
 La compra ofrece paquetes de 1.000, 5.000, 10.000 y 25.000 puntos (1, 5, 10 y 25 USDC). Después de elegir el paquete se selecciona SOL o USDC; no se ingresa un monto libre. El servidor calcula el pago y conserva la cantidad exacta de puntos del paquete. Comprar solicita la firma de Phantom. Retirar solicita confirmación del importe y envía los fondos exclusivamente a la wallet de la cuenta. El usuario paga la red y la creación de cuenta USDC cuando compra; la tesorería paga esos costos al retirar. La aplicación no agrega una comisión de compra o retiro. Las comisiones de las apuestas siguen las reglas actuales de main.
 

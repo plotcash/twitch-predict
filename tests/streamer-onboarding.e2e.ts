@@ -31,27 +31,18 @@ test('signed-in account links Twitch from the profile and manages its channel th
  await accounts.getByRole('button',{name:'Conectar',exact:true}).first().click();
  await page.getByRole('link',{name:'Autorizar canal'}).click();
  await page.waitForURL(/\/app(\?|#|$)/);
- const block=page.getByRole('region',{name:'Tu canal de streamer'});
- await expect(block).toBeVisible({timeout:20000});
- await expect(block.getByText(`@${login}`,{exact:true})).toBeVisible();
- await block.getByRole('button',{name:/Activar seguimiento/}).click();
- await expect(block.getByRole('status').filter({hasText:'Tu canal está en seguimiento'})).toBeVisible({timeout:20000});
- expect(await page.evaluate(async()=>{const r=await fetch('/api/byte/twitch/channels');return (await r.json()).channels;})).toContain(login);
- // The bot consent flow has its own spec; here the channel surface is what matters.
- let enabled=false;
- await page.route('**/api/twitch/bot/status',route=>route.fulfill({json:{configured:true,available:false,enabled,phase:'disabled',error:null}}));
- await page.route('**/api/twitch/bot/start',route=>route.fulfill({json:{url:'https://id.twitch.tv/oauth2/authorize?scope=channel%3Abot'}}));
- await page.route('**/api/twitch/bot/complete',route=>{enabled=true;return route.fulfill({json:{enabled:true,channel:login}});});
- await page.route('**/api/twitch/bot/disable',route=>{enabled=false;return route.fulfill({json:{enabled:false,channel:login}});});
- await block.getByRole('button',{name:'Agregar bot'}).click();
- await expect(block.getByRole('button',{name:'Quitar bot'})).toBeEnabled({timeout:20000});
- await expect(block.getByText('El servicio está esperando la autorización de plotfun.')).toBeVisible({timeout:20000});
- await page.reload();
- await expect(block.getByRole('button',{name:'Quitar bot'})).toBeEnabled({timeout:20000});
- await block.getByRole('button',{name:'Quitar bot'}).click();await expect(block.getByRole('button',{name:'Agregar bot'})).toBeEnabled({timeout:20000});
- await page.reload();
- await expect(block.getByText(`@${login}`,{exact:true})).toBeVisible();
- await expect(block.getByRole('status').filter({hasText:'Tu canal está en seguimiento'})).toBeVisible();
+ const accountsAfter=page.getByRole('region',{name:'Cuentas conectadas'});
+ await expect(accountsAfter.getByText(`@${login}`,{exact:true})).toBeVisible({timeout:20000});
+ const share=page.getByRole('region',{name:'Compartir canal'});
+ await expect(share.getByText(`/join/twitch/${login}`,{exact:false})).toBeVisible();
+ await expect(share.getByRole('button',{name:'Descargar'})).toBeVisible();
+ await expect(page.getByText('Activar seguimiento')).toHaveCount(0);
+ await expect(page.getByText('Comprar y retirar puntos')).toHaveCount(0);
+ await expect.poll(async()=>page.evaluate(async()=>{const r=await fetch('/api/channels');return (await r.json()).channels;})).toContain(login);
+ for(const width of [360,700]){await page.setViewportSize({width,height:600});expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);}
+ const download=page.waitForEvent('download');await share.getByRole('button',{name:'Descargar'}).click();expect((await download).suggestedFilename()).toBe(`plot-qr-${login}.png`);
+ await page.reload();await expect(share).toBeVisible();
+
 });
 
 test('a wallet sign-in that fails keeps the account signed out and shows the reason',async({page})=>{
@@ -83,14 +74,4 @@ test('Twitch cancellation keeps the account usable and permits a retry',async({p
  await expect(page.getByRole('alert')).toContainText('Cancelaste la conexión con Twitch');
  // The session survives the cancelled link, so the user can try again.
  await expect(page.getByRole('region',{name:'Cuentas conectadas'}).getByRole('button',{name:'Conectar',exact:true}).first()).toBeEnabled();
-});
-
-test('bot status failure is visible instead of silently disabling the action',async({page})=>{
- await page.addInitScript(()=>localStorage.setItem('pointsToken','expired-fixture'));
- await page.route('**/api/points/me',route=>route.fulfill({json:{id:'fixture',wallet:'wallet-fixture',twitch:{id:'1',login:'fixture_streamer',displayName:'Fixture'},balance:100,bets:[],streamerChannels:[]}}));
- await page.route('**/api/twitch/bot/status',route=>route.fulfill({status:401,json:{error:'Sesión inválida'}}));
- await page.goto('/app#profile');
- const block=page.getByRole('region',{name:'Tu canal de streamer'});
- await expect(block.getByText('No se pudo consultar el bot: Sesión inválida')).toBeVisible();
- await expect(block.getByRole('button',{name:'Agregar bot'})).toBeDisabled();
 });

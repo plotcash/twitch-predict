@@ -207,7 +207,10 @@ app.get('/auth/twitch/callback',async(req,res)=>{
 app.post('/api/twitch/complete',route(async(req,res)=>{
   const {ticket}=z.object({ticket:z.string().regex(/^[a-f0-9]{64}$/)}).parse(req.body);
   // Login completions carry no session token; link completions must match the session that started the flow.
-  const result=await twitchAuth.complete(bearer(req)||undefined,ticket,linkCookie(req));res.clearCookie(cookieName,{...cookieOptions,maxAge:undefined});res.json(result);
+  const result=await twitchAuth.complete(bearer(req)||undefined,ticket,linkCookie(req));res.clearCookie(cookieName,{...cookieOptions,maxAge:undefined});
+  const channel=result.twitch.login;if(channel&&!points.channels().includes(channel))await points.watch(channel);
+  if(channel&&byteMode&&!byteMirror.channels().includes(channel))void byteMirror.watch(channel).catch(error=>console.error('TWITCH_AUTO_WATCH_FAILED:',(error as Error).message));
+  res.json(result);
 }));
 app.post('/api/twitch/disconnect',route(async(req,res)=>res.json(await points.unlinkTwitch(bearer(req)))));
 app.get('/api/auth/config',(req,res)=>res.json({origin:process.env.AUTH_ORIGIN??appOrigin(req)}));
@@ -254,7 +257,7 @@ const proposalResolver:ProposalActorResolver={
 };
 app.use('/api/proposals',proposalsRouter({service:proposals,resolver:proposalResolver}));
 app.use('/api/funding',fundingRouter(()=>funding));
-app.get('/api/points/me',route((req,res)=>res.json(points.me(bearer(req)))));
+app.get('/api/points/me',route(async(req,res)=>{const account=points.me(bearer(req));if(account.twitch&&!points.channels().includes(account.twitch.login))await points.watch(account.twitch.login);if(account.twitch&&byteMode&&!byteMirror.channels().includes(account.twitch.login))void byteMirror.watch(account.twitch.login).catch(error=>console.error('TWITCH_AUTO_WATCH_FAILED:',(error as Error).message));res.json(account);}));
 app.get('/api/streamer/console',route((req,res)=>res.json(points.streamerConsole(bearer(req)))));
 // Plan 2 (contract POST /api/streamer/markets): owner/mod direct creation through the same aggregate
 // transaction as acceptance. eventId comes from the client intent id; capabilities re-validated inside.

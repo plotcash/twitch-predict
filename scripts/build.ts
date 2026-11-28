@@ -23,7 +23,9 @@ await build({entryPoints:['src/ui/static-brand.ts'],outfile:'public/brand-ui.js'
 await build({entryPoints:['src/ui/streamer-app.tsx'],outfile:'public/streamer-ui.js',platform:'browser',format:'esm',bundle:true,minify:true,define:{'process.env.NODE_ENV':'"production"'}});
 await build({entryPoints:['src/ui/extension-search.tsx'],outfile:'extension/channel-search.js',platform:'browser',format:'esm',bundle:true,minify:true,define:{'process.env.NODE_ENV':'"production"'}});
 await build({entryPoints:['src/ui/byte-market.tsx'],outfile:'extension/byte-ui.js',platform:'browser',format:'esm',bundle:true,minify:true,define:{'process.env.NODE_ENV':'"production"'}});
-await build({entryPoints:['src/ui/mobile-app.tsx'],outfile:'public/mobile-app.js',platform:'browser',format:'esm',bundle:true,minify:true,define:{'process.env.NODE_ENV':'"production"'}});
+await build({entryPoints:['src/ui/plot-market-entry.tsx'],outfile:'public/plot-markets.js',platform:'browser',format:'esm',bundle:true,minify:true,define:{'process.env.NODE_ENV':'"production"'}});
+await build({entryPoints:['src/ui/shared-market-entry.tsx'],outfile:'public/shared-market-preview.js',platform:'browser',format:'esm',bundle:true,minify:true,define:{'process.env.NODE_ENV':'"production"'}});
+await build({entryPoints:['src/ui/mobile-entry.tsx'],outfile:'public/mobile-app.js',platform:'browser',format:'esm',bundle:true,minify:true,define:{'process.env.NODE_ENV':'"production"'}});
 await build({entryPoints:['src/ui/navbar-options.tsx'],outfile:'public/navbar-options.js',platform:'browser',format:'esm',bundle:true,minify:true,define:{'process.env.NODE_ENV':'"production"'}});
 await build({entryPoints:['src/ui/catalog.tsx'],outfile:'public/catalog.js',platform:'browser',format:'esm',bundle:true,minify:true,define:{'process.env.NODE_ENV':'"production"'}});
 await build({entryPoints:['src/ui/resolution.tsx'],outfile:'public/resolution.js',platform:'browser',format:'esm',bundle:true,minify:true,define:{'process.env.NODE_ENV':'"production"'}});
@@ -35,10 +37,13 @@ await cp('node_modules/@paper-design/shaders/NOTICE','public/brand/Paper-Shaders
 await cp('src/ui/components/LICENSE.materials','public/brand/Materials-LICENSE.txt');
 await cp('src/ui/vendor/opaline/LICENSE','public/brand/Opaline-LICENSE.txt');
 await cp('public/brand','extension/brand',{recursive:true});
-// Native packages use the same source artwork as the web and extension.
+// Native packages use the same source artwork and canonical fonts as the web and extension.
 await cp('public/brand/plot-logo-transparent.png','mobile/assets/brand/plot-logo-transparent.png');
 await cp('public/brand/plot-logo-128.png','mobile/assets/plot-icon.png');
 await cp('public/brand/mascot-watching.png','mobile/assets/brand/mascot-watching.png');
+await mkdir('mobile/public/brand',{recursive:true});
+await cp('public/fonts','mobile/public/fonts',{recursive:true});
+await cp('public/brand/plot-logo-transparent.png','mobile/public/brand/plot-logo-transparent.png');
 await cp('public/surfaces.js','extension/surfaces.js');
 await cp('public/fonts','extension/fonts',{recursive:true});
 await cp('public/points-ui.js', 'extension/points-ui.js');

@@ -1,0 +1,154 @@
+{
+  "network": "devnet",
+  "verifiedAt": "2026-11-28T20:04:06.825Z",
+  "program": "6sj6Mq8obPN8yBbsU2fd68aNoVpjjXF8UPhsT3QQxr3C",
+  "mint": "BTvdvF5UUeL7Et8VDH9WfaWfrAcAVSoKkD6rfZNPpVQE",
+  "webOrigin": "https://plot-shared-devnet.localhost",
+  "androidGateway": "http://127.0.0.1:18089",
+  "mockConfirmEndpointStatus": 404,
+  "wallets": {
+    "androidMwa": "J8FgtoNhmvqrbDFNbwCdtARdZvnjmeGLvvunpofnmoRo",
+    "webStandard": "GnM5f6MR6MSzvaeTt3jEwbZvHgf6wsLz2WgssLMsR5jm",
+    "streamer": "DrBRa45x8VnQjLwPPPMCBGS52MdKh87khZAEaR3poMmd",
+    "treasury": "DHaXbjBdxtZwWDdaSX6SXQTJbcABMdwpu5nbNfHuTjdm"
+  },
+  "markets": {
+    "winner": {
+      "id": "plotlive-833af9f4:winner-18da43",
+      "identity": "a51825f63a8a9e148445886e77182e087f842e887f35c68c91e1a61111e8335d",
+      "androidBet": {
+        "option": "yes",
+        "stakePlot": "600"
+      },
+      "webBet": {
+        "option": "no",
+        "stakePlot": "400"
+      },
+      "winnerOption": "yes",
+      "winnerClaimPlot": "960",
+      "winnerNetPlot": "360",
+      "loserNetPlot": "-400",
+      "treasuryFeePlot": "20",
+      "streamerFeePlot": "20"
+    },
+    "canceled": {
+      "id": "plotlive-833af9f4:refund-18da43",
+      "identity": "0f232a046d80949bd77f8de3561a8e7368c70d0d2e6661b36acedbb97083c32d",
+      "androidBet": {
+        "option": "yes",
+        "stakePlot": "600",
+        "refundPlot": "600",
+        "netPlot": "0"
+      },
+      "webBet": {
+        "option": "no",
+        "stakePlot": "400",
+        "refundPlot": "400",
+        "netPlot": "0"
+      }
+    }
+  },
+  "finalBalancesPlot": {
+    "androidMwa": "960",
+    "webStandard": "400",
+    "streamer": "20",
+    "treasuryFeeDelta": "20"
+  },
+  "solPurchases": [
+    {
+      "wallet": "J8FgtoNhmvqrbDFNbwCdtARdZvnjmeGLvvunpofnmoRo",
+      "creditedPlot": "600",
+      "paymentSignature": "2nrPjXsLG6cbxvnJFjByNbiQssGNpti6vcNsHQH2MUHQV6opLjfEb5VUkYp84mW2orfL2oBVPaWUNch9je1YG7H2",
+      "creditSignature": "62d3zYgBeWoDvvYNVoS1ZkpVrv8ey7tVGwrc1xwSQUMPmavV8aEbVZBL9Xgt3vkPiJoX6fzjab4PnQAW3oD9jnWD"
+    },
+    {
+      "wallet": "GnM5f6MR6MSzvaeTt3jEwbZvHgf6wsLz2WgssLMsR5jm",
+      "creditedPlot": "400",
+      "paymentSignature": "5zsFaDkJf7Kn7zXWCAHGsGYqNyDySe4tQd341phUTv6h1ySCBwJoPXUYkpP4aFAHFZ7rhAeumG9ANAgk874uon2i",
+      "creditSignature": "3rpzsDESiFqvxLr3XpRtZfRV7ddBHJwqrx6yUJzFbecS8P2xC2EAH9Wrkeow6v4nF6KDYJPbhquTTa6KHFiKjWmd"
+    },
+    {
+      "wallet": "GnM5f6MR6MSzvaeTt3jEwbZvHgf6wsLz2WgssLMsR5jm",
+      "creditedPlot": "400",
+      "paymentSignature": "5JdTQvfmD4FgctfQcXMPv5hwpkyb5V5eSydVgngyAMe1MT56gZZ73RPTde9gZkSqgVAW2oEzm48i7TENQsRVV33o",
+      "creditSignature": "59uj3DFSEmyCr9cx9KgUqAxonqpa2iUHucJtmb8AtHHZKnKJYUECvoW1Xevniv929Lz73dDyweEEfoGKdjtETcyn"
+    }
+  ],
+  "sponsoredIntents": [
+    {
+      "wallet": "J8FgtoNhmvqrbDFNbwCdtARdZvnjmeGLvvunpofnmoRo",
+      "operation": "place_prediction",
+      "status": "confirmed",
+      "signature": "5NL28BydXc8YhakAWSzFX89JqZBZNKS7RCQBafkUJWg1UNfb4gLSwhNW2mwLrAWRd8Kwd5e2XGHpFRYEZPhwpiTi"
+    },
+    {
+      "wallet": "GnM5f6MR6MSzvaeTt3jEwbZvHgf6wsLz2WgssLMsR5jm",
+      "operation": "place_prediction",
+      "status": "confirmed",
+      "signature": "QyvcTJU4jBdZzdj5G2ginrYdi4L5d3xbx4pGrv6mWdbYeB7g9c5M3sSDLbN674omAFuPervU5DyRjNRcGc5xnHV"
+    },
+    {
+      "wallet": "J8FgtoNhmvqrbDFNbwCdtARdZvnjmeGLvvunpofnmoRo",
+      "operation": "claim",
+      "status": "confirmed",
+      "signature": "2KBMo5Eu8k4Ee1wWWS1Use5yxapD1N8na2h92V1k85H9Qc7Evj5vgBYKWMUc9ywZgB95S9LYZBHG3DDZazLsRNtB"
+    },
+    {
+      "wallet": "J8FgtoNhmvqrbDFNbwCdtARdZvnjmeGLvvunpofnmoRo",
+      "operation": "place_prediction",
+      "status": "confirmed",
+      "signature": "3JdzwnTgwAAD8PuLAZ9ReqW9n67kRxs4ZhtzMhsNtxrGrUKxY7zXkzQQMbvzsT5jn1z23kuVukUkZYCn6zVY5dF1"
+    },
+    {
+      "wallet": "GnM5f6MR6MSzvaeTt3jEwbZvHgf6wsLz2WgssLMsR5jm",
+      "operation": "place_prediction",
+      "status": "confirmed",
+      "signature": "3U86ahbkLQAU6A5QLXVDFj2EobBucVy68iMnJRLpHvgeq6u4NSNEoTU3dfDva1wKqwqdCZFpfn7RxoDUerdexJR6"
+    },
+    {
+      "wallet": "J8FgtoNhmvqrbDFNbwCdtARdZvnjmeGLvvunpofnmoRo",
+      "operation": "claim",
+      "status": "confirmed",
+      "signature": "4zv8PmBbSeL634NjuaAUSwxavWvZd57Pv7uEwEYfQLLZBkQu82ECcHwGp2v4QSiAGz3HHc2WFkKu9hCbzwEn3KFS"
+    },
+    {
+      "wallet": "GnM5f6MR6MSzvaeTt3jEwbZvHgf6wsLz2WgssLMsR5jm",
+      "operation": "claim",
+      "status": "confirmed",
+      "signature": "45RugoeVcCjMJnuD1Ag9VK7Caw5qtQSjZHgQwZUg9eET4ZLAAstXft5FhDqhnBftmP8FJ3kSN2av2fG2ijKN31mo"
+    }
+  ],
+  "serverLifecycleSignatures": [
+    {
+      "stage": "create-winner-18da43",
+      "signature": "4Xv6QxGtADGLK2m5sEpJmNrnQkPJNjhDgDHDZmxcCxg12TD2BPGQ55GtbxNQF2k1UNbVF2jb1GVU88xKtr8MNswT"
+    },
+    {
+      "stage": "create-refund-18da43",
+      "signature": "355Di4rcaf1yEAFUgaMTYZUQ1NZpEhTbJMggqnCkYe4rDb9Pfq6TRK9b7cEVAR6AXXWkvmVMkFteSZSoMwhKHZLZ"
+    },
+    {
+      "stage": "fund-wallet",
+      "signature": "5G7ynYGu9WD9rZghSjMCNrSxs5QyB47eTeEhE7MW1NPXkepccinERu29SY7se2yP9a9yZk4shLBuZDjayiK9BPs7"
+    },
+    {
+      "stage": "fund-wallet",
+      "signature": "3TEgZiAZhoyTXeCXRKbLsmjXkBAn2YFu5j8dyPQnwyocieSUjXBjJuJvoHUcHSAT3XZAoAaFZpEpz3V6Uq7ycGWd"
+    },
+    {
+      "stage": "lock-winner",
+      "signature": "263F26Q4b5rvCrEC7WNLV1wzV9eKmHUKJVfMHCt9uKCVQ59SW9uLeKz1YMYc5wvaUmtWpboN14CR8e2oAzrLgpHd"
+    },
+    {
+      "stage": "resolve-winner",
+      "signature": "CAtLAhVTH9JiVMR1M7vMvPDfhDzkHWgk3TgbWW2XReLAeRA8GnQpdtQfr1Y2asF3tD66pcXvHcEiYc72RL5Gtbk"
+    },
+    {
+      "stage": "cancel-refund",
+      "signature": "2N1rWvrxQpNCtLoFCdppArVx1aNWHX5VbDtuSz45zRaLrZtA8kbhuToZsgboKqa3AtX7GwBgWqoBaeDtwN3kicRR"
+    }
+  ],
+  "verifiedSignatureCount": 20,
+  "rpcStatus": "all finalized without error",
+  "pendingPhysicalValidation": "Seeker hardware device validation (SeekerConnect native wallet sign-in, SOL payment, sponsored prediction, and claim) remains pending physical device availability; Android MWA path is verified on emulator."
+}

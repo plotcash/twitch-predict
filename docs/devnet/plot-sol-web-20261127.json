@@ -1,0 +1,11 @@
+{
+  "network": "devnet",
+  "wallet": "31gHzBjQ5pmJqTUJLkL9G9chyaXBMVC6Qvmvdp7htWbN",
+  "funding": "xJpxRPAyg9iT8bdaCe9Qij7RHqJoV5ymR5L9gjLcTeH12jMJDa3axi8b5RZHUjPiCDVA9dz4TX4Hk727jSiF4tv",
+  "payment": "n7ajggNFyzEy2Pypqs3ap6K9FcgTmp3BZa5HQQoyo8rj6WmDUXcMuT1r2JrMJAi6biT9c1KLkjX8X952FMPN5rr",
+  "credit": "27HkeEQ14haMw7k4uHz1dTZRMJqdQ2C5HFfoyTsAabDbMfF9Sm3W4mmWXRHJdVnf5Qyhc8VYzFrd58hk95nhuMii",
+  "amountLamports": "1000",
+  "creditedPlot": "600",
+  "statuses": "finalized without error",
+  "verifiedAt": "2026-11-27T22:23:22.160Z"
+}

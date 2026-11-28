@@ -1,0 +1,23 @@
+{
+  "network": "devnet",
+  "verifiedAt": "2026-11-27T22:22:20.255Z",
+  "program": "6sj6Mq8obPN8yBbsU2fd68aNoVpjjXF8UPhsT3QQxr3C",
+  "mint": "BTvdvF5UUeL7Et8VDH9WfaWfrAcAVSoKkD6rfZNPpVQE",
+  "wallet": "73nMNzyKUcniER85nKfRa9gnW5afGzysdfC8F6y6Cnx5",
+  "paymentLamports": "1000",
+  "creditedPlot": "600",
+  "marketIdentity": "19ecf6b9588958dd97276da76d7d2364f1bd26d829dd5d37e7dfb5a68b20ea2a",
+  "result": "canceled",
+  "refundPlot": "600",
+  "netPlot": "0",
+  "finalBalancePlot": "600",
+  "signatures": {
+    "payment": "2rrJbRoKrJDhJeTnB8LxvMQYrZ7b5Pj5ww7LJQqdaQoyaBPfwPevU6mCB3hARNwvFGwQoa8d7bU2kfBYnDrYhcDU",
+    "credit": "257BiyqYukjB2fuKEGvzZ6N8w8Ej85J4HyqLWSLpywMHKnPYHyRtQ758pLNY5bHK52abxPWCPsgaK7hcxoCucZgM",
+    "prediction": "48TDRRLBEs8Df9HpVGVNRMU7TBHswAMp7k9wLMsbtJTk2Kez8YSFjUhHGoZ3EpGRN8K3GeurqgSRf2KVYbd13U2y",
+    "cancel": "5PE9mVc92vLmJgAVzFxY564zyUqWxcSLPcmQcKEQ56hh3oj5s3ckYy8FYY8H7GZ3F15QxjZ5y6aRgJVcgwtR4AJE",
+    "claim": "5BxHbaBtFb4FEMzXkXtsa1P4P5DcUQ87GbjmT3E2nUoHWARjZTZZZiZWNbo9TQPMvmb75He8p3bnihNW4D1s6Psp"
+  },
+  "rpcStatus": "all finalized without error",
+  "notes": "Android emulator with MWA test wallet; initial expired unsigned-on-chain payment was verified absent before creating a new order."
+}

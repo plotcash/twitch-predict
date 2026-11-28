@@ -11,7 +11,7 @@ async function fixture(work:(v:{bot:CloudTwitchBot;store:LocalDocuments;token:st
  const directory=await mkdtemp(join(tmpdir(),'plot-bot-recovery-'));
  try{
   const store=new LocalDocuments(directory),points=new Points(directory);await points.load();
-  const {token}=await points.walletLogin('wallet-a');await points.linkTwitch(token,{id:'123',login:'streamer',displayName:'Streamer',linkedAt:new Date().toISOString()});await points.setBotEnabled(token,true);
+  const {token}=await points.walletLogin('wallet-a');await points.linkTwitch(token,{id:'123',login:'streamer',displayName:'Streamer',linkedAt:new Date().toISOString()});await points.activateStreamer(token);await points.setBotEnabled(token,true);
   const subscriptions:Record<string,unknown>[]=[];
   const request:typeof fetch=async(input,init)=>{
    const url=String(input);

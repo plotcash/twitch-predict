@@ -208,8 +208,6 @@ app.post('/api/twitch/complete',route(async(req,res)=>{
   const {ticket}=z.object({ticket:z.string().regex(/^[a-f0-9]{64}$/)}).parse(req.body);
   // Login completions carry no session token; link completions must match the session that started the flow.
   const result=await twitchAuth.complete(bearer(req)||undefined,ticket,linkCookie(req));res.clearCookie(cookieName,{...cookieOptions,maxAge:undefined});
-  const channel=result.twitch.login;if(channel&&!points.channels().includes(channel))await points.watch(channel);
-  if(channel&&byteMode&&!byteMirror.channels().includes(channel))void byteMirror.watch(channel).catch(error=>console.error('TWITCH_AUTO_WATCH_FAILED:',(error as Error).message));
   res.json(result);
 }));
 app.post('/api/twitch/disconnect',route(async(req,res)=>res.json(await points.unlinkTwitch(bearer(req)))));
@@ -246,18 +244,19 @@ const proposalResolver:ProposalActorResolver={
     // The channel identity is the broadcaster's Twitch id (digits); accept also the login for convenience.
     if(!/^[a-zA-Z0-9_]{1,40}$/.test(channelId))return null;
     // SAFETY: exportStateJson is this server's own valid JSON; a corrupt file fails closed to null.
-    let snapshot:{streamers:Record<string,{channel:string;twitchId?:string}>};
-    try{snapshot=JSON.parse(points.exportStateJson()) as {streamers:Record<string,{channel:string;twitchId?:string}>};}catch{return null;}
-    const byTwitchId=Object.values(snapshot.streamers??{}).find(s=>s.twitchId===channelId);
+    let snapshot:{streamers:Record<string,{channel:string;twitchId?:string;activated?:boolean}>};
+    try{snapshot=JSON.parse(points.exportStateJson()) as {streamers:Record<string,{channel:string;twitchId?:string;activated?:boolean}>};}catch{return null;}
+    const byTwitchId=Object.values(snapshot.streamers??{}).find(s=>s.twitchId===channelId&&s.activated===true);
     if(byTwitchId)return {id:channelId,login:byTwitchId.channel};
-    const byLogin=Object.values(snapshot.streamers??{}).find(s=>s.channel===channelId.toLowerCase());
+    const byLogin=Object.values(snapshot.streamers??{}).find(s=>s.channel===channelId.toLowerCase()&&s.activated===true);
     return byLogin?.twitchId?{id:byLogin.twitchId,login:byLogin.channel}:null;
   },
   isChannelOwner:async (_req,_res,actor,channelId)=>actor.twitchId===channelId,
 };
 app.use('/api/proposals',proposalsRouter({service:proposals,resolver:proposalResolver}));
 app.use('/api/funding',fundingRouter(()=>funding));
-app.get('/api/points/me',route(async(req,res)=>{const account=points.me(bearer(req));if(account.twitch&&!points.channels().includes(account.twitch.login))await points.watch(account.twitch.login);if(account.twitch&&byteMode&&!byteMirror.channels().includes(account.twitch.login))void byteMirror.watch(account.twitch.login).catch(error=>console.error('TWITCH_AUTO_WATCH_FAILED:',(error as Error).message));res.json(account);}));
+app.get('/api/points/me',route((req,res)=>res.json(points.me(bearer(req)))));
+app.post('/api/streamer/activate',route(async(req,res)=>{const result=await points.activateStreamer(bearer(req));if(byteMode&&!byteMirror.channels().includes(result.channel))void byteMirror.watch(result.channel).catch(error=>console.error('TWITCH_AUTO_WATCH_FAILED:',(error as Error).message));res.json(result);}));
 app.get('/api/streamer/console',route((req,res)=>res.json(points.streamerConsole(bearer(req)))));
 // Plan 2 (contract POST /api/streamer/markets): owner/mod direct creation through the same aggregate
 // transaction as acceptance. eventId comes from the client intent id; capabilities re-validated inside.
@@ -270,9 +269,9 @@ app.post('/api/streamer/markets',proposalRoute(async(req,res)=>{
   const me=points.me(bearer(req));
   const i=z.object({channelLogin:z.string().regex(/^[a-zA-Z0-9_]{1,40}$/),title:z.string().min(1).max(140),options:z.array(z.string().min(1).max(60)).min(2).max(6),durationSeconds:z.number().int().min(30).max(86400).optional(),intentId:z.string().min(8).max(120)}).parse(req.body);
   // SAFETY: exportStateJson is this server's own valid JSON; a corrupt read fails closed to null.
-  let snapshot:{streamers:Record<string,{channel:string;twitchId?:string}>};
-  try{snapshot=JSON.parse(points.exportStateJson()) as {streamers:Record<string,{channel:string;twitchId?:string}>};}catch{throw new ProposalError('PROPOSAL_NOT_FOUND','Canal desconocido.');}
-  const streamer=Object.values(snapshot.streamers??{}).find(s=>s.channel===i.channelLogin.toLowerCase());
+  let snapshot:{streamers:Record<string,{channel:string;twitchId?:string;activated?:boolean}>};
+  try{snapshot=JSON.parse(points.exportStateJson()) as {streamers:Record<string,{channel:string;twitchId?:string;activated?:boolean}>};}catch{throw new ProposalError('PROPOSAL_NOT_FOUND','Canal desconocido.');}
+  const streamer=Object.values(snapshot.streamers??{}).find(s=>s.channel===i.channelLogin.toLowerCase()&&s.activated===true);
   if(!streamer?.twitchId)throw new ProposalError('PROPOSAL_NOT_FOUND','Canal desconocido.');
   const channel={id:streamer.twitchId,login:streamer.channel};
   const caps=capabilities({accountId:me.id,twitchId:me.twitch?.id},channel,false);

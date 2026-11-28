@@ -151,21 +151,22 @@ export function cloudApp(documents:Documents,env:NodeJS.ProcessEnv=process.env,p
   try{const ticket=await context(res).twitch.callback(typeof req.query.state==='string'?req.query.state:'',cookie(req),typeof req.query.code==='string'?req.query.code:undefined,!!req.query.error);res.redirect(`${config.origin}/app?twitch_ticket=${encodeURIComponent(ticket)}#profile`);}
   catch{res.clearCookie(cookieName,{...cookieOptions,maxAge:undefined}).redirect(`${config.origin}/app?twitch_error=${req.query.error==='access_denied'?'canceled':'failed'}#profile`);}
  });
- app.post('/api/twitch/complete',route(async(req,res)=>{const i=z.object({ticket:z.string().regex(/^[a-f0-9]{64}$/)}).parse(req.body);const ctx=context(res),r=await ctx.twitch.complete(bearer(req)||undefined,i.ticket,cookie(req));if(!ctx.points.channels().includes(r.twitch.login))await ctx.points.watch(r.twitch.login);if(env.POINTS_PAYMENTS_ENABLED!=='true')await documents.update('byte-twitch',()=>({version:1,channels:[] as string[],mirrors:{}}),state=>{if(!state.channels.includes(r.twitch.login))state.channels.push(r.twitch.login);});res.clearCookie(cookieName,{...cookieOptions,maxAge:undefined}).json(r);}));
+ app.post('/api/twitch/complete',route(async(req,res)=>{const i=z.object({ticket:z.string().regex(/^[a-f0-9]{64}$/)}).parse(req.body);const r=await context(res).twitch.complete(bearer(req)||undefined,i.ticket,cookie(req));res.clearCookie(cookieName,{...cookieOptions,maxAge:undefined}).json(r);}));
  app.post('/api/twitch/disconnect',route(async(req,res)=>res.json(await context(res).points.unlinkTwitch(bearer(req)))));
  app.use('/api/funding',fundingRouter((_req,res)=>new Funding(context(res).points,env)));
- app.get('/api/points/me',route(async(req,res)=>{const points=context(res).points,account=points.me(bearer(req));if(account.twitch&&!points.channels().includes(account.twitch.login))await points.watch(account.twitch.login);if(account.twitch&&env.POINTS_PAYMENTS_ENABLED!=='true')await documents.update('byte-twitch',()=>({version:1,channels:[] as string[],mirrors:{}}),state=>{if(!state.channels.includes(account.twitch!.login))state.channels.push(account.twitch!.login);});res.json(account);}));
+ app.get('/api/points/me',route((req,res)=>res.json(context(res).points.me(bearer(req)))));
+ app.post('/api/streamer/activate',route(async(req,res)=>{const result=await context(res).points.activateStreamer(bearer(req));if(env.POINTS_PAYMENTS_ENABLED!=='true')await documents.update('byte-twitch',()=>({version:1,channels:[] as string[],mirrors:{}}),state=>{if(!state.channels.includes(result.channel))state.channels.push(result.channel);});res.json(result);}));
  // Plan 2: proposals API over the per-request Points context; identity and owner evidence stay server-side.
  const proposalResolver:ProposalActorResolver={
   actor:async (req,res)=>{try{const me=context(res).points.me(bearer(req));return {accountId:me.id,twitchId:me.twitch?.id};}catch{return null;}},
   channel:async (req,res,channelId)=>{
    if(!/^[a-zA-Z0-9_]{1,40}$/.test(channelId))return null;
    // SAFETY: exportStateJson is this app's own valid JSON; a corrupt read fails closed to null.
-   let snapshot:{streamers:Record<string,{channel:string;twitchId?:string}>};
-   try{snapshot=JSON.parse(context(res).points.exportStateJson()) as {streamers:Record<string,{channel:string;twitchId?:string}>};}catch{return null;}
-   const byTwitchId=Object.values(snapshot.streamers??{}).find(st=>st.twitchId===channelId);
+   let snapshot:{streamers:Record<string,{channel:string;twitchId?:string;activated?:boolean}>};
+   try{snapshot=JSON.parse(context(res).points.exportStateJson()) as {streamers:Record<string,{channel:string;twitchId?:string;activated?:boolean}>};}catch{return null;}
+   const byTwitchId=Object.values(snapshot.streamers??{}).find(st=>st.twitchId===channelId&&st.activated===true);
    if(byTwitchId)return {id:channelId,login:byTwitchId.channel};
-   const byLogin=Object.values(snapshot.streamers??{}).find(st=>st.channel===channelId.toLowerCase());
+   const byLogin=Object.values(snapshot.streamers??{}).find(st=>st.channel===channelId.toLowerCase()&&st.activated===true);
    return byLogin?.twitchId?{id:byLogin.twitchId,login:byLogin.channel}:null;
   },
   isChannelOwner:async (_req,_res,actor,channelId)=>actor.twitchId===channelId,

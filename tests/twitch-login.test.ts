@@ -33,3 +33,14 @@ test('a social account can link Twitch later without losing balance; conflicts n
  const resumed=await p.loginWithTwitch(identity('555','late_viewer'));
  assert.equal(resumed.created,false);assert.equal(resumed.account.id,p.me(created.token).id);
 }));
+
+
+test('streamer activation is explicit, persisted and works with Twitch without a wallet',()=>fixture(async p=>{
+ const viewer=await p.loginWithTwitch(identity('888','new_owner'));
+ assert.deepEqual(p.me(viewer.token).streamerChannels,[]);
+ assert.ok(!p.channels().includes('new_owner'));
+ await p.activateStreamer(viewer.token);await p.activateStreamer(viewer.token);
+ assert.deepEqual(p.me(viewer.token).streamerChannels,['new_owner']);
+ assert.ok(p.channels().includes('new_owner'));
+ const resumed=await p.loginWithTwitch(identity('888','new_owner'));assert.deepEqual(p.me(resumed.token).streamerChannels,['new_owner']);
+}));

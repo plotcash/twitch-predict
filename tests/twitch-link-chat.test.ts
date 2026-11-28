@@ -22,7 +22,7 @@ test('a viewer links Twitch without a wallet; a wallet account keeps claiming th
   // Wallet-backed accounts keep the streamer path: channel claimed into the watch list.
   const streamer=await p.walletLogin(`wallet-${randomUUID()}`);
   const walletAccount=p.me(streamer.token);assert.ok(walletAccount.wallet);
-  const linkedStreamer=await p.linkTwitch(streamer.token,identity('888','streamer_one'));
+  const linkedStreamer=await p.linkTwitch(streamer.token,identity('888','streamer_one'));await p.activateStreamer(streamer.token);
   assert.deepEqual(p.channels().filter(c=>c==='streamer_one'),['streamer_one']);
   assert.ok(linkedStreamer.channel);
 }));

@@ -13,7 +13,7 @@ async function fixture(work:(v:{p:Points;owner:string;mod:string;viewer:string;s
  const directory=await mkdtemp(join(tmpdir(),'mod-evidence-'));
  try{
   const p=new Points(directory);await p.load();
-  const owner=await p.createAccount();await p.linkTwitch(owner.token,identity('123','owner'));await p.setBotEnabled(owner.token,true);
+  const owner=await p.createAccount();await p.linkTwitch(owner.token,identity('123','owner'));await p.activateStreamer(owner.token);await p.setBotEnabled(owner.token,true);
   const modAccount=await p.createAccount();await p.linkTwitch(modAccount.token,identity('456','real_mod'));
   const viewer=await p.createAccount();await p.linkTwitch(viewer.token,identity('789','plain_viewer'));
   const store=new LocalDocuments(directory);
@@ -102,7 +102,7 @@ t3('outage inside TTL denies moderator publish; query does not block concurrent 
  const directory=await mkdtemp(`${tmpdir()}/mod-outage-`);
  try{
   const p=new Points(directory);await p.load();
-  const owner=await p.createAccount();await p.linkTwitch(owner.token,identity('123','owner'));await p.setBotEnabled(owner.token,true);
+  const owner=await p.createAccount();await p.linkTwitch(owner.token,identity('123','owner'));await p.activateStreamer(owner.token);await p.setBotEnabled(owner.token,true);
   const modAccount=await p.createAccount();await p.linkTwitch(modAccount.token,identity('456','real_mod'));
   const store=new LocalDocuments(directory);
   await store.update('twitch-bot-auth',()=>({bot:{id:'42',login:'plotfun',clientId:'fixture',authorizedAt:Date.now()}}),()=>{});
@@ -145,7 +145,7 @@ t3('revoked during an open form: confirmation before TTL still denies on fresh r
  const directory=await mkdtemp(`${tmpdir()}/mod-revoked-`);
  try{
   const p=new Points(directory);await p.load();
-  const owner=await p.createAccount();await p.linkTwitch(owner.token,identity('123','owner'));await p.setBotEnabled(owner.token,true);
+  const owner=await p.createAccount();await p.linkTwitch(owner.token,identity('123','owner'));await p.activateStreamer(owner.token);await p.setBotEnabled(owner.token,true);
   const modAccount=await p.createAccount();await p.linkTwitch(modAccount.token,identity('456','real_mod'));
   const store=new LocalDocuments(directory);
   await store.update('twitch-bot-auth',()=>({bot:{id:'42',login:'plotfun',clientId:'fixture',authorizedAt:Date.now()}}),()=>{});

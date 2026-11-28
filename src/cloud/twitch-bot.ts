@@ -76,7 +76,7 @@ export class CloudTwitchBot {
  async start(kind:Flow['kind'],token?:string){
   if(!this.configured)throw new Error('Twitch todavía no está configurado');
   let identity:Partial<Flow>={};
-  if(kind==='channel'){const p=await this.points(),a=p.me(token??'');if(!a.twitch)throw new Error('Vinculá primero tu canal de Twitch');identity={accountId:a.id,...(a.wallet?{wallet:a.wallet}:{}),twitchId:a.twitch.id};}
+  if(kind==='channel'){const p=await this.points(),a=p.me(token??'');if(!a.twitch)throw new Error('Vinculá primero tu canal de Twitch');if(!a.streamerChannels.length)throw new Error('Activá primero tu perfil de streamer');identity={accountId:a.id,...(a.wallet?{wallet:a.wallet}:{}),twitchId:a.twitch.id};}
   const state=nonce(),cookie=nonce();
   await this.documents.update('twitch-bot-auth',authState,s=>{s.flows??={};s.pending??={};for(const map of [s.flows,s.pending])for(const [key,value] of Object.entries(map))if(value.expires<=this.now())delete map[key];if(Object.keys(s.flows).length>=1000)throw new Error('Demasiadas conexiones pendientes');s.flows[state]={kind,cookieHash:hash(cookie),expires:this.now()+600_000,...identity};});
   let url:URL;

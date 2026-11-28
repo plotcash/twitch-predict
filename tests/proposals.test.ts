@@ -18,6 +18,7 @@ async function fixture(){
   // Real accounts through the public API: author (viewer) and owner (broadcaster of the channel).
   const author=await points.loginWithTwitch({id:'555',login:'viewer_author',displayName:'Viewer',linkedAt:new Date().toISOString()});
   const owner=await points.loginWithTwitch({id:'123',login:'demo_streamer',displayName:'Owner',linkedAt:new Date().toISOString()});
+  await points.activateStreamer(owner.token);
   return {dir,points,service:new ProposalService(points),authorId:author.account.id,ownerId:owner.account.id};
 }
 

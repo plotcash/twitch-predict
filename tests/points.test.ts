@@ -58,7 +58,7 @@ test('failed disk commit cannot debit points and the operation queue recovers',(
 }));
 
 test('registered streamers cannot make new HTTP or chat bets, while viewers keep betting',()=>fixture(async p=>{
-  const owner=await p.walletLogin('streamer-wallet');await p.linkTwitch(owner.token,{id:'91001',login:'owner',displayName:'Owner',linkedAt:new Date().toISOString()});await p.setBotEnabled(owner.token,true);
+  const owner=await p.walletLogin('streamer-wallet');await p.linkTwitch(owner.token,{id:'91001',login:'owner',displayName:'Owner',linkedAt:new Date().toISOString()});await p.activateStreamer(owner.token);await p.setBotEnabled(owner.token,true);
   const created=await p.plotCommand('91001','91001',{kind:'create',title:'¿Ganamos?',options:['Sí','No']},'create-policy-market');
   const other=await p.accept(demoPrediction(),true);const before=p.me(owner.token);
   for(const market of [{key:created.key,outcome:'1'},{key:other.key,outcome:'victory'}]){
@@ -75,7 +75,7 @@ test('registered streamers cannot make new HTTP or chat bets, while viewers keep
 test('a viewer becoming a streamer can replay an old receipt without debiting again',()=>fixture(async p=>{
   const account=await p.walletLogin('later-streamer');const market=await p.accept(demoPrediction(),true),id=randomUUID();
   const receipt=await p.bet(account.token,market.key,'victory',100,id);
-  await p.linkTwitch(account.token,{id:'91003',login:'new_streamer',displayName:'New streamer',linkedAt:new Date().toISOString()});
+  await p.linkTwitch(account.token,{id:'91003',login:'new_streamer',displayName:'New streamer',linkedAt:new Date().toISOString()});await p.activateStreamer(account.token);
   assert.deepEqual(await p.bet(account.token,market.key,'victory',100,id),receipt);
   await assert.rejects(p.bet(account.token,market.key,'victory',100,randomUUID()),/streamer/);
   assert.equal(p.me(account.token).balance,9900);assert.equal(p.market(market.key).totalPoints,100);
@@ -83,7 +83,7 @@ test('a viewer becoming a streamer can replay an old receipt without debiting ag
 
 test('no winning bets keep the void/refund policy and expose an explicit cancellation reason',()=>fixture(async p=>{
  const owner=await p.walletLogin('resolve-owner');await p.linkTwitch(owner.token,{id:'97020',login:'resolve_owner',displayName:'Owner',linkedAt:new Date().toISOString()});
- await p.setBotEnabled(owner.token,true);
+ await p.activateStreamer(owner.token);await p.setBotEnabled(owner.token,true);
  const viewer=await p.loginWithTwitch({id:'97021',login:'resolve_viewer',displayName:'Viewer',linkedAt:new Date().toISOString()});
  for(const withBet of [false,true]){
   const {key}=await p.plotCommand('97020','97020',{kind:'create',title:'¿Resultado?',options:['Sí','No']},randomUUID());

@@ -319,9 +319,12 @@ app.get(['/onboarding','/onboarding.html'],(req,res)=>{
   res.redirect(302,`/app${query}`);
 });
 // Public streamer pages: the bot, QR codes and search all target /s/twitch/:login.
-app.get(['/s/:platform/:login','/join/:platform/:login','/overlay/:platform/:login'],(_req,res)=>{
-  res.sendFile('streamer.html',{root:`${root}/public`});
+app.get(['/s/:platform/:login','/join/:platform/:login'],(req,res)=>{
+  const platform=String(req.params.platform),login=String(req.params.login);
+  if(platform.toLowerCase()!=='twitch'||!/^[a-zA-Z0-9_]{1,40}$/.test(login)){res.sendStatus(404);return;}
+  res.redirect(302,`/app?channel=${encodeURIComponent(login.toLowerCase())}#markets`);
 });
+app.get('/overlay/:platform/:login',(_req,res)=>res.sendFile('streamer.html',{root:`${root}/public`}));
 // Named .localhost hosts need HTTPS for Phantom's injected provider.
 app.get(['/app', '/app.html', '/byte', '/wallet.html'],(req,res,next)=>{
   const origin=process.env.AUTH_ORIGIN;

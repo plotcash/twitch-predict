@@ -32,6 +32,6 @@ export function publicChannelUrl(origin: string, platform: string, login: string
 }
 
 export const joinPath = (platform: string, login: string) =>
-  publicChannelPath(platform, login) && `/join/twitch/${login.toLowerCase()}`;
+  publicChannelPath(platform, login) && `/app?channel=${encodeURIComponent(login.toLowerCase())}#markets`;
 export const overlayPath = (platform: string, login: string) =>
   publicChannelPath(platform, login) && `/overlay/twitch/${login.toLowerCase()}`;

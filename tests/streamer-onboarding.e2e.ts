@@ -34,7 +34,7 @@ test('signed-in account links Twitch from the profile and manages its channel th
  const accountsAfter=page.getByRole('region',{name:'Cuentas conectadas'});
  await expect(accountsAfter.getByText(`@${login}`,{exact:true})).toBeVisible({timeout:20000});
  const share=page.getByRole('region',{name:'Compartir canal'});
- await expect(share.getByText(`/join/twitch/${login}`,{exact:false})).toBeVisible();
+ await expect(share.getByText(`/app?channel=${login}#markets`,{exact:false})).toBeVisible();
  await expect(share.getByRole('button',{name:'Descargar'})).toBeVisible();
  await expect(page.getByText('Activar seguimiento')).toHaveCount(0);
  await expect(page.getByText('Comprar y retirar puntos')).toHaveCount(0);

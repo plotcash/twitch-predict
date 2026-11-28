@@ -79,7 +79,7 @@ export function JoinPage({channel}:{channel:StreamerChannel}){
 
 /** /overlay/twitch/:login — OBS browser source: QR plus a one-line call to participate. */
 export function OverlayPage({channel}:{channel:StreamerChannel}){
-  const target=`/s/${channel.platform}/${channel.login}`;
+  const target=`/app?channel=${encodeURIComponent(channel.login)}#markets`;
   return <main className="streamer-page overlay-page">
     <div className="overlay-card">
       <StreamerIdentity login={channel.login} platform={channel.platform}/>

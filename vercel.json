@@ -16,14 +16,6 @@
       "destination": "/app.html"
     },
     {
-      "source": "/s/:platform/:login",
-      "destination": "/streamer.html"
-    },
-    {
-      "source": "/join/:platform/:login",
-      "destination": "/streamer.html"
-    },
-    {
       "source": "/overlay/:platform/:login",
       "destination": "/streamer.html"
     },
@@ -133,6 +125,18 @@
           "value": "same-origin"
         }
       ]
+    }
+  ],
+  "redirects": [
+    {
+      "source": "/s/twitch/:login",
+      "destination": "/app?channel=:login#markets",
+      "permanent": false
+    },
+    {
+      "source": "/join/twitch/:login",
+      "destination": "/app?channel=:login#markets",
+      "permanent": false
     }
   ]
 }

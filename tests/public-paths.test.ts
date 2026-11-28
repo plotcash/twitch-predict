@@ -8,7 +8,7 @@ test('public channel paths normalize logins and reject unsupported platforms and
   assert.equal(publicChannelPath('kick','eggsterr'),undefined);
   assert.equal(publicChannelPath('twitch','bad space'),undefined);
   assert.equal(publicChannelPath('twitch','../operator'),undefined);
-  assert.equal(joinPath('twitch','Eggsterr'),'/join/twitch/eggsterr');
+  assert.equal(joinPath('twitch','Eggsterr'),'/app?channel=eggsterr#markets');
   assert.equal(joinPath('kick','eggsterr'),undefined);
   assert.equal(overlayPath('twitch','eggsterr'),'/overlay/twitch/eggsterr');
 });

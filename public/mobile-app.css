@@ -150,6 +150,7 @@ html,body{margin:0;min-width:0;background:#080808;color:#f2f2f2}*{box-sizing:bor
 
 /* Connected accounts: icon + label + status + action, never a smashed row. */
 .phone-connected{display:grid;gap:10px;margin:28px 0 0}
+.phone-streamer-activate{display:flex;margin:24px auto 0}
 .phone-connected-row{display:grid;grid-template-columns:auto 1fr auto;align-items:center;gap:10px 12px;min-height:64px;padding:14px 16px;border-radius:18px;background:rgb(255 255 255 / .04);border:1px solid rgb(255 255 255 / .08)}
 .phone-connected-icon{display:grid;place-items:center;width:38px;height:38px;border-radius:12px;background:rgb(255 255 255 / .07);color:var(--foreground,#fff)}
 .phone-connected-label{font-size:14px;font-weight:600;letter-spacing:-.01em}

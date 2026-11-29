@@ -210,10 +210,10 @@ Notas operativas:
 **Compra.** `sendPayment` de Pollar envía el pago desde la wallet managed; el server verifica la tx finalizada.
 - SOL: se acepta una transferencia simple además del formato con memo. Se ignoran `ComputeBudget`, se exige una sola transferencia con `source/destination/lamports` exactos y una firma única por orden (sin memo no hay vínculo, así que el índice único evita reusar un pago en dos órdenes). El fee payer puede ser el gas wallet de Pollar; se valida que el `source` sea el firmante.
 - USDC: `src/cloud/plot/usdc-payment.ts` verifica un único `transferChecked` (mint `4zMMC…`, `authority` = wallet, `source`/`destination` = ATAs derivadas, `amount` = unidades), permite `ComputeBudget` y la creación del ATA del destinatario, y aplica la misma unicidad por firma. Precios por env (`PLOT_USDC_PRICE_600_UNITS`, `PLOT_USDC_PRICE_400_UNITS`).
-- Migración `007-plot-usdc-payments.sql`; el reconciler de crédito usa una `receipt_key` distinta por proveedor (`sol-devnet` / `usdc-devnet`).
+- Migración `008-plot-usdc-payments.sql`; el reconciler de crédito usa una `receipt_key` distinta por proveedor (`sol-devnet` / `usdc-devnet`).
 - UI: `SolCheckoutPanel` muestra un botón por paquete y moneda (`600 PLOT · SOL`, `600 PLOT · USDC`) cuando `/packages` publica precios USDC y la sesión tiene cliente Pollar. El precio se muestra en USDC con 6 decimales.
 
-**Apuesta y cobro.** `POST /api/plot/v1/pollar-intents` devuelve la *instrucción* (programId, cuentas, data) construida por el builder con `payer = owner`; el cliente la firma con `callProgram`; `POST /:id/submit {signature}` verifica la tx on-chain contra la instrucción guardada (programa, data, cuentas en orden, firmante = wallet, ventana de vigencia) y la marca confirmada. Migración `006-plot-managed-intents.sql`, router propio y builder `managed` (sin sponsor co-firmando). El sponsor no paga fee ni rent en este camino: los paga Pollar o la wallet, dentro del spend limit de la policy.
+**Apuesta y cobro.** `POST /api/plot/v1/pollar-intents` devuelve la *instrucción* (programId, cuentas, data) construida por el builder con `payer = owner`; el cliente la firma con `callProgram`; `POST /:id/submit {signature}` verifica la tx on-chain contra la instrucción guardada (programa, data, cuentas en orden, firmante = wallet, ventana de vigencia) y la marca confirmada. Migración `007-plot-managed-intents.sql`, router propio y builder `managed` (sin sponsor co-firmando). El sponsor no paga fee ni rent en este camino: los paga Pollar o la wallet, dentro del spend limit de la policy.
 
 **Prompt de confirmación.** `PollarProvider` ahora vive en la raíz de `plot-market-entry.tsx`, no dentro del botón: si el provider se desmonta al navegar, el SDK responde `SDK_CONFIRMATION_UNAVAILABLE`. Se mantiene `sign_confirmation: PROMPT` (un tap por acción); `WINDOW`/`NONE` quedan como decisión de producto.
 
@@ -234,5 +234,5 @@ Notas operativas:
 ## Siguiente
 1. Payout de streamer: USDC desde tesorería + off-ramp FIAT (fase 3); PLOT no se transfiere.
 2. Agregar el origen del deploy Plot a allowed origins y redirect URIs.
-3. Correr el E2E de acciones contra el stack cloud (Postgres + runtime devnet) y migrar `006`/`007`.
+3. Correr el E2E de acciones contra el stack cloud (Postgres + runtime devnet) y migrar `007`/`008`.
 4. Code-split de Pollar si el bundle de 1.6 MB molesta.

@@ -31,6 +31,8 @@
   "type": "module",
   "dependencies": {
     "@paper-design/shaders": "0.0.82",
+    "@pollar/core": "^0.12.1-rc.32",
+    "@pollar/react": "^0.12.1-rc.32",
     "@radix-ui/react-slot": "^1.5.0",
     "@solana/kit": "^6.10.0",
     "@solana/wallet-standard-features": "^1.5.0",

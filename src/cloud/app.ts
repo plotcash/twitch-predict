@@ -132,6 +132,7 @@ export function cloudApp(documents:Documents,env:NodeJS.ProcessEnv=process.env,p
  });
  if(env.PLOT_ONCHAIN_TWITCH_ENABLED==='true')app.get('/api/plot/v1/markets',marketReadHandler(documents.pool,documents.namespace,plot?.chainMarketRead));
  if(plot?.intentsRouter)app.use('/api/plot/v1/intents',plot.intentsRouter);
+ if(plot?.managedIntentsRouter)app.use('/api/plot/v1/pollar-intents',plot.managedIntentsRouter);
  if(plot)app.use('/api/plot/v1',plotRouter(plot));
  const context=(res:express.Response)=>res.locals.context as {points:Points;byte:ByteService;mirror:ByteTwitchMirror;auth:CloudAuth;twitch:CloudTwitchAuth;google:CloudGoogleAuth};
  const isTrustedOriginHeader=(req:express.Request)=>{const o=req.get('origin');return !!o&&allowedOrigins.has(o);};

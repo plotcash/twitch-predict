@@ -59,7 +59,7 @@
       "headers": [
         {
           "key": "Content-Security-Policy",
-          "value": "default-src 'self'; script-src 'self'; style-src 'self' 'sha256-bcX2M6hOeEgeI9Ttj3KtXWZuoRsKenyQAlXswSnLakA='; connect-src 'self'; frame-ancestors 'none'"
+          "value": "default-src 'self'; script-src 'self'; style-src 'self' 'sha256-bcX2M6hOeEgeI9Ttj3KtXWZuoRsKenyQAlXswSnLakA='; img-src 'self' data: https://*.pollar.xyz https://lh3.googleusercontent.com; connect-src 'self' https://sdk.api.pollar.xyz https://hub.api.pollar.xyz https://server.api.pollar.xyz wss://sdk.api.pollar.xyz; frame-src 'self' https://hub.api.pollar.xyz https://accounts.google.com https://dashboard.pollar.xyz; frame-ancestors 'none'"
         }
       ]
     },

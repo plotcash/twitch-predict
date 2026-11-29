@@ -4,6 +4,7 @@ import {z} from 'zod';
 import type {PaymentReconciler} from './reconcile.js';
 import type {PostgresMockPaymentProvider} from './payment.js';
 import {SolPreflightRejectedError,type SolPaymentProvider} from './sol-payment.js';
+import type {UsdcPaymentProvider} from './usdc-payment.js';
 import type {TwitchProjection} from './twitch.js';
 import type {Pool} from 'pg';
 import {twitchMarketHash} from './identity.js';
@@ -13,12 +14,15 @@ export interface PlotActor { id:string; wallet:string|null; twitch:{id:string}|n
 export interface PlotRouterDependencies {
  payments:PaymentReconciler;
  intentsRouter?:import('express').Router;
+ managedIntentsRouter?:import('express').Router;
  accountRead?:(wallet:string)=>Promise<unknown>;
  chainMarketRead?:(broadcaster:string,prediction:string)=>Promise<{chainStatus:string;options:{id:string;optionIndex:number;stake:string}[];streamerBps:number;treasuryBps:number;streamerFee:string|null;treasuryFee:string|null}>;
  twitch?:TwitchProjection;
  read?:{pool:Pool;namespace:string};
  mock:PostgresMockPaymentProvider;
  sol?:SolPaymentProvider;
+ usdc?:UsdcPaymentProvider;
+ usdcPayments?:import('./reconcile.js').PaymentReconciler;
  actor:(req:Request)=>Promise<PlotActor>;
  /** Explicitly enabled in test deployments only. */
  allowMockConfirmation:boolean;
@@ -29,8 +33,8 @@ const key=(actor:string,id:string)=>createHash('sha256').update(JSON.stringify([
 export function plotRouter(deps:PlotRouterDependencies){
  const router=Router();
  router.get('/packages',(_req,res)=>{
-  const configured=deps.sol?.packages()??[];
-  res.json({network:'devnet',solEnabled:!!deps.sol,packages:(['small','medium'] as const).map(id=>({id,plot:packages[id],lamports:configured.find(p=>p.plot===packages[id])?.lamports??null}))});
+  const configured=deps.sol?.packages()??[],usdc=deps.usdc?.packages()??[];
+  res.json({network:'devnet',solEnabled:!!deps.sol,usdcEnabled:!!deps.usdc,packages:(['small','medium'] as const).map(id=>({id,plot:packages[id],lamports:configured.find(p=>p.plot===packages[id])?.lamports??null,usdc:usdc.find(p=>p.plot===packages[id])?.units??null}))});
  });
  router.get('/account',async(req,res)=>{try{
   const actor=await deps.actor(req);if(!actor.wallet){res.status(403).json({error:'Wallet no verificada'});return;}
@@ -55,6 +59,21 @@ export function plotRouter(deps:PlotRouterDependencies){
   if(!deps.sol){res.sendStatus(404);return;}const actor=await deps.actor(req);if(!actor.wallet){res.sendStatus(403);return;}
   const body=z.object({signature:z.string().min(80).max(90)}).strict().parse(req.body),id=key(actor.id,String(req.params.idempotencyKey));
   await deps.sol.confirm(id,actor.wallet,body.signature);res.json(await deps.payments.reconcile(id));
+ }catch{res.status(409).json({error:'Pago pendiente de verificación o conciliación'});}});
+ router.post('/usdc/orders',async(req,res)=>{try{
+  const actor=await deps.actor(req);if(!actor.wallet){res.status(403).json({error:'Wallet no verificada'});return;}
+  if(!deps.usdcPayments)throw new Error('USDC disabled');
+  const body=input.parse(req.body),id=key(actor.id,body.idempotencyKey);
+  res.json(await deps.usdcPayments.create({id,wallet:actor.wallet,amount:packages[body.package]}));
+ }catch{res.status(400).json({error:'No se pudo crear la orden'});}});
+ router.post('/usdc/orders/:idempotencyKey/prepare',async(req,res)=>{try{
+  if(!deps.usdc){res.sendStatus(404);return;}const actor=await deps.actor(req);if(!actor.wallet){res.sendStatus(403);return;}
+  res.json(await deps.usdc.prepare(key(actor.id,String(req.params.idempotencyKey)),actor.wallet));
+ }catch{res.status(409).json({error:'No se pudo preparar el pago'});}});
+ router.post('/usdc/orders/:idempotencyKey/payment',async(req,res)=>{try{
+  if(!deps.usdc||!deps.usdcPayments){res.sendStatus(404);return;}const actor=await deps.actor(req);if(!actor.wallet){res.sendStatus(403);return;}
+  const body=z.object({signature:z.string().min(64).max(90)}).strict().parse(req.body),id=key(actor.id,String(req.params.idempotencyKey));
+  await deps.usdc.confirm(id,actor.wallet,body.signature);res.json(await deps.usdcPayments.reconcile(id));
  }catch{res.status(409).json({error:'Pago pendiente de verificación o conciliación'});}});
  router.post('/sol/broadcast',async(req,res)=>{try{
   if(!deps.sol){res.sendStatus(404);return;}const actor=await deps.actor(req);if(!actor.wallet){res.sendStatus(403);return;}

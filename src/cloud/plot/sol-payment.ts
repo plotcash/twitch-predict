@@ -20,14 +20,23 @@ export function prepareSolPayment(terms:SolPaymentTerms,blockhash:string):Transa
 export function verifyFinalizedSolPayment(tx:ParsedTransactionWithMeta|null,terms:SolPaymentTerms):void {
  if(!tx||!tx.meta||tx.meta.err||tx.blockTime==null||tx.blockTime*1000>terms.expiresAt||tx.blockTime*1000<terms.createdAt-1000)throw new Error('Payment not finalized within order validity');
  const accounts=tx.transaction.message.accountKeys;
- if(!accounts[0]?.signer||accounts[0].pubkey.toBase58()!==terms.wallet)throw new Error('Wrong payer');
+ // The fee payer may be the app's gas wallet (managed wallets), so the payer is the transfer source.
+ if(!accounts.some(account=>account.pubkey.toBase58()===terms.wallet&&account.signer))throw new Error('Wrong payer');
  const instructions=tx.transaction.message.instructions;
- if(instructions.length!==2)throw new Error('Unexpected instructions');
- const [transfer,memo]=instructions;
- if(!('parsed' in transfer)||transfer.program!=='system'||transfer.parsed?.type!=='transfer')throw new Error('Invalid transfer');
+ // Managed wallets (Pollar) add a ComputeBudget instruction and send no order memo, so
+ // pick the single system transfer and treat the memo as optional.
+ const compute='ComputeBudget111111111111111111111111111111';
+ let transfer:ParsedTransactionWithMeta['transaction']['message']['instructions'][number]|undefined,memo:ParsedTransactionWithMeta['transaction']['message']['instructions'][number]|undefined;
+ for(const instruction of instructions){
+  if('parsed' in instruction&&instruction.program==='system'&&instruction.parsed?.type==='transfer'){if(transfer)throw new Error('Unexpected instructions');transfer=instruction;continue;}
+  if('parsed' in instruction&&instruction.programId.toBase58()===MEMO_PROGRAM.toBase58()){if(memo)throw new Error('Unexpected instructions');memo=instruction;continue;}
+  if(instruction.programId.toBase58()===compute)continue;
+  throw new Error('Unexpected instructions');
+ }
+ if(!transfer||!('parsed' in transfer))throw new Error('Invalid transfer');
  const info=transfer.parsed.info;
  if(info.source!==terms.wallet||info.destination!==terms.recipient||info.lamports!==terms.lamports)throw new Error('Payment terms mismatch');
- if(!('parsed' in memo)||memo.programId.toBase58()!==MEMO_PROGRAM.toBase58()||memo.parsed!==`plot-order:${terms.id}`)throw new Error('Order memo mismatch');
+ if(memo&&(!('parsed' in memo)||memo.programId.toBase58()!==MEMO_PROGRAM.toBase58()||memo.parsed!==`plot-order:${terms.id}`))throw new Error('Order memo mismatch');
 }
 
 import type {Pool} from 'pg';
@@ -58,6 +67,8 @@ export class SolPaymentProvider implements PaymentProvider {
  async confirm(id:string,wallet:string,signature:string){
   if(!/^[1-9A-HJ-NP-Za-km-z]{80,90}$/.test(signature))throw new Error('Invalid signature');
   const row=await this.row(id,wallet);if(row.payment_signature&&row.payment_signature!==signature)throw new Error('Order already paid');
+  // A plain transfer has no order memo, so one signature must not pay two orders.
+  if(!row.payment_signature){const used=await this.pool.query('SELECT id FROM plot_private.plot_sol_payments WHERE namespace=$1 AND payment_signature=$2 AND id<>$3',[this.namespace,signature,id]);if(used.rowCount)throw new Error('Payment already used');}
   const tx=await this.connection.getParsedTransaction(signature,{commitment:'finalized',maxSupportedTransactionVersion:0});verifyFinalizedSolPayment(tx,this.terms(row));
   const result=await this.pool.query('UPDATE plot_private.plot_sol_payments SET payment_signature=$4 WHERE namespace=$1 AND id=$2 AND wallet=$3 AND (payment_signature IS NULL OR payment_signature=$4) RETURNING id',[this.namespace,id,wallet,signature]);
   if(!result.rowCount)throw new Error('Order conflict');

@@ -24,6 +24,7 @@ await build({entryPoints:['src/ui/streamer-app.tsx'],outfile:'public/streamer-ui
 await build({entryPoints:['src/ui/extension-search.tsx'],outfile:'extension/channel-search.js',platform:'browser',format:'esm',bundle:true,minify:true,define:{'process.env.NODE_ENV':'"production"'}});
 await build({entryPoints:['src/ui/byte-market.tsx'],outfile:'extension/byte-ui.js',platform:'browser',format:'esm',bundle:true,minify:true,define:{'process.env.NODE_ENV':'"production"'}});
 await build({entryPoints:['src/ui/plot-market-entry.tsx'],outfile:'public/plot-markets.js',platform:'browser',format:'esm',bundle:true,minify:true,define:{'process.env.NODE_ENV':'"production"'}});
+await cp('node_modules/@pollar/react/dist/index.css','public/pollar-react.css');
 await build({entryPoints:['src/ui/shared-market-entry.tsx'],outfile:'public/shared-market-preview.js',platform:'browser',format:'esm',bundle:true,minify:true,define:{'process.env.NODE_ENV':'"production"'}});
 await build({entryPoints:['src/ui/mobile-entry.tsx'],outfile:'public/mobile-app.js',platform:'browser',format:'esm',bundle:true,minify:true,define:{'process.env.NODE_ENV':'"production"'}});
 await build({entryPoints:['src/ui/navbar-options.tsx'],outfile:'public/navbar-options.js',platform:'browser',format:'esm',bundle:true,minify:true,define:{'process.env.NODE_ENV':'"production"'}});

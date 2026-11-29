@@ -3,12 +3,13 @@ import {ArrowLeft,ArrowUpRight,Check,Layers3,Loader2,RefreshCw,Search,UserRound,
 import {accountFinalized,claimAvailable,predictionAvailable} from '../../mobile/src/lib/plot-action-guards.js';
 import {plotEstimate} from '../../mobile/src/lib/plot-estimate.js';
 import type {PlotReadMarket} from '../../mobile/src/lib/plot-read-client.js';
-import {formatPlot,formatSol,isDecimalU64,shortWallet,type PlotPackageId,type PlotUiActions,type PlotUiState} from '../plot/ui-bridge.js';
+import {formatPlot,formatSol,isDecimalU64,shortWallet,type PlotUiActions,type PlotUiState} from '../plot/ui-bridge.js';
 import {plotBrand} from '../brand.js';
 import {Button} from './components/button.js';
 import {PhoneGlass as Glass} from './components/phone-glass.js';
 import {PlotMarketCard} from './components/plot-market-card.js';
 import {PlotResolutionCard} from './components/plot-resolution-card.js';
+import {PollarLoginButton} from './pollar-login-button.js';
 import {OutcomeFrame} from './vendor/corsair/outcome-frame.js';
 import {LiquidGlass} from './vendor/opaline/liquid-glass.js';
 import {useActiveIndicator} from './vendor/opaline/use-active-indicator.js';
@@ -16,6 +17,11 @@ import {useActiveIndicator} from './vendor/opaline/use-active-indicator.js';
 export type PlotSection='bets'|'wallet'|'profile';
 
 const normalize=(value:string)=>value.trim().replace(/^@/,'').toLowerCase();
+
+function formatUsdc(units:string):string {
+ const value=BigInt(units);
+ return `${value/1000000n}.${(value%1000000n).toString().padStart(6,'0')} USDC`;
+}
 
 function formatDate(iso:string):string {
  const d=new Date(iso);
@@ -32,28 +38,30 @@ function SolCheckoutPanel({
  compact?:boolean;
 }){
  const {purchase,busy,packages}=state;
+ const locked=state.readOnly;
  const active=!!purchase&&!['finalized','expired_absent'].includes(purchase.stage);
  const configuredPrices=packages.every(p=>p.lamports!==null);
  return <Glass className="funding-panel" style={{padding:16,borderRadius:'var(--panel-radius)',marginBottom:compact?16:0}}>
   <div style={{display:'flex',justifyContent:'space-between',alignItems:'baseline',gap:12,flexWrap:'wrap',marginBottom:12}}>
-   <h2 style={{fontSize:compact?19:20,margin:0}}>Comprar PLOT con SOL Devnet</h2>
-   <small style={{fontSize:12,opacity:.8}}>{configuredPrices?'SOL configurable · Devnet':'Pago finalizado · Sin simulación'}</small>
+   <h2 style={{fontSize:compact?19:20,margin:0}}>Comprar PLOT · {state.usdcEnabled?'SOL o USDC':'SOL'} Devnet</h2>
+   <small style={{fontSize:12,opacity:.8}}>{configuredPrices?'Precio configurable · Devnet':'Pago finalizado · Sin simulación'}</small>
   </div>
+  {locked&&<p role="status" style={{fontSize:12,opacity:.85,margin:'0 0 10px'}}>Sesión de Pollar: comprar PLOT llega en el próximo paso. Mientras tanto podés consultar saldo y mercados.</p>}
   {!active?(
    <div className="funding-package-grid" style={{display:'grid',gridTemplateColumns:'repeat(2,minmax(0,1fr))',gap:10}}>
-    {([
-     ['small','Elegir 600 PLOT','default'],
-     ['medium','Elegir 400 PLOT','secondary'],
-    ] as [PlotPackageId,string,'default'|'secondary'][]).map(([id,label,variant])=>(
+    {(packages.flatMap(packageOffer=>[
+      {id:packageOffer.id,currency:'SOL' as const,label:`${packageOffer.plot} PLOT · SOL`,variant:'default' as const},
+      ...(state.usdcEnabled&&packageOffer.usdc?[{id:packageOffer.id,currency:'USDC' as const,label:`${packageOffer.plot} PLOT · USDC`,variant:'secondary' as const}]:[]),
+    ])).map(option=>(
      <Button
-      key={id}
+      key={`${option.id}-${option.currency}`}
       type="button"
-      variant={variant}
-      disabled={busy||!state.wallet}
+      variant={option.variant}
+      disabled={busy||!state.wallet||locked}
       style={{width:'100%',height:'auto',minHeight:48,padding:'10px 12px',whiteSpace:'normal'}}
-      onClick={()=>{void actions.startPurchase(id);}}
+      onClick={()=>{void actions.startPurchase(option.id,option.currency);}}
      >
-      {label}
+      {option.label}
      </Button>
     ))}
    </div>
@@ -80,7 +88,7 @@ function SolCheckoutPanel({
      <>
       <dl className="phone-receipt" style={{margin:0}}>
        <div><dt>Paquete</dt><dd>{purchase.package==='small'?'600':'400'} PLOT</dd></div>
-       <div><dt>Pago</dt><dd>{formatSol(purchase.quote.lamports)} de Devnet ({purchase.quote.lamports} lamports)</dd></div>
+       <div><dt>Pago</dt><dd>{purchase.currency==='USDC'?formatUsdc(purchase.quote.lamports):`${formatSol(purchase.quote.lamports)} de Devnet (${purchase.quote.lamports} lamports)`}</dd></div>
        <div><dt>Destino</dt><dd title={purchase.quote.recipient}>{shortWallet(purchase.quote.recipient)}</dd></div>
        <div><dt>Vence</dt><dd>{formatDate(purchase.quote.expiresAt)}</dd></div>
       </dl>
@@ -110,7 +118,7 @@ function PredictionComposer({
  const position=state.account?.positions.find(p=>p.marketId===market.id);
  const pending=!!state.intent&&!['confirmed','failed','expired_absent'].includes(state.intent.stage);
  const open=predictionAvailable(state.account,market);
- if(!state.wallet||!open)return null;
+ if(!state.wallet||!open||state.readOnly)return null;
  const lockedOption=position?position.optionId:undefined;
  const effectiveOption=lockedOption??selectedOptionId;
  const optionLabel=market.options.find(o=>o.id===effectiveOption)?.label??effectiveOption;
@@ -238,7 +246,7 @@ function PlotMarketDetailView({
        type="button"
        tone={index===0?'positive':'negative'}
        aria-pressed={effectiveOption===option.id}
-       disabled={!predictionAvailable(state.account,market)||state.busy||pending||Boolean(position&&position.optionId!==option.id)}
+       disabled={state.readOnly||!predictionAvailable(state.account,market)||state.busy||pending||Boolean(position&&position.optionId!==option.id)}
        onClick={()=>onSelectOption(option.id)}
       >
        <span>{option.label??option.id}</span><ArrowUpRight size={16}/>
@@ -282,6 +290,7 @@ function PlotMarketDetailView({
 
 /** Shared PLOT interface mounted identically in Web and Android Expo DOM. */
 export function PlotPhoneApp({
+ pollarEnabled=false,
  state,
  actions,
  baseUrl='/',
@@ -290,6 +299,7 @@ export function PlotPhoneApp({
  onNavigationStateChange,
  detailControlRef,
 }:{
+ pollarEnabled?:boolean;
  state:PlotUiState;
  actions:PlotUiActions;
  baseUrl?:string;
@@ -496,9 +506,13 @@ export function PlotPhoneApp({
          </Button>
         </>
        ):(
-        <Button type="button" disabled={state.busy||!state.configured||state.wallets.length===0} onClick={()=>{void actions.login(state.selectedWalletId);}}>
-         Iniciar sesión con wallet
-        </Button>
+        <div style={{display:'grid',gap:10}}>
+         {pollarEnabled&&<PollarLoginButton busy={state.busy} onSession={session=>actions.loginWithSession(session)}/>}
+         <p style={{margin:0,fontSize:12,opacity:.75,textAlign:'center'}}>o con tu wallet de Devnet</p>
+         <Button type="button" disabled={state.busy||!state.configured||state.wallets.length===0} onClick={()=>{void actions.login(state.selectedWalletId);}}>
+          Iniciar sesión con wallet
+         </Button>
+        </div>
        )}
       </div>
      </section>
@@ -516,6 +530,7 @@ export function PlotPhoneApp({
      <div className="phone-profile-identity">
       <div className="phone-avatar-large"><UserRound size={28}/></div>
       <strong title={state.wallet??undefined}>{state.wallet?shortWallet(state.wallet):'Sin sesión PLOT'}</strong>
+      {state.readOnly&&<span style={{fontSize:12,opacity:.8}}>Sesión Pollar · sólo lectura por ahora</span>}
       <p style={{fontSize:13,textAlign:'center',maxWidth:'36ch',opacity:.85}}>
        Red Solana Devnet · Programa y mint Token-2022 verificados. Separado de puntos internos y de Byte.
       </p>
@@ -571,6 +586,8 @@ export function PlotPhoneApp({
           </select>
          </label>
         )}
+        {pollarEnabled&&<PollarLoginButton busy={state.busy} onSession={session=>actions.loginWithSession(session)}/>}
+        <p style={{margin:0,fontSize:12,opacity:.75}}>o con tu wallet de Devnet</p>
         <Button
          type="button"
          disabled={state.busy||!state.configured||state.wallets.length===0}

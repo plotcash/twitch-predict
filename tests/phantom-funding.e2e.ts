@@ -19,5 +19,5 @@ test('Phantom signs the chosen SOL payment once and the PLOT credit is reconcile
   else if(path.endsWith('/prepare'))result={transaction:tx.serialize({requireAllSignatures:false,verifySignatures:false}).toString('base64'),recipient,lamports:'5000000',expiresAt:new Date(Date.now()+60000).toISOString()};
   else if(path.endsWith('/broadcast')){sends++;const signed=Transaction.from(Buffer.from(r.request().postDataJSON().transaction,'base64'));expect(signed.verifySignatures()).toBe(true);result={signature:bs58.encode(signed.signature!)};}
   else result={wallet,amount:'3000',finalized:true};await r.fulfill({json:result});});
- await page.goto('/phantom-funding-test');await page.getByRole('radio',{name:/3000 PLOT/}).check();await page.getByRole('button',{name:'Review Phantom purchase'}).click();await page.getByRole('button',{name:'Confirm with Phantom'}).click();await expect(page.getByText('PLOT purchase confirmed.')).toBeVisible();expect(signs).toBe(1);expect(sends).toBe(1);
+ await page.goto('/phantom-funding-test');await page.getByRole('radio',{name:/3[.,]000 PLOT/}).check();await page.getByRole('button',{name:'Review Phantom purchase'}).click();await page.getByRole('button',{name:'Confirm with Phantom'}).click();await expect(page.getByText('PLOT purchase confirmed.')).toBeVisible();expect(signs).toBe(1);expect(sends).toBe(1);
 });

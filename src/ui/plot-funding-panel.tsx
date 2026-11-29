@@ -6,7 +6,7 @@ import {PLOT_PACKAGES,type NewPlotPackageId} from '../plot/packages.js';
 import {PollarPurchaseClient,type PollarActionClient} from '../plot/pollar-actions.js';
 import type {SolPurchase} from '../plot/sol-purchase.js';
 import {plotTransport} from '../../mobile/src/lib/plot-account-client.js';
-import {number} from './points-ui.js';
+import {FundingPackages} from './funding-packages.js';
 import {PhantomFunding} from './phantom-funding.js';
 
 const store={getItem:async(k:string)=>localStorage.getItem(k),setItem:async(k:string,v:string)=>localStorage.setItem(k,v),deleteItem:async(k:string)=>localStorage.removeItem(k)};
@@ -29,7 +29,7 @@ export function PlotPurchaseExperience({pollar}:{pollar:{isAuthenticated:boolean
  const reconcile=async()=>{if(!purchase||busy)return;setBusy(true);setError('');try{await purchase.reconcile();}catch(e){setError(e instanceof Error?e.message:'El pago sigue pendiente.');}finally{setOrder(await purchase.state().catch(()=>null));setBusy(false);}};
  const cancel=async()=>{if(!purchase||busy)return;setBusy(true);try{await purchase.abandon();setOrder(null);setError('');}catch(e){setError(e instanceof Error?e.message:'No se pudo cancelar.');}finally{setBusy(false);}};
  return <section className="phone-funding funding-page" aria-label="Your points"><h2 className="funding-title">Your points</h2><div className="funding-layout"><Glass className="funding-panel"><h2>Buy points</h2>
-  <fieldset className="funding-packages" disabled={busy||active}><legend>Choose your points</legend><div className="funding-package-grid">{Object.entries(PLOT_PACKAGES).map(([id,pack])=><label key={id} className="funding-package" data-selected={selected===id}><input type="radio" name="plot-package" value={id} checked={selected===id} onChange={()=>setSelected(id as NewPlotPackageId)}/><span><strong>{number(Number(pack.plot))} <small>PLOT</small></strong><span>{Number(pack.usdc)/1000000} USDC</span></span></label>)}</div></fieldset>
+  <FundingPackages name="plot-package" selected={selected} onSelect={setSelected} disabled={busy||active} price={id=>`${Number(PLOT_PACKAGES[id].usdc)/1000000} USDC`}/>
   {!active?<Button type="button" disabled={!usable||!selected||busy} onClick={()=>void execute()}>{busy?'Processing…':rampOpened?'Buy points':'Continue with Pollar'}</Button>:order?.signature?<Button type="button" disabled={busy} onClick={()=>void reconcile()}>Check purchase</Button>:order&&['creating','pending','quoted'].includes(order.stage)?<Button type="button" disabled={busy} onClick={()=>void cancel()}>Cancel unsigned purchase</Button>:<p role="status">El envío está pendiente de revisión. No vuelvas a pagar hasta comprobarlo en Pollar.</p>}
   {!ready&&<p role="status" className="funding-muted">PLOT purchases are not available yet.</p>}
   {ready&&!usable&&<p role="status" className="funding-muted">Esperando la sesión de Pollar vinculada a tu cuenta.</p>}

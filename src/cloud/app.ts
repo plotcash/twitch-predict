@@ -20,6 +20,8 @@ import {capabilities} from '../market-contract.js';
 import {ProposalError} from '../proposals.js';
 import {Documents} from './documents.js';
 import {CloudAuth} from './auth.js';
+import {Connection} from '@solana/web3.js';
+import {createMemoVerifier,MEMO_PROGRAM} from '../pollar-memo.js';
 import {CloudGoogleAuth} from './google-auth.js';
 import {CloudTwitchAuth} from './twitch-auth.js';
 import {CloudTwitchBot} from './twitch-bot.js';
@@ -124,7 +126,7 @@ export function cloudApp(documents:Documents,env:NodeJS.ProcessEnv=process.env,p
    points.moderatorRevalidator=channel=>bot.freshModerators(channel.id,channel.login);
    res.locals.context={
     points,byte,mirror,
-    auth:new CloudAuth(points,documents),
+    auth:new CloudAuth(points,documents,createMemoVerifier(new Connection(process.env.SOLANA_RPC_URL?.trim()||process.env.PLOT_TEST_RPC_URL?.trim()||'https://api.devnet.solana.com','confirmed'))),
     twitch:new CloudTwitchAuth(points,documents,{clientId:env.TWITCH_CLIENT_ID??'',clientSecret:env.TWITCH_CLIENT_SECRET??'',origin:activeOrigin}),
     google:new CloudGoogleAuth(points,documents,{clientId:env.GOOGLE_CLIENT_ID??'',clientSecret:env.GOOGLE_CLIENT_SECRET,origin:activeOrigin}),
    };next();
@@ -132,6 +134,7 @@ export function cloudApp(documents:Documents,env:NodeJS.ProcessEnv=process.env,p
  });
  if(env.PLOT_ONCHAIN_TWITCH_ENABLED==='true')app.get('/api/plot/v1/markets',marketReadHandler(documents.pool,documents.namespace,plot?.chainMarketRead));
  if(plot?.intentsRouter)app.use('/api/plot/v1/intents',plot.intentsRouter);
+ if(plot?.managedIntentsRouter)app.use('/api/plot/v1/pollar-intents',plot.managedIntentsRouter);
  if(plot)app.use('/api/plot/v1',plotRouter(plot));
  const context=(res:express.Response)=>res.locals.context as {points:Points;byte:ByteService;mirror:ByteTwitchMirror;auth:CloudAuth;twitch:CloudTwitchAuth;google:CloudGoogleAuth};
  const isTrustedOriginHeader=(req:express.Request)=>{const o=req.get('origin');return !!o&&allowedOrigins.has(o);};
@@ -144,6 +147,9 @@ export function cloudApp(documents:Documents,env:NodeJS.ProcessEnv=process.env,p
  app.get('/api/auth/flow/:flowId',route(async(req,res)=>res.json(await context(res).auth.context(String(req.params.flowId)))));
  app.post('/api/auth/challenge',route(async(req,res)=>{const i=z.object({address:z.string().min(32).max(44),flowId:z.string().regex(/^[a-f0-9]{64}$/).optional()}).parse(req.body);res.json(await context(res).auth.challenge(i.address,activeOrigin(),i.flowId,bearer(req)||undefined));}));
  app.post('/api/auth/verify',route(async(req,res)=>{const i=z.object({challengeId:z.string().regex(/^[a-f0-9]{64}$/),signature:z.string().max(128)}).parse(req.body);res.json(await context(res).auth.authenticate(i.challengeId,i.signature,activeOrigin()));}));
+ app.post('/api/auth/pollar/challenge',route(async(_req,res)=>res.json(await context(res).auth.pollarChallenge())));
+ app.post('/api/auth/pollar/verify',route(async(req,res)=>{const i=z.object({nonce:z.string().regex(/^[a-f0-9]{24}$/),signature:z.string().min(64).max(90)}).parse(req.body);res.json(await context(res).auth.pollarAuthenticate(i.nonce,i.signature));}));
+ app.get('/api/pollar/config',(_req,res)=>{const publishableKey=process.env.POLLAR_PUBLISHABLE_KEY?.trim()??'';if(!publishableKey.startsWith('pub_')){res.status(503).json({error:'POLLAR_PUBLISHABLE_KEY missing'});return;}res.json({publishableKey,memoProgram:MEMO_PROGRAM.toBase58(),network:'devnet'});});
  app.post('/api/auth/extension/authorize',route(async(req,res)=>{
   if(!isTrustedOriginHeader(req))throw new Error('Vinculá la cuenta desde el panel');const i=z.object({flowId:z.string().regex(/^[a-f0-9]{64}$/)}).parse(req.body);res.json(await context(res).auth.authorize(i.flowId,bearer(req),activeOrigin()));
  }));

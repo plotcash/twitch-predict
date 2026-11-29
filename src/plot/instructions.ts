@@ -7,6 +7,8 @@ const ASSOCIATED_TOKEN = new PublicKey('ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA
 type IdlInstruction = { name: string; discriminator: number[]; accounts: { name: string; signer?: boolean; writable?: boolean }[]; args: { name: string; type: unknown }[] };
 export type PlotIdl = { address: string; instructions: IdlInstruction[] };
 export type VettedPlotOperation = {
+  /** Managed wallets pay the position rent themselves; the sponsor path keeps a distinct payer. */
+  allowOwnerPayer?: boolean;
   operation: SponsorOperation; owner: PublicKey; payer?: PublicKey; mint: PublicKey; marketIdentity: Uint8Array;
   /** The backend must obtain this from authoritative RPC, not from the client. */
   existingPosition: boolean;
@@ -39,7 +41,7 @@ export function buildIdlPlotInstruction(idl: PlotIdl, program: PublicKey, input:
   // Current contract charges owner for position creation, incompatible with zero SOL.
   if (!input.existingPosition && input.operation === 'claim') throw new Error('Position does not exist');
   if (!input.existingPosition && input.operation === 'place_prediction' && !sponsoredRent) throw new Error('Position creation requires owner rent; sponsor payer is not in this IDL');
-  if (sponsoredRent && (!input.payer || input.payer.equals(input.owner))) throw new Error('Distinct sponsor payer required');
+  if (sponsoredRent && (!input.payer || (!input.allowOwnerPayer && input.payer.equals(input.owner)))) throw new Error('Distinct sponsor payer required');
   const config = pda(program, Buffer.from('config'));
   const market = pda(program, Buffer.from('market'), config.toBuffer(), Buffer.from(input.marketIdentity));
   const position = pda(program, Buffer.from('position'), market.toBuffer(), input.owner.toBuffer());

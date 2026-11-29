@@ -12,6 +12,7 @@ import {
  type PlotUiActions,
  type PlotUiState,
 } from '../plot/ui-bridge.js';
+import {PollarProvider} from '@pollar/react';
 import {PlotPhoneApp,type PlotSection} from './plot-phone-app.js';
 
 declare const __PLOT_PROGRAM_ID__:string;
@@ -41,6 +42,7 @@ function PlotWebRoot(){
  const [busy,setBusy]=useState(false);
  const [error,setError]=useState('');
  const [message,setMessage]=useState('');
+ const [pollarKey,setPollarKey]=useState<string|null>(null);
 
  const controller=useMemo(()=>new PlotClientController({
   base:location.origin,
@@ -51,6 +53,15 @@ function PlotWebRoot(){
  }),[]);
 
  const [snapshot,setSnapshot]=useState(()=>controller.snapshot());
+
+ useEffect(()=>{
+  let live=true;
+  fetch('/api/pollar/config',{headers:{accept:'application/json'}})
+   .then(async response=>response.ok?await response.json() as {publishableKey?:string}:null)
+   .then(config=>{if(live)setPollarKey(config?.publishableKey?.startsWith('pub_')?config.publishableKey:null);})
+   .catch(()=>{if(live)setPollarKey(null);});
+  return()=>{live=false;};
+ },[]);
  const detailRef=useRef<{handleBack:()=>boolean}|null>(null);
 
  useEffect(()=>{
@@ -118,14 +129,17 @@ function PlotWebRoot(){
    if(!selected)throw new Error('Elegí una wallet compatible con Devnet.');
    await execute(()=>controller.login(new PlotBrowserWallet(selected)));
   },
+  async loginWithSession(session){
+   await execute(()=>controller.loginWithSession(session),'Sesión iniciada con Pollar.');
+  },
   async disconnect(){
    await execute(()=>controller.disconnect(),'Sesión cerrada.');
   },
   async refresh(){
    await execute(()=>controller.refresh());
   },
-  async startPurchase(pack){
-   await execute(()=>controller.startPurchase(validatePackageId(pack)));
+  async startPurchase(pack,currency){
+   await execute(()=>controller.startPurchase(validatePackageId(pack),currency));
   },
   async abandonPurchase(){
    await execute(()=>controller.abandonPurchase());
@@ -174,9 +188,11 @@ function PlotWebRoot(){
   wallets:walletOptions,
   selectedWalletId,
   wallet:snapshot.wallet,
+  readOnly:snapshot.readOnly,
   account:snapshot.account,
   markets:snapshot.markets,
   packages:snapshot.packages,
+  usdcEnabled:snapshot.usdcEnabled,
   purchase:snapshot.purchase,
   intent:snapshot.intent,
   loadingMarkets,
@@ -185,9 +201,10 @@ function PlotWebRoot(){
   message,
  };
 
- return <PlotPhoneApp
+ const app=<PlotPhoneApp
   state={uiState}
   actions={actions}
+  pollarEnabled={!!pollarKey}
   baseUrl="/"
   initialSection={initialSectionFromHash()}
   initialMarket={new URLSearchParams(location.search).get('market')??''}
@@ -200,6 +217,7 @@ function PlotWebRoot(){
    if(url.href!==location.href)history.replaceState(null,'',url);
   }}
  />;
+ return pollarKey?<PollarProvider client={{apiKey:pollarKey}}>{app}</PollarProvider>:app;
 }
 
 createRoot(document.getElementById('plot-market-root')!).render(<PlotWebRoot/>);

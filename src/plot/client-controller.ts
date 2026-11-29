@@ -1,5 +1,6 @@
 import {Buffer} from 'buffer';
-import type {PublicKey,Transaction} from '@solana/web3.js';
+import {PublicKey} from '@solana/web3.js';
+import type {Transaction} from '@solana/web3.js';
 import {PlotSessionClient,type PlotSessionStore} from '../../mobile/src/lib/plot-session-client.js';
 import {PlotAccountClient,plotTransport,type PlotAccount} from '../../mobile/src/lib/plot-account-client.js';
 import {PlotHttpReadClient,type PlotReadMarket} from '../../mobile/src/lib/plot-read-client.js';
@@ -10,6 +11,7 @@ import type {PlotStorage} from '../../mobile/src/lib/plot-fixture-client.js';
 import {accountFinalized,claimAvailable,predictionAvailable} from '../../mobile/src/lib/plot-action-guards.js';
 import {apiSolBroadcaster} from './sol-broadcast.js';
 import {SolPurchaseClient,type SolPurchase,type SolPurchaseBroadcast} from './sol-purchase.js';
+import {PollarIntentClient,PollarPurchaseClient,type PollarActionClient} from './pollar-actions.js';
 import {
  isDecimalU64,
  validateClaimArgs,
@@ -30,6 +32,8 @@ export interface PlotUnifiedWallet {
 
 export interface PlotControllerSnapshot {
  wallet:string|null;
+ readOnly:boolean;
+ usdcEnabled:boolean;
  account:PlotAccount|null;
  markets:PlotReadMarket[];
  packages:PlotPackageOffer[];
@@ -38,8 +42,8 @@ export interface PlotControllerSnapshot {
 }
 
 const DEFAULT_PACKAGES:PlotPackageOffer[]=[
- {id:'small',plot:'600',lamports:null},
- {id:'medium',plot:'400',lamports:null},
+ {id:'small',plot:'600',lamports:null,usdc:null},
+ {id:'medium',plot:'400',lamports:null,usdc:null},
 ];
 
 function encodeScope(base:string,wallet:string):string {
@@ -53,7 +57,7 @@ function parsePackages(raw:unknown):PlotPackageOffer[] {
   if(!item||typeof item!=='object')continue;
   const r=item as Record<string,unknown>;
   if((r.id==='small'||r.id==='medium')&&isDecimalU64(r.plot,false)&&(r.lamports===null||isDecimalU64(r.lamports,false))){
-   parsed.push({id:r.id,plot:r.plot,lamports:r.lamports as string|null});
+   parsed.push({id:r.id,plot:r.plot,lamports:r.lamports as string|null,usdc:r.usdc===null||r.usdc===undefined?null:(isDecimalU64(r.usdc,false)?r.usdc:null)});
   }
  }
  return parsed.length===2?parsed:DEFAULT_PACKAGES;
@@ -63,13 +67,16 @@ type ActiveSession={
  wallet:string;
  adapter:PlotUnifiedWallet;
  account:PlotAccountClient;
- intents:PlotIntentController;
- purchase:SolPurchaseClient;
+ intents:PlotIntentController|PollarIntentClient;
+ solPurchase:SolPurchaseClient|PollarPurchaseClient;
+ usdcPurchase:PollarPurchaseClient|null;
+ purchase:SolPurchaseClient|PollarPurchaseClient;
 };
 
 /** Portable PLOT session, purchase, prediction, and claim coordinator shared by Web and Android. */
 export class PlotClientController {
  private active:ActiveSession|null=null;
+ private readOnly=false;
  private marketsCache:PlotReadMarket[]=[];
  private packagesCache:PlotPackageOffer[]=DEFAULT_PACKAGES;
  private accountCache:PlotAccount|null=null;
@@ -95,6 +102,8 @@ export class PlotClientController {
  snapshot():PlotControllerSnapshot {
   return {
    wallet:this.active?.wallet??null,
+   readOnly:this.readOnly,
+   usdcEnabled:!!this.active?.usdcPurchase&&this.packagesCache.some(offer=>offer.usdc!==null),
    account:this.accountCache,
    markets:this.marketsCache,
    packages:this.packagesCache,
@@ -125,19 +134,34 @@ export class PlotClientController {
   const scope=encodeScope(this.options.base,wallet);
   const signer={sign:(tx:string,expected:string,request:Parameters<PlotWalletSigner['sign']>[2])=>new PlotWalletSigner(adapter,this.options.signingPolicy()).sign(tx,expected,request)};
   const broadcaster=this.options.broadcaster??apiSolBroadcaster(this.options.base,()=>session.token(wallet),(url,init)=>this.fetcher(url,init));
-  this.active={
-   wallet,
-   adapter,
-   account:new PlotAccountClient(transport,wallet),
-   intents:new PlotIntentController(this.options.stateStore,new PlotHttpIntentApi(transport),signer,scope),
-   purchase:new SolPurchaseClient(this.options.stateStore,transport,scope,wallet,adapter,broadcaster),
-  };
+  this.readOnly=false;
+  const solPurchase=new SolPurchaseClient(this.options.stateStore,transport,scope,wallet,adapter,broadcaster);
+  this.active={wallet,adapter,account:new PlotAccountClient(transport,wallet),intents:new PlotIntentController(this.options.stateStore,new PlotHttpIntentApi(transport),signer,scope),solPurchase,usdcPurchase:null,purchase:solPurchase};
   return this.refresh();
  }
 
+ async loginWithSession(input:{wallet:string;token:string;client?:PollarActionClient}):Promise<PlotControllerSnapshot> {
+  if(!this.options.base)throw new Error('Configurá primero el servidor en Conexión.');
+  if(!/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(input.wallet)||!/^[a-f0-9]{64}$/.test(input.token))throw new Error('La sesión de Pollar no es válida.');
+  const {wallet,token,client}=input;
+  const adapter={
+   connect:async()=>({publicKey:new PublicKey(wallet)}),
+   signMessage:async()=>{throw new Error('La sesión de Pollar no firma mensajes.');},
+   signTransaction:async()=>{throw new Error('La sesión de Pollar no firma transacciones; usá sus acciones.');},
+  } as unknown as PlotUnifiedWallet;
+  const transport=plotTransport(this.options.base,()=>Promise.resolve(token),(url,init)=>this.fetcher(url,init));
+  const scope=encodeScope(this.options.base,wallet);
+  this.readOnly=!client;
+  const solPurchase=client?new PollarPurchaseClient(this.options.stateStore,transport,scope,wallet,client):new SolPurchaseClient(this.options.stateStore,transport,scope,wallet,adapter,{send:async():Promise<string>=>{throw new Error('Sesión sin firma.');},expiredAbsent:async():Promise<boolean>=>{throw new Error('Sesión sin firma.');}});
+  const usdcPurchase=client?new PollarPurchaseClient(this.options.stateStore,transport,scope,wallet,client,'USDC','4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU'):null;
+  this.active={wallet,adapter,account:new PlotAccountClient(transport,wallet),intents:client?new PollarIntentClient(this.options.stateStore,transport,scope,wallet,client):new PlotIntentController(this.options.stateStore,new PlotHttpIntentApi(transport),{sign:async():Promise<string>=>{throw new Error('Sesión sin firma.');}},scope),solPurchase,usdcPurchase,purchase:solPurchase};
+  // The session is already valid; a failing read must not undo the login.
+  try{return await this.refresh();}catch{return this.snapshot();}
+ }
  async disconnect():Promise<PlotControllerSnapshot> {
   const current=this.active;
   this.active=null;
+  this.readOnly=false;
   this.accountCache=null;
   this.purchaseCache=null;
   this.intentCache=null;
@@ -172,11 +196,18 @@ export class PlotClientController {
   return this.active;
  }
 
- async startPurchase(rawPack:PlotPackageId):Promise<PlotControllerSnapshot> {
+ async startPurchase(rawPack:PlotPackageId,currency:'SOL'|'USDC'='SOL'):Promise<PlotControllerSnapshot> {
   const pack=validatePackageId(rawPack);
+  if(currency!=='SOL'&&currency!=='USDC')throw new Error('Moneda inválida.');
   const current=this.requireActive();
-  await current.purchase.start(this.options.randomId(),pack);
-  await current.purchase.quote();
+  const target=currency==='USDC'?current.usdcPurchase:current.solPurchase;
+  if(!target)throw new Error('USDC no está disponible para esta sesión.');
+  const other=currency==='USDC'?current.solPurchase:current.usdcPurchase;
+  const otherOrder=other?await other.state():null;
+  if(otherOrder&&!['finalized','expired_absent'].includes(otherOrder.stage))throw new Error('Hay una compra pendiente en la otra moneda.');
+  current.purchase=target;
+  await target.start(this.options.randomId(),pack);
+  await target.quote();
   return this.refresh();
  }
 

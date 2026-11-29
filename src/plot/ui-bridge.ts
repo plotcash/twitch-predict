@@ -2,9 +2,10 @@ import type {PlotAccount} from '../../mobile/src/lib/plot-account-client.js';
 import type {PlotReadMarket} from '../../mobile/src/lib/plot-read-client.js';
 import type {IntentState} from '../../mobile/src/lib/plot-intent-client.js';
 import type {SolPurchase} from './sol-purchase.js';
+import type {PollarActionClient} from './pollar-actions.js';
 
 export type PlotPackageId='small'|'medium';
-export type PlotPackageOffer={id:PlotPackageId;plot:string;lamports:string|null};
+export type PlotPackageOffer={id:PlotPackageId;plot:string;lamports:string|null;usdc:string|null};
 export type PlotUiWalletOption={id:string;name:string};
 
 /** JSON-serializable state snapshot shared across browser React and Expo DOM. */
@@ -14,9 +15,11 @@ export interface PlotUiState {
  wallets:PlotUiWalletOption[];
  selectedWalletId:string;
  wallet:string|null;
+ readOnly:boolean;
  account:PlotAccount|null;
  markets:PlotReadMarket[];
  packages:PlotPackageOffer[];
+ usdcEnabled:boolean;
  purchase:SolPurchase|null;
  intent:IntentState|null;
  loadingMarkets:boolean;
@@ -38,9 +41,10 @@ export interface PlotClaimInput {
 export interface PlotUiActions {
  selectWallet(walletId:string):Promise<void>;
  login(walletId?:string):Promise<void>;
+ loginWithSession(session:{wallet:string;token:string;client:PollarActionClient}):Promise<void>;
  disconnect():Promise<void>;
  refresh():Promise<void>;
- startPurchase(pack:PlotPackageId):Promise<void>;
+ startPurchase(pack:PlotPackageId,currency?:'SOL'|'USDC'):Promise<void>;
  abandonPurchase():Promise<void>;
  resumePurchase():Promise<void>;
  quotePurchase():Promise<void>;

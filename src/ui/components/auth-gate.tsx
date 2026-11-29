@@ -108,12 +108,13 @@ export function AuthGate({onSignedIn}:{onSignedIn:()=>Promise<void>|void}){
  const autoConnect=new URLSearchParams(location.search).has('extension');
  useEffect(()=>{if(autoConnect&&flowReady&&installed&&!new URLSearchParams(location.search).get('connect')&&!autoStarted.current){autoStarted.current=true;void connect();}},[autoConnect,flowReady,installed]);
  const busy=phase!=='ready';
- return <section className="phone-sign-in" aria-label="Iniciar sesión">
-  <div className="auth-progress"><span>{flowId?<><Check size={14}/> Extensión instalada</>:<>plot</>}</span><span>Cuenta y panel</span></div>
+ return <section className="phone-sign-in" aria-label="Sign in">
+  <div className="auth-progress"><span>{flowId?<><Check size={14}/> Extension installed</>:<>plot</>}</span><span>Account and dashboard</span></div>
   <PlotMascot/>
-  <h2>Tu cuenta, también<br/>en el stream.</h2>
-  <p>Entrá para tener tus puntos y apuestas desde el chat, la extensión y el panel.</p>
+  <h2>Your account, also<br/>on stream.</h2>
+  <p>Access your points and bets from chat, the extension and the dashboard.</p>
   <div className="auth-social" role="group" aria-label="Formas de entrar">
+   <button type="button" disabled={busy||!flowReady} onClick={()=>void connect()}>{busy?'Connecting…':'Continue with Phantom'}</button>
    {pollarKey?<PollarProvider client={{apiKey:pollarKey}}><PollarLoginButton busy={busy||!flowReady} onSession={async session=>{localStorage.setItem('pointsToken',session.token);if(flowId)await completeExtensionFlow(flowId);await finish({token:session.token,account:{id:'',wallet:session.wallet}});}}/></PollarProvider>:<p role="status">Acceso con Pollar no disponible.</p>}
   </div>
   {error&&<p className="auth-error" role="alert">{error}</p>}

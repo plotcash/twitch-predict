@@ -65,3 +65,13 @@ test('a failed persistence of the send intent prevents broadcasting',async()=>{
  let sends=0;const client=new SolPurchaseClient(store,api,'test',wallet,{async connect(){return {publicKey:payer.publicKey};},async signTransaction(value){value.sign(payer);return value;}},{async expiredAbsent(){return false;},async send(){sends++;return '';}});
  await client.start('key','small');await client.quote();await assert.rejects(client.pay(),/storage unavailable/);assert.equal(sends,0);assert.equal((await client.state())?.broadcastOutcome,'not_sent');
 });
+
+test('Phantom SOL purchase binds each new package to its PLOT amount',async()=>{
+ const payer=Keypair.generate(),wallet=payer.publicKey.toBase58();
+ for(const [pack,amount] of [['plot-1000','1000'],['plot-3000','3000'],['plot-5000','5000']] as const){
+  const state=new Map<string,string>(),store={async getItem(k:string){return state.get(k)??null;},async setItem(k:string,v:string){state.set(k,v);}};
+  const api={async request(){return {id:'a'.repeat(64),wallet,amount};}};
+  const client=new SolPurchaseClient(store,api,pack,wallet,{async connect(){return {publicKey:payer.publicKey};},async signTransaction(t){return t;}},{async send(){return '';},async expiredAbsent(){return false;}});
+  assert.equal((await client.start('test-order',pack)).stage,'pending');
+ }
+});

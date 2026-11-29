@@ -42,15 +42,15 @@ export function PlotResolutionCard({
  const winner=market.winnerId?market.options.find(o=>o.id===market.winnerId):undefined;
  const losers=market.winnerId?market.options.filter(o=>o.id!==market.winnerId).map(o=>o.label??o.id).join(', '):'';
  const hit=resolved&&(market.winnerId?position.optionId===market.winnerId:payout!==null&&payout>0n);
- const title=market.title??'Mercado sin título confirmado';
+ const title=market.title??'Untitled market';
  const canClaim=claimAvailable(account,market)&&!busy&&!pending;
 
  if(!ended){
   return <div className="phone-position-receipt">
    <dl className="phone-receipt">
-    <div><dt>Tu opción</dt><dd>{chosenLabel}</dd></div>
-    <div><dt>Apuesta</dt><dd>{formatPlot(position.stake)} PLOT</dd></div>
-    <div><dt>Estado</dt><dd>{market.chainStatus==='open'?'Abierta · esperando cierre':'Esperando resolución'}</dd></div>
+    <div><dt>Your choice</dt><dd>{chosenLabel}</dd></div>
+    <div><dt>Bet</dt><dd>{formatPlot(position.stake)} PLOT</dd></div>
+    <div><dt>Status</dt><dd>{market.chainStatus==='open'?'Open · awaiting close':'Awaiting resolution'}</dd></div>
    </dl>
   </div>;
  }
@@ -58,13 +58,13 @@ export function PlotResolutionCard({
  const state=canceled?'void':hit?'won':'lost';
  const PersonalIcon=canceled?RotateCcw:hit?Trophy:X;
  const personalHeading=payout===null
-  ?'Confirmando liquidación on-chain'
+  ?'Confirming settlement on-chain'
   :canceled
-   ?'Apuesta reembolsada · Sin ganancia ni pérdida'
+   ?'Bet reembolsada · Sin ganancia ni pérdida'
    :net!>0n
-    ?'Ganancia neta personal'
+    ?'Net profit personal'
     :net!<0n
-     ?'Pérdida neta personal'
+     ?'Net loss personal'
      :'Sin ganancia ni pérdida';
  const personalTone=payout!==null&&!canceled?(net!>0n?'positive':net!<0n?'negative':'neutral'):'neutral';
 
@@ -86,30 +86,30 @@ export function PlotResolutionCard({
      </div>;
     })}
    </div>
-   {winner&&!canceled&&<p className="resolution-result" style={{marginTop:10}}>Resultado oficial: ganó <strong>{winner.label??winner.id}</strong>{losers?` · perdió ${losers}`:''}</p>}
+   {winner&&!canceled&&<p className="resolution-result" style={{marginTop:10}}>Resultado oficial: ganó <strong>{winner.label??winner.id}</strong>{losers?` · lost ${losers}`:''}</p>}
    <section className={`resolution-personal ${personalTone}`} aria-label="Tu resultado personal">
     <div className="resolution-label"><PersonalIcon size={17} aria-hidden="true"/><span>{personalHeading}</span></div>
     {payout!==null&&net!==null?(
-     <p className="resolution-net" aria-label={`Neto ${formatSignedPlot(net)} PLOT`}>
+     <p className="resolution-net" aria-label={`Net ${formatSignedPlot(net)} PLOT`}>
       <span className="resolution-net-value">{formatSignedPlot(net)}</span>{' '}
       <span className="resolution-net-unit">PLOT</span>
      </p>
     ):(
-     <p className="resolution-caption">Cobro y neto: confirmando lectura finalizada.</p>
+     <p className="resolution-caption">Payout and net: confirming lectura finalizada.</p>
     )}
    </section>
    <dl className="resolution-receipt" style={{display:'grid',gridTemplateColumns:'1fr auto',gap:'8px 16px'}}>
-    <dt>Tu opción</dt><dd>{chosenLabel}</dd>
+    <dt>Your choice</dt><dd>{chosenLabel}</dd>
     <dt>Tu apuesta</dt><dd>{formatPlot(position.stake)} PLOT</dd>
-    <dt>{canceled?'Cobro total (reembolso)':'Cobro total (incluye apuesta)'}</dt>
+    <dt>{canceled?'Total payout (reembolso)':'Total payout (incluye apuesta)'}</dt>
     <dd>{payout===null?'Confirmando':`${formatPlot(payout.toString())} PLOT`}</dd>
-    <dt>Neto</dt>
+    <dt>Net</dt>
     <dd>{net===null?'Confirmando':`${formatSignedPlot(net)} PLOT`}</dd>
-    <dt>Comisión streamer / tesorería</dt>
+    <dt>Streamer / treasury fee</dt>
     <dd>{market.streamerFee===null||market.treasuryFee===null?'Confirmando':`${formatPlot(market.streamerFee)} PLOT / ${formatPlot(market.treasuryFee)} PLOT`}</dd>
    </dl>
    <p className="resolution-caption" style={{marginTop:10}}>
-    Tu opción: {chosenLabel} · Apuesta: {position.stake} PLOT · {payout===null||net===null?'Cobro y neto: confirmando':`Cobro total: ${payout.toString()} PLOT · Neto: ${(payout-stake).toString()} PLOT`}
+    Your choice: {chosenLabel} · Bet: {position.stake} PLOT · {payout===null||net===null?'Payout and net: confirming':`Total payout: ${payout.toString()} PLOT · Net: ${(payout-stake).toString()} PLOT`}
    </p>
    <Button
     type="button"

@@ -19,13 +19,13 @@ test('purchase binds the selected package to USDC and waits for mint finality',a
  });
  await page.goto(`/plot-purchase-harness?wallet=${wallet}`);
  await page.getByRole('radio',{name:/3\.000 PLOT/}).check();
- await page.getByRole('button',{name:'Continuar con Pollar'}).click();
+ await page.getByRole('button',{name:'Continue with Pollar'}).click();
  expect(await page.evaluate(()=>(window as unknown as {plotRampCalls:number}).plotRampCalls)).toBe(1);
- await page.getByRole('button',{name:'Comprar puntos'}).click();
- await expect(page.getByRole('button',{name:'Revisar compra'})).toBeVisible();
+ await page.getByRole('button',{name:'Buy points'}).click();
+ await expect(page.getByRole('button',{name:'Check purchase'})).toBeVisible();
  expect(createdPackage).toBe('plot-3000');
  expect(await page.evaluate(()=>(window as unknown as {plotPayments:unknown[]}).plotPayments)).toEqual([{chain:'SOLANA',destination:recipient,amount:'3000000',mint:'4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU'}]);
- await page.getByRole('button',{name:'Revisar compra'}).click();await expect(page.getByText('Compra confirmada.')).toBeVisible();expect(confirmations).toBe(2);
+ await page.getByRole('button',{name:'Check purchase'}).click();await expect(page.getByText('Purchase confirmed.')).toBeVisible();expect(confirmations).toBe(2);
 });
 
 test('a changed USDC quote cannot trigger a payment',async({page})=>{
@@ -39,8 +39,8 @@ test('a changed USDC quote cannot trigger a payment',async({page})=>{
   await route.fulfill({json});
  });
  await page.goto(`/plot-purchase-harness?wallet=${wallet}`);await page.getByRole('radio',{name:/1\.000 PLOT/}).check();
- await page.getByRole('button',{name:'Continuar con Pollar'}).click();await page.getByRole('button',{name:'Comprar puntos'}).click();
+ await page.getByRole('button',{name:'Continue with Pollar'}).click();await page.getByRole('button',{name:'Buy points'}).click();
  await expect(page.getByRole('alert')).toContainText('El precio recibido no coincide');
  expect(await page.evaluate(()=>(window as unknown as {plotPayments:unknown[]}).plotPayments)).toEqual([]);
- await expect(page.getByRole('button',{name:'Cancelar compra sin enviar'})).toBeVisible();
+ await expect(page.getByRole('button',{name:'Cancel unsigned purchase'})).toBeVisible();
 });

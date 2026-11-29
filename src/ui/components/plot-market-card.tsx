@@ -33,7 +33,7 @@ export function PlotMarketCard({
  const activeIndex=market.options.findIndex(o=>o.id===active);
  const tone=activeIndex<0?'neutral':activeIndex===0?'positive':'negative';
  const status=market.chainStatus===null?'Confirmando':ready?'Abierta':market.chainStatus==='resolved'?'Resuelta':market.chainStatus==='canceled'?'Cancelada':'Cerrada';
- const title=market.title??'Mercado sin título confirmado';
+ const title=market.title??'Untitled market';
  const sharePercent=(stake:bigint|null)=>{
   if(total===null||total===0n||stake===null)return '—';
   return `${(stake*100n/total).toString()}%`;
@@ -53,13 +53,13 @@ export function PlotMarketCard({
   <h2>{onDetail?<a className="phone-card-link" href={`?market=${encodeURIComponent(market.id)}`} aria-label={`Ver detalle: ${title}`} onClick={event=>{if(!event.metaKey&&!event.ctrlKey&&!event.shiftKey&&!event.altKey&&event.button===0){event.preventDefault();onDetail();}}}>{title}</a>:title}</h2>
   <div className="phone-market-meta">
    <span>{total===null?'Confirmando':new Intl.NumberFormat('es-AR').format(total)} <small>PLOT en juego</small></span>
-   {market.streamerBps!==null&&market.treasuryBps!==null&&<span>Comisión {((market.streamerBps+market.treasuryBps)/100).toFixed(0)}%</span>}
+   {market.streamerBps!==null&&market.treasuryBps!==null&&<span>Fee {((market.streamerBps+market.treasuryBps)/100).toFixed(0)}%</span>}
   </div>
-  <div className="phone-pool-split" role="img" aria-label={total&&total>0n?`Distribución de PLOT: ${market.options.map((o,i)=>`${o.label??o.id} ${sharePercent(stakes[i])}`).join(', ')}`:`Sin apuestas: ${market.options.map(o=>o.label??o.id).join(' / ')}`} data-empty={total===null||total===0n?'true':undefined}>
+  <div className="phone-pool-split" role="img" aria-label={total&&total>0n?`PLOT distribution: ${market.options.map((o,i)=>`${o.label??o.id} ${sharePercent(stakes[i])}`).join(', ')}`:`No bets: ${market.options.map(o=>o.label??o.id).join(' / ')}`} data-empty={total===null||total===0n?'true':undefined}>
    {market.options.map((option,index)=><span key={option.id} className={`phone-pool-share ${index===0?'phone-pool-first':'phone-pool-second'}`} style={{width:barWidth(stakes[index])}}/>)}
   </div>
   {market.chainStatus==='canceled'&&<p className="phone-result phone-result-refund">Mercado cancelado · Reembolso de apuestas disponible</p>}
-  {winner&&market.chainStatus!=='canceled'&&<p className="phone-result">Resultado del mercado: ganó {winner.label??winner.id}{losers?` · perdió ${losers}`:''}</p>}
+  {winner&&market.chainStatus!=='canceled'&&<p className="phone-result">Market result: winner {winner.label??winner.id}{losers?` · lost ${losers}`:''}</p>}
   <div className="phone-outcomes">
    {market.options.map((option,index)=>{
     const label=option.label??option.id;

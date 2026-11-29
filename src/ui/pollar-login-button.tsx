@@ -38,7 +38,7 @@ export function PollarLoginButton({onSession,busy=false}:{onSession:(session:{wa
 
  return <div style={{display:'grid',gap:6}}>
   <Button type="button" variant="secondary" disabled={busy||working} onClick={()=>{void signIn();}}>
-   {working?'Verificando con la wallet…':'Continuar con Google o email'}
+   {working?'Verifying wallet…':'Continue with Google or email'}
   </Button>
   {error&&<p role="alert" style={{margin:0,fontSize:12,color:'#ff9a8a'}}>{error}</p>}
  </div>;

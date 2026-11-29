@@ -10,7 +10,7 @@ import {number} from './points-ui.js';
 
 const store={getItem:async(k:string)=>localStorage.getItem(k),setItem:async(k:string,v:string)=>localStorage.setItem(k,v),deleteItem:async(k:string)=>localStorage.removeItem(k)};
 const token=()=>localStorage.getItem('pointsToken');
-export function PlotPurchaseExperience({pollar}:{pollar:{isAuthenticated:boolean;verified:boolean;wallet?:string;client:PollarActionClient;openRamp:()=>void}}){
+export function PlotPurchaseExperience({pollar}:{pollar:{isAuthenticated:boolean;verified:boolean;wallet?:string;client:PollarActionClient;openRamp:(amount:string)=>Promise<void>}}){
  const {isAuthenticated,verified,wallet,client,openRamp}=pollar;
  const [selected,setSelected]=useState<NewPlotPackageId|null>(null),[ready,setReady]=useState(false),[accountWallet,setAccountWallet]=useState(''),[loaded,setLoaded]=useState(false),[order,setOrder]=useState<SolPurchase|null>(null),[busy,setBusy]=useState(false),[error,setError]=useState(''),[rampOpened,setRampOpened]=useState(false);
  const purchase=useMemo(()=>wallet?new PollarPurchaseClient(store,plotTransport(location.origin,async()=>token()??''),`${location.origin}|${wallet}`,wallet,client,'USDC','4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU'):null,[wallet,client]);
@@ -20,7 +20,7 @@ export function PlotPurchaseExperience({pollar}:{pollar:{isAuthenticated:boolean
  const active=!!order&&!['finalized','expired_absent'].includes(order.stage);
  const execute=async()=>{
   if(!purchase||!selected||busy||!usable||active)return;
-  if(!rampOpened){setRampOpened(true);openRamp();return;}
+  if(!rampOpened){setBusy(true);setError('');try{await openRamp(String(Number(PLOT_PACKAGES[selected].usdc)/1000000));setRampOpened(true);}catch(e){setError(e instanceof Error?e.message:'No se pudo obtener la cotización.');}finally{setBusy(false);}return;}
   setBusy(true);setError('');try{
    await purchase.start(crypto.randomUUID(),selected);const quoted=await purchase.quote();if(quoted.quote?.lamports!==PLOT_PACKAGES[selected].usdc)throw new Error('El precio recibido no coincide con el paquete.');await purchase.pay();await purchase.reconcile();
   }catch(e){setError(e instanceof Error?e.message:'No se pudo completar la compra.');}finally{setOrder(await purchase.state().catch(()=>null));setBusy(false);}
@@ -37,7 +37,7 @@ export function PlotPurchaseExperience({pollar}:{pollar:{isAuthenticated:boolean
 }
 function Purchase(){
  const {isAuthenticated,verified,wallets,getClient,openRampModal}=usePollar();
- return <PlotPurchaseExperience pollar={{isAuthenticated,verified,wallet:wallets.find(w=>w.chain==='SOLANA')?.address,client:getClient() as unknown as PollarActionClient,openRamp:()=>openRampModal({direction:'buy',asset:'USDC'})}}/>;
+ return <PlotPurchaseExperience pollar={{isAuthenticated,verified,wallet:wallets.find(w=>w.chain==='SOLANA')?.address,client:getClient() as unknown as PollarActionClient,openRamp:async amount=>{const client=getClient();const {routes}=await client.getRampRoutes('ONRAMP');const route=routes.find(r=>r.asset.chain==='SOLANA'&&r.asset.code==='USDC'&&r.asset.identifier==='4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU');if(!route)throw new Error('No hay una ruta de compra USDC disponible.');const result=await client.quoteRamp({direction:'ONRAMP',fiat:route.fiat,asset:route.asset,amount:{value:amount,denomination:'out'}});const quote=result.quotes[0];if(!quote)throw new Error('No hay cotización para este paquete.');openRampModal({direction:'buy',country:route.fiat.country,fiat:route.fiat.currency,rail:route.fiat.rail,asset:'USDC',amount:quote.amountIn});}}}/>;
 }
 export function PlotFundingPanel(){
  const [key,setKey]=useState('');useEffect(()=>{let live=true;void fetch('/api/pollar/config').then(async r=>r.ok?r.json():null).then(x=>{if(live&&typeof x?.publishableKey==='string')setKey(x.publishableKey);}).catch(()=>{});return()=>{live=false;};},[]);

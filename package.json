@@ -22,6 +22,7 @@
     "dev:mobile-api": "portless plot-mobile-api tsx scripts/mobile-server.ts",
     "check:mobile": "npm --prefix mobile run check",
     "test:cloud": "tsx --test tests/cloud.test.ts",
+    "import:supabase": "tsx scripts/import-plot-dev.ts",
     "publish:cws": "tsx scripts/publish-cws.ts"
   },
   "keywords": [],

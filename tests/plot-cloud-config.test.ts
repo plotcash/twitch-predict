@@ -8,3 +8,17 @@ test('HTTP auth origin is limited to explicit test networks and loopback',()=>{
  assert.throws(()=>cloudConfig({...env,PLOT_TEST_NETWORK:'mainnet'}));
  assert.throws(()=>cloudConfig({...env,AUTH_ORIGIN:'http://example.com'}));
 });
+test('ALLOWED_ORIGINS validates multiple canonical HTTPS origins and DIRECT_DATABASE_URL',()=>{
+ const env={
+  DATABASE_URL:'postgresql://postgres.ref:secret@aws-0-sa-east-1.pooler.supabase.com:6543/postgres',
+  DIRECT_DATABASE_URL:'postgresql://postgres.ref:secret@aws-0-sa-east-1.pooler.supabase.com:5432/postgres',
+  AUTH_ORIGIN:'https://plot.cash',
+  ALLOWED_ORIGINS:'https://plot.ram4.dev, https://plot.cash',
+ };
+ const cfg=cloudConfig(env);
+ assert.equal(cfg.origin,'https://plot.cash');
+ assert.deepEqual(cfg.origins,['https://plot.cash','https://plot.ram4.dev']);
+ assert.equal(cfg.directDatabase,env.DIRECT_DATABASE_URL);
+ assert.throws(()=>cloudConfig({...env,ALLOWED_ORIGINS:'http://plot.ram4.dev'}));
+ assert.throws(()=>cloudConfig({...env,DIRECT_DATABASE_URL:'https://not-postgres.example'}));
+});

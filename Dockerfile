@@ -20,6 +20,7 @@ WORKDIR /app
 COPY cloud/package*.json ./
 RUN npm ci --omit=dev && npm cache clean --force
 COPY --from=build /app/dist/cloud ./dist/cloud
+COPY --from=build /app/dist/web ./dist/web
 COPY extension/manifest.json ./extension/manifest.json
 COPY migrations ./migrations
 USER node

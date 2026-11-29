@@ -69,7 +69,7 @@ await cp('public','dist/web',{recursive:true});
 // Chrome Web Store requires the direct policy URL to contain the policy on every release.
 const privacyPolicy=await readFile('dist/web/privacy.html','utf8');
 if(!privacyPolicy.includes('<h1>Privacidad de plot BETA</h1>'))throw new Error('Missing privacy policy in web release');
-await cp('public/byte.html','dist/web/app.html');
+await cp(process.env.PLOT_WEB_APP_MODE==='byte'?'public/byte.html':'public/index.html','dist/web/app.html');
 await cp('public/landing.html','dist/web/index.html');
 await mkdir('dist/web/downloads',{recursive:true});
 execFileSync('zip',['-qr','../web/downloads/plot-extension.zip','.'],{cwd:'dist/extension'});

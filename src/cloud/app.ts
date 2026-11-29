@@ -1,6 +1,10 @@
+import {AsyncLocalStorage} from 'node:async_hooks';
+import {existsSync} from 'node:fs';
+import {resolve} from 'node:path';
 import {Funding} from '../funding.js';
 import {fundingRouter} from '../funding-router.js';
 import {PointsSessionError} from '../points-identity.js';
+import {contentSecurityPolicyForPath} from '../content-security-policy.js';
 import {LiveMarkets} from './live.js';
 import {Waitlist} from '../waitlist.js';
 import {TwitchChannelSearch} from '../twitch-search.js';
@@ -12,8 +16,11 @@ import {byteRouter} from '../byte-router.js';
 import {ByteTwitchMirror} from '../byte-twitch.js';
 import {TwitchSource} from '../twitch-source.js';
 import {twitchChannel} from '../mobile-model.js';
+import {capabilities} from '../market-contract.js';
+import {ProposalError} from '../proposals.js';
 import {Documents} from './documents.js';
 import {CloudAuth} from './auth.js';
+import {CloudGoogleAuth} from './google-auth.js';
 import {CloudTwitchAuth} from './twitch-auth.js';
 import {CloudTwitchBot} from './twitch-bot.js';
 import {proposalsRouter, type ProposalActorResolver} from '../proposals-router.js';
@@ -24,7 +31,20 @@ import {EventSubAdapter} from './plot/twitch-adapter.js';
 import {TwitchProjection} from './plot/twitch.js';
 export function cloudApp(documents:Documents,env:NodeJS.ProcessEnv=process.env,plot?:PlotRouterDependencies){
  const config=cloudConfig(env),app=express(),channelSearch=new TwitchChannelSearch();app.disable('x-powered-by');app.set('trust proxy',false);
- const bot=new CloudTwitchBot(documents,{clientId:env.TWITCH_CLIENT_ID??'',clientSecret:env.TWITCH_CLIENT_SECRET??'',origin:config.origin});
+ const allowedOrigins=new Set(config.origins);
+ const allowedHostToOrigin=new Map(config.origins.map(o=>[new URL(o).host.toLowerCase(),o]));
+ const requestOrigin=new AsyncLocalStorage<string>();
+ const activeOrigin=()=>requestOrigin.getStore()??config.origin;
+ const resolveValidatedOrigin=(req:express.Request)=>{
+  const origin=req.get('origin');
+  if(origin&&allowedOrigins.has(origin))return origin;
+  const rawHost=(req.get('x-forwarded-host')??req.get('host')??'').split(',')[0].trim().toLowerCase();
+  if(rawHost&&allowedHostToOrigin.has(rawHost))return allowedHostToOrigin.get(rawHost)!;
+  return config.origin;
+ };
+ const serveWeb=env.PLOT_SERVE_WEB==='true';
+ const webRoot=resolve(env.PLOT_WEB_ROOT??(existsSync(resolve('dist/web/app.html'))?'dist/web':'public'));
+ const bot=new CloudTwitchBot(documents,{clientId:env.TWITCH_CLIENT_ID??'',clientSecret:env.TWITCH_CLIENT_SECRET??'',origin:activeOrigin,webhookOrigin:env.TWITCH_BOT_WEBHOOK_ORIGIN??activeOrigin});
  // Plan 2 mount: the bot derives viewer !plot crear to the proposal service (same aggregate + Documents).
  // accountForTwitch is a read-only lookup resolved BEFORE any documents.update (no nested runtime updates).
  bot.mountProposals({
@@ -39,12 +59,20 @@ export function cloudApp(documents:Documents,env:NodeJS.ProcessEnv=process.env,p
  const extensionOrigins=new Set(config.extensionIds.map(id=>`chrome-extension://${id}`));
  const extensionIdSchema=z.string().refine(id=>config.extensionIds.includes(id));
  app.use((req,res,next)=>{
+  const rawHost=(req.get('x-forwarded-host')??req.get('host')??'').split(',')[0].trim().toLowerCase();
+  if((req.method==='GET'||req.method==='HEAD')&&rawHost.startsWith('www.')){
+   const apexOrigin=allowedHostToOrigin.get(rawHost.slice(4));
+   if(apexOrigin){res.redirect(301,`${apexOrigin}${req.originalUrl}`);return;}
+  }
+  requestOrigin.enterWith(resolveValidatedOrigin(req));
   res.set({'Cache-Control':'no-store','X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer'});
+  if(serveWeb&&!req.path.startsWith('/api'))res.set('Content-Security-Policy',contentSecurityPolicyForPath(req.path));
   const origin=req.get('origin');
-  if(origin&&origin!==config.origin&&!extensionOrigins.has(origin??'')){res.status(403).json({error:'Origen no autorizado'});return;}
+  if(origin&&!allowedOrigins.has(origin)&&!extensionOrigins.has(origin??'')){res.status(403).json({error:'Origen no autorizado'});return;}
+  const documentNavigation=serveWeb&&(req.method==='GET'||req.method==='HEAD')&&req.get('sec-fetch-mode')==='navigate'&&req.get('sec-fetch-dest')==='document'&&!req.path.startsWith('/api');
   // Native clients have no Origin. A foreign browser cannot send state-changing requests or read responses.
-  if(req.get('sec-fetch-site')==='cross-site'&&!extensionOrigins.has(origin??'')&&!['/auth/twitch/callback','/auth/twitch/bot/callback'].includes(req.path)){res.status(403).json({error:'Sitio no autorizado'});return;}
-  if(origin){res.set('Access-Control-Allow-Origin',origin);res.vary('Origin');res.set('Access-Control-Allow-Headers','Authorization, Content-Type, Idempotency-Key');res.set('Access-Control-Allow-Methods','GET, POST, OPTIONS');}
+  if(req.get('sec-fetch-site')==='cross-site'&&!extensionOrigins.has(origin??'')&&!documentNavigation&&!['/auth/twitch/callback','/auth/twitch/bot/callback','/auth/google/callback'].includes(req.path)){res.status(403).json({error:'Sitio no autorizado'});return;}
+  if(origin){res.set('Access-Control-Allow-Origin',origin);res.vary('Origin');res.set('Access-Control-Allow-Headers','Authorization, Content-Type, Idempotency-Key');res.set('Access-Control-Allow-Methods','GET, POST, DELETE, OPTIONS');}
   if(req.method==='OPTIONS'){res.sendStatus(204);return;}next();
  });
  app.get('/api/live/markets',(_req,res)=>liveMarkets.subscribe(res));
@@ -66,23 +94,26 @@ export function cloudApp(documents:Documents,env:NodeJS.ProcessEnv=process.env,p
   try{await fn(req,res);}catch(error){res.status(error instanceof PointsSessionError?401:'code' in Object(error)?503:400).json({error:error instanceof z.ZodError?'Datos inválidos':'code' in Object(error)?'No se pudo completar la operación':(error as Error).message});}
  };
  const waitlist=new Waitlist('',documents);
- app.post('/api/waitlist',express.urlencoded({extended:false,limit:'2kb'}),async(req,res)=>{
-  const native=req.is('application/x-www-form-urlencoded');
+ app.post(['/api/waitlist','/waitlist'],express.urlencoded({extended:false,limit:'2kb'}),async(req,res)=>{
+  if(req.path==='/waitlist'&&!serveWeb){res.status(404).json({error:'Ruta no disponible'});return;}
+  const native=req.path==='/waitlist'||req.is('application/x-www-form-urlencoded');
+  const origin=activeOrigin();
   try{
    if(!await documents.allowRequest('waitlist',120)){res.status(429).json({error:'Demasiadas inscripciones. Intentá de nuevo en un minuto.'});return;}
    await waitlist.join(req.body?.email);
-   if(native){res.redirect(303,`${config.origin}/waitlist-success.html`);return;}
+   if(native){res.redirect(303,`${origin}/waitlist-success.html`);return;}
    res.json({ok:true});
   }catch(error){
    const status=error instanceof z.ZodError?400:503;
-   if(native){res.redirect(303,`${config.origin}/waitlist-error.html`);return;}
+   if(native){res.redirect(303,`${origin}/waitlist-error.html`);return;}
    res.status(status).json({error:status===400?'Ingresá un email válido.':'No pudimos guardar tu email. Intentá de nuevo.'});
   }
  });
  app.get('/live',(_req,res)=>res.json({ok:true}));
- app.get('/api/health',route(async(_req,res)=>{await documents.pool.query('SELECT 1');const heartbeat=await documents.heartbeat(),source=await documents.read('worker-status',()=>({checkedAt:0,sourceError:null as string|null}));res.json({ok:true,service:'plot-mobile',marketMode:env.POINTS_PAYMENTS_ENABLED==='true'?'offchain':'byte',network:env.POINTS_PAYMENTS_ENABLED==='true'?'offchain':'devnet',protocol:env.POINTS_PAYMENTS_ENABLED==='true'?'Puntos internos':'byte partner markets',features:env.POINTS_PAYMENTS_ENABLED==='true'?['bet','claim','deposit','withdraw']:['wallet-bet','automatic-payout'],worker:heartbeat?.active?'active':'idle',sourceError:source.sourceError??(source.checkedAt&&Date.now()-source.checkedAt>30000?'La verificación de Twitch necesita actualizarse.':null),sourceCheckedAt:source.checkedAt||null});}));
+ app.get('/api/health',route(async(_req,res)=>{await documents.pool.query('SELECT 1');const heartbeat=await documents.heartbeat(),source=await documents.read('worker-status',()=>({checkedAt:0,sourceError:null as string|null}));res.json({ok:true,service:'plot-mobile',marketMode:env.POINTS_PAYMENTS_ENABLED==='true'?'offchain':'byte',network:env.POINTS_PAYMENTS_ENABLED==='true'?'offchain':'devnet',protocol:env.POINTS_PAYMENTS_ENABLED==='true'?'Puntos internos':'byte partner markets',features:env.POINTS_PAYMENTS_ENABLED==='true'?['bet','resolve','claim','deposit','withdraw']:['wallet-bet','automatic-payout'],worker:heartbeat?.active?'active':'idle',sourceError:source.sourceError??(source.checkedAt&&Date.now()-source.checkedAt>30000?'La verificación de Twitch necesita actualizarse.':null),sourceCheckedAt:source.checkedAt||null});}));
  // Every request gets a current read snapshot; all mutations lock/reload the authoritative SQL row.
  app.use(async(req,res,next)=>{
+  if(serveWeb&&!req.path.startsWith('/api')&&!req.path.startsWith('/auth/')){next();return;}
   try{
    if(!await documents.allowRequest('public',1200)){res.set('Retry-After','60').status(429).json({error:'Demasiadas consultas'});return;}
    if(req.path.startsWith('/api/auth/')&&!await documents.allowRequest('auth',120)){res.set('Retry-After','60').status(429).json({error:'Demasiados accesos pendientes'});return;}
@@ -91,65 +122,99 @@ export function cloudApp(documents:Documents,env:NodeJS.ProcessEnv=process.env,p
    const mirror=new ByteTwitchMirror('',byte,new TwitchSource(points),Date.now,documents);await mirror.load();
    // Plan 2: every request Points gets the authoritative moderator revalidator (fresh query, outside locks).
    points.moderatorRevalidator=channel=>bot.freshModerators(channel.id,channel.login);
-   res.locals.context={points,byte,mirror,auth:new CloudAuth(points,documents),twitch:new CloudTwitchAuth(points,documents,{clientId:env.TWITCH_CLIENT_ID??'',clientSecret:env.TWITCH_CLIENT_SECRET??'',origin:config.origin})};next();
+   res.locals.context={
+    points,byte,mirror,
+    auth:new CloudAuth(points,documents),
+    twitch:new CloudTwitchAuth(points,documents,{clientId:env.TWITCH_CLIENT_ID??'',clientSecret:env.TWITCH_CLIENT_SECRET??'',origin:activeOrigin}),
+    google:new CloudGoogleAuth(points,documents,{clientId:env.GOOGLE_CLIENT_ID??'',clientSecret:env.GOOGLE_CLIENT_SECRET,origin:activeOrigin}),
+   };next();
   }catch{res.status(503).json({error:'La base de Plot no está disponible'});}
  });
  if(env.PLOT_ONCHAIN_TWITCH_ENABLED==='true')app.get('/api/plot/v1/markets',marketReadHandler(documents.pool,documents.namespace,plot?.chainMarketRead));
  if(plot?.intentsRouter)app.use('/api/plot/v1/intents',plot.intentsRouter);
  if(plot)app.use('/api/plot/v1',plotRouter(plot));
- const context=(res:express.Response)=>res.locals.context as {points:Points;byte:ByteService;mirror:ByteTwitchMirror;auth:CloudAuth;twitch:CloudTwitchAuth};
- app.get('/api/auth/config',(_req,res)=>res.json({origin:config.origin}));
+ const context=(res:express.Response)=>res.locals.context as {points:Points;byte:ByteService;mirror:ByteTwitchMirror;auth:CloudAuth;twitch:CloudTwitchAuth;google:CloudGoogleAuth};
+ const isTrustedOriginHeader=(req:express.Request)=>{const o=req.get('origin');return !!o&&allowedOrigins.has(o);};
+ app.get('/api/auth/config',(_req,res)=>res.json({origin:activeOrigin()}));
  app.post('/api/auth/extension/start',route(async(req,res)=>{
   const i=z.object({extensionId:extensionIdSchema,state:z.string().regex(/^[a-f0-9]{64}$/)}).parse(req.body);
   if(req.get('origin')?.startsWith('chrome-extension://')&&req.get('origin')!==`chrome-extension://${i.extensionId}`)throw new Error('Origen de extensión inválido');
-  res.json(await context(res).auth.start(i.extensionId,i.state,bearer(req)||undefined,config.origin));
+  res.json(await context(res).auth.start(i.extensionId,i.state,bearer(req)||undefined,activeOrigin()));
  }));
  app.get('/api/auth/flow/:flowId',route(async(req,res)=>res.json(await context(res).auth.context(String(req.params.flowId)))));
- app.post('/api/auth/challenge',route(async(req,res)=>{const i=z.object({address:z.string().min(32).max(44),flowId:z.string().regex(/^[a-f0-9]{64}$/).optional()}).parse(req.body);res.json(await context(res).auth.challenge(i.address,config.origin,i.flowId,bearer(req)||undefined));}));
- app.post('/api/auth/verify',route(async(req,res)=>{const i=z.object({challengeId:z.string().regex(/^[a-f0-9]{64}$/),signature:z.string().max(128)}).parse(req.body);res.json(await context(res).auth.authenticate(i.challengeId,i.signature,config.origin));}));
+ app.post('/api/auth/challenge',route(async(req,res)=>{const i=z.object({address:z.string().min(32).max(44),flowId:z.string().regex(/^[a-f0-9]{64}$/).optional()}).parse(req.body);res.json(await context(res).auth.challenge(i.address,activeOrigin(),i.flowId,bearer(req)||undefined));}));
+ app.post('/api/auth/verify',route(async(req,res)=>{const i=z.object({challengeId:z.string().regex(/^[a-f0-9]{64}$/),signature:z.string().max(128)}).parse(req.body);res.json(await context(res).auth.authenticate(i.challengeId,i.signature,activeOrigin()));}));
  app.post('/api/auth/extension/authorize',route(async(req,res)=>{
-  if(req.get('origin')!==config.origin)throw new Error('Vinculá la cuenta desde el panel');const i=z.object({flowId:z.string().regex(/^[a-f0-9]{64}$/)}).parse(req.body);res.json(await context(res).auth.authorize(i.flowId,bearer(req),config.origin));
+  if(!isTrustedOriginHeader(req))throw new Error('Vinculá la cuenta desde el panel');const i=z.object({flowId:z.string().regex(/^[a-f0-9]{64}$/)}).parse(req.body);res.json(await context(res).auth.authorize(i.flowId,bearer(req),activeOrigin()));
  }));
  app.post('/api/auth/extension/complete',route(async(req,res)=>{
   const i=z.object({flowId:z.string().regex(/^[a-f0-9]{64}$/),state:z.string().regex(/^[a-f0-9]{64}$/),code:z.string().regex(/^[a-f0-9]{64}$/),extensionId:extensionIdSchema}).parse(req.body);
   if(req.get('origin')&&req.get('origin')!==`chrome-extension://${i.extensionId}`)throw new Error('Origen de extensión inválido');res.json(await context(res).auth.complete(i.flowId,i.state,i.code,i.extensionId));
  }));
- const cookieName='twitch_link',cookieOptions={httpOnly:true,secure:true,sameSite:'lax' as const,path:'/',maxAge:600000};
+ const cookieSecure=new URL(config.origin).protocol==='https:';
+ const cookieName='twitch_link',cookieOptions={httpOnly:true,secure:cookieSecure,sameSite:'lax' as const,path:'/',maxAge:600000};
  const cookie=(req:express.Request)=>{const value=req.get('cookie')?.split(';').map(v=>v.trim()).find(v=>v.startsWith(cookieName+'='))?.slice(cookieName.length+1)??'';return /^[a-f0-9]{64}$/.test(value)?value:'';};
+ const googleCookieName='google_link';
+ const googleCookie=(req:express.Request)=>{const value=req.get('cookie')?.split(';').map(v=>v.trim()).find(v=>v.startsWith(googleCookieName+'='))?.slice(googleCookieName.length+1)??'';return /^[a-f0-9]{64}$/.test(value)?value:'';};
+ app.get('/api/google/config',(_req,res)=>res.json({configured:context(res).google.configured}));
+ app.post('/api/google/start',route(async(req,res)=>{
+  if(!isTrustedOriginHeader(req))throw new Error('Abrí el panel para conectar Google');
+  const sessionToken=bearer(req)||undefined;
+  if(sessionToken)context(res).points.me(sessionToken);
+  const r=await context(res).google.start(sessionToken);res.cookie(googleCookieName,r.cookie,cookieOptions);res.json({url:r.url});
+ }));
+ app.get('/auth/google/callback',async(req,res)=>{
+  const origin=activeOrigin();
+  try{
+   const ticket=await context(res).google.callback(typeof req.query.state==='string'?req.query.state:'',googleCookie(req),typeof req.query.code==='string'?req.query.code:undefined,req.query.error==='access_denied');
+   res.redirect(`${origin}/app?google_ticket=${encodeURIComponent(ticket)}`);
+  }catch{
+   res.clearCookie(googleCookieName,{...cookieOptions,maxAge:undefined});
+   res.redirect(`${origin}/app?google_error=${req.query.error==='access_denied'?'canceled':'failed'}`);
+  }
+ });
+ app.post('/api/google/complete',route(async(req,res)=>{
+  const i=z.object({ticket:z.string().regex(/^[a-f0-9]{64}$/)}).parse(req.body);
+  const r=await context(res).google.complete(bearer(req)||undefined,i.ticket,googleCookie(req));
+  res.clearCookie(googleCookieName,{...cookieOptions,maxAge:undefined}).json(r);
+ }));
+ app.post('/api/google/disconnect',route(async(req,res)=>res.json(await context(res).points.unlinkGoogle(bearer(req)))));
  app.get('/api/twitch/search',async(req,res)=>{
    const query=typeof req.query.q==='string'?req.query.q:'';
    if(!/^[a-zA-Z0-9_]{2,40}$/.test(query)){res.status(400).json({error:'Ingresá al menos dos caracteres del usuario de Twitch.'});return;}
    try{res.json({channels:await channelSearch.search(query)});}catch{res.status(503).json({error:'No pudimos consultar Twitch. Probá de nuevo.'});}
   });
- app.get('/api/twitch/config',(_req,res)=>res.json({configured:context(res).twitch.configured,origin:config.origin}));
+ app.get('/api/twitch/config',(_req,res)=>res.json({configured:context(res).twitch.configured,origin:activeOrigin(),deployment:'supabase-unified'}));
  const botCookieName='twitch_bot';
  const botCookie=(req:express.Request)=>req.get('cookie')?.split(';').map(v=>v.trim()).find(v=>v.startsWith(botCookieName+'='))?.slice(botCookieName.length+1)??'';
  app.get('/api/twitch/bot/status',route(async(req,res)=>res.json(await bot.status(bearer(req)||undefined))));
  app.post('/api/twitch/bot/start',route(async(req,res)=>{
-  if(req.get('origin')!==config.origin)throw new Error('Abrí la plataforma para agregar el bot');
+  if(!isTrustedOriginHeader(req))throw new Error('Abrí la plataforma para agregar el bot');
   if(!await documents.allowRequest('bot-auth',60)){res.status(429).json({error:'Demasiadas conexiones pendientes'});return;}
   const result=await bot.start('channel',bearer(req));res.cookie(botCookieName,result.cookie,cookieOptions).json({url:result.url});
  }));
  app.post('/api/twitch/bot/account/start',route(async(req,res)=>{
-  if(req.get('origin')!==config.origin)throw new Error('Abrí la plataforma para autorizar plotfun');
+  if(!isTrustedOriginHeader(req))throw new Error('Abrí la plataforma para autorizar plotfun');
   if(!await documents.allowRequest('bot-auth',60)){res.status(429).json({error:'Demasiadas conexiones pendientes'});return;}
   const result=await bot.start('account');res.cookie(botCookieName,result.cookie,cookieOptions).json({url:result.url});
  }));
  app.get('/auth/twitch/bot/callback',async(req,res)=>{
+  const origin=activeOrigin();
   try{const result=await bot.callback(typeof req.query.state==='string'?req.query.state:'',botCookie(req),typeof req.query.code==='string'?req.query.code:'',!!req.query.error);
-   if(result.kind==='account'){res.clearCookie(botCookieName,{...cookieOptions,maxAge:undefined}).redirect(`${config.origin}/bot-setup.html?connected=1`);return;}
-   res.redirect(`${config.origin}/app?bot_ticket=${encodeURIComponent(result.ticket)}#profile`);
-  }catch{res.clearCookie(botCookieName,{...cookieOptions,maxAge:undefined}).redirect(`${config.origin}/app?bot_error=failed#profile`);}
+   if(result.kind==='account'){res.clearCookie(botCookieName,{...cookieOptions,maxAge:undefined}).redirect(`${origin}/bot-setup.html?connected=1`);return;}
+   res.redirect(`${origin}/app?bot_ticket=${encodeURIComponent(result.ticket)}#profile`);
+  }catch{res.clearCookie(botCookieName,{...cookieOptions,maxAge:undefined}).redirect(`${origin}/app?bot_error=failed#profile`);}
  });
  app.post('/api/twitch/bot/complete',route(async(req,res)=>{const {ticket}=z.object({ticket:z.string().regex(/^[a-f0-9]{64}$/)}).parse(req.body);const result=await bot.complete(bearer(req),ticket,botCookie(req));res.clearCookie(botCookieName,{...cookieOptions,maxAge:undefined}).json(result);}));
  app.post('/api/twitch/bot/disable',route(async(req,res)=>res.json(await bot.disable(bearer(req)))));
- app.post('/api/twitch/start',route(async(req,res)=>{if(req.get('origin')!==config.origin)throw new Error('Abrí el panel para conectar Twitch');const r=await context(res).twitch.start(bearer(req)||undefined);res.cookie(cookieName,r.cookie,cookieOptions);res.cookie('twitch_destination',req.body?.streamerOnboarding===true?'onboarding':'dashboard',cookieOptions);res.json({url:r.url});}));
+ app.post('/api/twitch/start',route(async(req,res)=>{if(!isTrustedOriginHeader(req))throw new Error('Abrí el panel para conectar Twitch');const r=await context(res).twitch.start(bearer(req)||undefined);res.cookie(cookieName,r.cookie,cookieOptions);res.cookie('twitch_destination',req.body?.streamerOnboarding===true?'onboarding':'dashboard',cookieOptions);res.json({url:r.url});}));
  app.get('/auth/twitch/callback',async(req,res)=>{
+  const origin=activeOrigin();
   const onboarding=req.get('cookie')?.split(';').some(v=>v.trim()==='twitch_destination=onboarding');res.clearCookie('twitch_destination',{...cookieOptions,maxAge:undefined});
   // The app is the only entry now; the cookie only records that the flow started as streamer onboarding.
   void onboarding;
-  try{const ticket=await context(res).twitch.callback(typeof req.query.state==='string'?req.query.state:'',cookie(req),typeof req.query.code==='string'?req.query.code:undefined,!!req.query.error);res.redirect(`${config.origin}/app?twitch_ticket=${encodeURIComponent(ticket)}#profile`);}
-  catch{res.clearCookie(cookieName,{...cookieOptions,maxAge:undefined}).redirect(`${config.origin}/app?twitch_error=${req.query.error==='access_denied'?'canceled':'failed'}#profile`);}
+  try{const ticket=await context(res).twitch.callback(typeof req.query.state==='string'?req.query.state:'',cookie(req),typeof req.query.code==='string'?req.query.code:undefined,!!req.query.error);res.redirect(`${origin}/app?twitch_ticket=${encodeURIComponent(ticket)}#profile`);}
+  catch{res.clearCookie(cookieName,{...cookieOptions,maxAge:undefined}).redirect(`${origin}/app?twitch_error=${req.query.error==='access_denied'?'canceled':'failed'}#profile`);}
  });
  app.post('/api/twitch/complete',route(async(req,res)=>{const i=z.object({ticket:z.string().regex(/^[a-f0-9]{64}$/)}).parse(req.body);const r=await context(res).twitch.complete(bearer(req)||undefined,i.ticket,cookie(req));res.clearCookie(cookieName,{...cookieOptions,maxAge:undefined}).json(r);}));
  app.post('/api/twitch/disconnect',route(async(req,res)=>res.json(await context(res).points.unlinkTwitch(bearer(req)))));
@@ -173,6 +238,33 @@ export function cloudApp(documents:Documents,env:NodeJS.ProcessEnv=process.env,p
  };
  app.use('/api/proposals',(req,res,next)=>{proposalsRouter({service:new ProposalService(context(res).points),resolver:proposalResolver})(req,res,next);});
  app.get('/api/streamer/console',route((req,res)=>res.json(context(res).points.streamerConsole(bearer(req)))));
+ const proposalRoute=(handler:(req:express.Request,res:express.Response)=>unknown)=>async(req:express.Request,res:express.Response)=>{try{await handler(req,res);}catch(e){
+  if(e instanceof PointsSessionError){res.status(401).json({error:e.message});return;}
+  if(e instanceof ProposalError){res.status(e.code==='PROPOSAL_FORBIDDEN'?403:e.code==='PROPOSAL_NOT_FOUND'?404:400).json({error:e.message,code:e.code});return;}
+  if(e instanceof z.ZodError){res.status(400).json({error:'Datos de la operación inválidos'});return;}
+  res.status(500).json({error:(e as Error).message});
+ }};
+ app.post('/api/streamer/markets',proposalRoute(async(req,res)=>{
+  const points=context(res).points,me=points.me(bearer(req));
+  const i=z.object({channelLogin:z.string().regex(/^[a-zA-Z0-9_]{1,40}$/),title:z.string().min(1).max(140),options:z.array(z.string().min(1).max(60)).min(2).max(6),durationSeconds:z.number().int().min(30).max(86400).optional(),intentId:z.string().min(8).max(120)}).parse(req.body);
+  let snapshot:{streamers:Record<string,{channel:string;twitchId?:string;activated?:boolean}>};
+  try{snapshot=JSON.parse(points.exportStateJson()) as {streamers:Record<string,{channel:string;twitchId?:string;activated?:boolean}>};}catch{throw new ProposalError('PROPOSAL_NOT_FOUND','Canal desconocido.');}
+  const streamer=Object.values(snapshot.streamers??{}).find(st=>st.channel===i.channelLogin.toLowerCase()&&st.activated===true);
+  if(!streamer?.twitchId)throw new ProposalError('PROPOSAL_NOT_FOUND','Canal desconocido.');
+  const channel={id:streamer.twitchId,login:streamer.channel};
+  const caps=capabilities({accountId:me.id,twitchId:me.twitch?.id},channel,false);
+  if(!caps.create)throw new ProposalError('PROPOSAL_FORBIDDEN','Solo el dueño del canal o un moderador puede publicar predicciones.');
+  const market=await new ProposalService(points).createDirectly({channel,actor:{accountId:me.id,twitchId:me.twitch?.id},input:{title:i.title,options:i.options,durationSeconds:i.durationSeconds},eventId:i.intentId});
+  res.status(201).json(market);
+ }));
+ app.post('/api/streamer/preview',route((req,res)=>{
+  const i=z.object({key:z.string().max(300),winnerId:z.string().max(128).nullable()}).parse(req.body);
+  res.json(context(res).points.previewSettlement(bearer(req),i.key,i.winnerId));
+ }));
+ app.post('/api/streamer/action',route(async(req,res)=>{
+  const i=z.object({key:z.string().max(300),action:z.enum(['lock','resolve','cancel','distribute']),winnerId:z.string().max(128).optional(),requestId:z.string().uuid()}).parse(req.body);
+  res.json(await context(res).points.streamerAction(bearer(req),i));
+ }));
  app.get('/api/markets',(_req,res)=>res.json(context(res).points.markets()));
  app.get('/api/channels',(_req,res)=>res.json({channels:context(res).points.channels(),details:[],sourceError:null}));
  app.post('/api/points/bet',route(async(req,res)=>{
@@ -201,6 +293,24 @@ export function cloudApp(documents:Documents,env:NodeJS.ProcessEnv=process.env,p
   res.json({channel:i.channel,predictions:context(res).mirror.snapshot(i.channel)});
  }));
  app.use('/api/byte',(req,res,next)=>{const {byte,points,mirror}=context(res);return byteRouter(byte,points,'',config.environment,config.extensionId,mirror)(req,res,next);});
+ if(serveWeb){
+  const appHtml=existsSync(resolve(webRoot,'app.html'))?'app.html':'index.html';
+  app.get(['/onboarding','/onboarding.html'],(req,res)=>{
+   const query=req.originalUrl.includes('?')?req.originalUrl.slice(req.originalUrl.indexOf('?')):'';
+   res.redirect(302,`/app${query}`);
+  });
+  app.get(['/s/:platform/:login','/join/:platform/:login'],(req,res)=>{
+   const platform=String(req.params.platform),login=String(req.params.login);
+   if(platform.toLowerCase()!=='twitch'||!/^[a-zA-Z0-9_]{1,40}$/.test(login)){res.sendStatus(404);return;}
+   res.redirect(302,`/app?channel=${encodeURIComponent(login.toLowerCase())}#markets`);
+  });
+  app.get('/overlay/:platform/:login',(_req,res)=>res.sendFile('streamer.html',{root:webRoot}));
+  app.get(['/','/landing','/landing.html'],(_req,res)=>{res.set('Referrer-Policy','same-origin');res.sendFile('landing.html',{root:webRoot});});
+  app.get('/wallet.html',(_req,res)=>res.redirect('/app#balance'));
+  app.get('/byte',(_req,res)=>res.sendFile('byte.html',{root:webRoot}));
+  app.get(['/app','/app.html'],(_req,res)=>res.sendFile(env.MARKET_MODE==='byte'&&env.POINTS_PAYMENTS_ENABLED!=='true'?'byte.html':appHtml,{root:webRoot}));
+  app.use(express.static(webRoot,{index:false}));
+ }
  app.use((_req,res)=>res.status(404).json({error:'Ruta no disponible'}));
  app.use((_error:Error,_req:express.Request,res:express.Response,_next:express.NextFunction)=>res.status(400).json({error:'Solicitud inválida'}));
  return app;

@@ -10,7 +10,7 @@ import {CloudTwitchBot} from './twitch-bot.js';
 import {HelixPredictionSource,ensurePredictionSubscriptions} from './plot/twitch-adapter.js';
 import {TwitchProjection,reconcileTwitchMarkets} from './plot/twitch.js';
 import {createPlotRuntimeFromEnv} from './plot/runtime.js';
-const config=cloudConfig(),documents=new Documents(config.database,config.namespace),owner=randomUUID();
+const config=cloudConfig(),documents=new Documents(config.database,config.namespace,{directUrl:config.directDatabase}),owner=randomUUID();
 await documents.migrate();
 const plotRuntime=process.env.PLOT_ONCHAIN_WORKER_ENABLED==='true'?await createPlotRuntimeFromEnv(documents,process.env).catch(()=>{console.error('PLOT test runtime configuration or RPC unavailable');process.exit(1);}):null;
 if(process.env.PLOT_ONCHAIN_WORKER_ENABLED==='true'&&!plotRuntime)throw new Error('PLOT_ONCHAIN_ENABLED required for worker');

@@ -12,7 +12,7 @@ const options={skip:!database};
 const config={clientId:'test-client',clientSecret:'test-secret',origin:'https://plot.example'};
 const stateOf=(url:string)=>new URL(url).searchParams.get('state')!;
 async function fixture(work:(v:{docs:Documents;bot:CloudTwitchBot;points:Points;token:string;sent:{broadcaster_id:string;message:string}[];setIdentity:(id:string,login:string,scopes:string[])=>void;subscriptions:Record<string,unknown>[];clock:{now:number}})=>Promise<void>){
- const docs=new Documents(database!,`bot-${randomUUID()}`);await docs.migrate();const points=new Points('',docs);await points.load();const a=await points.walletLogin('wallet-a');await points.linkTwitch(a.token,{id:'123',login:'streamer',displayName:'Streamer',linkedAt:new Date().toISOString()});
+ const docs=new Documents(database!,`bot-${randomUUID()}`);await docs.migrate();const points=new Points('',docs);await points.load();const a=await points.walletLogin('wallet-a');await points.linkTwitch(a.token,{id:'123',login:'streamer',displayName:'Streamer',linkedAt:new Date().toISOString()});await points.activateStreamer(a.token);
  let identity={client_id:config.clientId,user_id:'42',login:'plotfun',scopes:['user:read:chat','user:write:chat','user:bot'],expires_in:3600};
  const sent:{broadcaster_id:string;message:string}[]=[],subscriptions:Record<string,unknown>[]=[],clock={now:Date.now()};
  const request:typeof fetch=async(input,init)=>{const url=String(input);if(url.endsWith('/token'))return Response.json({access_token:'fixture-token',expires_in:3600});if(url.endsWith('/validate'))return Response.json(identity);if(url.includes('/users?login='))return Response.json({data:[]});if(url.includes('/eventsub/subscriptions')){
@@ -45,10 +45,10 @@ test('rejects wrong bot account, missing scopes, callback replay and wrong broad
 test('signed chat events enqueue durable replies once; worker subscribes, greets, announces and stops after disable',options,()=>fixture(async({bot,token,sent,setIdentity,subscriptions,clock})=>{
  await authorizeBot(bot);const flow=await bot.start('channel',token);setIdentity('123','streamer',['channel:bot','moderation:read']);const done=await bot.callback(stateOf(flow.url),flow.cookie,'code');if(done.kind!=='channel')throw new Error();await bot.complete(token,done.ticket!,flow.cookie);
  const snapshot=()=>[{prediction:{id:'p1',channel:'streamer',title:'¿Gana?',status:'ACTIVE' as const,createdAt:new Date(clock.now).toISOString(),predictionWindowSeconds:600,outcomes:[{id:'yes',title:'Sí'},{id:'no',title:'No'}]},market:{state:'created',byteMarketId:'market1'}}];
- await bot.sync(snapshot);assert.equal(subscriptions.length,1);await bot.sync(snapshot);assert.equal(sent.length,1);assert.match(sent[0].message,/conectado/);assert.match(sent[0].message,/https:\/\/plot\.example\/join\/twitch\/streamer/);
- clock.now+=2000;await bot.sync(snapshot);assert.equal(sent.length,2);assert.match(sent[1].message,/Nueva predicción/);assert.match(sent[1].message,/\/join\/twitch\/streamer/);clock.now+=2000;await bot.sync(snapshot);assert.equal(sent.length,2);
+ await bot.sync(snapshot);assert.equal(subscriptions.length,1);await bot.sync(snapshot);assert.equal(sent.length,1);assert.match(sent[0].message,/conectado/);assert.match(sent[0].message,/https:\/\/plot\.example\/app\?channel=streamer#markets/);
+ clock.now+=2000;await bot.sync(snapshot);assert.equal(sent.length,2);assert.match(sent[1].message,/Nueva predicción/);assert.match(sent[1].message,/\/app\?channel=streamer#markets/);clock.now+=2000;await bot.sync(snapshot);assert.equal(sent.length,2);
  const event={subscription:{type:'channel.chat.message',condition:{user_id:'42'}},event:{broadcaster_user_id:'123',chatter_user_id:'999',message:{text:'!plot'}}},signature=signed(event,'event-1',clock.now);
- assert.equal((await bot.webhook(signature.headers,signature.raw)).status,204);await bot.webhook(signature.headers,signature.raw);await bot.sync(snapshot);assert.equal(sent.length,3);assert.match(sent[2].message,/las predicciones/);assert.match(sent[2].message,/\/join\/twitch\/streamer/);
+ assert.equal((await bot.webhook(signature.headers,signature.raw)).status,204);await bot.webhook(signature.headers,signature.raw);await bot.sync(snapshot);assert.equal(sent.length,3);assert.match(sent[2].message,/las predicciones/);assert.match(sent[2].message,/\/app\?channel=streamer#markets/);
  const bad={...signature.headers,'twitch-eventsub-message-signature':'bad'};assert.equal((await bot.webhook(bad,signature.raw)).status,403);
  const old=signed(event,'old',clock.now-700_000);assert.equal((await bot.webhook(old.headers,old.raw)).status,403);
  await bot.disable(token);clock.now+=31000;const after=signed(event,'after',clock.now);await bot.webhook(after.headers,after.raw);await bot.sync(snapshot);assert.equal(subscriptions.length,0);assert.equal(sent.length,3);
@@ -78,7 +78,7 @@ test('linked viewers bet from chat with !yes/!no and unlinked chatters get the l
   // !plot still answers with the channel link.
   await bot.webhook(chatEvent('!plot','chat-3').headers,chatEvent('!plot','chat-3').raw);
   clock.now+=2000;await bot.sync(()=>[]);
-  assert.match(sent.at(-1)!.message,/\/join\/twitch\/streamer/);
+  assert.match(sent.at(-1)!.message,/\/app\?channel=streamer#markets/);
  }finally{globalThis.fetch=originalFetch;}
 }));
 test('HTTP webhook endpoint preserves raw-body signature and rejects tampering before touching chat',options,()=>fixture(async({docs,bot,token,setIdentity,sent,clock})=>{

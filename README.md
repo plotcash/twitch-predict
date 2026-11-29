@@ -1,23 +1,35 @@
-# Plot · Predicciones en vivo para Twitch
+# Plot
 
-Plot es una app web móvil para participar en las predicciones de un stream. El espectador busca al streamer, abre el enlace del chat o escanea el QR de la transmisión. Puede consultar el mercado desde el navegador del teléfono.
+Plot convierte las predicciones de Twitch en una experiencia para la comunidad del stream. Los espectadores descubren un canal, participan en sus mercados y consultan sus posiciones desde el teléfono. Los streamers pueden compartir un enlace o QR y mostrar un overlay en OBS.
 
-## Durante el stream
+- App: [plot.cash](https://plot.cash/app)
+- Código: [github.com/ram4-dev/twitch-predict](https://github.com/ram4-dev/twitch-predict)
+- Canal: `/s/twitch/:login`; enlace y QR: `/join/twitch/:login`; overlay: `/overlay/twitch/:login`.
 
-- La página del canal vive en `/s/twitch/:login`. El enlace para compartir, `/join/twitch/:login`, abre el canal en el teléfono y muestra un QR en escritorio.
-- El streamer puede usar `/overlay/twitch/:login` como fuente de navegador en OBS.
+## Cómo funciona
 
-## Apuestas y saldo
+1. El espectador abre la app o el enlace de un streamer e inicia sesión con Phantom o con Google/email mediante Pollar, cuando la integración está configurada.
+2. Puede adquirir paquetes de PLOT con SOL desde Phantom o usar Pollar para cargar USDC mediante su rampa fiat y comprar puntos. La disponibilidad depende de la configuración y del proveedor.
+3. Elige una opción y una cantidad de PLOT en un mercado abierto. Al resolverse, consulta el resultado y, si corresponde, reclama el cobro.
+4. El streamer conecta Twitch para gestionar sus predicciones; Plot puede reflejar su ciclo de vida y ofrecer un overlay para la transmisión.
 
-La app web que abre por defecto en `/app` usa puntos de Plot. Cada apuesta, premio y cobro se registra en el saldo interno. Cuando la tesorería está habilitada, el usuario puede comprar o retirar puntos con transferencias en Solana desde `/app#balance`. Ver [compra y retiro de puntos](docs/points-funding.md).
+La integración on-chain de PLOT utiliza Solana **devnet** y un token Token-2022 no transferible. Los saldos y las transacciones de prueba no representan dinero real. La rampa de Pollar configurada para pruebas es un sandbox; no se debe presentar como un pago fiat real. El retiro fiat para streamers es una posibilidad explorada, no una función terminada. Hay además un ledger de puntos anterior y un modo Byte separado: no son el mismo saldo que el PLOT on-chain.
 
-## Integración opcional con Byte
+## Componentes
 
-El repositorio también incluye un modo de mercados en SOL de devnet, disponible en `/byte`. En ese modo Byte administra el pozo y la liquidación. Ver la [guía de Byte](BYTE_MARKETS.md).
+| Componente | Ubicación | Función |
+| --- | --- | --- |
+| Web y UI compartida | `public/`, `src/ui/` | App móvil web, páginas de canal y overlay. |
+| API y worker cloud | `src/cloud/` | Persistencia PostgreSQL, integración Twitch y coordinación de operaciones. |
+| Programa Solana | `programs/plot/` | Emisión de PLOT, mercados, posiciones y liquidación. |
+| Cliente Android | `mobile/` | App Expo con Mobile Wallet Adapter y Seeker Connect. |
+| Extensión histórica | `extension/` | Cliente de navegador y herramientas de publicación. |
+
+La sesión de Pollar se vincula a Plot mediante un desafío y un memo firmado en Solana. Para compras y acciones de mercado, el servidor valida las transacciones y las intenciones contra los datos esperados. La configuración, la disponibilidad del RPC y los límites de patrocinio determinan qué operaciones se pueden ejecutar.
 
 ## Desarrollo local
 
-Con Node.js 22 o posterior, npm y Portless instalados, ejecutá:
+Requisitos: Node.js 22 o posterior, npm y [Portless](https://github.com/vercel-labs/portless). Desde la raíz:
 
 ```sh
 npm ci
@@ -25,20 +37,25 @@ npm run build
 npm run dev
 ```
 
-Abrí la URL que imprime Portless. La portada está en `/`, la app en `/app` y el recorrido con datos de ejemplo en `/mobile-preview.html`. Para trabajar con Byte usá `npm run dev:byte` y la configuración de la guía de Byte. El panel de ese modo está en `/byte`.
+Abrí la URL que imprime Portless. La portada está en `/`, la app en `/app` y el recorrido con datos de ejemplo en `/mobile-preview.html`. Las pantallas de ejemplo no ejecutan transacciones. La configuración de muestra está en [`.env.example`](.env.example); no contiene todo lo necesario para habilitar el stack cloud y on-chain.
 
-## Android y Seeker
+Para habilitar Pollar se necesita `POLLAR_PUBLISHABLE_KEY` y configurar los orígenes y redirecciones en el proveedor. Las compras on-chain requieren además una configuración de devnet, PostgreSQL y claves de servidor. Consultá la [guía de integración on-chain](docs/plot-onchain-integration.md) y el [plan y registro de pruebas de Pollar](docs/pollar-fiat-ramps-plan.md); este último contiene propuestas e hitos históricos, no una descripción normativa del estado actual. Las claves privadas y credenciales deben inyectarse mediante `vault-env` o el gestor de secretos del entorno, sin versionarlas.
 
-El cliente nativo de Expo está en `mobile/`. Integra Mobile Wallet Adapter y Seeker Connect. Los pasos para compilar el APK, configurar el gateway y distinguir las pruebas de emulador de las pruebas con dispositivo físico están en la [guía de Android](docs/mobile/implementation.md).
+El [modo Byte](BYTE_MARKETS.md) usa mercados en SOL devnet y administra su propia liquidación. Para iniciarlo en desarrollo se usa `npm run dev:byte` y su configuración específica. La [guía de financiación del ledger anterior](docs/points-funding.md) describe sus compras y retiros; no debe confundirse con el checkout PLOT on-chain.
 
-## Pruebas
+## Validación
 
 ```sh
 npm run check
-npx playwright install chromium firefox webkit
+npx playwright install chromium
 npm run test:e2e
+npm run check:mobile
 ```
 
-Playwright inicia un servidor de pruebas aislado con Portless. El modo predeterminado usa Chromium. La suite incluye recorridos web y pruebas específicas de la extensión histórica. Para interpretar las firmas y confirmaciones de prueba, distinguí el RPC simulado de una transacción pública en devnet.
+`check` ejecuta typecheck, lint, pruebas y build. La suite Playwright usa un servidor de prueba aislado; algunas pruebas requieren dependencias o configuración adicionales. Una prueba simulada, una prueba local y una transacción real en devnet son evidencias diferentes. Para reproducir la integración completa con PostgreSQL y un validador Solana, seguí la [guía on-chain](docs/plot-onchain-integration.md). Sus recibos y limitaciones reflejan el momento en que se ejecutaron, no garantizan el estado actual del despliegue.
 
-La [documentación histórica de la extensión](docs/legacy/browser-extension.md) conserva las instrucciones de instalación, operación local y publicación en Chrome Web Store. El historial de fases y recibos está en [docs/history/](docs/history/); los recibos de despliegue, en [docs/deployment/](docs/deployment/).
+## Más documentación
+
+- [Android y Seeker](docs/mobile/implementation.md): compilación, gateway y pruebas en emulador y dispositivo.
+- [Extensión de navegador](docs/legacy/browser-extension.md): instalación, operación y publicación.
+- [Historial](docs/history/) y [despliegues](docs/deployment/): registros y recibos anteriores.

@@ -446,3 +446,5 @@ html,body{margin:0;min-width:0;background:#080808;color:#f2f2f2}*{box-sizing:bor
 .phone-share .phone-connected-status{min-width:0}
 
 .phone-phantom-note{margin:10px 4px 0;color:#b0a8a2;font-size:12px;line-height:1.4}
+
+.phone-sign-in .auth-social{display:flex;flex-direction:column;align-items:flex-start;gap:12px}

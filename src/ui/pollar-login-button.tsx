@@ -10,12 +10,15 @@ export function PollarLoginButton({onSession,busy=false}:{onSession:(session:{wa
  const [working,setWorking]=useState(false);
  const [error,setError]=useState('');
  const attempted=useRef('');
+ const userInitiated=useRef(false);
 
 
  const solana=wallets.find(wallet=>wallet.chain==='SOLANA');
 
  async function signIn(){
+  userInitiated.current=true;
   if(!isAuthenticated){openLoginModal();return;}
+  attempted.current=solana?.address??'creating';
   setWorking(true);setError('');
   try{
    if(!verified)throw new Error('Esperá a que se confirme tu sesión y volvé a intentar.');
@@ -31,7 +34,7 @@ export function PollarLoginButton({onSession,busy=false}:{onSession:(session:{wa
  }
 
  useEffect(()=>{
-  if(!isAuthenticated||!verified||attempted.current)return;
+  if(!userInitiated.current||!isAuthenticated||!verified||attempted.current)return;
   attempted.current=solana?.address??'creating';
   void signIn();
  }, [isAuthenticated,verified,solana?.address]);

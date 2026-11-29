@@ -1,0 +1,1 @@
+export function usePollar(){return {isAuthenticated:true,verified:true,wallets:[],openLoginModal:()=>{},getClient:()=>({}),createWallet:async()=>{(window as unknown as {walletCreations:number}).walletCreations++;throw new Error('Test wallet creation');}};}

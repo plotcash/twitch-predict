@@ -89,7 +89,7 @@ export function AuthGate({onSignedIn}:{onSignedIn:()=>Promise<void>|void}){
    const signature=btoa(String.fromCharCode(...new Uint8Array(signed.signature)));
    const result=await request<Login>('/api/auth/verify',{challengeId:challenge.challengeId,signature});
    const previous=localStorage.getItem('pointsToken');if(previous&&previous!==result.token)localStorage.setItem('previousPointsToken',previous);
-   localStorage.setItem('pointsToken',result.token);setLogin(result);await finish(result);
+   localStorage.setItem('pointsToken',result.token);localStorage.setItem('plotLoginMethod','phantom');setLogin(result);await finish(result);
   }catch(problem){const failure=problem as Error&{code?:number};setError(failure.code===4001?'Cancelaste la conexión o la firma. Podés volver a intentar.':failure.message);setPhase('ready');}
  };
  // Deep links from the profile land straight on the provider, so a connect row is one click.
@@ -115,7 +115,7 @@ export function AuthGate({onSignedIn}:{onSignedIn:()=>Promise<void>|void}){
   <p>Access your points and bets from chat, the extension and the dashboard.</p>
   <div className="auth-social" role="group" aria-label="Formas de entrar">
    <button type="button" disabled={busy||!flowReady} onClick={()=>void connect()}>{busy?'Connecting…':'Continue with Phantom'}</button>
-   {pollarKey?<PollarProvider client={{apiKey:pollarKey}}><PollarLoginButton busy={busy||!flowReady} onSession={async session=>{localStorage.setItem('pointsToken',session.token);if(flowId)await completeExtensionFlow(flowId);await finish({token:session.token,account:{id:'',wallet:session.wallet}});}}/></PollarProvider>:<p role="status">Acceso con Pollar no disponible.</p>}
+   {pollarKey?<PollarProvider client={{apiKey:pollarKey}}><PollarLoginButton busy={busy||!flowReady} onSession={async session=>{localStorage.setItem('pointsToken',session.token);localStorage.setItem('plotLoginMethod','pollar');if(flowId)await completeExtensionFlow(flowId);await finish({token:session.token,account:{id:'',wallet:session.wallet}});}}/></PollarProvider>:<p role="status">Acceso con Pollar no disponible.</p>}
   </div>
   {error&&<p className="auth-error" role="alert">{error}</p>}
  </section>;

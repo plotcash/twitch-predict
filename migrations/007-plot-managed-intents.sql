@@ -18,3 +18,4 @@ CREATE TABLE IF NOT EXISTS plot_managed_intents (
 CREATE UNIQUE INDEX IF NOT EXISTS plot_managed_intents_signature
   ON plot_managed_intents (signature)
   WHERE signature IS NOT NULL;
+REVOKE ALL ON plot_managed_intents FROM PUBLIC;

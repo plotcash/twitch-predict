@@ -7,9 +7,9 @@ const readU64=(data:Uint8Array,offset:number)=>{let value=0n;for(let i=7;i>=0;i-
 const discriminator={place_prediction:Buffer.from([79,46,195,197,50,91,88,229]),claim:Buffer.from([62,198,214,193,213,159,108,210])};
 export type PlotSigningPolicy = {program:PublicKey;mint:PublicKey};
 /** Pin program/mint and bind every instruction account and argument to the reviewed request. */
-export function validatePlotTransaction(tx:Transaction, request:PlotRequest, policy:PlotSigningPolicy) {
+export function validatePlotTransaction(tx:Transaction, request:PlotRequest, policy:PlotSigningPolicy,options:{managed?:boolean}={}) {
  const owner=new PublicKey(request.wallet), ix=tx.instructions[0];
- if(tx.instructions.length!==1||!ix||!ix.programId.equals(policy.program)||!tx.feePayer||tx.feePayer.equals(owner))throw new Error('La transacción no corresponde al programa PLOT configurado.');
+ if(tx.instructions.length!==1||!ix||!ix.programId.equals(policy.program)||!tx.feePayer||(options.managed?!tx.feePayer.equals(owner):tx.feePayer.equals(owner)))throw new Error('La transacción no corresponde al programa PLOT configurado.');
  const pda=(...seeds:Buffer[])=>PublicKey.findProgramAddressSync(seeds,policy.program)[0];
  const config=pda(Buffer.from('config')),market=pda(Buffer.from('market'),config.toBuffer(),Buffer.from(request.parameters.marketIdentity,'hex')),position=pda(Buffer.from('position'),market.toBuffer(),owner.toBuffer());
  const token=PublicKey.findProgramAddressSync([owner.toBuffer(),TOKEN.toBuffer(),policy.mint.toBuffer()],ATA)[0];

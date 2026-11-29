@@ -9,6 +9,7 @@ import type {TwitchProjection} from './twitch.js';
 import type {Pool} from 'pg';
 import {twitchMarketHash} from './identity.js';
 import {PointsSessionError} from '../../points-identity.js';
+import {PLOT_PACKAGES} from '../../plot/packages.js';
 
 export interface PlotActor { id:string; wallet:string|null; twitch:{id:string}|null }
 export interface PlotRouterDependencies {
@@ -27,14 +28,14 @@ export interface PlotRouterDependencies {
  /** Explicitly enabled in test deployments only. */
  allowMockConfirmation:boolean;
 }
-const packages={small:'600',medium:'400'} as const;
-const input=z.object({idempotencyKey:z.string().min(1).max(128),package:z.enum(['small','medium'])}).strict();
+const packages={small:'600',medium:'400',...Object.fromEntries(Object.entries(PLOT_PACKAGES).map(([id,p])=>[id,p.plot]))} as Record<string,string>;
+const input=z.object({idempotencyKey:z.string().min(1).max(128),package:z.enum(['small','medium','plot-1000','plot-3000','plot-5000'])}).strict();
 const key=(actor:string,id:string)=>createHash('sha256').update(JSON.stringify([actor,id])).digest('hex');
 export function plotRouter(deps:PlotRouterDependencies){
  const router=Router();
  router.get('/packages',(_req,res)=>{
   const configured=deps.sol?.packages()??[],usdc=deps.usdc?.packages()??[];
-  res.json({network:'devnet',solEnabled:!!deps.sol,usdcEnabled:!!deps.usdc,packages:(['small','medium'] as const).map(id=>({id,plot:packages[id],lamports:configured.find(p=>p.plot===packages[id])?.lamports??null,usdc:usdc.find(p=>p.plot===packages[id])?.units??null}))});
+  res.json({network:'devnet',solEnabled:!!deps.sol,usdcEnabled:!!deps.usdc,packages:Object.keys(PLOT_PACKAGES).map(id=>({id,plot:packages[id],lamports:configured.find(p=>p.plot===packages[id])?.lamports??null,usdc:usdc.find(p=>p.plot===packages[id])?.units??null}))});
  });
  router.get('/account',async(req,res)=>{try{
   const actor=await deps.actor(req);if(!actor.wallet){res.status(403).json({error:'Wallet no verificada'});return;}

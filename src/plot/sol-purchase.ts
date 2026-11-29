@@ -4,10 +4,11 @@ import {PublicKey,SystemInstruction,SystemProgram,Transaction} from '@solana/web
 import type {PlotAuthenticatedTransport} from '../../mobile/src/lib/plot-account-client.js';
 import type {PlotStorage} from '../../mobile/src/lib/plot-fixture-client.js';
 import {formatSol} from './ui-bridge.js';
+import type {NewPlotPackageId} from './packages.js';
 
 export {formatSol};
 const memoProgram=new PublicKey('MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr');
-export type SolPurchase={key:string;package:'small'|'medium';currency?:'SOL'|'USDC';stage:'creating'|'pending'|'quoted'|'signed'|'submitted'|'finalized'|'expired_absent';orderId?:string;broadcastOutcome?:'not_sent'|'unknown'|'preflight_rejected';quote?:{transaction:string;recipient:string;lamports:string;expiresAt:string};signed?:string;signature?:string};
+export type SolPurchase={key:string;package:'small'|'medium'|NewPlotPackageId;currency?:'SOL'|'USDC';stage:'creating'|'pending'|'quoted'|'signed'|'submitted'|'finalized'|'expired_absent';orderId?:string;broadcastOutcome?:'not_sent'|'unknown'|'preflight_rejected';quote?:{transaction:string;recipient:string;lamports:string;expiresAt:string};signed?:string;signature?:string};
 export class DefinitivePreflightError extends Error {}
 export interface SolPurchaseWallet {connect():Promise<{publicKey:PublicKey}>;signTransaction(tx:Transaction):Promise<Transaction>}
 export interface SolPurchaseBroadcast {send(bytes:Uint8Array):Promise<string>;expiredAbsent(signature:string,blockhash:string):Promise<boolean>}

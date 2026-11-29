@@ -14,7 +14,7 @@ const config=cloudConfig(),documents=new Documents(config.database,config.namesp
 await documents.migrate();
 const plotRuntime=process.env.PLOT_ONCHAIN_WORKER_ENABLED==='true'?await createPlotRuntimeFromEnv(documents,process.env).catch(()=>{console.error('PLOT test runtime configuration or RPC unavailable');process.exit(1);}):null;
 if(process.env.PLOT_ONCHAIN_WORKER_ENABLED==='true'&&!plotRuntime)throw new Error('PLOT_ONCHAIN_ENABLED required for worker');
-const bot=new CloudTwitchBot(documents,{clientId:process.env.TWITCH_CLIENT_ID??'',clientSecret:process.env.TWITCH_CLIENT_SECRET??'',origin:config.origin});
+const bot=new CloudTwitchBot(documents,{clientId:process.env.TWITCH_CLIENT_ID??'',clientSecret:process.env.TWITCH_CLIENT_SECRET??'',origin:config.origin,onchain:process.env.PLOT_ONCHAIN_ENABLED==='true'});
 let stopping=false,lost=false,lastPlotSubscriptionCheck=0;
 process.on('SIGTERM',()=>{stopping=true;});process.on('SIGINT',()=>{stopping=true;});
 // Chat has its own lease and cadence, so a slow prediction source cannot delay replies.

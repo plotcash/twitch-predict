@@ -24,5 +24,7 @@ COPY --from=build /app/dist/cloud ./dist/cloud
 COPY --from=build /app/dist/web ./dist/web
 COPY extension/manifest.json ./extension/manifest.json
 COPY migrations ./migrations
+COPY scripts/check-plot-idl.mjs ./scripts/check-plot-idl.mjs
+COPY programs/plot/idl/plot.json ./programs/plot/idl/plot.json
 USER node
 CMD ["sh", "-c", "node dist/cloud/${PLOT_PROCESS:-server}.js"]

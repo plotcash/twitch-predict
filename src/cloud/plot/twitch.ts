@@ -8,13 +8,13 @@ export interface VerifiedTwitchSource { poll():Promise<TwitchEvent[]> }
 export interface PlotMarketChain { lock(broadcaster:string,prediction:string):Promise<void|string>; resolve(broadcaster:string,prediction:string,winner:string):Promise<void|string>; cancel(broadcaster:string,prediction:string):Promise<void|string> }
 export class TwitchProjection {
  constructor(private pool:Pool,private namespace:string){}
- async register(actor:{wallet:string|null;twitch:{id:string}|null},input:{broadcaster:string;prediction:string;outcomes:string[];closesAt:string;timeoutAt:string}){
+ async register(actor:{wallet:string|null;twitch:{id:string}|null},input:{broadcaster:string;prediction:string;outcomes:string[];closesAt:string;timeoutAt:string;title?:string;labels?:Record<string,string>}){
   if(!actor.wallet||actor.twitch?.id!==input.broadcaster)throw new Error('Broadcaster and wallet verification required');
   const close=Date.parse(input.closesAt),timeout=Date.parse(input.timeoutAt);
   if(!input.prediction||input.outcomes.length<2||input.outcomes.length>6||new Set(input.outcomes).size!==input.outcomes.length||input.outcomes.some(x=>!x)||!Number.isFinite(close)||!Number.isFinite(timeout)||close>=timeout)throw new Error('Invalid market');
-  const result=await this.pool.query(`INSERT INTO plot_private.plot_twitch_markets(namespace,broadcaster,prediction,wallet,outcomes,closes_at,timeout_at)
-   VALUES($1,$2,$3,$4,$5::jsonb,$6,$7) ON CONFLICT(namespace,broadcaster,prediction) DO UPDATE SET prediction=excluded.prediction
-   WHERE plot_twitch_markets.wallet=excluded.wallet AND plot_twitch_markets.outcomes=excluded.outcomes AND plot_twitch_markets.closes_at=excluded.closes_at AND plot_twitch_markets.timeout_at=excluded.timeout_at RETURNING prediction`,[this.namespace,input.broadcaster,input.prediction,actor.wallet,JSON.stringify(input.outcomes),input.closesAt,input.timeoutAt]);
+  const result=await this.pool.query(`INSERT INTO plot_private.plot_twitch_markets(namespace,broadcaster,prediction,wallet,outcomes,closes_at,timeout_at,title,outcome_labels)
+   VALUES($1,$2,$3,$4,$5::jsonb,$6,$7,$8,$9::jsonb) ON CONFLICT(namespace,broadcaster,prediction) DO UPDATE SET prediction=excluded.prediction
+   WHERE plot_twitch_markets.wallet=excluded.wallet AND plot_twitch_markets.outcomes=excluded.outcomes AND plot_twitch_markets.closes_at=excluded.closes_at AND plot_twitch_markets.timeout_at=excluded.timeout_at AND plot_twitch_markets.title IS NOT DISTINCT FROM excluded.title AND plot_twitch_markets.outcome_labels IS NOT DISTINCT FROM excluded.outcome_labels RETURNING prediction`,[this.namespace,input.broadcaster,input.prediction,actor.wallet,JSON.stringify(input.outcomes),input.closesAt,input.timeoutAt,input.title??null,JSON.stringify(input.labels??null)]);
   if(!result.rowCount)throw new Error('Market conflict');
  }
  async ingest(event:TwitchEvent){
@@ -36,11 +36,18 @@ export class TwitchProjection {
 }
 
 export type ChainMarketState={phase:'open'|'locked'|'resolved'|'canceled';winner?:string};
-export interface ReconciledPlotMarketChain extends PlotMarketChain { read(broadcaster:string,prediction:string):Promise<ChainMarketState> }
+export interface ReconciledPlotMarketChain extends PlotMarketChain { read(broadcaster:string,prediction:string):Promise<ChainMarketState>;exists?(broadcaster:string,prediction:string):Promise<boolean>;create?(input:{broadcaster:string;prediction:string;outcomes:string[];close:number;timeout:number;wallet:string}):Promise<string> }
 /** A cycle only submits the next operation after observing chain state; adapters reconcile ambiguous submissions. */
 export async function reconcileTwitchMarkets(pool:Pool,namespace:string,chain:ReconciledPlotMarketChain,now=Date.now()){
  const {rows}=await pool.query('SELECT * FROM plot_private.plot_twitch_markets WHERE namespace=$1',[namespace]);
  for(const m of rows){
+  if(chain.exists&&chain.create&&!await chain.exists(m.broadcaster,m.prediction)){
+   const close=Math.floor(new Date(m.closes_at).getTime()/1000),timeout=Math.floor(new Date(m.timeout_at).getTime()/1000);
+   if(m.phase!=='open'||close<=Math.floor(now/1000)+15||timeout<=close)continue;
+   const reserved=await pool.query('INSERT INTO plot_private.plot_chain_commands(namespace,broadcaster,prediction,operation,decision) VALUES($1,$2,$3,$4,$5) ON CONFLICT DO NOTHING RETURNING operation',[namespace,m.broadcaster,m.prediction,'create','create']);
+   if(reserved.rowCount){const signature=await chain.create({broadcaster:m.broadcaster,prediction:m.prediction,outcomes:m.outcomes,close,timeout,wallet:m.wallet});await pool.query('UPDATE plot_private.plot_chain_commands SET signature=$5 WHERE namespace=$1 AND broadcaster=$2 AND prediction=$3 AND operation=$4',[namespace,m.broadcaster,m.prediction,'create',signature]);}
+   continue;
+  }
   const state=await chain.read(m.broadcaster,m.prediction);
   if(state.phase==='resolved'||state.phase==='canceled')continue;
   let operation:'lock'|'cancel'|'resolve'|null=null,decision='';

@@ -10,6 +10,7 @@ import {PhoneGlass as Glass} from './components/phone-glass.js';
 import {PlotMarketCard} from './components/plot-market-card.js';
 import {PlotResolutionCard} from './components/plot-resolution-card.js';
 import {PollarLoginButton} from './pollar-login-button.js';
+import {usePollar} from '@pollar/react';
 import {OutcomeFrame} from './vendor/corsair/outcome-frame.js';
 import {LiquidGlass} from './vendor/opaline/liquid-glass.js';
 import {useActiveIndicator} from './vendor/opaline/use-active-indicator.js';
@@ -26,6 +27,11 @@ function formatUsdc(units:string):string {
 function formatDate(iso:string):string {
  const d=new Date(iso);
  return Number.isNaN(d.getTime())?'Sin datos':new Intl.DateTimeFormat('es-AR',{day:'2-digit',month:'short',hour:'2-digit',minute:'2-digit'}).format(d);
+}
+
+function PollarRampButton(){
+ const {openRampModal,isAuthenticated,verified}=usePollar();
+ return <Button type="button" variant="secondary" disabled={!isAuthenticated||!verified} onClick={()=>openRampModal({direction:'buy',asset:'USDC'})}>Comprar USDC con dinero</Button>;
 }
 
 function SolCheckoutPanel({
@@ -72,7 +78,7 @@ function SolCheckoutPanel({
       {purchase.stage==='creating'?'Creando orden de compra en el servidor…':
        purchase.stage==='pending'?'Orden creada; falta preparar la transferencia vinculada.':
        purchase.stage==='signed'?purchase.broadcastOutcome==='preflight_rejected'?'La simulación previa rechazó el envío; no se transmitió un segundo pago.':'Firma guardada localmente; podés reenviar los mismos bytes o revisar el crédito.':
-       'Pago enviado a Solana Devnet; esperando confirmación finalizada y acreditación idempotente.'}
+       purchase.stage==='submitted'&&!purchase.signature?'El resultado del envío es incierto. Revisá la operación en Pollar antes de intentar otro pago.':'Pago enviado a Solana Devnet; esperando confirmación finalizada y acreditación idempotente.'}
      </p>
     )}
     <div style={{display:'flex',flexWrap:'wrap',gap:10}}>
@@ -80,7 +86,7 @@ function SolCheckoutPanel({
      {purchase.stage==='pending'&&<Button type="button" disabled={busy} onClick={()=>{void actions.quotePurchase();}}>Preparar cotización</Button>}
      {purchase.stage==='quoted'&&purchase.quote&&<Button type="button" disabled={busy} onClick={()=>{void actions.payPurchase();}}>Firmar y enviar pago</Button>}
      {purchase.stage==='signed'&&<Button type="button" disabled={busy} onClick={()=>{void actions.retryPurchaseBroadcast();}}>Reintentar envío firmado</Button>}
-     {['signed','submitted'].includes(purchase.stage)&&<Button type="button" variant={purchase.stage==='submitted'?'default':'secondary'} disabled={busy} onClick={()=>{void actions.reconcilePurchase();}}>Revisar pago y crédito</Button>}
+     {['signed','submitted'].includes(purchase.stage)&&purchase.signature&&<Button type="button" variant={purchase.stage==='submitted'?'default':'secondary'} disabled={busy} onClick={()=>{void actions.reconcilePurchase();}}>Revisar pago y crédito</Button>}
      {purchase.stage==='signed'&&purchase.broadcastOutcome==='preflight_rejected'&&<><Button type="button" disabled={busy} onClick={()=>{void actions.quotePurchase();}}>Preparar cotización</Button><Button type="button" variant="secondary" disabled={busy} onClick={()=>{void actions.expirePurchaseAbsent();}}>Comprobar vencimiento</Button></>}
      {['creating','pending','quoted'].includes(purchase.stage)&&<Button type="button" variant="secondary" disabled={busy} onClick={()=>{void actions.abandonPurchase();}}>Cancelar orden sin firmar</Button>}
     </div>
@@ -489,7 +495,7 @@ export function PlotPhoneApp({
    ):section==='wallet'?(
     <section className="phone-funding funding-page" aria-label="Saldo PLOT">
      <h2 className="funding-title">Saldo PLOT en Devnet</h2>
-     <p>Puntos PLOT Token-2022 no transferibles. Se compran exclusivamente con SOL de Devnet y están separados de puntos internos y Byte.</p>
+     <p>Comprá USDC con dinero y usalo para comprar PLOT en Solana Devnet.</p>
      <section className="funding-summary" aria-label="Resumen de cuenta">
       <div>
        <span>Saldo disponible</span>
@@ -508,15 +514,13 @@ export function PlotPhoneApp({
        ):(
         <div style={{display:'grid',gap:10}}>
          {pollarEnabled&&<PollarLoginButton busy={state.busy} onSession={session=>actions.loginWithSession(session)}/>}
-         <p style={{margin:0,fontSize:12,opacity:.75,textAlign:'center'}}>o con tu wallet de Devnet</p>
-         <Button type="button" disabled={state.busy||!state.configured||state.wallets.length===0} onClick={()=>{void actions.login(state.selectedWalletId);}}>
-          Iniciar sesión con wallet
-         </Button>
+
         </div>
        )}
       </div>
      </section>
      <div className="funding-layout">
+      {pollarEnabled&&state.wallet&&<PollarRampButton/>}
       <SolCheckoutPanel state={state} actions={actions}/>
       <Glass className="funding-panel">
        <h2>Condiciones de operación</h2>
@@ -544,15 +548,13 @@ export function PlotPhoneApp({
       <div className="phone-connected-row" data-connected={state.wallet?'true':'false'}>
        <span className="phone-connected-icon" aria-hidden="true"><Wallet size={18}/></span>
        <span className="phone-connected-label">Wallet Solana</span>
-       <small className="phone-connected-status">{state.wallet??(state.wallets.length===0?'No detectada':'Sin conectar')}</small>
+       <small className="phone-connected-status">{state.wallet??'Sin conectar'}</small>
        {state.wallet?(
         <button type="button" className="phone-connected-action phone-connected-disconnect" disabled={state.busy} onClick={()=>{void actions.disconnect();}}>
          Desconectar
         </button>
        ):(
-        <button type="button" className="phone-connected-action" disabled={state.busy||!state.configured||state.wallets.length===0} onClick={()=>{void actions.login(state.selectedWalletId);}}>
-         Conectar
-        </button>
+        pollarEnabled?<PollarLoginButton busy={state.busy} onSession={session=>actions.loginWithSession(session)}/>:<span>Acceso no disponible</span>
        )}
       </div>
      </section>
@@ -569,33 +571,9 @@ export function PlotPhoneApp({
      {!state.wallet?(
       <div className="phone-sign-in" style={{marginBottom:16}}>
        <h2>PLOT en Devnet</h2>
-       <p>Iniciá sesión con tu wallet de Devnet para comprar PLOT con SOL, predecir sin pagar comisión de red y cobrar tus resultados.</p>
+       <p>Iniciá sesión con Google o email para comprar PLOT, participar y cobrar tus resultados.</p>
        <div className="phone-sign-in-actions">
-        {state.wallets.length>1&&(
-         <label style={{display:'grid',gap:6,fontSize:13}}>
-          Wallet compatible
-          <select
-           aria-label="Wallet"
-           value={state.selectedWalletId}
-           disabled={state.busy}
-           onChange={e=>{void actions.selectWallet(e.target.value);}}
-           className="plot-input"
-           style={{background:'#181614',color:'#f4f0ed',borderColor:'rgb(255 255 255 / .2)'}}
-          >
-           {state.wallets.map(w=><option key={w.id} value={w.id}>{w.name}</option>)}
-          </select>
-         </label>
-        )}
-        {pollarEnabled&&<PollarLoginButton busy={state.busy} onSession={session=>actions.loginWithSession(session)}/>}
-        <p style={{margin:0,fontSize:12,opacity:.75}}>o con tu wallet de Devnet</p>
-        <Button
-         type="button"
-         disabled={state.busy||!state.configured||state.wallets.length===0}
-         onClick={()=>{void actions.login(state.selectedWalletId);}}
-        >
-         Iniciar sesión con wallet
-        </Button>
-        {state.wallets.length===0&&<p role="status" style={{margin:0,fontSize:13}}>No encontramos una wallet compatible con Solana Devnet.</p>}
+        {pollarEnabled?<PollarLoginButton busy={state.busy} onSession={session=>actions.loginWithSession(session)}/>:<p role="status">El acceso con Pollar no está disponible.</p>}
        </div>
       </div>
      ):(

@@ -2,7 +2,7 @@
 import {createHash} from 'node:crypto';
 import {Connection,PublicKey,SystemProgram,Transaction,TransactionInstruction,type AccountInfo,type Keypair} from '@solana/web3.js';
 import type {CreditReceipt,PlotChain} from './chain.js';
-import {twitchMarketHash} from './identity.js';
+import {twitchMarketHash,twitchOutcomeHash} from './identity.js';
 import type {ChainMarketState,ReconciledPlotMarketChain} from './twitch.js';
 
 export const TOKEN_2022=new PublicKey('TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb');
@@ -27,6 +27,13 @@ export function creditInstruction(args:{program:PublicKey;authority:PublicKey;mi
 export function changeMarketInstruction(args:{program:PublicKey;actor:PublicKey;identity:string;operation:'lock_market'|'cancel_market'}){
  const a=plotAddresses(args.program);return new TransactionInstruction({programId:args.program,keys:[meta(args.actor,true),meta(a.config),meta(a.market(args.identity),false,true)],data:hash(`global:${args.operation}`)});
 }
+export function createMarketInstruction(args:{program:PublicKey;operator:PublicKey;identity:string;options:string[];close:number;timeout:number;streamer:PublicKey}){
+ const {program,operator,identity,options,close,timeout,streamer}=args;
+ if(options.length<2||options.length>6||new Set(options).size!==options.length||!Number.isSafeInteger(close)||!Number.isSafeInteger(timeout)||close<=0||timeout<=close||streamer.equals(PublicKey.default))throw new Error('Invalid market terms');
+ const count=Buffer.alloc(4),times=Buffer.alloc(16);count.writeUInt32LE(options.length);times.writeBigInt64LE(BigInt(close),0);times.writeBigInt64LE(BigInt(timeout),8);
+ const a=plotAddresses(program);
+ return new TransactionInstruction({programId:program,keys:[meta(operator,true,true),meta(a.config),meta(a.market(identity),false,true),meta(SystemProgram.programId)],data:Buffer.concat([hash('global:create_market'),seed(identity),count,...options.map(seed),times,streamer.toBuffer()])});
+}
 export function resolveInstruction(args:{program:PublicKey;resolver:PublicKey;identity:string;mint:PublicKey;treasury:PublicKey;streamer:PublicKey;winner:number}){
  if(!Number.isInteger(args.winner)||args.winner<0||args.winner>5)throw new Error('Invalid option');
  const a=plotAddresses(args.program);return new TransactionInstruction({programId:args.program,keys:[meta(args.resolver,true),meta(a.config),meta(a.market(args.identity),false,true),meta(args.mint,false,true),meta(args.treasury),meta(args.streamer),meta(token2022Ata(args.treasury,args.mint),false,true),meta(token2022Ata(args.streamer,args.mint),false,true),meta(a.mintAuthority),meta(TOKEN_2022)],data:Buffer.concat([hash('global:resolve_market'),Buffer.from([args.winner])])});
@@ -35,6 +42,7 @@ function checkedAccount(account:AccountInfo<Buffer>|null,program:PublicKey,name:
  if(!account)return null;if(!account.owner.equals(program)||account.data.length<minLength||!account.data.subarray(0,8).equals(hash(`account:${name}`)))throw new Error(`Invalid ${name} account`);return account.data;
 }
 export type MarketBinding={identity:string; optionHashes:Record<string,string>};
+class MarketNotInitializedError extends Error {}
 /** No network or key is selected here. The integrator supplies a verified RPC and authority-specific sender. */
 export interface PlotSolanaTransport { account(address:PublicKey):Promise<AccountInfo<Buffer>|null>; send(instruction:TransactionInstruction,authority:'payment'|'resolver'):Promise<string>; sendMany?(instructions:TransactionInstruction[],authority:'payment'|'resolver'):Promise<string> }
 export class SolanaPlotAdapter implements PlotChain,ReconciledPlotMarketChain {
@@ -60,10 +68,25 @@ export class SolanaPlotAdapter implements PlotChain,ReconciledPlotMarketChain {
   await this.assertConfig();
   const binding=await this.config.binding(broadcaster,prediction),a=plotAddresses(this.config.program),data=checkedAccount(await this.transport.account(a.market(binding.identity)),this.config.program,'Market',449);
   if(binding.identity!==twitchMarketHash(broadcaster,prediction))throw new Error('Market identity mapping mismatch');
-  if(!data||!data.subarray(8,40).equals(a.config.toBuffer())||data[40]!==1||!data.subarray(41,73).equals(seed(binding.identity)))throw new Error('Market account mismatch');
+  if(!data)throw new MarketNotInitializedError('Market not initialized');
+  if(!data.subarray(8,40).equals(a.config.toBuffer())||data[40]!==1||!data.subarray(41,73).equals(seed(binding.identity)))throw new Error('Market account mismatch');
   const count=data[297];if(count<2||count>6)throw new Error('Invalid option count');
   const state=data[446],winner=data[447];if(state>3||state===2&&winner>=count)throw new Error('Invalid market state');
   return {binding,data,count,state,winner};
+ }
+ async exists(broadcaster:string,prediction:string){
+  await this.assertConfig();const binding=await this.config.binding(broadcaster,prediction);
+  if(binding.identity!==twitchMarketHash(broadcaster,prediction))throw new Error('Market identity mapping mismatch');
+  const data=checkedAccount(await this.transport.account(plotAddresses(this.config.program).market(binding.identity)),this.config.program,'Market',449);
+  if(!data)return false;
+  // An existing PDA must be fully validated before it can be acted upon.
+  await this.market(broadcaster,prediction);return true;
+ }
+ async create(input:{broadcaster:string;prediction:string;outcomes:string[];close:number;timeout:number;wallet:string}){
+  await this.assertConfig();const binding=await this.config.binding(input.broadcaster,input.prediction);
+  if(binding.identity!==twitchMarketHash(input.broadcaster,input.prediction)||input.outcomes.length!==Object.keys(binding.optionHashes).length)throw new Error('Market binding mismatch');
+  const options=input.outcomes.map(id=>{const expected=twitchOutcomeHash(input.broadcaster,input.prediction,id);if(binding.optionHashes[id]!==expected)throw new Error('Outcome binding mismatch');return expected;});
+  return this.transport.send(createMarketInstruction({program:this.config.program,operator:this.config.resolver,identity:binding.identity,options,close:input.close,timeout:input.timeout,streamer:new PublicKey(input.wallet)}),'resolver');
  }
  async read(broadcaster:string,prediction:string):Promise<ChainMarketState>{
   const m=await this.market(broadcaster,prediction),phase=(['open','locked','resolved','canceled'] as const)[m.state];
@@ -90,7 +113,9 @@ export class SolanaPlotAdapter implements PlotChain,ReconciledPlotMarketChain {
   if(token){if(!token.owner.equals(TOKEN_2022)||token.data.length<165||!token.data.subarray(0,32).equals(this.config.mint.toBuffer())||!token.data.subarray(32,64).equals(owner.toBuffer())||![1,2].includes(token.data[108]))throw new Error('Invalid PLOT token account');balance=token.data.readBigUInt64LE(64).toString();}
   const positions:{marketId:string;optionId:string;optionIndex:number;sequence:string;stake:string;payout:string|null;claimed:boolean;chainStatus:ChainMarketState['phase']}[]=[];
   for(const item of markets){
-   const m=await this.market(item.broadcaster,item.prediction),marketAddress=addresses.market(m.binding.identity);
+   let m:Awaited<ReturnType<SolanaPlotAdapter['market']>>;
+   try{m=await this.market(item.broadcaster,item.prediction);}catch(error){if(error instanceof MarketNotInitializedError)continue;throw error;}
+   const marketAddress=addresses.market(m.binding.identity);
    const data=checkedAccount(await this.transport.account(addresses.position(marketAddress,owner)),this.config.program,'Position',92);if(!data)continue;
    if(data[8]!==1||!data.subarray(9,41).equals(marketAddress.toBuffer())||!data.subarray(41,73).equals(owner.toBuffer())||data[73]>=m.count||![0,1].includes(data[90]))throw new Error('Invalid position');
    const optionHash=m.data.subarray(105+data[73]*32,137+data[73]*32).toString('hex'),optionId=Object.entries(m.binding.optionHashes).find(([,value])=>value===optionHash)?.[0];

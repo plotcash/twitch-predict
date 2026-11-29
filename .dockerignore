@@ -13,6 +13,13 @@
 !Dockerfile.backup
 
 !migrations/**
+!programs/
+programs/*
+!programs/plot/
+programs/plot/*
+!programs/plot/idl/
+programs/plot/idl/*
+!programs/plot/idl/plot.json
 
 !cloud/package.json
 !cloud/package-lock.json

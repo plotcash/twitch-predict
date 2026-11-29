@@ -1,11 +1,9 @@
-import {PhantomHandoff} from './phantom-handoff.js';
 import {mobileBrowser} from '../lib/phantom-browser.js';
-import {startPhantomMobile} from '../lib/phantom-mobile.js';
 import {useEffect,useRef,useState} from 'react';
+import {PollarProvider} from '@pollar/react';
+import {PollarLoginButton} from '../pollar-login-button.js';
 import {PlotMascot} from './plot.js';
-import {Button} from './button.js';
-import {ArrowRight,Check,Loader2} from 'lucide-react';
-import {TwitchIcon,PhantomIcon} from '../brand-icons.js';
+import {Check} from 'lucide-react';
 
 type Provider={isPhantom?:boolean;connect():Promise<{publicKey:{toString():string}}>;signMessage(message:Uint8Array,display:string):Promise<{signature:Uint8Array;publicKey?:{toString():string}}>};
 type Login={token:string;account:{wallet?:string;id:string};handoff?:{flowId:string;extensionId:string;code:string}};
@@ -49,6 +47,8 @@ export async function connectProvider(provider:'twitch'|'google'|'phantom',optio
 }
 /** The one sign-in surface. It used to live on /onboarding; the app renders it inline. */
 export function AuthGate({onSignedIn}:{onSignedIn:()=>Promise<void>|void}){
+ const [pollarKey,setPollarKey]=useState('');
+ useEffect(()=>{let live=true;void fetch('/api/pollar/config').then(async r=>r.ok?r.json():null).then((x:{publishableKey?:string}|null)=>{if(live&&x?.publishableKey?.startsWith('pub_'))setPollarKey(x.publishableKey);}).catch(()=>{});return()=>{live=false;};},[]);
  const flowId=useRef(extensionFlow()).current;
  const [phase,setPhase]=useState('ready'),[error,setError]=useState(''),[installed,setInstalled]=useState(!!phantomWallet()?.isPhantom),[login,setLogin]=useState<Login>(),[flowReady,setFlowReady]=useState(!flowId);
  const social=async(social:'twitch'|'google')=>{
@@ -108,17 +108,14 @@ export function AuthGate({onSignedIn}:{onSignedIn:()=>Promise<void>|void}){
  const autoConnect=new URLSearchParams(location.search).has('extension');
  useEffect(()=>{if(autoConnect&&flowReady&&installed&&!new URLSearchParams(location.search).get('connect')&&!autoStarted.current){autoStarted.current=true;void connect();}},[autoConnect,flowReady,installed]);
  const busy=phase!=='ready';
- const labels:Record<string,string>={ready:login?'Reintentar vinculación':'Conectar Phantom',connecting:'Conectá tu wallet en Phantom…',signing:'Confirmá el inicio de sesión en Phantom…',linking:'Vinculando tu extensión…',done:'Abriendo tu panel…'};
  return <section className="phone-sign-in" aria-label="Iniciar sesión">
   <div className="auth-progress"><span>{flowId?<><Check size={14}/> Extensión instalada</>:<>plot</>}</span><span>Cuenta y panel</span></div>
   <PlotMascot/>
   <h2>Tu cuenta, también<br/>en el stream.</h2>
-  <p>Entrá con Twitch para tener tus puntos y apuestas desde el chat, la extensión y el panel.</p>
+  <p>Entrá para tener tus puntos y apuestas desde el chat, la extensión y el panel.</p>
   <div className="auth-social" role="group" aria-label="Formas de entrar">
-   <Button className="auth-primary" disabled={busy} onClick={()=>void social('twitch')}>{phase==='connecting'?<Loader2 size={16} className="animate-spin"/>:<TwitchIcon size={18}/>}<span>{phase==='connecting'?'Abriendo Twitch…':'Continuar con Twitch'}</span>{phase==='connecting'?null:<ArrowRight size={16}/>}</Button>
+   {pollarKey?<PollarProvider client={{apiKey:pollarKey}}><PollarLoginButton busy={busy||!flowReady} onSession={async session=>{localStorage.setItem('pointsToken',session.token);if(flowId)await completeExtensionFlow(flowId);await finish({token:session.token,account:{id:'',wallet:session.wallet}});}}/></PollarProvider>:<p role="status">Acceso con Pollar no disponible.</p>}
   </div>
-  {flowId?(installed?<Button className="auth-primary" disabled={busy||!flowReady} onClick={()=>void connect()}>{busy?<Loader2 size={16} className="animate-spin"/>:null}{labels[phase]}{!busy&&<ArrowRight size={16}/>}</Button>:<><PhantomHandoff className="auth-primary" allowMobile={false}/><Button variant="ghost" onClick={()=>location.reload()}>Ya la instalé · volver a detectar</Button></>)
-   :installed?<Button className="auth-phantom" variant="outline" disabled={busy} onClick={()=>void connect()}><PhantomIcon size={20}/><span>{labels[phase]}</span><ArrowRight size={16}/></Button>:mobileBrowser()?<Button className="auth-phantom" variant="outline" onClick={()=>startPhantomMobile(null)}><PhantomIcon size={20}/>Conectar Phantom</Button>:<PhantomHandoff className="auth-phantom" showIcon/>}
   {error&&<p className="auth-error" role="alert">{error}</p>}
  </section>;
 }

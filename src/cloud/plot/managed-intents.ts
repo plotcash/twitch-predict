@@ -1,6 +1,8 @@
 import {createHash,randomUUID} from 'node:crypto';
+import {readFileSync} from 'node:fs';
 import {Buffer} from 'node:buffer';
 import {PublicKey,type Connection,type VersionedTransactionResponse} from '@solana/web3.js';
+import bs58 from 'bs58';
 import type {Pool} from 'pg';
 import type {SponsorDependencies,SponsorOperation} from '../../plot/sponsor.js';
 
@@ -8,6 +10,18 @@ export type ManagedInstruction={programId:string;accounts:{pubkey:string;isSigne
 export type ManagedIntentRequest={userId:string;idempotencyKey:string;wallet:string;operation:SponsorOperation;parameters:unknown};
 export type ManagedIntentProof={programId:string;accounts:{pubkey:string;isSigner:boolean}[];data:string;wallet:string;createdAt:number;expiresAt:number};
 export type ManagedIntent={id:string;instruction:ManagedInstruction;expiresAt:string;status:string};
+
+/** Managed intents live in the separate sponsor database, not the app database. */
+export async function initializeManagedIntents(pool:Pool):Promise<void>{
+  const client=await pool.connect();
+  try{
+    await client.query('BEGIN');
+    await client.query('SELECT pg_advisory_xact_lock(173918, 2)');
+    await client.query(readFileSync('migrations/007-plot-managed-intents.sql','utf8'));
+    await client.query('COMMIT');
+  }catch(error){await client.query('ROLLBACK').catch(()=>{});throw error;}
+  finally{client.release();}
+}
 
 const hash=(value:string)=>createHash('sha256').update(value).digest('hex');
 function canonical(value:unknown):string{
@@ -25,13 +39,13 @@ export function verifyManagedIntent(tx:VersionedTransactionResponse|null,expecte
   if(at>expected.expiresAt||at<expected.createdAt-1000)throw new Error('La transacción quedó fuera de la vigencia.');
   const message=tx.transaction.message as unknown as {
     accountKeys?:PublicKey[];staticAccountKeys?:PublicKey[];
-    instructions?:{programIdIndex:number;accounts:number[];data:Uint8Array}[];
-    compiledInstructions?:{programIdIndex:number;accounts?:number[];accountKeyIndexes?:number[];data:Uint8Array}[];
+    instructions?:{programIdIndex:number;accounts:number[];data:Uint8Array|string}[];
+    compiledInstructions?:{programIdIndex:number;accounts?:number[];accountKeyIndexes?:number[];data:Uint8Array|string}[];
     isAccountSigner?:(index:number)=>boolean;
   };
   const keys=message.accountKeys??message.staticAccountKeys??[];
   const instructions=(message.compiledInstructions??message.instructions??[]).map(instruction=>{
-    const raw=instruction as {programIdIndex:number;accounts?:number[];accountKeyIndexes?:number[];data:Uint8Array};
+    const raw=instruction as {programIdIndex:number;accounts?:number[];accountKeyIndexes?:number[];data:Uint8Array|string};
     return {programIdIndex:raw.programIdIndex,accounts:raw.accounts??raw.accountKeyIndexes??[],data:raw.data};
   });
   const isSigner=(index:number)=>message.isAccountSigner?.(index)===true;
@@ -40,7 +54,8 @@ export function verifyManagedIntent(tx:VersionedTransactionResponse|null,expecte
   const matches=instructions.filter(instruction=>keys[instruction.programIdIndex]?.toBase58()===expected.programId);
   if(matches.length!==1)throw new Error('La transacción no ejecutó la instrucción esperada.');
   const [instruction]=matches;
-  if(Buffer.from(instruction.data).toString('base64')!==expected.data)throw new Error('Los argumentos no coinciden.');
+  const data=typeof instruction.data==='string'?bs58.decode(instruction.data):instruction.data;
+  if(Buffer.from(data).toString('base64')!==expected.data)throw new Error('Los argumentos no coinciden.');
   if(instruction.accounts.length!==expected.accounts.length)throw new Error('Las cuentas no coinciden.');
   for(let index=0;index<instruction.accounts.length;index++){
     const key=instruction.accounts[index],want=expected.accounts[index];
@@ -76,10 +91,12 @@ export class ManagedIntents {
       if(!found.rowCount)throw new Error('Intent not found');
       const row=found.rows[0];
       if(row.signature){if(row.signature!==signature)throw new Error('Intent already submitted');return row.signature as string;}
-      if(row.status!=='prepared'||new Date(row.expires_at).getTime()<=Date.now())throw new Error('Intent is not open');
+      // A transaction may finalize after a client reconnects. Its on-chain block
+      // time must fall within the original window, even when this retry is later.
+      if(row.status!=='prepared')throw new Error('Intent is not open');
       const used=await client.query('SELECT id FROM plot_managed_intents WHERE signature=$1 AND id<>$2',[signature,id]);
       if(used.rowCount)throw new Error('Signature already used');
-      const tx=await this.connection.getTransaction(signature,{commitment:'confirmed',maxSupportedTransactionVersion:0});
+      const tx=await this.connection.getTransaction(signature,{commitment:'finalized',maxSupportedTransactionVersion:0});
       verifyManagedIntent(tx,{
         programId:row.program_id,data:row.instruction,wallet:row.wallet,
         accounts:(row.accounts as {pubkey:string;isSigner:boolean}[]).map(account=>({pubkey:account.pubkey,isSigner:account.isSigner})),
@@ -98,8 +115,9 @@ export class ManagedIntents {
   async reconcile(userId:string,id:string):Promise<{id:string;status:string;signature:string|null}>{
     const row=await this.getIntent(userId,id);
     if(row.status==='confirmed'||!row.signature)return row;
-    const tx=await this.connection.getTransaction(row.signature,{commitment:'confirmed',maxSupportedTransactionVersion:0});
-    const status=tx?(tx.meta?.err?'failed':'confirmed'):'expired_absent';
+    const tx=await this.connection.getTransaction(row.signature,{commitment:'finalized',maxSupportedTransactionVersion:0});
+    if(!tx)return row;
+    const status=tx.meta?.err?'failed':'confirmed';
     if(status!=='confirmed')await this.pool.query('UPDATE plot_managed_intents SET status=$1 WHERE id=$2',[status,id]);
     else await this.pool.query("UPDATE plot_managed_intents SET status='confirmed' WHERE id=$1",[id]);
     return {...row,status};

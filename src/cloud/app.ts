@@ -1,4 +1,5 @@
 import {AsyncLocalStorage} from 'node:async_hooks';
+import {createHash} from 'node:crypto';
 import {existsSync} from 'node:fs';
 import {resolve} from 'node:path';
 import {Funding} from '../funding.js';
@@ -46,7 +47,7 @@ export function cloudApp(documents:Documents,env:NodeJS.ProcessEnv=process.env,p
  };
  const serveWeb=env.PLOT_SERVE_WEB==='true';
  const webRoot=resolve(env.PLOT_WEB_ROOT??(existsSync(resolve('dist/web/app.html'))?'dist/web':'public'));
- const bot=new CloudTwitchBot(documents,{clientId:env.TWITCH_CLIENT_ID??'',clientSecret:env.TWITCH_CLIENT_SECRET??'',origin:activeOrigin,webhookOrigin:env.TWITCH_BOT_WEBHOOK_ORIGIN??activeOrigin});
+ const bot=new CloudTwitchBot(documents,{clientId:env.TWITCH_CLIENT_ID??'',clientSecret:env.TWITCH_CLIENT_SECRET??'',origin:activeOrigin,webhookOrigin:env.TWITCH_BOT_WEBHOOK_ORIGIN??activeOrigin,onchain:env.PLOT_ONCHAIN_ENABLED==='true'});
  // Plan 2 mount: the bot derives viewer !plot crear to the proposal service (same aggregate + Documents).
  // accountForTwitch is a read-only lookup resolved BEFORE any documents.update (no nested runtime updates).
  bot.mountProposals({
@@ -91,6 +92,11 @@ export function cloudApp(documents:Documents,env:NodeJS.ProcessEnv=process.env,p
   });
  }
  app.use(express.json({limit:'16kb'}));
+ // Never mutate the legacy points ledger when PLOT is the settlement currency.
+ if(env.PLOT_ONCHAIN_ENABLED==='true')app.use(['/api/points/bet','/api/points/claim','/api/streamer/markets','/api/streamer/preview','/api/streamer/action','/api/funding'],(req,res,next)=>{
+  if(req.method==='GET'||req.method==='HEAD'||req.method==='OPTIONS'){next();return;}
+  res.status(409).json({error:'Esta operación requiere PLOT on-chain en /app.'});
+ });
  const bearer=(req:express.Request)=>req.get('authorization')?.replace(/^Bearer /,'')??'';
  const route=(fn:(req:express.Request,res:express.Response)=>Promise<unknown>|unknown)=>async(req:express.Request,res:express.Response)=>{
   try{await fn(req,res);}catch(error){res.status(error instanceof PointsSessionError?401:'code' in Object(error)?503:400).json({error:error instanceof z.ZodError?'Datos inválidos':'code' in Object(error)?'No se pudo completar la operación':(error as Error).message});}
@@ -226,6 +232,22 @@ export function cloudApp(documents:Documents,env:NodeJS.ProcessEnv=process.env,p
  app.post('/api/twitch/disconnect',route(async(req,res)=>res.json(await context(res).points.unlinkTwitch(bearer(req)))));
  app.use('/api/funding',fundingRouter((_req,res)=>new Funding(context(res).points,env)));
  app.get('/api/points/me',route((req,res)=>res.json(context(res).points.me(bearer(req)))));
+ if(env.PLOT_ONCHAIN_ENABLED==='true'&&plot?.twitch){
+  const streamer=(req:express.Request,res:express.Response)=>{const me=context(res).points.me(bearer(req));if(!me.wallet||!me.twitch||!me.streamerChannels.includes(me.twitch.login.toLowerCase()))throw new Error('Se requiere una cuenta de streamer vinculada a Twitch y Pollar');return me as typeof me&{wallet:string;twitch:NonNullable<typeof me.twitch>};};
+  app.post('/api/plot/manage/create',route(async(req,res)=>{
+   const me=streamer(req,res),i=z.object({title:z.string().trim().min(1).max(140),options:z.array(z.string().trim().min(1).max(60)).min(2).max(6),durationSeconds:z.number().int().min(30).max(86400),intentId:z.string().min(8).max(120)}).strict().parse(req.body);
+   const prediction='plot-'+createHash('sha256').update(JSON.stringify([me.id,i.intentId])).digest('hex'),outcomes=i.options.map((_,n)=>String(n)),labels=Object.fromEntries(outcomes.map((id,n)=>[id,i.options[n]]));
+   const previous=await documents.pool.query('SELECT closes_at,timeout_at FROM plot_private.plot_twitch_markets WHERE namespace=$1 AND broadcaster=$2 AND prediction=$3',[documents.namespace,me.twitch.id,prediction]);
+   const close=previous.rows[0]?.closes_at??new Date(Date.now()+i.durationSeconds*1000),timeout=previous.rows[0]?.timeout_at??new Date(close.getTime()+86400000);
+   await plot.twitch!.register(me,{broadcaster:me.twitch.id,prediction,outcomes,closesAt:close.toISOString(),timeoutAt:timeout.toISOString(),title:i.title,labels});res.status(201).json({id:prediction,status:'pending_chain'});
+  }));
+  app.post('/api/plot/manage/action',route(async(req,res)=>{
+   const me=streamer(req,res),i=z.object({prediction:z.string().regex(/^plot-[a-f0-9]{64}$/),action:z.enum(['lock','resolve','cancel']),winner:z.string().max(128).optional(),requestId:z.string().uuid()}).strict().parse(req.body);
+   const market=await documents.pool.query('SELECT wallet,phase,outcomes FROM plot_private.plot_twitch_markets WHERE namespace=$1 AND broadcaster=$2 AND prediction=$3',[documents.namespace,me.twitch.id,i.prediction]);
+   const m=market.rows[0];if(!m||m.wallet!==me.wallet)throw new Error('Mercado no autorizado');if(i.action==='resolve'&&(m.phase!=='locked'||!i.winner||!m.outcomes.includes(i.winner)))throw new Error('Cerrá el mercado y elegí una opción válida');
+   await plot.twitch!.ingest({id:`streamer:${me.id}:${i.requestId}`,broadcaster:me.twitch.id,prediction:i.prediction,kind:i.action,...(i.action==='resolve'?{winner:i.winner}:{}),source:'streamer'});res.json({status:'pending_chain'});
+  }));
+ }
  app.post('/api/streamer/activate',route(async(req,res)=>{const result=await context(res).points.activateStreamer(bearer(req));if(env.POINTS_PAYMENTS_ENABLED!=='true')await documents.update('byte-twitch',()=>({version:1,channels:[] as string[],mirrors:{}}),state=>{if(!state.channels.includes(result.channel))state.channels.push(result.channel);});res.json(result);}));
  // Plan 2: proposals API over the per-request Points context; identity and owner evidence stay server-side.
  const proposalResolver:ProposalActorResolver={

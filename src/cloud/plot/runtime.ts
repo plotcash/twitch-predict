@@ -9,19 +9,20 @@ import {PointsSessionError} from '../../points-identity.js';
 import {PlotSponsor,type SponsorPolicy} from '../../plot/sponsor.js';
 import {createPlotSponsorBuilder} from '../../plot/sponsor-builder.js';
 import {createPlotSponsorRouter} from '../../plot/sponsor-router.js';
-import {ManagedIntents} from './managed-intents.js';
+import {ManagedIntents,initializeManagedIntents} from './managed-intents.js';
 import {createManagedIntentsRouter} from './managed-intents-router.js';
 import {sponsorRpc} from '../../plot/sponsor-rpc.js';
 import type {PlotIdl} from '../../plot/instructions.js';
 import {PostgresMockPaymentProvider} from './payment.js';
 import {SolPaymentProvider} from './sol-payment.js';
-import {UsdcPaymentProvider} from './usdc-payment.js';
+import {UsdcPaymentProvider,USDC_DEVNET} from './usdc-payment.js';
 import {PaymentReconciler} from './reconcile.js';
 import {TwitchProjection} from './twitch.js';
 import {twitchMarketHash,twitchOutcomeHash} from './identity.js';
 import {SolanaPlotAdapter,verifiedTestConnection,testRpcTransport} from './solana.js';
 import type {PlotActor,PlotRouterDependencies} from './router.js';
 import {verifyTestProgramBinary} from './program-verification.js';
+import {PLOT_PACKAGES} from '../../plot/packages.js';
 
 type RuntimeOptions={connection:Connection;genesis:string;program:PublicKey;mint:PublicKey;payment:Keypair;resolver:Keypair;sponsor:Keypair;idl:PlotIdl;sponsorPool:Pool;policy:SponsorPolicy;chain:SolanaPlotAdapter;allowMockConfirmation:boolean;solConfig?:{recipient:string;prices:Record<string,number>};usdcConfig?:{recipient:string;prices:Record<string,string>;mint?:string}};
 const discriminator=(name:string)=>createHash('sha256').update(`global:${name}`).digest().subarray(0,8);
@@ -53,6 +54,7 @@ export async function createPlotRuntime(documents:Documents,options:RuntimeOptio
    return service.submit(userId,id,transaction);
   },
  };
+ await initializeManagedIntents(sponsorPool);
  const intentsRouter=createPlotSponsorRouter(guardedService,resolveUser),mock=new PostgresMockPaymentProvider(documents.pool,documents.namespace);
  const managedIntentsRouter=createManagedIntentsRouter(new ManagedIntents(sponsorPool,buildManaged,connection,program),resolveUser);
  const sol=options.solConfig?new SolPaymentProvider(documents.pool,documents.namespace,connection,options.solConfig.recipient,options.solConfig.prices):undefined;
@@ -65,6 +67,7 @@ const required=(env:NodeJS.ProcessEnv,key:string)=>{const value=env[key];if(!val
 const limit=(env:NodeJS.ProcessEnv,key:string)=>{const value=required(env,key);if(!/^(0|[1-9][0-9]*)$/.test(value)||value.length>20)throw new Error(`Invalid ${key}`);return BigInt(value);};
 const count=(env:NodeJS.ProcessEnv,key:string)=>{const n=limit(env,key);if(n>BigInt(Number.MAX_SAFE_INTEGER))throw new Error(`Invalid ${key}`);return Number(n);};
 const secretKey=(env:NodeJS.ProcessEnv,key:string)=>{try{const data:unknown=JSON.parse(required(env,key));if(!Array.isArray(data)||data.length!==64||data.some(n=>!Number.isInteger(n)||n<0||n>255))throw new Error();return Keypair.fromSecretKey(Uint8Array.from(data));}catch{throw new Error(`Invalid ${key}`);}};
+export function devnetUsdcMint(value:string|undefined){if(value&&value!==USDC_DEVNET)throw new Error('PLOT_USDC_MINT must be Circle USDC on devnet');return USDC_DEVNET;}
 /** Fail-closed explicit test mode. Values must arrive through vault-env, never logs or files. */
 export async function createPlotRuntimeFromEnv(documents:Documents,env:NodeJS.ProcessEnv){
  if(env.PLOT_ONCHAIN_ENABLED!=='true')return null;
@@ -89,8 +92,9 @@ export async function createPlotRuntimeFromEnv(documents:Documents,env:NodeJS.Pr
   const chain=new SolanaPlotAdapter(transport,{program,mint,paymentAuthority:payment.publicKey,resolver:resolver.publicKey,binding});
   const policy:SponsorPolicy={programId:program,maxFee:limit(env,'PLOT_SPONSOR_MAX_FEE'),maxRent:limit(env,'PLOT_SPONSOR_MAX_RENT'),maxPerUser:limit(env,'PLOT_SPONSOR_MAX_PER_USER'),maxGlobal:limit(env,'PLOT_SPONSOR_MAX_GLOBAL'),maxNewAccounts:count(env,'PLOT_SPONSOR_MAX_NEW_ACCOUNTS'),maxAccountsPerUser:count(env,'PLOT_SPONSOR_MAX_ACCOUNTS_PER_USER'),maxAccountsGlobal:count(env,'PLOT_SPONSOR_MAX_ACCOUNTS_GLOBAL'),maxRequestsPerHour:count(env,'PLOT_SPONSOR_MAX_REQUESTS_PER_HOUR'),discriminators:{place_prediction:discriminator('place_prediction'),claim:discriminator('claim')}};
   const solConfig=network==='devnet'?{recipient:required(env,'PLOT_SOL_RECIPIENT'),prices:{'600':count(env,'PLOT_SOL_PRICE_600_LAMPORTS'),'400':count(env,'PLOT_SOL_PRICE_400_LAMPORTS')}}:undefined;
-  const usdcConfig=network==='devnet'&&env.PLOT_USDC_RECIPIENT&&env.PLOT_USDC_PRICE_600_UNITS&&env.PLOT_USDC_PRICE_400_UNITS?{recipient:env.PLOT_USDC_RECIPIENT,prices:{'600':env.PLOT_USDC_PRICE_600_UNITS,'400':env.PLOT_USDC_PRICE_400_UNITS},mint:env.PLOT_USDC_MINT}:undefined;
-  const runtime=await createPlotRuntime(documents,{connection,genesis,program,mint,payment,resolver,sponsor,idl,sponsorPool,policy,chain,allowMockConfirmation:false,solConfig,usdcConfig});
+  const legacyUsdcPrices:Record<string,string>=env.PLOT_USDC_PRICE_600_UNITS&&env.PLOT_USDC_PRICE_400_UNITS?{'600':env.PLOT_USDC_PRICE_600_UNITS,'400':env.PLOT_USDC_PRICE_400_UNITS}:{};
+  const usdcConfig=network==='devnet'&&env.PLOT_USDC_RECIPIENT?{recipient:env.PLOT_USDC_RECIPIENT,prices:{...legacyUsdcPrices,...Object.fromEntries(Object.values(PLOT_PACKAGES).map(p=>[p.plot,p.usdc]))},mint:devnetUsdcMint(env.PLOT_USDC_MINT)}:undefined;
+  const runtime=await createPlotRuntime(documents,{connection,genesis,program,mint,payment,resolver,sponsor,idl,sponsorPool,policy,chain,allowMockConfirmation:network==='localnet'&&env.PLOT_MOCK_CONFIRM_ENABLED==='true',solConfig,usdcConfig});
   return {...runtime,close:()=>sponsorPool.end()};
  }catch(error){await sponsorPool.end();throw error;}
 }

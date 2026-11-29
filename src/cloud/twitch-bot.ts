@@ -17,7 +17,7 @@ function commandError(error:unknown):string{
 }
 
 type OriginSource=string|(()=>string);
-type Config={clientId:string;clientSecret:string;origin:OriginSource;webhookOrigin?:OriginSource;login?:string};
+type Config={clientId:string;clientSecret:string;origin:OriginSource;webhookOrigin?:OriginSource;login?:string;onchain?:boolean};
 type Flow={kind:'account'|'channel';cookieHash:string;expires:number;accountId?:string;wallet?:string;twitchId?:string};
 type Pending=Flow&{twitchId:string};
 type AuthState={flows:Record<string,Flow>;pending:Record<string,Pending>;bot?:{id:string;login:string;clientId:string;authorizedAt:number}};
@@ -173,6 +173,10 @@ export class CloudTwitchBot {
   const auth=await this.documents.read('twitch-bot-auth',authState),p=await this.points(),channel=p.enabledBotChannels().find(c=>c.id===event.broadcaster_user_id);
   if(!channel||!auth.bot||data.subscription.condition?.user_id!==auth.bot.id||event.chatter_user_id===auth.bot.id)return {status:204,body:''};
   const plotMatch=/^!plot(?:\s+([\s\S]*))?$/i.exec(event.message.text.trim());
+  if(this.config.onchain&&(plotMatch||/^!(yes|no|[1-6])\s*$/i.test(event.message.text.trim()))){
+   await this.documents.update('twitch-bot-runtime',runtime,s=>{this.prune(s);const id=headers['twitch-eventsub-message-id'],key=`onchain:${id}`;if(s.events[key])return;s.events[key]=this.now();s.outbox[key]={id:key,channelId:channel.id,epoch:channel.epoch,text:`Para operar con PLOT ingresá a ${this.resolve(this.config.origin)}/app`,createdAt:this.now(),status:'pending'};});
+   return {status:204,body:''};
+  }
   if(plotMatch){
    // Resolve only evidence needed for this command, before the serial runtime transaction.
    // isModerator updates documents itself, so calling it inside the callback would deadlock locally.

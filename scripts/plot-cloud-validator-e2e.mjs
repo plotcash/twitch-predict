@@ -80,6 +80,6 @@ try{
  console.log('PASS: cloud SIWS, mock purchase with sponsored ATA creation, sponsor prediction and cancel/claim via PostgreSQL and zero-SOL validator');app.locals.liveMarkets.close();
  }
 }finally{
- if(server)await new Promise(r=>server.close(()=>r()));if(docs)await docs.close();if(runtime)await runtime.close();if(adminPool){await adminPool.query(`DROP DATABASE IF EXISTS "${sponsorDatabase}"`);await adminPool.end();}
+ if(server)await new Promise(r=>server.close(()=>r()));if(docs)await docs.close();if(runtime)await runtime.close();if(adminPool){try{await adminPool.query(`DROP DATABASE IF EXISTS "${sponsorDatabase}" WITH (FORCE)`);}finally{await adminPool.end();}}
  if(connection)connection._rpcWebSocket.close();if(validator.exitCode===null&&validator.signalCode===null){validator.kill('SIGTERM');await new Promise(r=>validator.once('exit',r));}rmSync(ledger,{recursive:true,force:true});
 }

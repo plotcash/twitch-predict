@@ -68,3 +68,92 @@ test('a managed intent must be signed by the wallet',()=>{
 test('a managed intent outside its window is rejected',()=>{
   assert.throws(()=>verifyManagedIntent(intentTransaction(instruction.data,[0,1],2_000_000),proof),/vigencia/i);
 });
+
+test('an uncertain Pollar submission cannot be sent twice',async()=>{
+ const {PollarPurchaseClient}=await import('../src/plot/pollar-actions.js');
+ const state=new Map<string,string>();let sends=0;
+ const store={getItem:async(k:string)=>state.get(k)??null,setItem:async(k:string,v:string)=>{state.set(k,v);},deleteItem:async(k:string)=>{state.delete(k);}};
+ const api={request:async(path:string)=>path.endsWith('/prepare')?{recipient,lamports:'1000',expiresAt:new Date(Date.now()+60000).toISOString()}:{id:orderId,wallet,amount:'600'}};
+ const client={sendPayment:async()=>{sends++;throw new Error('connection lost');},solana:{callProgram:async()=>({})}};
+ const purchase=new PollarPurchaseClient(store,api as never,'test',wallet,client as never);
+ await purchase.start('request-1','small');await purchase.quote();
+ await assert.rejects(purchase.pay(),/connection lost/);
+ await assert.rejects(purchase.pay(),/Prepará la compra/);
+ assert.equal(sends,1);assert.equal((await purchase.state())?.stage,'submitted');
+});
+
+test('PLOT package prices are exactly one USDC per thousand PLOT',async()=>{
+ const {PLOT_PACKAGES}=await import('../src/plot/packages.js');
+ assert.deepEqual(Object.values(PLOT_PACKAGES),[
+  {plot:'1000',usdc:'1000000'}, {plot:'3000',usdc:'3000000'},
+  {plot:'5000',usdc:'5000000'},
+ ]);
+});
+
+test('each configured PLOT package is bound to the expected order amount',async()=>{
+ const {PollarPurchaseClient}=await import('../src/plot/pollar-actions.js');
+ for(const [pack,amount] of [['plot-1000','1000'],['plot-3000','3000'],['plot-5000','5000']] as const){
+  const state=new Map<string,string>();const store={getItem:async(k:string)=>state.get(k)??null,setItem:async(k:string,v:string)=>{state.set(k,v);},deleteItem:async(k:string)=>{state.delete(k);}};
+  const api={request:async()=>({id:orderId,wallet,amount})};
+  const client={sendPayment:async()=>({status:'success',hash:'x'}),solana:{callProgram:async()=>({})}};
+  const purchase=new PollarPurchaseClient(store,api as never,pack,wallet,client as never,'USDC');
+  const order=await purchase.start('request',pack);assert.equal(order.package,pack);assert.equal(order.stage,'pending');
+ }
+});
+
+test('managed intent keeps its signature and retries registration without signing twice',async()=>{
+ const {PollarIntentClient}=await import('../src/plot/pollar-actions.js');
+ const state=new Map<string,string>();let calls=0,submits=0;
+ const store={getItem:async(k:string)=>state.get(k)??null,setItem:async(k:string,v:string)=>{state.set(k,v);},deleteItem:async(k:string)=>{state.delete(k);}};
+ const api={request:async(path:string)=>{if(path.endsWith('/submit')){if(++submits===1)throw new Error('lost response');return {status:'confirmed'};}if(path.endsWith('/reconcile'))return {status:'confirmed'};return {id:'intent',instruction:{programId:program,accounts:[],data:'AQ=='},expiresAt:new Date(Date.now()+60000).toISOString()};}};
+ const client={solana:{callProgram:async()=>{calls++;return {hash:'signature'};}},sendPayment:async()=>({})};
+ const controller=new PollarIntentClient(store,api as never,'test',wallet,client as never,()=>{});
+ await controller.start('key',{wallet,operation:'claim',parameters:{marketIdentity:'a'.repeat(64)}});
+ await assert.rejects(controller.signAndSubmit(),/lost response/);
+ assert.equal((await controller.state())?.signature,'signature');
+ assert.equal((await controller.reconcile()).stage,'confirmed');assert.equal(calls,1);assert.equal(submits,2);
+});
+
+test('managed intent never re-signs after an uncertain Pollar call',async()=>{
+ const {PollarIntentClient}=await import('../src/plot/pollar-actions.js');const values=new Map<string,string>();let calls=0;
+ const store={getItem:async(k:string)=>values.get(k)??null,setItem:async(k:string,v:string)=>{values.set(k,v);},deleteItem:async(k:string)=>{values.delete(k);}};
+ const api={request:async(path:string)=>path.endsWith('/reconcile')?{status:'prepared'}:{id:'intent',instruction:{programId:program,accounts:[],data:'AQ=='},expiresAt:new Date(Date.now()+60000).toISOString()}};
+ const client={solana:{callProgram:async()=>{calls++;throw new Error('response lost');}},sendPayment:async()=>({})};
+ const intent=new PollarIntentClient(store,api as never,'test',wallet,client as never,()=>{});
+ await intent.start('key',{wallet,operation:'claim',parameters:{marketIdentity:'a'.repeat(64)}});
+ await assert.rejects(intent.signAndSubmit(),/response lost/);await assert.rejects(intent.signAndSubmit(),/no preparada/);
+ assert.equal((await intent.reconcile()).stage,'submitting');await assert.rejects(intent.signAndSubmit(),/no preparada/);assert.equal(calls,1);
+});
+
+test('managed intent validates legacy Solana messages whose instruction data is base58',async()=>{
+ const bs58=(await import('bs58')).default;
+ const tx=intentTransaction() as unknown as {transaction:{message:{instructions:{data:string|Uint8Array}[]}}};
+ tx.transaction.message.instructions[0].data=bs58.encode(Buffer.from(instruction.data,'base64'));
+ verifyManagedIntent(tx as unknown as VersionedTransactionResponse,proof);
+ tx.transaction.message.instructions[0].data=bs58.encode(Buffer.from([9,9]));
+ assert.throws(()=>verifyManagedIntent(tx as unknown as VersionedTransactionResponse,proof),/argumentos/i);
+});
+
+test('managed intent schema is installed transactionally in the sponsor pool',async()=>{
+ const {initializeManagedIntents}=await import('../src/cloud/plot/managed-intents.js');
+ const statements:string[]=[];let released=false;
+ const client={query:async(sql:string)=>{statements.push(sql);},release:()=>{released=true;}};
+ await initializeManagedIntents({connect:async()=>client} as never);
+ assert.equal(statements[0],'BEGIN');assert.match(statements[1],/pg_advisory_xact_lock/);
+ assert.match(statements[2],/CREATE TABLE IF NOT EXISTS plot_managed_intents/);assert.equal(statements[3],'COMMIT');assert.equal(released,true);
+});
+
+test('sponsor schema failure rolls back and prevents a partial initialization',async()=>{
+ const {initializeManagedIntents}=await import('../src/cloud/plot/managed-intents.js');
+ const statements:string[]=[];let released=false;
+ const client={query:async(sql:string)=>{statements.push(sql);if(sql.includes('CREATE TABLE'))throw new Error('schema unavailable');},release:()=>{released=true;}};
+ await assert.rejects(initializeManagedIntents({connect:async()=>client} as never),/schema unavailable/);
+ assert.equal(statements.at(-1),'ROLLBACK');assert.equal(released,true);
+});
+
+test('devnet purchases refuse a USDC mint different from the client mint',async()=>{
+ const {devnetUsdcMint}=await import('../src/cloud/plot/runtime.js');
+ const {USDC_DEVNET}=await import('../src/cloud/plot/usdc-payment.js');
+ assert.equal(devnetUsdcMint(undefined),USDC_DEVNET);assert.equal(devnetUsdcMint(USDC_DEVNET),USDC_DEVNET);
+ assert.throws(()=>devnetUsdcMint(Keypair.generate().publicKey.toBase58()),/Circle USDC/);
+});

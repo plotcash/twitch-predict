@@ -6,7 +6,7 @@ import {Button} from './components/button.js';
 
 /** Must render inside the app-level PollarProvider. */
 export function PollarLoginButton({onSession,busy=false}:{onSession:(session:{wallet:string;token:string;client:PollarActionClient})=>Promise<void>|void;busy?:boolean}){
- const {isAuthenticated,wallets,openLoginModal,getClient}=usePollar();
+ const {isAuthenticated,verified,wallets,openLoginModal,getClient,createWallet}=usePollar();
  const [working,setWorking]=useState(false);
  const [error,setError]=useState('');
  const attempted=useRef('');
@@ -16,10 +16,12 @@ export function PollarLoginButton({onSession,busy=false}:{onSession:(session:{wa
 
  async function signIn(){
   if(!isAuthenticated){openLoginModal();return;}
-  if(!solana){setError('La cuenta de Pollar no tiene una wallet Solana.');return;}
   setWorking(true);setError('');
   try{
-   const session=await pollarMemoLogin({client:getClient(),wallet:solana.address});
+   if(!verified)throw new Error('Esperá a que se confirme tu sesión y volvé a intentar.');
+   const wallet=solana??await createWallet();
+   if(wallet.chain!=='SOLANA')throw new Error('No se pudo crear una wallet Solana.');
+   const session=await pollarMemoLogin({client:getClient(),wallet:wallet.address});
    await onSession({wallet:session.account.wallet,token:session.token,client:getClient() as unknown as PollarActionClient});
   }catch(e){
    setError(e instanceof Error?e.message:'No se pudo iniciar sesión con Pollar.');
@@ -29,10 +31,10 @@ export function PollarLoginButton({onSession,busy=false}:{onSession:(session:{wa
  }
 
  useEffect(()=>{
-  if(!isAuthenticated||!solana?.address||attempted.current===solana.address)return;
-  attempted.current=solana.address;
+  if(!isAuthenticated||!verified||attempted.current)return;
+  attempted.current=solana?.address??'creating';
   void signIn();
- }, [isAuthenticated,solana?.address]);
+ }, [isAuthenticated,verified,solana?.address]);
 
  return <div style={{display:'grid',gap:6}}>
   <Button type="button" variant="secondary" disabled={busy||working} onClick={()=>{void signIn();}}>

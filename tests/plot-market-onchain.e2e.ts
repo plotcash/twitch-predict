@@ -1,0 +1,36 @@
+import {test,expect} from '@playwright/test';
+import {build} from 'esbuild';
+import {readFileSync} from 'node:fs';
+import {Keypair,PublicKey} from '@solana/web3.js';
+import {buildIdlPlotInstruction,type PlotIdl} from '../src/plot/instructions.js';
+
+test('on-chain bet recovers a lost registration response without signing twice',async({page})=>{
+ const bundle=await build({entryPoints:['tests/fixtures/plot-market-harness.tsx'],bundle:true,platform:'browser',format:'esm',write:false,define:{'process.env.NODE_ENV':'"production"'}});
+ const wallet=Keypair.generate().publicKey,program=new PublicKey('6sj6Mq8obPN8yBbsU2fd68aNoVpjjXF8UPhsT3QQxr3C'),mint=new PublicKey('BTvdvF5UUeL7Et8VDH9WfaWfrAcAVSoKkD6rfZNPpVQE');
+ const idl=JSON.parse(readFileSync('tests/fixtures/plot/idl-ae18a73.json','utf8')) as PlotIdl;idl.address=program.toBase58();
+ const identity='a'.repeat(64);let submits=0,confirmed=false,resolved=false,claimed=false;
+ const market={id:'channel:round',broadcasterId:'channel',predictionId:'round',marketIdentity:identity,title:'¿Gana?',options:[{id:'yes',label:'Sí',optionIndex:0,stake:'0'},{id:'no',label:'No',optionIndex:1,stake:'0'}],twitchStatus:'open',chainStatus:'open',winnerId:null,treasuryBps:200,streamerBps:200,streamerFee:null,treasuryFee:null,closesAt:'2100-01-01T00:00:00Z',timeoutAt:'2100-01-02T00:00:00Z'};
+ await page.route('**/plot-test-harness.js',route=>route.fulfill({status:200,contentType:'application/javascript',body:bundle.outputFiles[0].text}));
+ await page.route('**/plot-test-harness?*',route=>route.fulfill({status:200,contentType:'text/html',body:'<div id="root"></div><script type="module" src="/plot-test-harness.js"></script>'}));
+ await page.route('**/api/plot/v1/**',async route=>{
+  const u=new URL(route.request().url());let json:unknown={};let status=200;
+  if(u.pathname.endsWith('/markets'))json={markets:[resolved?{...market,twitchStatus:'resolved',chainStatus:'resolved',winnerId:'yes',streamerFee:'5',treasuryFee:'5'}:market]};
+  else if(u.pathname.endsWith('/packages'))json={packages:[]};
+  else if(u.pathname.endsWith('/account'))json={wallet:wallet.toBase58(),balance:claimed?'1090':confirmed?'900':'1000',readStatus:'finalized',positions:confirmed?[{marketId:market.id,optionId:'yes',optionIndex:0,sequence:'1',stake:'100',payout:resolved?'190':null,claimed,chainStatus:resolved?'resolved':'open'}]:[]};
+  else if(u.pathname.endsWith('/pollar-intents')){
+   const operation=(route.request().postDataJSON() as {operation:'place_prediction'|'claim'}).operation;
+   const ix=buildIdlPlotInstruction(idl,program,operation==='claim'?{operation,owner:wallet,mint,marketIdentity:Buffer.from(identity,'hex'),existingPosition:true}:{operation,owner:wallet,payer:wallet,allowOwnerPayer:true,mint,marketIdentity:Buffer.from(identity,'hex'),existingPosition:false,option:0,amount:100n,sequence:0n});
+   json={id:'intent-id',status:'prepared',expiresAt:new Date(Date.now()+60000).toISOString(),instruction:{programId:program.toBase58(),accounts:ix.keys.map(k=>({pubkey:k.pubkey.toBase58(),isSigner:k.isSigner,isWritable:k.isWritable})),data:ix.data.toString('base64')}};
+  }else if(u.pathname.endsWith('/submit')){submits++;if(submits===1){status=503;json={error:'lost response'};}else{if(resolved)claimed=true;else confirmed=true;json={status:'confirmed'};}}
+  else if(u.pathname.endsWith('/reconcile'))json={status:'confirmed'};
+  await route.fulfill({status,json});
+ });
+ await page.goto(`/plot-test-harness?wallet=${wallet.toBase58()}`);
+ await page.getByRole('button',{name:/Sí/}).click();await page.getByLabel('PLOT a apostar').fill('100');await page.getByRole('button',{name:'Confirmar apuesta'}).click();
+ await expect(page.getByRole('button',{name:'Revisar operación'})).toBeVisible();await page.getByRole('button',{name:'Revisar operación'}).click();
+ await expect(page.getByRole('button',{name:'Mis jugadas'})).toBeVisible();await page.getByRole('button',{name:'Mis jugadas'}).click();
+ await expect(page.getByText('100 PLOT',{exact:true})).toBeVisible();expect(submits).toBe(2);expect(await page.evaluate(()=>(window as unknown as {plotTestCalls:number}).plotTestCalls)).toBe(1);
+ resolved=true;await expect(page.getByText('Cobro total (incluye apuesta)')).toBeVisible({timeout:15000});
+ await expect(page.getByLabel('Neto +90 PLOT')).toBeVisible();await page.getByRole('button',{name:'Preparar cobro'}).click();
+ await expect(page.getByRole('button',{name:'Cobrado'})).toBeDisabled();expect(submits).toBe(3);expect(await page.evaluate(()=>(window as unknown as {plotTestCalls:number}).plotTestCalls)).toBe(2);
+});

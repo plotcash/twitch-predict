@@ -7,7 +7,7 @@ test('shared PLOT app renders PhoneApp shell, search, detail back-navigation, an
   {id:'channel:prediction',broadcasterId:'channel',predictionId:'prediction',marketIdentity:'a'.repeat(64),title:'¿Gana la ronda?',options:[{id:'yes',label:'Sí',optionIndex:0,stake:'9007199254740993'},{id:'no',label:'No',optionIndex:1,stake:'7'}],twitchStatus:'open',chainStatus:'open',winnerId:null,treasuryBps:200,streamerBps:200,streamerFee:null,treasuryFee:null,closesAt:'2030-01-01T00:00:00Z',timeoutAt:'2030-01-02T00:00:00Z'},
   {id:'other:match',broadcasterId:'other',predictionId:'match',marketIdentity:'b'.repeat(64),title:'¿Habrá overtime?',options:[{id:'yes',label:'Sí',optionIndex:0,stake:'500'},{id:'no',label:'No',optionIndex:1,stake:'500'}],twitchStatus:'open',chainStatus:'open',winnerId:null,treasuryBps:200,streamerBps:200,streamerFee:null,treasuryFee:null,closesAt:'2030-01-01T00:00:00Z',timeoutAt:'2030-01-02T00:00:00Z'},
  ]}}));
- await page.goto('/plot-markets.html');
+ await page.goto('/app');
  await expect(page.getByRole('navigation',{name:'Secciones'})).toBeVisible();
  await expect(page.getByRole('button',{name:'Mis apuestas'})).toBeVisible();
  await expect(page.getByRole('button',{name:'Saldo'})).toBeVisible();

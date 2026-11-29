@@ -33,6 +33,7 @@ test('reads verified receipt and finalized balances and settlement from program 
  assert.deepEqual(await adapter.read('b','p'),{phase:'resolved',winner:'yes'});
  assert.deepEqual(await adapter.marketView('b','p'),{chainStatus:'resolved',options:[{id:'yes',optionIndex:0,stake:'600'},{id:'no',optionIndex:1,stake:'400'}],treasuryBps:200,streamerBps:200,streamerFee:'20',treasuryFee:'20'});
  const result=await adapter.account(owner.toBase58(),[{broadcaster:'b',prediction:'p'}]);assert.equal(result.balance,'100');assert.equal(result.positions[0].payout,'960');assert.equal(result.positions[0].optionIndex,0);assert.equal(result.positions[0].sequence,'0');
+ accounts.delete(marketAddress.toBase58());const beforeCreation=await adapter.account(owner.toBase58(),[{broadcaster:'b',prediction:'p'}]);assert.equal(beforeCreation.balance,'100');assert.deepEqual(beforeCreation.positions,[]);accounts.set(marketAddress.toBase58(),account(program,market));
  market.writeUInt16LE(10001,442);await assert.rejects(adapter.marketView('b','p'));market.writeUInt16LE(200,442);
  market[446]=3;assert.equal((await adapter.account(owner.toBase58(),[{broadcaster:'b',prediction:'p'}])).positions[0].payout,'600');
  await adapter.resolve('b','p','yes');assert.equal(sent[0],'9b1750ad2e4a17ef00');
@@ -63,4 +64,16 @@ test('test program override requires the exact finalized upgradeable binary',asy
  const rpc={async getAccountInfo(address:PublicKey){return address.equals(program)?{...account(loader,programAccount),executable:true}:account(loader,programData);}};
  const expected=createHash('sha256').update(binary).digest('hex');await verifyTestProgramBinary(rpc,program,expected);
  await assert.rejects(verifyTestProgramBinary(rpc,program,'00'.repeat(32)));
+});
+
+test('create_market binds the operator, ordered options, timing and streamer to the Anchor instruction',async()=>{
+ const {createMarketInstruction}=await import('../src/cloud/plot/solana.js');
+ const program=k(),operator=k(),streamer=k(),identity='ab'.repeat(32),options=['11'.repeat(32),'22'.repeat(32)];
+ const ix=createMarketInstruction({program,operator,identity,options,close:1800000000,timeout:1800003600,streamer});
+ assert.deepEqual(ix.keys.map(x=>[x.pubkey.toBase58(),x.isSigner,x.isWritable]),[[operator.toBase58(),true,true],[plotAddresses(program).config.toBase58(),false,false],[plotAddresses(program).market(identity).toBase58(),false,true],[PublicKey.default.toBase58(),false,false]]);
+ assert.equal(ix.data.subarray(0,8).toString('hex'),createHash('sha256').update('global:create_market').digest().subarray(0,8).toString('hex'));
+ assert.equal(ix.data.subarray(8,40).toString('hex'),identity);assert.equal(ix.data.readUInt32LE(40),2);
+ assert.equal(ix.data.subarray(44,76).toString('hex'),options[0]);assert.equal(ix.data.subarray(76,108).toString('hex'),options[1]);
+ assert.equal(ix.data.readBigInt64LE(108),1800000000n);assert.equal(ix.data.readBigInt64LE(116),1800003600n);assert.ok(ix.data.subarray(124).equals(streamer.toBuffer()));
+ assert.throws(()=>createMarketInstruction({program,operator,identity,options:[options[0],options[0]],close:1,timeout:2,streamer}));
 });

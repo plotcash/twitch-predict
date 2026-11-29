@@ -11,7 +11,7 @@ import type {PlotStorage} from '../../mobile/src/lib/plot-fixture-client.js';
 import {accountFinalized,claimAvailable,predictionAvailable} from '../../mobile/src/lib/plot-action-guards.js';
 import {apiSolBroadcaster} from './sol-broadcast.js';
 import {SolPurchaseClient,type SolPurchase,type SolPurchaseBroadcast} from './sol-purchase.js';
-import {PollarIntentClient,PollarPurchaseClient,type PollarActionClient} from './pollar-actions.js';
+import {PollarIntentClient,PollarPurchaseClient,validatePollarInstruction,type PollarActionClient} from './pollar-actions.js';
 import {
  isDecimalU64,
  validateClaimArgs,
@@ -154,7 +154,9 @@ export class PlotClientController {
   this.readOnly=!client;
   const solPurchase=client?new PollarPurchaseClient(this.options.stateStore,transport,scope,wallet,client):new SolPurchaseClient(this.options.stateStore,transport,scope,wallet,adapter,{send:async():Promise<string>=>{throw new Error('Sesión sin firma.');},expiredAbsent:async():Promise<boolean>=>{throw new Error('Sesión sin firma.');}});
   const usdcPurchase=client?new PollarPurchaseClient(this.options.stateStore,transport,scope,wallet,client,'USDC','4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU'):null;
-  this.active={wallet,adapter,account:new PlotAccountClient(transport,wallet),intents:client?new PollarIntentClient(this.options.stateStore,transport,scope,wallet,client):new PlotIntentController(this.options.stateStore,new PlotHttpIntentApi(transport),{sign:async():Promise<string>=>{throw new Error('Sesión sin firma.');}},scope),solPurchase,usdcPurchase,purchase:solPurchase};
+  const pendingUsdc=await usdcPurchase?.state();
+  const purchase=pendingUsdc&&!['finalized','expired_absent'].includes(pendingUsdc.stage)?usdcPurchase!:solPurchase;
+  this.active={wallet,adapter,account:new PlotAccountClient(transport,wallet),intents:client?new PollarIntentClient(this.options.stateStore,transport,scope,wallet,client,(ix,request)=>validatePollarInstruction(ix,request,this.options.signingPolicy())):new PlotIntentController(this.options.stateStore,new PlotHttpIntentApi(transport),{sign:async():Promise<string>=>{throw new Error('Sesión sin firma.');}},scope),solPurchase,usdcPurchase,purchase};
   // The session is already valid; a failing read must not undo the login.
   try{return await this.refresh();}catch{return this.snapshot();}
  }

@@ -25,7 +25,13 @@ La integración on-chain de PLOT utiliza Solana **devnet** y un token Token-2022
 | Cliente Android | `mobile/` | App Expo con Mobile Wallet Adapter y Seeker Connect. |
 | Extensión histórica | `extension/` | Cliente de navegador y herramientas de publicación. |
 
-La sesión de Pollar se vincula a Plot mediante un desafío y un memo firmado en Solana. Para compras y acciones de mercado, el servidor valida las transacciones y las intenciones contra los datos esperados. La configuración, la disponibilidad del RPC y los límites de patrocinio determinan qué operaciones se pueden ejecutar.
+## Integración con Pollar
+
+**Pollar está integrado en la app web de Plot.** El usuario puede iniciar sesión con Google o email y usar una wallet Solana gestionada por Pollar. Plot vincula esa wallet a su sesión mediante un desafío y un memo firmado en Solana. La interfaz también abre la rampa de Pollar para obtener USDC de devnet en modo sandbox y prepara la compra de paquetes PLOT con ese USDC. Las acciones de mercado de una wallet gestionada usan el cliente de Pollar; el servidor comprueba el pago o la intención antes de acreditarlo o confirmarlo.
+
+La integración depende de la configuración de Pollar, sus orígenes autorizados, las políticas de firma, el RPC y los servicios de Plot. Hay pruebas de componentes y evidencia de transacciones individuales en devnet, pero eso no equivale a una verificación actual de todos los recorridos de producción. El pago fiat real, mainnet y el retiro fiat para streamers no están implementados como flujo de producción. El checkout Phantom tiene un problema reportado que sigue pendiente de diagnóstico.
+
+La [guía de Pollar](docs/pollar-integration.md) describe componentes, configuración y límites. El [registro histórico](docs/pollar-fiat-ramps-plan.md) conserva el plan, pruebas y decisiones de etapas anteriores.
 
 ## Desarrollo local
 
@@ -39,7 +45,7 @@ npm run dev
 
 Abrí la URL que imprime Portless. La portada está en `/`, la app en `/app` y el recorrido con datos de ejemplo en `/mobile-preview.html`. Las pantallas de ejemplo no ejecutan transacciones. La configuración de muestra está en [`.env.example`](.env.example); no contiene todo lo necesario para habilitar el stack cloud y on-chain.
 
-Para habilitar Pollar se necesita `POLLAR_PUBLISHABLE_KEY` y configurar los orígenes y redirecciones en el proveedor. Las compras on-chain requieren además una configuración de devnet, PostgreSQL y claves de servidor. Consultá la [guía de integración on-chain](docs/plot-onchain-integration.md) y el [plan y registro de pruebas de Pollar](docs/pollar-fiat-ramps-plan.md); este último contiene propuestas e hitos históricos, no una descripción normativa del estado actual. Las claves privadas y credenciales deben inyectarse mediante `vault-env` o el gestor de secretos del entorno, sin versionarlas.
+Para habilitar Pollar se necesita `POLLAR_PUBLISHABLE_KEY` y configurar los orígenes y redirecciones en el proveedor. Las compras on-chain requieren además una configuración de devnet, PostgreSQL y claves de servidor. Consultá la [guía de integración on-chain](docs/plot-onchain-integration.md) y la [guía de Pollar](docs/pollar-integration.md). Las claves privadas y credenciales deben inyectarse mediante `vault-env` o el gestor de secretos del entorno, sin versionarlas.
 
 El [modo Byte](BYTE_MARKETS.md) usa mercados en SOL devnet y administra su propia liquidación. Para iniciarlo en desarrollo se usa `npm run dev:byte` y su configuración específica. La [guía de financiación del ledger anterior](docs/points-funding.md) describe sus compras y retiros; no debe confundirse con el checkout PLOT on-chain.
 
@@ -49,6 +55,7 @@ El [modo Byte](BYTE_MARKETS.md) usa mercados en SOL devnet y administra su propi
 npm run check
 npx playwright install chromium
 npm run test:e2e
+npm --prefix mobile ci
 npm run check:mobile
 ```
 
@@ -58,4 +65,5 @@ npm run check:mobile
 
 - [Android y Seeker](docs/mobile/implementation.md): compilación, gateway y pruebas en emulador y dispositivo.
 - [Extensión de navegador](docs/legacy/browser-extension.md): instalación, operación y publicación.
+- [Revisión de calidad del 29 de noviembre](docs/quality-review-20261129.md): hallazgos y resultados de pruebas.
 - [Historial](docs/history/) y [despliegues](docs/deployment/): registros y recibos anteriores.

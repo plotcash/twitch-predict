@@ -1,3 +1,5 @@
+> Registro histórico de planificación y pruebas. Algunas secciones describen propuestas o estados anteriores; para el código integrado y sus límites actuales, consultá [Integración de Pollar](pollar-integration.md).
+
 # Plan: Pollar para comprar PLOT con FIAT y cobrar en FIAT
 
 Base verificada: `main` en `62448b3` (incluye PR #64, PLOT on-chain + compras SOL en devnet). Pollar es **Pollar.xyz** (docs.pollar.xyz), no Polar.sh.

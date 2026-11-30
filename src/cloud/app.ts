@@ -233,7 +233,7 @@ export function cloudApp(documents:Documents,env:NodeJS.ProcessEnv=process.env,p
  app.use('/api/funding',fundingRouter((_req,res)=>new Funding(context(res).points,env)));
  app.get('/api/points/me',route((req,res)=>res.json(context(res).points.me(bearer(req)))));
  if(env.PLOT_ONCHAIN_ENABLED==='true'&&plot?.twitch){
-  const streamer=(req:express.Request,res:express.Response)=>{const me=context(res).points.me(bearer(req));if(!me.wallet||!me.twitch||!me.streamerChannels.includes(me.twitch.login.toLowerCase()))throw new Error('Se requiere una cuenta de streamer vinculada a Twitch y Pollar');return me as typeof me&{wallet:string;twitch:NonNullable<typeof me.twitch>};};
+  const streamer=(req:express.Request,res:express.Response)=>{const {points}=context(res),me=points.me(bearer(req));if(!me.wallet||!me.twitch||points.streamerChannel(me.twitch.id)?.id!==me.twitch.id)throw new Error('Se requiere una cuenta de streamer vinculada a Twitch y Pollar');return me as typeof me&{wallet:string;twitch:NonNullable<typeof me.twitch>};};
   app.post('/api/plot/manage/create',route(async(req,res)=>{
    const me=streamer(req,res),i=z.object({title:z.string().trim().min(1).max(140),options:z.array(z.string().trim().min(1).max(60)).min(2).max(6),durationSeconds:z.number().int().min(30).max(86400),intentId:z.string().min(8).max(120)}).strict().parse(req.body);
    const prediction='plot-'+createHash('sha256').update(JSON.stringify([me.id,i.intentId])).digest('hex'),outcomes=i.options.map((_,n)=>String(n)),labels=Object.fromEntries(outcomes.map((id,n)=>[id,i.options[n]]));
@@ -248,19 +248,12 @@ export function cloudApp(documents:Documents,env:NodeJS.ProcessEnv=process.env,p
    await plot.twitch!.ingest({id:`streamer:${me.id}:${i.requestId}`,broadcaster:me.twitch.id,prediction:i.prediction,kind:i.action,...(i.action==='resolve'?{winner:i.winner}:{}),source:'streamer'});res.json({status:'pending_chain'});
   }));
  }
- app.post('/api/streamer/activate',route(async(req,res)=>{const result=await context(res).points.activateStreamer(bearer(req));if(env.POINTS_PAYMENTS_ENABLED!=='true')await documents.update('byte-twitch',()=>({version:1,channels:[] as string[],mirrors:{}}),state=>{if(!state.channels.includes(result.channel))state.channels.push(result.channel);});res.json(result);}));
  // Plan 2: proposals API over the per-request Points context; identity and owner evidence stay server-side.
  const proposalResolver:ProposalActorResolver={
   actor:async (req,res)=>{try{const me=context(res).points.me(bearer(req));return {accountId:me.id,twitchId:me.twitch?.id};}catch{return null;}},
-  channel:async (req,res,channelId)=>{
+  channel:async (_req,res,channelId)=>{
    if(!/^[a-zA-Z0-9_]{1,40}$/.test(channelId))return null;
-   // SAFETY: exportStateJson is this app's own valid JSON; a corrupt read fails closed to null.
-   let snapshot:{streamers:Record<string,{channel:string;twitchId?:string;activated?:boolean}>};
-   try{snapshot=JSON.parse(context(res).points.exportStateJson()) as {streamers:Record<string,{channel:string;twitchId?:string;activated?:boolean}>};}catch{return null;}
-   const byTwitchId=Object.values(snapshot.streamers??{}).find(st=>st.twitchId===channelId&&st.activated===true);
-   if(byTwitchId)return {id:channelId,login:byTwitchId.channel};
-   const byLogin=Object.values(snapshot.streamers??{}).find(st=>st.channel===channelId.toLowerCase()&&st.activated===true);
-   return byLogin?.twitchId?{id:byLogin.twitchId,login:byLogin.channel}:null;
+   return context(res).points.streamerChannel(channelId);
   },
   isChannelOwner:async (_req,_res,actor,channelId)=>actor.twitchId===channelId,
  };
@@ -275,11 +268,8 @@ export function cloudApp(documents:Documents,env:NodeJS.ProcessEnv=process.env,p
  app.post('/api/streamer/markets',proposalRoute(async(req,res)=>{
   const points=context(res).points,me=points.me(bearer(req));
   const i=z.object({channelLogin:z.string().regex(/^[a-zA-Z0-9_]{1,40}$/),title:z.string().min(1).max(140),options:z.array(z.string().min(1).max(60)).min(2).max(6),durationSeconds:z.number().int().min(30).max(86400).optional(),intentId:z.string().min(8).max(120)}).parse(req.body);
-  let snapshot:{streamers:Record<string,{channel:string;twitchId?:string;activated?:boolean}>};
-  try{snapshot=JSON.parse(points.exportStateJson()) as {streamers:Record<string,{channel:string;twitchId?:string;activated?:boolean}>};}catch{throw new ProposalError('PROPOSAL_NOT_FOUND','Canal desconocido.');}
-  const streamer=Object.values(snapshot.streamers??{}).find(st=>st.channel===i.channelLogin.toLowerCase()&&st.activated===true);
-  if(!streamer?.twitchId)throw new ProposalError('PROPOSAL_NOT_FOUND','Canal desconocido.');
-  const channel={id:streamer.twitchId,login:streamer.channel};
+  const channel=points.streamerChannel(i.channelLogin);
+  if(!channel)throw new ProposalError('PROPOSAL_NOT_FOUND','Canal desconocido.');
   const caps=capabilities({accountId:me.id,twitchId:me.twitch?.id},channel,false);
   if(!caps.create)throw new ProposalError('PROPOSAL_FORBIDDEN','Solo el dueño del canal o un moderador puede publicar predicciones.');
   const market=await new ProposalService(points).createDirectly({channel,actor:{accountId:me.id,twitchId:me.twitch?.id},input:{title:i.title,options:i.options,durationSeconds:i.durationSeconds},eventId:i.intentId});

@@ -7,6 +7,7 @@ import {TwitchSource} from '../twitch-source.js';
 import {joinPath} from '../public-paths.js';
 import {splitChatReply} from '../chat-format.js';
 import {ProposalError} from '../proposals.js';
+import type {LocalDocuments} from '../local-documents.js';
 import type {Documents} from './documents.js';
 
 /** Publish only deliberate domain messages; storage/network failures may contain private details. */
@@ -38,7 +39,7 @@ export class CloudTwitchBot {
  private nextDiscovery=0;
  /** Plan 2 seam (session 2): viewer !plot crear derives here; actor comes from the linked Plot account, never from chat text. */
  private proposals?:{submit(args:{channel:{id:string;login:string};actor:{accountId:string;twitchId:string};origin:'chat';intentId:string;input:{title:string;options:string[]}}):Promise<{id:string;shortId:string;text:string}>;accountForTwitch(twitchId:string):Promise<{accountId:string}|null>};
- constructor(private documents:Pick<Documents,'read'|'update'>,private config:Config,private request:typeof fetch=fetch,private now=Date.now,private localPoints?:Points){}
+ constructor(private documents:Pick<Documents,'read'|'update'|'streamerAccountIds'>|LocalDocuments,private config:Config,private request:typeof fetch=fetch,private now=Date.now,private localPoints?:Points){}
  /** Mounts the session-2 proposal service (viewer !plot crear → pending proposal). */
  mountProposals(handler:NonNullable<CloudTwitchBot['proposals']>){this.proposals=handler;}
  get configured(){return !!this.config.clientId&&!!this.config.clientSecret;}
@@ -47,7 +48,7 @@ export class CloudTwitchBot {
  get callbackUrl(){return `${this.resolve(this.config.origin)}/auth/twitch/bot/callback`;}
  get webhookUrl(){return `${this.resolve(this.config.webhookOrigin,this.config.origin)}/api/twitch/bot/webhook`;}
  private get secret(){return createHmac('sha256',this.config.clientSecret).update('plot-eventsub-webhook-v1').digest('hex');}
- private async points(){if(this.localPoints)return this.localPoints;const p=new Points('',this.documents);await p.load();return p;}
+ private async points(){if(this.localPoints)return this.localPoints;if(!('streamerAccountIds' in this.documents))throw new Error('Local Points store required');const p=new Points('',this.documents);await p.load();return p;}
  private async botAuthorization(){
   const existing=await this.documents.read('twitch-bot-auth',authState);
   if(!this.configured||existing.bot?.clientId===this.config.clientId)return existing;
@@ -76,7 +77,7 @@ export class CloudTwitchBot {
  async start(kind:Flow['kind'],token?:string){
   if(!this.configured)throw new Error('Twitch todavía no está configurado');
   let identity:Partial<Flow>={};
-  if(kind==='channel'){const p=await this.points(),a=p.me(token??'');if(!a.twitch)throw new Error('Vinculá primero tu canal de Twitch');if(!a.streamerChannels.length)throw new Error('Activá primero tu perfil de streamer');identity={accountId:a.id,...(a.wallet?{wallet:a.wallet}:{}),twitchId:a.twitch.id};}
+  if(kind==='channel'){const p=await this.points(),a=p.me(token??'');if(!a.twitch)throw new Error('Vinculá primero tu canal de Twitch');if(!a.streamerChannels.length)throw new Error('Tu cuenta necesita el perfil de streamer habilitado');identity={accountId:a.id,...(a.wallet?{wallet:a.wallet}:{}),twitchId:a.twitch.id};}
   const state=nonce(),cookie=nonce();
   await this.documents.update('twitch-bot-auth',authState,s=>{s.flows??={};s.pending??={};for(const map of [s.flows,s.pending])for(const [key,value] of Object.entries(map))if(value.expires<=this.now())delete map[key];if(Object.keys(s.flows).length>=1000)throw new Error('Demasiadas conexiones pendientes');s.flows[state]={kind,cookieHash:hash(cookie),expires:this.now()+600_000,...identity};});
   let url:URL;

@@ -1,3 +1,4 @@
+import {grantStreamer} from './fixtures/streamer-role.js';
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {mkdtemp,rm,readFile,writeFile} from 'node:fs/promises';
@@ -14,8 +15,8 @@ const identity=(id:string,login:string)=>({id,login,displayName:login,linkedAt:n
 async function fixture(work:(v:{p:Points;directory:string;owner:string;viewer:string;other:string;bot:CloudTwitchBot;store:LocalDocuments;requests:string[]})=>Promise<void>){
  const directory=await mkdtemp(join(tmpdir(),'plot-chat-'));
  try{
-  const p=new Points(directory);await p.load();const owner=await p.walletLogin('owner-wallet');await p.linkTwitch(owner.token,identity('123','owner'));await p.activateStreamer(owner.token);await p.setBotEnabled(owner.token,true);
-  const other=await p.walletLogin('other-wallet');await p.linkTwitch(other.token,identity('789','other'));await p.activateStreamer(other.token);await p.setBotEnabled(other.token,true);
+  const p=new Points(directory);await p.load();const owner=await p.walletLogin('owner-wallet');await p.linkTwitch(owner.token,identity('123','owner'));await grantStreamer(p,owner.token);await p.setBotEnabled(owner.token,true);
+  const other=await p.walletLogin('other-wallet');await p.linkTwitch(other.token,identity('789','other'));await grantStreamer(p,other.token);await p.setBotEnabled(other.token,true);
   const viewer=await p.createAccount();await p.linkTwitch(viewer.token,identity('456','viewer'));
   const store=new LocalDocuments(directory);await store.update('twitch-bot-auth',()=>({bot:{id:'42',login:'plotfun',clientId:'fixture',authorizedAt:Date.now()}}),()=>{});
   const requests:string[]=[];

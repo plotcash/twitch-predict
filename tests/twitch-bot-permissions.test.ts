@@ -1,3 +1,4 @@
+import {grantStreamer} from './fixtures/streamer-role.js';
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {mkdtemp,rm} from 'node:fs/promises';
@@ -11,7 +12,7 @@ test('only the owner of a linked Twitch identity can enable its bot, and unlink 
   await assert.rejects(points.setBotEnabled(first.token,true),/Vinculá/);
   await points.linkTwitch(first.token,{id:'123',login:'streamer',displayName:'Streamer',linkedAt:new Date().toISOString()});
   await assert.rejects(points.setBotEnabled(second.token,true),/Vinculá/);
-  await assert.rejects(points.setBotEnabled(first.token,true),/perfil de streamer/);await points.activateStreamer(first.token);
+  await assert.rejects(points.setBotEnabled(first.token,true),/perfil de streamer/);await grantStreamer(points,first.token);
   await points.setBotEnabled(first.token,true);assert.deepEqual(points.botChannels(),['streamer']);
   const restored=new Points(dir);await restored.load();assert.deepEqual(restored.botChannels(),['streamer']);
   await restored.unlinkTwitch(first.token);assert.deepEqual(restored.botChannels(),[]);

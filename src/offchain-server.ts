@@ -257,22 +257,13 @@ app.post('/api/points/session',(_req,res)=>res.status(410).json({error:'Iniciá 
 const proposalResolver:ProposalActorResolver={
   actor:async (req,_res)=>{try{const me=points.me(bearer(req));return {accountId:me.id,twitchId:me.twitch?.id};}catch{return null;}},
   channel:async (_req,_res,channelId)=>{
-    // The channel identity is the broadcaster's Twitch id (digits); accept also the login for convenience.
-    if(!/^[a-zA-Z0-9_]{1,40}$/.test(channelId))return null;
-    // SAFETY: exportStateJson is this server's own valid JSON; a corrupt file fails closed to null.
-    let snapshot:{streamers:Record<string,{channel:string;twitchId?:string;activated?:boolean}>};
-    try{snapshot=JSON.parse(points.exportStateJson()) as {streamers:Record<string,{channel:string;twitchId?:string;activated?:boolean}>};}catch{return null;}
-    const byTwitchId=Object.values(snapshot.streamers??{}).find(s=>s.twitchId===channelId&&s.activated===true);
-    if(byTwitchId)return {id:channelId,login:byTwitchId.channel};
-    const byLogin=Object.values(snapshot.streamers??{}).find(s=>s.channel===channelId.toLowerCase()&&s.activated===true);
-    return byLogin?.twitchId?{id:byLogin.twitchId,login:byLogin.channel}:null;
+   return points.streamerChannel(channelId);
   },
   isChannelOwner:async (_req,_res,actor,channelId)=>actor.twitchId===channelId,
 };
 app.use('/api/proposals',proposalsRouter({service:proposals,resolver:proposalResolver}));
 app.use('/api/funding',fundingRouter(()=>funding));
 app.get('/api/points/me',route((req,res)=>res.json(points.me(bearer(req)))));
-app.post('/api/streamer/activate',route(async(req,res)=>{const result=await points.activateStreamer(bearer(req));if(byteMode&&!byteMirror.channels().includes(result.channel))void byteMirror.watch(result.channel).catch(error=>console.error('TWITCH_AUTO_WATCH_FAILED:',(error as Error).message));res.json(result);}));
 app.get('/api/streamer/console',route((req,res)=>res.json(points.streamerConsole(bearer(req)))));
 // Plan 2 (contract POST /api/streamer/markets): owner/mod direct creation through the same aggregate
 // transaction as acceptance. eventId comes from the client intent id; capabilities re-validated inside.
@@ -284,12 +275,8 @@ const proposalRoute=(handler:(req:express.Request,res:express.Response)=>unknown
 app.post('/api/streamer/markets',proposalRoute(async(req,res)=>{
   const me=points.me(bearer(req));
   const i=z.object({channelLogin:z.string().regex(/^[a-zA-Z0-9_]{1,40}$/),title:z.string().min(1).max(140),options:z.array(z.string().min(1).max(60)).min(2).max(6),durationSeconds:z.number().int().min(30).max(86400).optional(),intentId:z.string().min(8).max(120)}).parse(req.body);
-  // SAFETY: exportStateJson is this server's own valid JSON; a corrupt read fails closed to null.
-  let snapshot:{streamers:Record<string,{channel:string;twitchId?:string;activated?:boolean}>};
-  try{snapshot=JSON.parse(points.exportStateJson()) as {streamers:Record<string,{channel:string;twitchId?:string;activated?:boolean}>};}catch{throw new ProposalError('PROPOSAL_NOT_FOUND','Canal desconocido.');}
-  const streamer=Object.values(snapshot.streamers??{}).find(s=>s.channel===i.channelLogin.toLowerCase()&&s.activated===true);
-  if(!streamer?.twitchId)throw new ProposalError('PROPOSAL_NOT_FOUND','Canal desconocido.');
-  const channel={id:streamer.twitchId,login:streamer.channel};
+  const channel=points.streamerChannel(i.channelLogin);
+  if(!channel)throw new ProposalError('PROPOSAL_NOT_FOUND','Canal desconocido.');
   const caps=capabilities({accountId:me.id,twitchId:me.twitch?.id},channel,false);
   if(!caps.create)throw new ProposalError('PROPOSAL_FORBIDDEN','Solo el dueño del canal o un moderador puede publicar predicciones.');
   const market=await proposals.createDirectly({channel,actor:{accountId:me.id,twitchId:me.twitch?.id},input:{title:i.title,options:i.options,durationSeconds:i.durationSeconds},eventId:i.intentId});
@@ -359,7 +346,7 @@ const server=app.listen(Number(process.env.PORT??3000),'127.0.0.1',async()=>{
   await writeFile(`${directory}/runtime-port`,String(port),{mode:0o600});
   if(process.env.AUTH_PROXY_STATE_DIR)try{await promisify(execFile)('portless',['alias',process.env.AUTH_PROXY_NAME??'twitch-predict',String(port),'--force'],{env:{...process.env,PORTLESS_STATE_DIR:process.env.AUTH_PROXY_STATE_DIR,PORTLESS_PORT:'1357',PORTLESS_HTTPS:'1'}});}catch(e){console.error('Could not refresh auth HTTPS alias:',(e as Error).message);}
 });
-const sync=async()=>{await source.sync();if(!pointsPaymentsEnabled)await byteMirror.sync();};
+const sync=async()=>{await source.sync();if(!pointsPaymentsEnabled)await byteMirror.sync(points.streamerLogins());};
 let syncingBot=false;
 const botTimer=setInterval(()=>{if(syncingBot)return;syncingBot=true;void bot.sync(channel=>byteMirror.snapshot(channel)).catch(()=>console.error('Twitch bot sync failed')).finally(()=>{syncingBot=false;});},5000);botTimer.unref();
 const timer=setInterval(()=>{void sync().catch(e=>console.error('Twitch sync failed:',(e as Error).message));},5000);timer.unref();

@@ -13,7 +13,7 @@ export const STARTING_POINTS = 10_000;
 export const CHAT_BET_POINTS = 100;
 export const SOURCE_MAX_AGE = 30_000;
 export type TwitchIdentity={id:string;login:string;displayName:string;linkedAt:string};
-type Account = { id:string; name:string; tokenHash:string; wallet?:string; twitch?:TwitchIdentity; google?:{id:string;email?:string;displayName:string;linkedAt:string}; botEnabled?:boolean; botEpoch?:string; balance:number; createdAt:string };
+type Account = { id:string; name:string; tokenHash:string; wallet?:string; isStreamer?:boolean; twitch?:TwitchIdentity; google?:{id:string;email?:string;displayName:string;linkedAt:string}; botEnabled?:boolean; botEpoch?:string; balance:number; createdAt:string };
 type Bet = { id:string; accountId:string; wallet?:string; marketKey:string; outcomeId:string; amount:number; payout:number; claimed:boolean; creditedAt?:string; creditMethod?:'claim'|'distribution'|'refund'; createdAt:string };
 type Settlement = { source:'twitch'|'streamer'|'demo'; at:string; wallet?:string; distributedAt?:string; distributedBy?:string };
 type Market = { key:string; prediction:Prediction; phase:'open'|'locked'|'resolved'|'void'; winnerId?:string; reason?:string; fees?:PointFees; sourceCheckedAt:string; createdAt:string; updatedAt:string; demo:boolean; source?:'plot'; ownerTwitchId?:string; creatorTwitchId?:string; shortId?:string; version?:number; operatorLockedAt?:string; operatorLockedBy?:string; settlement?:Settlement };
@@ -29,12 +29,17 @@ export type StreamerAction = { key:string; action:'lock'|'resolve'|'cancel'|'dis
 const fresh = ():State => ({version:1,accounts:{},markets:{},bets:[],receipts:{},ledger:[],channels:[],sessions:{},streamers:{}});
 const hash = (token:string) => createHash('sha256').update(token).digest('hex');
 const now = () => new Date().toISOString();
+const newestMarketFirst = (a:Market,b:Market) => Date.parse(b.prediction.createdAt)-Date.parse(a.prediction.createdAt)||b.key.localeCompare(a.key);
 export class Points {
   private state:State = fresh();
+  private readonly streamerRoles=new WeakMap<State,Set<string>>();
   private queue:Promise<unknown> = Promise.resolve();
-  constructor(readonly directory:string,private readonly documents?:Pick<Documents,'read'|'update'>,public evidenceClock:()=>number=Date.now) {}
+  constructor(readonly directory:string,private readonly documents?:Pick<Documents,'read'|'update'|'streamerAccountIds'>,public evidenceClock:()=>number=Date.now) {}
   async load() {
-    if(this.documents){this.state=await this.documents.read('points',fresh);return;}
+    if(this.documents){
+      const [state,roles]=await Promise.all([this.documents.read('points',fresh),this.documents.streamerAccountIds()]);
+      this.streamerRoles.set(state,roles);this.state=state;return;
+    }
     await mkdir(this.directory,{recursive:true,mode:0o700});
     try { this.state=JSON.parse(await readFile(`${this.directory}/points.json`,'utf8')); if(this.state.version!==1) throw new Error('Unsupported points database');this.state.sessions??={};this.state.streamers??={};
       for(const b of this.state.bets)b.wallet??=this.state.accounts[b.accountId]?.wallet;
@@ -86,7 +91,7 @@ export class Points {
     const moderator=revalidatedModerator
       ?revalidatedModerator.granted&&!!input.actor.twitchId&&!!revalidatedModerator.users?.includes(input.actor.twitchId)
       :this.verifiedModeratorOf(state,input.channel,input.actor,()=>this.evidenceClock());
-    if(!Object.values(state.streamers).some(s=>s.twitchId===input.channel.id&&s.activated===true))throw new Error('El canal no activó el perfil de streamer.');
+    if(this.findStreamerChannel(state,input.channel.id)?.id!==input.channel.id)throw new Error('El canal no tiene un perfil de streamer habilitado.');
     const caps=capabilities({accountId:input.actor.accountId,twitchId:input.actor.twitchId},{id:input.channel.id,login:input.channel.login},moderator);
     if(!caps.create)throw new Error('Solo el dueño del canal o un moderador puede publicar predicciones.');
     const stamp=now();
@@ -112,7 +117,14 @@ export class Points {
   // Every operation commits one atomic snapshot; failed persistence never updates the live state.
   private transaction<T>(work:(draft:State)=>T):Promise<T> {
     const task=this.queue.then(async()=>{
-      if(this.documents){const committed=await this.documents.update('points',fresh,work);this.state=committed.state;return committed.result;}
+      if(this.documents){
+        const documents=this.documents;
+        const committed=await documents.update('points',fresh,async draft=>{
+          this.streamerRoles.set(draft,await documents.streamerAccountIds());
+          return work(draft);
+        });
+        this.state=committed.state;return committed.result;
+      }
       const draft=structuredClone(this.state);const result=await work(draft);
       const file=`${this.directory}/points.json`;
       await writeFile(`${file}.tmp`,JSON.stringify(draft),{mode:0o600});await rename(`${file}.tmp`,file);
@@ -144,12 +156,25 @@ export class Points {
       return {count:evidence.users.length,verifiedAt:evidence.verifiedAt};
     });
   }
+  private isStreamer(state:State,account:Account){
+    return this.documents?this.streamerRoles.get(state)?.has(account.id)===true:account.isStreamer===true;
+  }
+  private findStreamerChannel(state:State,identifier:string):MarketChannel|null{
+    const login=identifier.toLowerCase();
+    const streamers=Object.values(state.accounts).filter(a=>a.twitch&&this.isStreamer(state,a));
+    const account=streamers.find(a=>a.twitch?.id===identifier)??streamers.find(a=>a.twitch?.login===login);
+    return account?.twitch?{id:account.twitch.id,login:account.twitch.login}:null;
+  }
+  streamerChannel(identifier:string){return this.findStreamerChannel(this.state,identifier);}
+  streamerLogins(){return Object.values(this.state.accounts).flatMap(a=>a.twitch&&this.isStreamer(this.state,a)?[a.twitch.login]:[]);}
   private managedChannels(state:State,account:Account){
-    return Object.values(state.streamers).filter(s=>(s.activated===true&&account.twitch&&s.twitchId===account.twitch.id)||(s.channel==='demo_streamer'&&s.wallet===account.wallet)).map(s=>s.channel);
+    const channels=this.isStreamer(state,account)&&account.twitch?[account.twitch.login]:[];
+    if(account.wallet&&state.streamers.demo_streamer?.wallet===account.wallet&&!channels.includes('demo_streamer'))channels.push('demo_streamer');
+    return channels;
   }
   private requireViewer(state:State,account:Account){
     if(!hasPointsIdentity(account))throw new PlotCommandError('Iniciá sesión con Twitch o Phantom para apostar con tus puntos.');
-    if(this.managedChannels(state,account).length)throw new PlotCommandError('Las cuentas de streamer no pueden apostar.');
+    if(this.isStreamer(state,account)||this.managedChannels(state,account).length)throw new PlotCommandError('Las cuentas de streamer no pueden apostar.');
   }
   /** Shared debit used by chat bets and API bets on an open draft; receipts guard replay. */
   private betOnDraft(state:State,account:Account,m:Market,outcomeId:string,amount:number) {
@@ -258,9 +283,9 @@ export class Points {
       sourceFresh,totalPoints:total,totalBets:bets.length,participants:new Set(bets.map(b=>b.accountId)).size,
       outcomes:m.prediction.outcomes.map(o=>{const own=bets.filter(b=>b.outcomeId===o.id);const points=own.reduce((n,b)=>n+b.amount,0);return {id:o.id,title:o.title,color:o.color,points,bets:own.length,share:total?points/total*100:0};})};
   }
-  markets() { return Object.values(this.state.markets).map(m=>this.view(this.state,m)).reverse(); }
+  markets() { return Object.values(this.state.markets).sort(newestMarketFirst).map(m=>this.view(this.state,m)); }
   market(key:string) {const m=this.state.markets[key];if(!m)throw new Error('Mercado desconocido');return this.view(this.state,m);}
-  channels() {return [...this.state.channels];}
+  channels() {return [...new Set([...this.state.channels,...this.streamerLogins()])];}
   botChannels(){return Object.values(this.state.accounts).filter(a=>a.twitch&&a.botEnabled&&this.managedChannels(this.state,a).length>0).map(a=>a.twitch!.login);}
   /** Plan 2 mount (session 2): resolves the linked Plot account for a verified Twitch id; never trusts chat text. */
   accountForTwitch(twitchId:string):{accountId:string;twitchId:string}|null{
@@ -269,7 +294,7 @@ export class Points {
   }
   enabledBotChannels(){return Object.values(this.state.accounts).filter(a=>a.twitch&&a.botEnabled&&a.botEpoch&&this.managedChannels(this.state,a).length>0).map(a=>({id:a.twitch!.id,login:a.twitch!.login,epoch:a.botEpoch!}));}
   botState(token:string){const a=this.account(this.state,token);return {enabled:!!a.twitch&&!!a.botEnabled&&this.managedChannels(this.state,a).length>0,twitch:a.twitch??null};}
-  setBotEnabled(token:string,enabled:boolean,expected?:{accountId:string;twitchId:string}){return this.transaction(state=>{const a=this.account(state,token);if(!a.twitch)throw new Error('Vinculá primero tu cuenta de Twitch');if(enabled&&!this.managedChannels(state,a).length)throw new Error('Activá primero tu perfil de streamer');if(expected&&(a.id!==expected.accountId||a.twitch.id!==expected.twitchId))throw new Error('La cuenta cambió durante la conexión');if(enabled&&!a.botEnabled)a.botEpoch=randomUUID();a.botEnabled=enabled;return {enabled,channel:a.twitch.login};});}
+  setBotEnabled(token:string,enabled:boolean,expected?:{accountId:string;twitchId:string}){return this.transaction(state=>{const a=this.account(state,token);if(!a.twitch)throw new Error('Vinculá primero tu cuenta de Twitch');if(enabled&&!this.managedChannels(state,a).length)throw new Error('Tu cuenta necesita el perfil de streamer habilitado');if(expected&&(a.id!==expected.accountId||a.twitch.id!==expected.twitchId))throw new Error('La cuenta cambió durante la conexión');if(enabled&&!a.botEnabled)a.botEpoch=randomUUID();a.botEnabled=enabled;return {enabled,channel:a.twitch.login};});}
   pendingSources() {return Object.values(this.state.markets).filter(m=>!m.demo&&m.source!=='plot'&&!['resolved','void'].includes(m.phase)).map(m=>({id:m.prediction.id,channel:m.prediction.channel}));}
   async watch(channel:string) {
     if(!/^[a-zA-Z0-9_]{1,40}$/.test(channel))throw new Error('Canal inválido');
@@ -279,11 +304,11 @@ export class Points {
   /** Only a signed chat event for the linked broadcaster can create or manage Plot markets. Moderators may create; only the owner closes, resolves or cancels. */
   async plotCommand(channelId:string,actorId:string,command:PlotCommand,eventId:string,verifiedModerator=false){
     return this.transaction(state=>{
-      const account=Object.values(state.accounts).find(a=>a.twitch?.id===channelId&&a.botEnabled);
-      const owner=actorId===channelId&&account?.twitch&&state.streamers[account.twitch.login]?.twitchId===channelId&&state.streamers[account.twitch.login]?.activated===true;
+      const account=Object.values(state.accounts).find(a=>a.twitch?.id===channelId&&a.botEnabled&&this.isStreamer(state,a));
+      const owner=actorId===channelId&&!!account;
       // Viewers with a valid Twitch identity may bet and list; only the owner locks, resolves or
       // cancels; a verified moderator may only create. The dispatch below enforces the rest.
-      const privileged=owner||(verifiedModerator&&command.kind==='create');
+      const privileged=owner||(!!account&&verifiedModerator&&command.kind==='create');
       if(!privileged&&!['bet','list'].includes(command.kind))throw new PlotCommandError('No tenés permisos. Solo el dueño del canal puede cerrar, resolver o cancelar predicciones; los viewers pueden proponer con !plot crear.');
       if(!owner&&command.kind==='create'&&!verifiedModerator)throw new PlotCommandError('No tenés permisos. Solo el dueño del canal puede cerrar, resolver o cancelar predicciones; los viewers pueden proponer con !plot crear.');
       const receiptId=`plot-command:${channelId}:${eventId}`,fingerprint=JSON.stringify([actorId,command]);
@@ -487,7 +512,6 @@ export class Points {
     if(!/^\d+$/.test(identity.id)||!/^[a-z0-9_]{1,40}$/.test(identity.login))throw new Error('Identidad de Twitch inválida');
     return this.transaction(state=>{
       const a=this.account(state,token);
-      // Viewers may link without a wallet; streamer registration still requires one below.
       if(a.twitch&&a.twitch.id!==identity.id)throw new Error('Esta cuenta ya tiene otra cuenta de Twitch conectada. Desconectala primero.');
       const previousOwner=Object.values(state.accounts).find(other=>other.id!==a.id&&other.twitch?.id===identity.id);
       if(previousOwner)throw new Error('Esta cuenta de Twitch ya está vinculada a otra cuenta de Plot');
@@ -495,19 +519,8 @@ export class Points {
       if(owner?.twitchId&&owner.wallet&&owner.wallet!==a.wallet)throw new Error('El canal ya está vinculado a otra wallet');
       for(const [name,s] of Object.entries(state.streamers))if(s.twitchId===identity.id&&s.wallet!==a.wallet)delete state.streamers[name];
       a.twitch={...identity};
-      // Connecting Twitch proves identity; activating a streamer profile is a separate action.
       this.grantStartingPoints(state,a);this.collectStreamerFees(state,a);
       return {twitch:a.twitch,channel:identity.login};
-    });
-  }
-  async activateStreamer(token:string){
-    return this.transaction(state=>{
-      const a=this.account(state,token);if(!a.twitch)throw new Error('Conectá Twitch para convertirte en streamer.');
-      const {login,id}=a.twitch;const previous=state.streamers[login];
-      if(previous?.twitchId&&previous.twitchId!==id)throw new Error('El canal pertenece a otra cuenta de Twitch.');
-      if(!state.channels.includes(login)){if(state.channels.length>=30)throw new Error('Máximo 30 canales en esta POC');state.channels.push(login);}
-      state.streamers[login]={channel:login,wallet:a.wallet??'',twitchId:id,assignedAt:previous?.assignedAt??now(),activated:true};
-      this.collectStreamerFees(state,a);return {channel:login};
     });
   }
   async unlinkTwitch(token:string){
@@ -541,7 +554,7 @@ export class Points {
   }
   streamerConsole(token:string){
     const {channels}=this.streamer(this.state,token);
-    return {channels,markets:Object.values(this.state.markets).filter(m=>channels.includes(m.prediction.channel.toLowerCase())).reverse().map(m=>{
+    return {channels,markets:Object.values(this.state.markets).filter(m=>channels.includes(m.prediction.channel.toLowerCase())).sort(newestMarketFirst).map(m=>{
       const bets=this.roster(this.state,m);return {...this.view(this.state,m),bets,credited:bets.filter(b=>b.claimed).reduce((n,b)=>n+b.payout,0),pending:bets.filter(b=>!b.claimed).reduce((n,b)=>n+b.payout,0)};
     })};
   }

@@ -2,7 +2,7 @@
 .phone-nav[data-destinations="3"]{grid-template-columns:repeat(3,minmax(0,1fr))}
 
 .phone-funding{min-width:0}
-.phone-funding>.funding-title{margin:0 0 6px}
+.phone-funding>.funding-title{margin:0 0 6px;font-family:Inter,system-ui,sans-serif}
 .phone-funding>p{font-size:13px;color:#c9bcb1}
 .phone-funding .funding-summary{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:16px;padding:14px 0 18px}
 .phone-funding .funding-summary>div>span{font-size:12px;color:#c9bcb1}

@@ -1,3 +1,4 @@
+import {grantStreamer} from './fixtures/streamer-role.js';
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {Points} from '../src/points.js';
@@ -9,7 +10,7 @@ async function fixture(work:(v:{p:Points;viewer:string;owner:string})=>Promise<v
  try{
   const p=new Points(directory);await p.load();
   const identity=(id:string,login:string)=>({id,login,displayName:login,linkedAt:new Date().toISOString()});
-  const owner=await p.walletLogin('owner-wallet');await p.linkTwitch(owner.token,identity('123','owner'));await p.activateStreamer(owner.token);await p.setBotEnabled(owner.token,true);
+  const owner=await p.walletLogin('owner-wallet');await p.linkTwitch(owner.token,identity('123','owner'));await grantStreamer(p,owner.token);await p.setBotEnabled(owner.token,true);
   const viewerAccount=await p.createAccount();await p.linkTwitch(viewerAccount.token,identity('456','viewer'));
   await work({p,viewer:viewerAccount.token,owner:owner.token});
  }finally{await import('node:fs/promises').then(fs=>fs.rm(directory,{recursive:true,force:true}));}

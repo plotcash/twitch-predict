@@ -30,6 +30,19 @@ test('one Twitch ID creates one Byte market, survives restart and maps reordered
  f.market().closeMs=Date.now()-1;f.set({...f.prediction,status:'RESOLVED',winningOutcomeId:'odd',outcomes:[...f.prediction.outcomes].reverse()});await restarted.sync();assert.equal(f.counts.resolve,1);assert.equal(f.market().winner,1);
  await restarted.sync();assert.equal(f.counts.resolve,1);
 }));
+test('a revoked streamer grant keeps settling existing Byte markets and stops discovery',()=>fixture(async f=>{
+ await f.mirror.sync(['eggsterr']);assert.equal(f.counts.create,1);
+ assert.deepEqual(f.mirror.channels(),[]);
+ f.market().closeMs=Date.now()-1;
+ f.set({...f.prediction,status:'RESOLVED',winningOutcomeId:'odd'});
+ f.source.active=async()=>[{...f.prediction,id:'new-prediction',status:'ACTIVE'}];
+
+ const restarted=await f.restart();
+ await restarted.sync();
+ assert.equal(f.market().status,'resolved');assert.equal(f.market().winner,1);
+ assert.deepEqual(f.counts,{create:1,resolve:1,invalidate:0});
+ assert.deepEqual(restarted.snapshot('eggsterr').map(item=>item.prediction.id),[f.prediction.id]);
+}));
 test('short or closed windows do not create an extended market',()=>fixture(async f=>{const state=await f.mirror.watch('eggsterr');assert.equal(f.counts.create,0);assert.match(state.predictions[0].market.error!,/60 segundos/);},true));
 test('early lock refunds rather than keeping chain bets open past Twitch; manual override is rejected',()=>fixture(async f=>{
  await f.mirror.watch('eggsterr');await assert.rejects(f.byte.settle(f.market().id,null,'Override manual no autorizado'),/Twitch/);

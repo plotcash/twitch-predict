@@ -1,3 +1,4 @@
+import {grantStreamer} from './fixtures/streamer-role.js';
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {mkdtemp,rm} from 'node:fs/promises';
@@ -11,7 +12,7 @@ async function fixture(work:(v:{p:Points;owner:string;viewer:string})=>Promise<v
  const directory=await mkdtemp(join(tmpdir(),'plot-caps-'));
  try{
   const p=new Points(directory);await p.load();
-  const owner=await p.walletLogin('owner-wallet');await p.linkTwitch(owner.token,identity('123','owner'));await p.activateStreamer(owner.token);await p.setBotEnabled(owner.token,true);
+  const owner=await p.walletLogin('owner-wallet');await p.linkTwitch(owner.token,identity('123','owner'));await grantStreamer(p,owner.token);await p.setBotEnabled(owner.token,true);
   const viewer=await p.createAccount();await p.linkTwitch(viewer.token,identity('456','viewer'));
   await work({p,owner:owner.token,viewer:viewer.token});
  }finally{await rm(directory,{recursive:true,force:true});}
@@ -49,7 +50,7 @@ test('bot promotes a real moderator from the authoritative Twitch list and a fak
  const directory=await mkd2(j2(tmpdir(),'mod-bot-'));
  try{
   const p=new Points(directory);await p.load();
-  const owner=await p.walletLogin('owner-wallet');await p.linkTwitch(owner.token,identity('123','owner'));await p.activateStreamer(owner.token);await p.setBotEnabled(owner.token,true);
+  const owner=await p.walletLogin('owner-wallet');await p.linkTwitch(owner.token,identity('123','owner'));await grantStreamer(p,owner.token);await p.setBotEnabled(owner.token,true);
   const viewer=await p.createAccount();await p.linkTwitch(viewer.token,identity('456','real_mod'));
   const store=new LocalDocuments(directory);
   await store.update('twitch-bot-auth',()=>({bot:{id:'42',login:'plotfun',clientId:'fixture',authorizedAt:Date.now()}}),()=>{});
@@ -95,7 +96,7 @@ test('social account without wallet can start and complete the bot for its chann
  const directory=await mkd2(j2(tmpdir(),'bot-social-'));
  try{
   const p=new Points(directory);await p.load();
-  const social=await p.createAccount();await p.linkTwitch(social.token,identity('321','social_owner'));await p.activateStreamer(social.token);
+  const social=await p.createAccount();await p.linkTwitch(social.token,identity('321','social_owner'));await grantStreamer(p,social.token);
   assert.equal(p.me(social.token).wallet,null);
   const store=new LocalDocuments(directory);
   const api=(async(url:string)=>{
@@ -123,7 +124,7 @@ test('legacy runtime without moderators map is normalized; short TTL revalidates
  const directory=await mkd2(j2(tmpdir(),'mod-legacy-'));
  try{
   const p=new Points(directory);await p.load();
-  const owner=await p.walletLogin('owner-wallet');await p.linkTwitch(owner.token,identity('123','owner'));await p.activateStreamer(owner.token);await p.setBotEnabled(owner.token,true);
+  const owner=await p.walletLogin('owner-wallet');await p.linkTwitch(owner.token,identity('123','owner'));await grantStreamer(p,owner.token);await p.setBotEnabled(owner.token,true);
   const store=new LocalDocuments(directory);
   await store.update('twitch-bot-auth',()=>({bot:{id:'42',login:'plotfun',clientId:'fixture',authorizedAt:Date.now()}}),()=>{});
   // Persisted BEFORE the upgrade: runtime lacks the moderators property entirely.
@@ -156,7 +157,7 @@ test('moderator cache expires quickly: a revoked moderator loses create rights w
  const directory=await mkd2(j2(tmpdir(),'mod-ttl-'));
  try{
   const p=new Points(directory);await p.load();
-  const owner=await p.walletLogin('owner-wallet');await p.linkTwitch(owner.token,identity('123','owner'));await p.activateStreamer(owner.token);await p.setBotEnabled(owner.token,true);
+  const owner=await p.walletLogin('owner-wallet');await p.linkTwitch(owner.token,identity('123','owner'));await grantStreamer(p,owner.token);await p.setBotEnabled(owner.token,true);
   const store=new LocalDocuments(directory);
   await store.update('twitch-bot-auth',()=>({bot:{id:'42',login:'plotfun',clientId:'fixture',authorizedAt:Date.now()}}),()=>{});
   let revoked=false;let clock=Date.now();let moderatorCalls=0;
@@ -186,7 +187,7 @@ test('channel start requests moderation:read and a missing scope fails explicitl
  const directory=await mkd2(j2(tmpdir(),'mod-scope-'));
  try{
   const p=new Points(directory);await p.load();
-  const owner=await p.walletLogin('owner-wallet');await p.linkTwitch(owner.token,identity('123','owner'));await p.activateStreamer(owner.token);await p.setBotEnabled(owner.token,true);
+  const owner=await p.walletLogin('owner-wallet');await p.linkTwitch(owner.token,identity('123','owner'));await grantStreamer(p,owner.token);await p.setBotEnabled(owner.token,true);
   const store=new LocalDocuments(directory);
   await store.update('twitch-bot-auth',()=>({bot:{id:'42',login:'plotfun',clientId:'fixture',authorizedAt:Date.now()}}),()=>{});
   const api=(async(url:string)=>{

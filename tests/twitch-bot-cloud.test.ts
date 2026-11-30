@@ -1,3 +1,4 @@
+import {grantStreamer} from './fixtures/streamer-role.js';
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {randomUUID,createHmac} from 'node:crypto';
@@ -12,7 +13,7 @@ const options={skip:!database};
 const config={clientId:'test-client',clientSecret:'test-secret',origin:'https://plot.example'};
 const stateOf=(url:string)=>new URL(url).searchParams.get('state')!;
 async function fixture(work:(v:{docs:Documents;bot:CloudTwitchBot;points:Points;token:string;sent:{broadcaster_id:string;message:string}[];setIdentity:(id:string,login:string,scopes:string[])=>void;subscriptions:Record<string,unknown>[];clock:{now:number}})=>Promise<void>){
- const docs=new Documents(database!,`bot-${randomUUID()}`);await docs.migrate();const points=new Points('',docs);await points.load();const a=await points.walletLogin('wallet-a');await points.linkTwitch(a.token,{id:'123',login:'streamer',displayName:'Streamer',linkedAt:new Date().toISOString()});await points.activateStreamer(a.token);
+ const docs=new Documents(database!,`bot-${randomUUID()}`);await docs.migrate();const points=new Points('',docs);await points.load();const a=await points.walletLogin('wallet-a');await points.linkTwitch(a.token,{id:'123',login:'streamer',displayName:'Streamer',linkedAt:new Date().toISOString()});await grantStreamer(points,a.token,docs);
  let identity={client_id:config.clientId,user_id:'42',login:'plotfun',scopes:['user:read:chat','user:write:chat','user:bot'],expires_in:3600};
  const sent:{broadcaster_id:string;message:string}[]=[],subscriptions:Record<string,unknown>[]=[],clock={now:Date.now()};
  const request:typeof fetch=async(input,init)=>{const url=String(input);if(url.endsWith('/token'))return Response.json({access_token:'fixture-token',expires_in:3600});if(url.endsWith('/validate'))return Response.json(identity);if(url.includes('/users?login='))return Response.json({data:[]});if(url.includes('/eventsub/subscriptions')){
@@ -22,7 +23,7 @@ async function fixture(work:(v:{docs:Documents;bot:CloudTwitchBot;points:Points;
  }if(url.endsWith('/chat/messages')){sent.push(JSON.parse(String(init?.body)));return Response.json({data:[{is_sent:true}]});}throw new Error('Unexpected mock URL');};
  const bot=new CloudTwitchBot(docs,config,request,()=>clock.now);
  try{await work({docs,bot,points,token:a.token,sent,setIdentity:(id,login,scopes)=>{identity={...identity,user_id:id,login,scopes};},subscriptions,clock});}
- finally{for(const table of ['documents','leases','request_limits'])await docs.pool.query(`DELETE FROM plot_private.${table} WHERE namespace=$1`,[docs.namespace]);await docs.close();}
+ finally{for(const table of ['documents','leases','request_limits'])await docs.pool.query(`DELETE FROM plot_private.${table} WHERE namespace=$1`,[docs.namespace]);await docs.pool.query('DELETE FROM plot_private.account_roles WHERE namespace=$1',[docs.namespace]);await docs.close();}
 }
 async function authorizeBot(bot:CloudTwitchBot){const s=await bot.start('account');await bot.callback(stateOf(s.url),s.cookie,'code');}
 function signed(body:unknown,id:string=randomUUID(),now=Date.now()){

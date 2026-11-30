@@ -49,6 +49,18 @@ Para habilitar Pollar se necesita `POLLAR_PUBLISHABLE_KEY` y configurar los orí
 
 El [modo Byte](BYTE_MARKETS.md) usa mercados en SOL devnet y administra su propia liquidación. Para iniciarlo en desarrollo se usa `npm run dev:byte` y su configuración específica. La [guía de financiación del ledger anterior](docs/points-funding.md) describe sus compras y retiros; no debe confundirse con el checkout PLOT on-chain.
 
+## Habilitar cuentas de streamer
+
+El equipo administra el permiso en `plot_private.account_roles` con el namespace de la app y el ID de la cuenta de Plot. La cuenta debe vincular Twitch para administrar su canal. Las cuentas existentes y nuevas requieren una habilitación explícita, incluidas las que usaron el botón anterior.
+
+```sql
+INSERT INTO plot_private.account_roles (namespace, account_id, is_streamer)
+VALUES ('<namespace>', '<id de la cuenta de Plot>', true)
+ON CONFLICT (namespace, account_id) DO UPDATE SET is_streamer = EXCLUDED.is_streamer;
+```
+
+Para revocar el permiso, usá `false` en la misma consulta. En el servidor local sin PostgreSQL, con el proceso detenido, el operador puede cambiar el campo `isStreamer` de la cuenta en `points.json` y volver a iniciar la app.
+
 ## Validación
 
 ```sh

@@ -48,7 +48,7 @@ export class Documents {
   }
  }
  async migrate(){
-  const run=async(client:PoolClient)=>{await client.query("SELECT pg_advisory_xact_lock(173918, 1)");await client.query(readFileSync('migrations/001-cloud.sql','utf8'));await client.query(readFileSync('migrations/002-plot-onchain.sql','utf8'));await client.query(readFileSync('migrations/003-plot-twitch-read.sql','utf8'));await client.query(readFileSync('migrations/004-plot-commands.sql','utf8'));await client.query(readFileSync('migrations/005-plot-sol-payments.sql','utf8'));await client.query(readFileSync('migrations/006-supabase-hardening.sql','utf8'));await client.query(readFileSync('migrations/007-plot-managed-intents.sql','utf8'));await client.query(readFileSync('migrations/008-plot-usdc-payments.sql','utf8'));};
+  const run=async(client:PoolClient)=>{await client.query("SELECT pg_advisory_xact_lock(173918, 1)");await client.query(readFileSync('migrations/001-cloud.sql','utf8'));await client.query(readFileSync('migrations/002-plot-onchain.sql','utf8'));await client.query(readFileSync('migrations/003-plot-twitch-read.sql','utf8'));await client.query(readFileSync('migrations/004-plot-commands.sql','utf8'));await client.query(readFileSync('migrations/005-plot-sol-payments.sql','utf8'));await client.query(readFileSync('migrations/006-supabase-hardening.sql','utf8'));await client.query(readFileSync('migrations/007-plot-managed-intents.sql','utf8'));await client.query(readFileSync('migrations/008-plot-usdc-payments.sql','utf8'));await client.query(readFileSync('migrations/009-streamer-accounts.sql','utf8'));await client.query(readFileSync('migrations/010-market-creation-time.sql','utf8'));};
   if(this.directPool===this.pool){await this.transaction(run);return;}
   const client=await this.directPool.connect();
   try{await client.query('BEGIN');await client.query("SET LOCAL lock_timeout = '10s'");await client.query("SET LOCAL statement_timeout = '30s'");await run(client);await client.query('COMMIT');}
@@ -64,6 +64,12 @@ export class Documents {
   const client=this.context.getStore()??this.pool;
   const result=await client.query('SELECT data FROM plot_private.documents WHERE namespace=$1 AND name=$2',[this.namespace,name]);
   return result.rows[0]?.data??initial();
+ }
+ async streamerAccountIds():Promise<Set<string>>{
+  const client=this.context.getStore()??this.pool;
+  const {rows}=await client.query<{account_id:string}>(
+   'SELECT account_id FROM plot_private.account_roles WHERE namespace=$1 AND is_streamer',[this.namespace]);
+  return new Set(rows.map(row=>row.account_id));
  }
  async update<T,R>(name:string,initial:()=>T,work:(state:T)=>R|Promise<R>):Promise<{state:T;result:R}>{
   return this.transaction(async client=>{

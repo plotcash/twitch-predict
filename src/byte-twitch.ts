@@ -26,15 +26,31 @@ export class ByteTwitchMirror {
  channels(){return [...this.state.channels];}
  snapshot(channel:string){return Object.values(this.state.mirrors).filter(m=>m.prediction.channel===channel&&(m.marketId||m.retryAt||this.activeIds.get(channel)?.has(m.prediction.id)||(m.prediction.status==='ACTIVE'&&!m.prediction.lockedAt&&closesAt(m.prediction)>this.clock()))).slice(-20).map(m=>({prediction:m.prediction,market:{state:m.phase,byteMarketId:m.marketId,error:m.error??null,rateLimited:!m.marketId&&!!m.retryAt}}));}
  watch(channel:string){return this.serial(async()=>{if(!this.state.channels.includes(channel)){this.state.channels.push(channel);await this.save();}await this.refresh(channel);return {channel,predictions:this.snapshot(channel)};});}
- sync(){if(this.syncing)return this.syncing;this.syncing=this.serial(async()=>{if(this.documents)await this.load();const errors:string[]=[];for(const channel of this.state.channels)try{await this.refresh(channel);}catch(e){errors.push(`${channel}: ${(e as Error).message}`);}this.lastError=errors.length?errors.join('; '):null;}).finally(()=>{this.syncing=undefined;});return this.syncing;}
- private async refresh(channel:string){
+ sync(streamerLogins:readonly string[]=[]){
+  if(this.syncing)return this.syncing;
+  this.syncing=this.serial(async()=>{
+   if(this.documents)await this.load();
+   const watched=new Set([...this.state.channels,...streamerLogins]);
+   const pending=Object.values(this.state.mirrors).filter(m=>m.marketId&&m.phase!=='resolved');
+   const channels=new Set([...watched,...pending.map(m=>m.prediction.channel)]);
+   const errors:string[]=[];
+   for(const channel of channels)try{await this.refresh(channel,watched.has(channel));}catch(e){errors.push(`${channel}: ${(e as Error).message}`);}
+   this.lastError=errors.length?errors.join('; '):null;
+  }).finally(()=>{this.syncing=undefined;});
+  return this.syncing;
+ }
+ private async refresh(channel:string,discover=true){
   const seen=new Set<string>(),errors:string[]=[];let activeVerified=false;
   try{
    const active=await this.source.active(channel);activeVerified=true;this.activeIds.set(channel,new Set(active.map(p=>p.id)));
-   for(const p of active){seen.add(p.id);try{await this.observe(p);}catch(e){errors.push(`${p.id}: ${(e as Error).message}`);}}
+   for(const p of active){
+    if(!discover&&!this.state.mirrors[`${channel}:${p.id}`]?.marketId)continue;
+    seen.add(p.id);
+    try{await this.observe(p);}catch(e){errors.push(`${p.id}: ${(e as Error).message}`);}
+   }
   }catch(e){errors.push((e as Error).message);}
   // A failed channel feed or one missing historical ID must not block other rounds.
-  for(const mirror of Object.values(this.state.mirrors))if(mirror.prediction.channel===channel&&(mirror.marketId||mirror.retryAt)&&mirror.phase!=='resolved'&&!seen.has(mirror.prediction.id)){
+  for(const mirror of Object.values(this.state.mirrors))if(mirror.prediction.channel===channel&&(mirror.marketId||(discover&&mirror.retryAt))&&mirror.phase!=='resolved'&&!seen.has(mirror.prediction.id)){
    try{await this.observe(await this.source.prediction(mirror.prediction.id,channel),activeVerified);}catch(e){errors.push(`${mirror.prediction.id}: ${(e as Error).message}`);}
   }
   if(errors.length)throw new Error(errors.join('; '));

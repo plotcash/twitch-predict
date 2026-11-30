@@ -11,7 +11,7 @@ import {twitchMarketHash} from './identity.js';
 import {PointsSessionError} from '../../points-identity.js';
 import {PLOT_PACKAGES} from '../../plot/packages.js';
 
-export interface PlotActor { id:string; wallet:string|null; twitch:{id:string}|null }
+export interface PlotActor { id:string; wallet:string|null; twitch:{id:string}|null; isStreamer?:boolean }
 export interface PlotRouterDependencies {
  payments:PaymentReconciler;
  intentsRouter?:import('express').Router;
@@ -100,14 +100,20 @@ export function plotRouter(deps:PlotRouterDependencies){
  router.post('/markets',async(req,res)=>{try{
   if(!deps.twitch){res.sendStatus(503);return;}
   const actor=await deps.actor(req),body=z.object({broadcaster:z.string().min(1).max(128),prediction:z.string().min(1).max(128),outcomes:z.array(z.string().min(1).max(128)).min(2).max(6),closesAt:z.iso.datetime(),timeoutAt:z.iso.datetime()}).strict().parse(req.body);
+  if(!actor.isStreamer)throw new Error('Streamer approval required');
   await deps.twitch.register(actor,body);res.status(201).json({status:'registered'});
  }catch{res.status(400).json({error:'No se pudo registrar el mercado'});}});
  return router;
 }
 
 export function marketReadHandler(pool:Pool,namespace:string,chainMarketRead?:PlotRouterDependencies['chainMarketRead']){
- return async (_req:Request,res:import('express').Response)=>{try{
-  const {rows}=await pool.query('SELECT broadcaster,prediction,title,outcomes,outcome_labels,phase,winner,closes_at,timeout_at FROM plot_private.plot_twitch_markets WHERE namespace=$1 ORDER BY closes_at DESC LIMIT 100',[namespace]);
+ return async (req:Request,res:import('express').Response)=>{try{
+  const filter=z.string().regex(/^\d{1,40}$/).optional().safeParse(req.query.plotBroadcaster);
+  if(!filter.success){res.status(400).json({error:'Canal de Twitch inválido'});return;}
+  const {rows}=await pool.query(`SELECT broadcaster,prediction,title,outcomes,outcome_labels,phase,winner,closes_at,timeout_at
+   FROM plot_private.plot_twitch_markets
+   WHERE namespace=$1 AND ($2::text IS NULL OR (broadcaster=$2 AND prediction LIKE 'plot-%'))
+   ORDER BY created_at DESC NULLS LAST, closes_at DESC, broadcaster, prediction LIMIT 100`,[namespace,filter.data??null]);
   const markets=await Promise.all(rows.map(async m=>{
    let chain:Awaited<ReturnType<NonNullable<PlotRouterDependencies['chainMarketRead']>>>|null=null;
    if(chainMarketRead)try{const candidate=await chainMarketRead(m.broadcaster,m.prediction);const ids=candidate.options.map(o=>o.id);if(ids.length===m.outcomes.length&&new Set(ids).size===ids.length&&m.outcomes.every((id:string)=>ids.includes(id)))chain=candidate;}catch{/* Source unavailable: never infer chain state. */}

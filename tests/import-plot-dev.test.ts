@@ -1,3 +1,4 @@
+import {grantStreamer} from './fixtures/streamer-role.js';
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {mkdtemp,writeFile,rm} from 'node:fs/promises';
@@ -138,7 +139,10 @@ test('Supabase cloud parity: atomic plot-dev import, multi-origin ALLOWED_ORIGIN
    assert.equal(channelShare.status,302);
    assert.equal(channelShare.headers.get('location'),'/app?channel=ram4live#markets');
 
-   // 2. Imported sessions work immediately; streamer creates, previews, locks, and resolves a market!
+   // Imported sessions work immediately. Grant the operator-managed role before creating a market.
+   const importedPoints=new Points('',docs);await importedPoints.load();
+   assert.deepEqual(importedPoints.me(ownerToken).streamerChannels,[]);
+   await grantStreamer(importedPoints,ownerToken,docs);
    const createRes=await fetch(`${base}/api/streamer/markets`,{
     method:'POST',
     headers:{'content-type':'application/json',authorization:`Bearer ${ownerToken}`,origin:'https://plot.ram4.dev'},
@@ -184,7 +188,7 @@ test('Supabase cloud parity: atomic plot-dev import, multi-origin ALLOWED_ORIGIN
    await new Promise<void>(r=>server.close(()=>r()));
   }
  }finally{
-  for(const table of ['documents','leases','request_limits'])await docs.pool.query(`DELETE FROM plot_private.${table} WHERE namespace=$1`,[namespace]).catch(()=>{});
+  for(const table of ['documents','leases','request_limits','account_roles'])await docs.pool.query(`DELETE FROM plot_private.${table} WHERE namespace=$1`,[namespace]).catch(()=>{});
   await docs.close();
   await rm(dir,{recursive:true,force:true});
  }

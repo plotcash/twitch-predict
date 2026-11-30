@@ -31,7 +31,7 @@ function actor(req:Request):PlotActor {
  const token=req.get('authorization')?.replace(/^Bearer /,'')??'';
  const points=req.res?.locals.context?.points;
  if(!points||!token)throw new PointsSessionError('Unauthorized');
- const user=points.me(token);return {id:user.id,wallet:user.wallet,twitch:user.twitch};
+ const user=points.me(token);return {id:user.id,wallet:user.wallet,twitch:user.twitch,isStreamer:!!user.twitch&&points.streamerChannel(user.twitch.id)?.id===user.twitch.id};
 }
 /** RPC and keys are injected only after network, IDL and configuration checks. */
 export async function createPlotRuntime(documents:Documents,options:RuntimeOptions){

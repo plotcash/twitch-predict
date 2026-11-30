@@ -1,3 +1,4 @@
+import {grantStreamer} from './fixtures/streamer-role.js';
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {Points} from '../src/points.js';
@@ -39,7 +40,7 @@ test('streamer activation is explicit, persisted and works with Twitch without a
  const viewer=await p.loginWithTwitch(identity('888','new_owner'));
  assert.deepEqual(p.me(viewer.token).streamerChannels,[]);
  assert.ok(!p.channels().includes('new_owner'));
- await p.activateStreamer(viewer.token);await p.activateStreamer(viewer.token);
+ await grantStreamer(p,viewer.token);
  assert.deepEqual(p.me(viewer.token).streamerChannels,['new_owner']);
  assert.ok(p.channels().includes('new_owner'));
  const resumed=await p.loginWithTwitch(identity('888','new_owner'));assert.deepEqual(p.me(resumed.token).streamerChannels,['new_owner']);

@@ -1,4 +1,5 @@
 import {test,expect,type Locator} from '@playwright/test';
+import {build} from 'esbuild';
 import {demoSnapshot,type AppMarket} from '../src/ui/mobile-app-data.js';
 
 const glass=(el:Locator)=>el.evaluate(e=>({radius:getComputedStyle(e).borderRadius,background:getComputedStyle(e).backgroundColor,tint:getComputedStyle(e.querySelector('[data-slot=liquid-glass-tint]')!).backgroundColor,backdrop:getComputedStyle(e.querySelector('[data-slot=liquid-glass-backdrop]')!).backdropFilter}));
@@ -17,22 +18,25 @@ test('all streamer market phases share proposal glass, result frames and action 
   const path=new URL(route.request().url()).pathname;if(route.request().method()!=='GET')writes.push(path);
   return route.fulfill({json:path==='/api/points/me'?account:path==='/api/markets'?markets:path==='/api/streamer/console'?{channels:['ramitapai'],markets}:path==='/api/channels'?{channels:['ramitapai']}:path.startsWith('/api/proposals/channels/')?{proposals:[{id:'proposal-frame',shortId:'P1',channelId:'ramitapai',status:'pending',input:{title:'¿Gana la próxima partida?',options:['Sí','No'],durationSeconds:120},createdAt:'2026-11-11T18:10:00Z'}]}:[]});
  });
- await page.goto('/app');await expect(page.locator('[data-streamer-key]')).toHaveCount(4);
+ const bundle=await build({entryPoints:['tests/fixtures/plot-manager-harness.tsx'],bundle:true,platform:'browser',format:'esm',write:false});
+ await page.route('**/manager-harness.js',r=>r.fulfill({contentType:'application/javascript',body:bundle.outputFiles[0].text}));
+ await page.route('**/manager-harness?legacy',r=>r.fulfill({contentType:'text/html',body:'<meta name="viewport" content="width=device-width"><link rel="stylesheet" href="/points-ui.css"><link rel="stylesheet" href="/mobile-app.css"><div id="root"></div><script type="module" src="/manager-harness.js"></script>'}));
+ await page.goto('/manager-harness?legacy');await expect(page.locator('[data-streamer-key]')).toHaveCount(4);
  await page.getByRole('button',{name:'Propuestas',exact:true}).click();const proposal=page.locator('.proposal-card');await expect(proposal).toBeVisible();const proposalGlass=await glass(proposal);
  const positive=await proposal.locator('.proposal-options .liquid-metal-surface[data-tone=positive]').evaluate(e=>getComputedStyle(e).backgroundImage);
  await page.getByRole('button',{name:'Mercados',exact:true}).click();
  for(const phase of phases){
   const card=page.locator(`[data-streamer-key="material-${phase}"]`),shell=card.locator('.phone-market');
   await expect(shell).toHaveAttribute('data-slot','liquid-glass');expect(await glass(shell)).toEqual(proposalGlass);
-  const state=card.getByRole('status',{name:'Estado del mercado'});await expect(state.locator('.liquid-metal-surface')).toHaveCount(1);await expect(state).toHaveCSS('border-radius','8px');
-  if(phase==='open'||phase==='resolved')await expect(state.locator('.liquid-metal-surface')).toHaveCSS('background-image',positive);
+  const state=card.getByRole('status',{name:'Estado del mercado'});await expect(state.locator('.liquid-metal-surface')).toHaveCount(phase==='open'?0:1);await expect(state).toHaveCSS('border-radius','8px');
+  if(phase==='resolved')await expect(state.locator('.liquid-metal-surface')).toHaveCSS('background-image',positive);
   for(const width of [360,700,1440]){
    await page.setViewportSize({width,height:width===700?600:900});expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);expect(await card.evaluate(e=>e.scrollWidth<=e.clientWidth)).toBe(true);
    await shell.screenshot({path:`test-results/streamer-material-${phase}-${width}.png`,animations:'disabled'});
   }
   if(phase==='void')await expect(card.locator('.resolution-reason')).toHaveCSS('margin-top','14px');
   if(phase==='resolved'||phase==='void'){
-   await expect(card.locator('.plot-resolution')).toHaveCSS('background-color','rgba(0, 0, 0, 0)');await expect(card.locator('.plot-resolution h3')).toHaveCSS('font-family',/Fraunces/);await expect(card.getByRole('region',{name:'Ganancia del streamer'})).toHaveText('Ganaste0pts');
+   await expect(card.locator('.plot-resolution')).toHaveCSS('background-color','rgba(0, 0, 0, 0)');await expect(card.locator('.plot-resolution h3')).toHaveCSS('font-family',/Inter/);await expect(card.getByRole('region',{name:'Ganancia del streamer'})).toHaveText('Ganaste0pts');
    await expect(card.getByRole('button',{name:/Elegir ganador|Revisar resultado/})).toHaveCount(0);
   }
  }

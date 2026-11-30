@@ -15,4 +15,4 @@ export async function phantomProvider(target:Page|BrowserContext,wallet=testWall
     windowWithWallet.phantom={solana:{isPhantom:true,connect:async()=>{if(cancel)throw Object.assign(new Error('Rejected'),{code:4001});return {publicKey:{toString:()=>address}};},signMessage:async(message:Uint8Array)=>({signature:new Uint8Array(await windowWithWallet.__fixtureSign(Array.from(message))),publicKey:{toString:()=>address}})}};
   },{address:wallet.address,cancel});return wallet;
 }
-export async function signIn(page:Page){const wallet=await phantomProvider(page);await page.goto('/app');await page.getByRole('button',{name:'Conectar Phantom',exact:true}).click();await page.waitForURL('**/app#markets');return wallet;}
+export async function signIn(page:Page){const wallet=await phantomProvider(page);await page.goto('/app');await page.getByRole('button',{name:'Continue with Phantom',exact:true}).click();await page.waitForURL('**/app#markets');return wallet;}

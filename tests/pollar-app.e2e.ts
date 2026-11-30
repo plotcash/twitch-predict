@@ -24,6 +24,7 @@ test('the existing saldo layout shows three PLOT packages without a misleading p
  await page.route('**/api/points/me',route=>route.fulfill({json:{id:'fixture',wallet:'fixture-wallet',name:'Fixture',balance:0,bets:[],streamerChannels:[]}}));
  await page.route('**/api/pollar/config',route=>route.fulfill({json:{publishableKey:'pub_testnet_fixture'}}));
  await page.route('**/api/markets',route=>route.fulfill({json:[]}));
+ await page.route('**/api/pollar/config',route=>route.fulfill({json:{publishableKey:'pub_testnet_fixture'}}));
  await page.route('**/api/channels',route=>route.fulfill({json:{channels:[]}}));
  for(const size of [{width:360,height:640},{width:700,height:600}]){
   await page.setViewportSize(size);await page.goto('/app#balance');

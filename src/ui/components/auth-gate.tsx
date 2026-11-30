@@ -1,4 +1,6 @@
 import {mobileBrowser} from '../lib/phantom-browser.js';
+import {startPhantomMobile} from '../lib/phantom-mobile.js';
+import {PhantomHandoff} from './phantom-handoff.js';
 import {useEffect,useRef,useState} from 'react';
 import {PollarProvider} from '@pollar/react';
 import {PollarLoginButton} from '../pollar-login-button.js';
@@ -50,7 +52,7 @@ export function AuthGate({onSignedIn}:{onSignedIn:()=>Promise<void>|void}){
  const [pollarKey,setPollarKey]=useState('');
  useEffect(()=>{let live=true;void fetch('/api/pollar/config').then(async r=>r.ok?r.json():null).then((x:{publishableKey?:string}|null)=>{if(live&&x?.publishableKey?.startsWith('pub_'))setPollarKey(x.publishableKey);}).catch(()=>{});return()=>{live=false;};},[]);
  const flowId=useRef(extensionFlow()).current;
- const [phase,setPhase]=useState('ready'),[error,setError]=useState(''),[installed,setInstalled]=useState(!!phantomWallet()?.isPhantom),[login,setLogin]=useState<Login>(),[flowReady,setFlowReady]=useState(!flowId);
+ const [phase,setPhase]=useState('ready'),[error,setError]=useState(''),[installed,setInstalled]=useState(!!phantomWallet()?.isPhantom),[login,setLogin]=useState<Login>(),[flowReady,setFlowReady]=useState(!flowId),[missingPhantom,setMissingPhantom]=useState(false);
  const social=async(social:'twitch'|'google')=>{
   setError('');setPhase('connecting');
   try{
@@ -81,7 +83,7 @@ export function AuthGate({onSignedIn}:{onSignedIn:()=>Promise<void>|void}){
   setError('');
   try{
    if(login){await finish(login);return;}
-   const wallet=phantomWallet();if(!wallet?.isPhantom){setInstalled(false);throw new Error('Instalá Phantom en este navegador y volvé a esta página.');}
+   const wallet=phantomWallet();if(!wallet?.isPhantom){setInstalled(false);setMissingPhantom(true);throw new Error('Instalá Phantom en este navegador y volvé a esta página.');}
    setPhase('connecting');const {publicKey}=await wallet.connect();const address=publicKey.toString();
    const challenge=await request<{challengeId:string;message:string}>('/api/auth/challenge',{address,...(flowId?{flowId}:{})});
    setPhase('signing');const signed=await wallet.signMessage(new TextEncoder().encode(challenge.message),'utf8');
@@ -114,7 +116,9 @@ export function AuthGate({onSignedIn}:{onSignedIn:()=>Promise<void>|void}){
   <h2>Your account, also<br/>on stream.</h2>
   <p>Access your points and bets from chat, the extension and the dashboard.</p>
   <div className="auth-social" role="group" aria-label="Formas de entrar">
-   <button type="button" disabled={busy||!flowReady} onClick={()=>void connect()}>{busy?'Connecting…':'Continue with Phantom'}</button>
+   {/* Mobile browsers have no injected wallet: hand off to the Phantom app and return via deep link. */}
+   <button type="button" disabled={busy||!flowReady} onClick={()=>{if(!installed&&!phantomWallet()?.isPhantom&&mobileBrowser()&&!flowId){startPhantomMobile(null);return;}void connect();}}>{busy?'Connecting…':'Continue with Phantom'}</button>
+   {!installed&&missingPhantom&&<PhantomHandoff className="auth-phantom" allowMobile={false} showIcon/>}
    {pollarKey?<PollarProvider client={{apiKey:pollarKey}}><PollarLoginButton busy={busy||!flowReady} onSession={async session=>{localStorage.setItem('pointsToken',session.token);localStorage.setItem('plotLoginMethod','pollar');if(flowId)await completeExtensionFlow(flowId);await finish({token:session.token,account:{id:'',wallet:session.wallet}});}}/></PollarProvider>:<p role="status">Acceso con Pollar no disponible.</p>}
   </div>
   {error&&<p className="auth-error" role="alert">{error}</p>}

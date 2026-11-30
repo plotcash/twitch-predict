@@ -27,7 +27,7 @@ app.use((req, res, next) => {
   const host = req.hostname;
   if (!['twitch-predict.localhost', 'localhost', '127.0.0.1'].includes(host)) { res.status(403).json({ error: 'Untrusted host' }); return; }
   const origin = req.headers.origin;
-  if (origin && !origin.startsWith('chrome-extension://') && origin !== `${req.protocol}://${req.get('host')}`) { res.status(403).json({ error: 'Untrusted origin' }); return; }
+  if (origin && origin !== `${req.protocol}://${req.get('host')}`) { res.status(403).json({ error: 'Untrusted origin' }); return; }
   res.set('Cache-Control', 'no-store'); res.set('X-Content-Type-Options', 'nosniff');
   res.set('Content-Security-Policy', contentSecurityPolicy);
   next();
@@ -71,5 +71,4 @@ app.post('/api/trade/:action', async (req, res) => {
 app.post('/api/predictions', async (req, res) => { try { res.status(202).json(await mirror.accept(req.body)); } catch (e) { res.status(400).json({ error: (e as Error).message }); } });
 app.post('/api/demo', async (_req, res) => { try { res.status(202).json(await mirror.accept(demoPrediction())); } catch (e) { res.status(400).json({ error: (e as Error).message }); } });
 app.use(express.static(`${root}/legacy-public`));
-app.use('/extension', express.static(`${root}/extension`));
 app.listen(Number(process.env.PORT ?? 3000), '127.0.0.1', () => console.log('Prediction Mirror ready (devnet/localnet only).'));

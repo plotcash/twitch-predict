@@ -4,7 +4,7 @@ import {parsePlotAccount,type PlotAccount} from '../plot/plot-account-client.js'
 import {formatPlot} from '../plot/ui-bridge.js';
 import {PointsResolution} from './points-resolution.js';
 import {hasPointsIdentity} from '../points-identity.js';
-import {AuthGate,completeExtensionFlow,connectProvider} from './components/auth-gate.js';
+import {AuthGate,connectProvider} from './components/auth-gate.js';
 import {StreamerChannelConfig} from './components/streamer-config.js';
 import {mobileBrowser} from './lib/phantom-browser.js';
 import {startPhantomMobile,finishPhantomMobile} from './lib/phantom-mobile.js';
@@ -152,8 +152,6 @@ export function PhoneApp({theme='ember',demo=false,embedded=false,detailLayout='
  const switchTab=(next:'active'|'own')=>{setTab(next);if(!embedded)history.replaceState(null,'',`${location.pathname}${location.search}#${next==='own'?'history':'markets'}`);};
  useEffect(()=>{
   if(demo||embedded)return;const params=new URLSearchParams(location.search);
-  // The extension opens the app with a flow id: pairing still has to consume the callback first.
-  const extensionFlow=sessionStorage.getItem('plotExtensionFlow');
  if(!params.has('twitch_ticket')&&!params.has('twitch_error')&&!params.has('google_ticket')&&!params.has('google_error'))return;
  const googleTicket=params.get('google_ticket'),googleError=params.get('google_error');
   const ticket=params.get('twitch_ticket'),cancelled=params.get('twitch_error')==='canceled';params.delete('twitch_ticket');params.delete('twitch_error');params.delete('google_ticket');params.delete('google_error');const query=params.toString();history.replaceState(null,'',`${location.pathname}${initialChannel?`?channel=${encodeURIComponent(initialChannel)}`:query?'?'+query:''}${initialChannel?'#markets':'#profile'}`);setPage(initialChannel?'bets':'profile');
@@ -164,8 +162,6 @@ export function PhoneApp({theme='ember',demo=false,embedded=false,detailLayout='
   let active=true;void client.request<{token:string}>('/api/twitch/complete',{ticket},localStorage.getItem('pointsToken')??undefined).then(result=>{if(!active)return;
    // Social-first logins create a brand-new session: persist the returned token before refreshing.
    if(result?.token)localStorage.setItem('pointsToken',result.token);
-   // A pairing tab opened by the extension completes here instead of bouncing through /onboarding.
-   if(extensionFlow&&/^[a-f0-9]{64}$/.test(extensionFlow)){void completeExtensionFlow(extensionFlow).catch(problem=>{if(active)setAuthError((problem as Error).message);});return;}
    void refresh();
   }).catch(error=>{if(active)setAuthError(error instanceof Error?error.message:'No se pudo completar la conexión.');});return()=>{active=false;};
  },[demo,embedded,refresh]);

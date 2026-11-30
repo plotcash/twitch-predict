@@ -6,7 +6,6 @@
 !src/**
 !scripts/**
 !public/**
-!extension/**
 !legacy-public/**
 
 !Dockerfile.backup

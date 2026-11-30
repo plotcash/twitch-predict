@@ -23,7 +23,7 @@ test('resolution variants distinguish outcome, personal profit, payout and refun
  expect(writes).toEqual([]);expect(errors).toEqual([]);
 });
 
-test('resolution fits compact and popup widths and keyboard motion replay works',async({page})=>{
+test('resolution fits compact and wide viewports and keyboard motion replay works',async({page})=>{
  await page.goto('/resolution.html');
  for(const width of [320,360,700,768,1440]){
   await page.setViewportSize({width,height:900});
@@ -33,9 +33,9 @@ test('resolution fits compact and popup widths and keyboard motion replay works'
  }
  await page.getByRole('button',{name:'Acertaste',exact:true}).click();
  await page.getByRole('button',{name:'360 px · Compacto'}).click();await expect(page.locator('.variant-grid')).toHaveClass(/wide/);
- expect(await page.locator('.extension-preview').first().evaluate(el=>el.getBoundingClientRect().width)).toBe(700);
+ expect(await page.locator('.resolution-preview').first().evaluate(el=>el.getBoundingClientRect().width)).toBe(700);
  const replay=page.getByRole('button',{name:'Repetir',exact:true});await replay.focus();await page.keyboard.press('Enter');await expect(page.locator('.resolution-detail-toggle,.resolution-detail')).toHaveCount(0);
- await page.getByRole('button',{name:'700 px · Popup'}).click();
+ await page.getByRole('button',{name:'700 px · Amplio'}).click();
  await page.screenshot({path:'test-results/resolution-desktop.png',fullPage:true});
  await page.setViewportSize({width:360,height:900});await page.screenshot({path:'test-results/resolution-compact.png',fullPage:true});
 });

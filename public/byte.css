@@ -1,4 +1,4 @@
-/* Byte uses the same shell and market anatomy as the panel and action popup. */
+/* Byte uses the same shell and market anatomy as the app. */
 .byte-app>header nav button{background:transparent;border:0;border-bottom:2px solid transparent;border-radius:0;min-height:60px;color:var(--muted-foreground);padding:12px 0;font:inherit}
 .byte-app>header nav [aria-current=page]{border-bottom-color:var(--foreground);color:var(--foreground)}
 .byte-app>header nav button:hover{transform:none;background:transparent}.byte-app .intro h1{margin:0 0 8px}.byte-app .wallet-strip{flex-wrap:wrap;gap:18px}.byte-app .wallet-strip .plot-button{margin-left:4px}
@@ -14,7 +14,7 @@
 
 .byte-section-head>.byte-market-tools{justify-content:flex-end}
 
-/* The dashboard uses the extension's animated atmosphere and cursor light. */
+/* The dashboard uses the shared animated atmosphere and cursor light. */
 .byte-app{position:relative;isolation:isolate;min-height:100vh}.byte-app.plot-glow-stage::before{inset:0;border-radius:0;filter:blur(18px);background:radial-gradient(420px circle at var(--glow-x) var(--glow-y),rgb(255 112 73 / .32),rgb(255 112 73 / .08) 55%,transparent 85%)}
 .popup-atmosphere{position:fixed;inset:0;z-index:-2;opacity:.55;pointer-events:none;overflow:hidden}.popup-atmosphere .plot-dither-field{z-index:0;background:#080808;border-radius:0}
 .byte-app>header .plot-scene.compact{width:210px;height:76px;margin:0;overflow:visible;background:transparent}.byte-app>header .plot-scene.compact>.plot-halftone{width:210px;height:100%}.byte-app>header .brand{flex-shrink:0}

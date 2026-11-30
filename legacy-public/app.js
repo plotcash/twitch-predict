@@ -77,7 +77,6 @@ async function loadPosition() {
   $('#fund-participant').hidden = $('#network').textContent.includes('devnet');
 }
 $('#demo').onclick = async () => { $('#demo').disabled = true; try { await api('/api/demo',{}); await refresh(); } catch(e){$('#notice').textContent=e.message;} finally{$('#demo').disabled=false;} };
-$('#pair').onsubmit = async event => { event.preventDefault(); try { if (!globalThis.chrome?.runtime?.sendMessage) throw new Error('Abrí este panel en Chrome después de cargar la extensión.'); const result=await chrome.runtime.sendMessage($('#extensionId').value.trim(),{type:'PAIR',bridgeUrl:location.origin,token:await authorize()}); if(!result?.ok)throw new Error('La extensión no respondió. Revisá el ID.'); $('#paired').textContent='Conectada. Abrí Twitch y mantené el canal abierto.'; }catch(e){$('#paired').textContent=e.message;} };
 $('#trade-close').onclick = () => { if(!busy)$('#trade-dialog').close(); };
 $('#trade-dialog').addEventListener('cancel', e => {if(busy)e.preventDefault();});
 $('#fund-participant').onclick = () => operation(async()=>{await api('/api/faucet',{});$('#trade-message').textContent='Recibiste 2 SOL de prueba del faucet local.';});

@@ -213,16 +213,6 @@ export class Points {
   private grantStartingPoints(state:State,account:Account){
     if(hasPointsIdentity(account)&&!state.ledger.some(entry=>entry.accountId===account.id&&entry.kind==='welcome'))this.ledger(state,account,'welcome',STARTING_POINTS);
   }
-  /** Issues a session only after Auth's one-time extension flow verified the existing account. */
-  async identitySession(accountId:string){
-    const token=randomBytes(32).toString('hex');
-    return this.transaction(state=>{
-      const account=state.accounts[accountId];
-      if(!account||!hasPointsIdentity(account))throw new Error('Conectá Twitch o Phantom para iniciar sesión.');
-      state.sessions[hash(token)]=account.id;
-      return {token,account:{id:account.id,wallet:account.wallet??null,name:account.name,balance:account.balance}};
-    });
-  }
   /** Twitch-first login: resumes the account already linked to this identity, or creates one exactly once. */
   async loginWithTwitch(identity:TwitchIdentity):Promise<{token:string;account:{id:string;name:string;balance:number};created:boolean}>{
     if(!/^\d+$/.test(identity.id)||!/^[a-z0-9_]{1,40}$/.test(identity.login))throw new Error('Identidad de Twitch inválida');

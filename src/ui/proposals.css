@@ -1,4 +1,4 @@
-/* Plan 2 — proposals UI. Separate file: no shared styles touched (coordination contract). Optimized first for the 700x600 extension popup, then 360px. */
+/* Plan 2 — proposals UI. Separate file: no shared styles touched (coordination contract). Optimized first for 700px widths, then 360px. */
 
 .proposal-inbox,.my-proposals,.market-composer{display:grid;gap:var(--spacing,12px)}
 .proposal-list{display:grid;gap:10px}

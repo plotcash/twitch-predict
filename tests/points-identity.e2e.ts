@@ -1,10 +1,8 @@
-import {test,expect,chromium,type Page,type BrowserContext} from '@playwright/test';
-import {mkdtemp,rm,cp,readFile,writeFile} from 'node:fs/promises';
-import {tmpdir} from 'node:os';
+import {test,expect,type Page,type BrowserContext} from '@playwright/test';
+import {writeFile} from 'node:fs/promises';
 import {resolve} from 'node:path';
 import {randomUUID} from 'node:crypto';
 import {signIn} from './fixtures/phantom.js';
-const base=process.env.APP_URL??'http://twitch-predict.localhost:1358';
 async function twitch(target:Page|BrowserContext){
  const id=String(Date.now()),login=`viewer_${randomUUID().replaceAll('-','').slice(0,9)}`;
  await writeFile(resolve('.e2e-fixtures/twitch-oauth.json'),JSON.stringify({id,login,display_name:login}));
@@ -81,29 +79,4 @@ test('Twitch alone can spend existing points in the app and public page without 
  }
  const me=await api(page,'/api/points/me');expect(me.body.wallet).toBeNull();expect(me.body.balance).toBe(9800);expect(me.body.bets.filter((b:{marketKey:string})=>b.marketKey===market!.key)).toHaveLength(2);
  await page.goto('/app#profile');await expect(page.locator('.phone-profile')).toBeVisible({timeout:20000});await expect(page.locator('#own-balance')).toContainText('9.800');
-});
-
-test('extension signs in with Twitch and spends internal points without connecting Phantom',async()=>{
- test.setTimeout(120000);
- const profile=await mkdtemp(`${tmpdir()}/twitch-extension-`),extension=resolve(profile,'extension');await cp(resolve('extension'),extension,{recursive:true});
- for(const file of ['background.js','popup.js','app-config.js']){const path=resolve(extension,file);await writeFile(path,(await readFile(path,'utf8')).replaceAll('http://twitch-predict.localhost:1356',base));}
- const context=await chromium.launchPersistentContext(profile,{channel:'chromium',headless:true,args:[`--disable-extensions-except=${extension}`,`--load-extension=${extension}`]});
- try{
-  const identity=await twitch(context),worker=context.serviceWorkers()[0]??await context.waitForEvent('serviceworker');
-  await expect.poll(()=>context.pages().find(p=>p.url().includes('/app#flow='))?.url(),{timeout:15000}).toBeTruthy();
-  const page=context.pages().find(p=>p.url().includes('/app#flow='))!;
-  await page.getByRole('button',{name:'Continuar con Twitch'}).click();
-  await page.waitForURL(`${base}/app#markets`);await expect(page.locator('#own-balance')).toContainText('10.000');
-  const stored=await worker.evaluate(async()=>{
-   const chrome=(globalThis as unknown as {chrome:{storage:{local:{get(keys:string[]):Promise<{pointsToken:string;walletAddress:unknown;pendingAuth:unknown}>}}}}).chrome;
-   const state=await chrome.storage.local.get(['pointsToken','walletAddress','pendingAuth']);return {linked:!!state.pointsToken,wallet:state.walletAddress,pending:state.pendingAuth};
-  });
-  expect(stored).toEqual({linked:true,wallet:null,pending:null});
-  const market=await demo(page);const popup=await context.newPage();await popup.goto(`chrome-extension://${new URL(worker.url()).host}/popup.html`);
-  await expect(popup.locator('#login')).toBeHidden();await expect(popup.locator('#account-name')).toContainText(`@${identity.login}`);
-  const card=popup.locator(`[data-market-key="${market.key}"]`);
-  await card.getByRole('button',{name:'Stake on Gana',exact:true}).click();
-  await expect(popup.locator('#own-balance')).toHaveText('9,900');
-  expect((await api(page,'/api/points/me')).body.wallet).toBeNull();
- }finally{await context.close();await rm(profile,{recursive:true,force:true});}
 });

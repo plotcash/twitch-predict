@@ -58,8 +58,6 @@ export function cloudApp(documents:Documents,env:NodeJS.ProcessEnv=process.env,p
   accountForTwitch:async twitchId=>{const p=new Points('',documents);await p.load();return p.accountForTwitch(twitchId);},
  });
  const liveMarkets=new LiveMarkets(documents);app.locals.liveMarkets=liveMarkets;
- const extensionOrigins=new Set(config.extensionIds.map(id=>`chrome-extension://${id}`));
- const extensionIdSchema=z.string().refine(id=>config.extensionIds.includes(id));
  app.use((req,res,next)=>{
   const rawHost=(req.get('x-forwarded-host')??req.get('host')??'').split(',')[0].trim().toLowerCase();
   if((req.method==='GET'||req.method==='HEAD')&&rawHost.startsWith('www.')){
@@ -70,10 +68,10 @@ export function cloudApp(documents:Documents,env:NodeJS.ProcessEnv=process.env,p
   res.set({'Cache-Control':'no-store','X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer'});
   if(serveWeb&&!req.path.startsWith('/api'))res.set('Content-Security-Policy',contentSecurityPolicyForPath(req.path));
   const origin=req.get('origin');
-  if(origin&&!allowedOrigins.has(origin)&&!extensionOrigins.has(origin??'')){res.status(403).json({error:'Origen no autorizado'});return;}
+  if(origin&&!allowedOrigins.has(origin)){res.status(403).json({error:'Origen no autorizado'});return;}
   const documentNavigation=serveWeb&&(req.method==='GET'||req.method==='HEAD')&&req.get('sec-fetch-mode')==='navigate'&&req.get('sec-fetch-dest')==='document'&&!req.path.startsWith('/api');
   // Native clients have no Origin. A foreign browser cannot send state-changing requests or read responses.
-  if(req.get('sec-fetch-site')==='cross-site'&&!extensionOrigins.has(origin??'')&&!documentNavigation&&!['/auth/twitch/callback','/auth/twitch/bot/callback','/auth/google/callback'].includes(req.path)){res.status(403).json({error:'Sitio no autorizado'});return;}
+  if(req.get('sec-fetch-site')==='cross-site'&&!documentNavigation&&!['/auth/twitch/callback','/auth/twitch/bot/callback','/auth/google/callback'].includes(req.path)){res.status(403).json({error:'Sitio no autorizado'});return;}
   if(origin){res.set('Access-Control-Allow-Origin',origin);res.vary('Origin');res.set('Access-Control-Allow-Headers','Authorization, Content-Type, Idempotency-Key');res.set('Access-Control-Allow-Methods','GET, POST, DELETE, OPTIONS');}
   if(req.method==='OPTIONS'){res.sendStatus(204);return;}next();
  });
@@ -144,24 +142,11 @@ export function cloudApp(documents:Documents,env:NodeJS.ProcessEnv=process.env,p
  const context=(res:express.Response)=>res.locals.context as {points:Points;byte:ByteService;mirror:ByteTwitchMirror;auth:CloudAuth;twitch:CloudTwitchAuth;google:CloudGoogleAuth};
  const isTrustedOriginHeader=(req:express.Request)=>{const o=req.get('origin');return !!o&&allowedOrigins.has(o);};
  app.get('/api/auth/config',(_req,res)=>res.json({origin:activeOrigin()}));
- app.post('/api/auth/extension/start',route(async(req,res)=>{
-  const i=z.object({extensionId:extensionIdSchema,state:z.string().regex(/^[a-f0-9]{64}$/)}).parse(req.body);
-  if(req.get('origin')?.startsWith('chrome-extension://')&&req.get('origin')!==`chrome-extension://${i.extensionId}`)throw new Error('Origen de extensión inválido');
-  res.json(await context(res).auth.start(i.extensionId,i.state,bearer(req)||undefined,activeOrigin()));
- }));
- app.get('/api/auth/flow/:flowId',route(async(req,res)=>res.json(await context(res).auth.context(String(req.params.flowId)))));
- app.post('/api/auth/challenge',route(async(req,res)=>{const i=z.object({address:z.string().min(32).max(44),flowId:z.string().regex(/^[a-f0-9]{64}$/).optional()}).parse(req.body);res.json(await context(res).auth.challenge(i.address,activeOrigin(),i.flowId,bearer(req)||undefined));}));
+ app.post('/api/auth/challenge',route(async(req,res)=>{const i=z.object({address:z.string().min(32).max(44)}).parse(req.body);res.json(await context(res).auth.challenge(i.address,activeOrigin(),bearer(req)||undefined));}));
  app.post('/api/auth/verify',route(async(req,res)=>{const i=z.object({challengeId:z.string().regex(/^[a-f0-9]{64}$/),signature:z.string().max(128)}).parse(req.body);res.json(await context(res).auth.authenticate(i.challengeId,i.signature,activeOrigin()));}));
  app.post('/api/auth/pollar/challenge',route(async(_req,res)=>res.json(await context(res).auth.pollarChallenge())));
  app.post('/api/auth/pollar/verify',route(async(req,res)=>{const i=z.object({nonce:z.string().regex(/^[a-f0-9]{24}$/),signature:z.string().min(64).max(90)}).parse(req.body);res.json(await context(res).auth.pollarAuthenticate(i.nonce,i.signature));}));
  app.get('/api/pollar/config',(_req,res)=>{const publishableKey=process.env.POLLAR_PUBLISHABLE_KEY?.trim()??'';if(!publishableKey.startsWith('pub_')){res.status(503).json({error:'POLLAR_PUBLISHABLE_KEY missing'});return;}res.json({publishableKey,memoProgram:MEMO_PROGRAM.toBase58(),network:'devnet'});});
- app.post('/api/auth/extension/authorize',route(async(req,res)=>{
-  if(!isTrustedOriginHeader(req))throw new Error('Vinculá la cuenta desde el panel');const i=z.object({flowId:z.string().regex(/^[a-f0-9]{64}$/)}).parse(req.body);res.json(await context(res).auth.authorize(i.flowId,bearer(req),activeOrigin()));
- }));
- app.post('/api/auth/extension/complete',route(async(req,res)=>{
-  const i=z.object({flowId:z.string().regex(/^[a-f0-9]{64}$/),state:z.string().regex(/^[a-f0-9]{64}$/),code:z.string().regex(/^[a-f0-9]{64}$/),extensionId:extensionIdSchema}).parse(req.body);
-  if(req.get('origin')&&req.get('origin')!==`chrome-extension://${i.extensionId}`)throw new Error('Origen de extensión inválido');res.json(await context(res).auth.complete(i.flowId,i.state,i.code,i.extensionId));
- }));
  const cookieSecure=new URL(config.origin).protocol==='https:';
  const cookieName='twitch_link',cookieOptions={httpOnly:true,secure:cookieSecure,sameSite:'lax' as const,path:'/',maxAge:600000};
  const cookie=(req:express.Request)=>{const value=req.get('cookie')?.split(';').map(v=>v.trim()).find(v=>v.startsWith(cookieName+'='))?.slice(cookieName.length+1)??'';return /^[a-f0-9]{64}$/.test(value)?value:'';};
@@ -306,7 +291,7 @@ export function cloudApp(documents:Documents,env:NodeJS.ProcessEnv=process.env,p
   await documents.update('byte-twitch',()=>({version:1,channels:[] as string[],mirrors:{}}),s=>{if(!s.channels.includes(i.channel))s.channels.push(i.channel);});
   res.json({channel:i.channel,predictions:context(res).mirror.snapshot(i.channel)});
  }));
- app.use('/api/byte',(req,res,next)=>{const {byte,points,mirror}=context(res);return byteRouter(byte,points,'',config.environment,config.extensionId,mirror)(req,res,next);});
+ app.use('/api/byte',(req,res,next)=>{const {byte,points,mirror}=context(res);return byteRouter(byte,points,'',config.environment,mirror)(req,res,next);});
  if(serveWeb){
   const appHtml=existsSync(resolve(webRoot,'app.html'))?'app.html':'index.html';
   app.get(['/onboarding','/onboarding.html'],(req,res)=>{

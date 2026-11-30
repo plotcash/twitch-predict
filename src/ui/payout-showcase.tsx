@@ -51,12 +51,12 @@ function OpeningDemo({variant,scenario,reduced,onClose}:{variant:Variant;scenari
  const finish=()=>{dialog.current?.close();onClose();};
  return <dialog ref={dialog} className="opening-dialog" aria-label={`Apertura simulada · ${variants.find(v=>v.id===variant)!.name}`} onCancel={event=>{event.preventDefault();finish();}}>
   <header className="demo-header"><div><span className="orange">●</span><strong>Apertura simulada</strong><span>Datos de ejemplo</span></div><button onClick={finish} aria-label="Cerrar simulación"><X size={20}/></button></header>
-  <div className="browser-stage" data-popup={open?'open':'closed'}>
-   <div className="browser-bar"><span className="browser-address">twitch.tv/gorgc</span><span className={`toolbar-mark ${open?'has-result':''}`} aria-label={open?'Plot tiene un resultado':'Plot'}>!</span></div>
-   <div className="stream-placeholder"><span>@gorgc</span><strong>{open?'Resultado recibido.':'Esperando el resultado…'}</strong><p>{open?'El popup se abre y revela el importe.':'La extensión está cerrada.'}</p></div>
-   {open&&<div className="simulated-popup" data-motion={reduced?'off':'on'}><div className="popup-heading"><PlotLogo size="compact"/><span>SOL devnet · Demo</span></div><ResultCard variant={variant} scenario={scenario} run={run} reduced={reduced}/></div>}
+  <div className="browser-stage" data-result={open?'open':'closed'}>
+   <div className="browser-bar"><span className="browser-address">plot.cash/app</span></div>
+   <div className="stream-placeholder"><span>@gorgc</span><strong>{open?'Resultado recibido.':'Esperando el resultado…'}</strong><p>{open?'La tarjeta revela el importe.':'La tarjeta aparece cuando llega el resultado.'}</p></div>
+   {open&&<div className="demo-result" data-motion={reduced?'off':'on'}><div className="demo-result-heading"><PlotLogo size="compact"/><span>SOL devnet · Demo</span></div><ResultCard variant={variant} scenario={scenario} run={run} reduced={reduced}/></div>}
   </div>
-  <footer className="demo-footer"><span role="status">{open?'Popup abierto': 'Popup cerrado · el resultado llega en un momento'}</span><button onClick={()=>setRun(r=>r+1)}><RotateCcw size={14}/>Repetir secuencia</button></footer>
+  <footer className="demo-footer"><span role="status">{open?'Resultado visible': 'Esperando el resultado'}</span><button onClick={()=>setRun(r=>r+1)}><RotateCcw size={14}/>Repetir secuencia</button></footer>
  </dialog>;
 }
 function Showcase(){
@@ -73,9 +73,9 @@ function Showcase(){
    <div className="variant-heading"><div><span className="variant-number">0{i+1}</span><h2>{v.name}</h2></div><button aria-label={`Repetir ${v.name}`} onClick={()=>setRuns(r=>({...r,[v.id]:r[v.id]+1}))}><RotateCcw size={15}/></button></div>
    <p className="variant-description">{v.description}</p>
    <ResultCard variant={v.id} scenario={scenario} run={runs[v.id]} reduced={reduced}/>
-   <button className="opening-trigger" onClick={event=>{lastTrigger.current=event.currentTarget;setDemo(v.id);}}>Probar con la extensión cerrada<ArrowUpRight size={16}/></button>
+   <button className="opening-trigger" onClick={event=>{lastTrigger.current=event.currentTarget;setDemo(v.id);}}>Simular llegada del resultado<ArrowUpRight size={16}/></button>
   </section>)}</div>
-  <footer className="showcase-footer"><p>Conteo de 1,15 s + un pulso al llegar. Sin animación de fondo.</p><p>La apertura de esta página es una simulación. El popup actual sigue igual.</p></footer>
+  <footer className="showcase-footer"><p>Conteo de 1,15 s + un pulso al llegar. Sin animación de fondo.</p><p>Esta vista usa datos de ejemplo y no ejecuta transacciones.</p></footer>
   {demo&&<OpeningDemo variant={demo} scenario={scenario} reduced={reduced} onClose={close}/>}
  </main>;
 }

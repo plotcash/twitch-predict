@@ -13,7 +13,7 @@ test('four neutral result concepts show net amounts and simulate reopening witho
  await page.getByRole('button',{name:'Pago pendiente',exact:true}).click();await expect(page.locator('.result-label')).toHaveText(['Pago por confirmar','Pago por confirmar','Pago por confirmar','Pago por confirmar']);await expect(page.locator('.money-number')).toHaveText(['—','—','—','—']);
  await page.getByRole('button',{name:'Ganancia',exact:true}).click();
  for(let i=0;i<4;i++){
-  const trigger=variants.nth(i).getByRole('button',{name:'Probar con la extensión cerrada'});await trigger.click();const dialog=page.getByRole('dialog');await expect(dialog).toBeVisible();await expect(dialog.locator('.browser-stage')).toHaveAttribute('data-popup','closed');await expect(dialog.locator('.simulated-popup')).toHaveCount(0);await expect(dialog.locator('.simulated-popup')).toBeVisible();await expect(dialog.locator('.money')).toHaveAttribute('aria-label','Ganancia neta: +0,018 SOL');await expect(dialog.getByRole('status')).toHaveText('Popup abierto');await page.keyboard.press('Escape');await expect(dialog).toHaveCount(0);await expect(trigger).toBeFocused();
+  const trigger=variants.nth(i).getByRole('button',{name:'Simular llegada del resultado'});await trigger.click();const dialog=page.getByRole('dialog');await expect(dialog).toBeVisible();await expect(dialog.locator('.browser-stage')).toHaveAttribute('data-result','closed');await expect(dialog.locator('.demo-result')).toHaveCount(0);await expect(dialog.locator('.demo-result')).toBeVisible();await expect(dialog.locator('.money')).toHaveAttribute('aria-label','Ganancia neta: +0,018 SOL');await expect(dialog.getByRole('status')).toHaveText('Resultado visible');await page.keyboard.press('Escape');await expect(dialog).toHaveCount(0);await expect(trigger).toBeFocused();
  }
  expect(writes).toEqual([]);await page.screenshot({path:'test-results/payout-showcase-desktop.png',fullPage:true});
 });
@@ -26,13 +26,13 @@ test('phone layout, replay and reduced motion keep the final amounts readable',a
   expect(await card.locator('.money').evaluate(el=>{const b=el.getBoundingClientRect();return el.scrollWidth<=el.clientWidth&&b.right<=innerWidth;})).toBe(true);
  }
  await page.screenshot({path:'test-results/payout-showcase-mobile.png',fullPage:true});
- await page.locator('.payout-variant').nth(1).getByRole('button',{name:'Probar con la extensión cerrada'}).click();const dialog=page.getByRole('dialog');await expect(dialog.locator('.simulated-popup')).toBeVisible();expect(await dialog.evaluate(el=>el.scrollWidth<=el.clientWidth)).toBe(true);await expect(dialog.locator('.money')).toHaveAttribute('aria-label','Ganancia neta: +0,018 SOL');
- await dialog.getByRole('button',{name:'Repetir secuencia'}).click();await expect(dialog.locator('.browser-stage')).toHaveAttribute('data-popup','closed');await expect(dialog.locator('.simulated-popup')).toBeVisible();await page.screenshot({path:'test-results/payout-showcase-opening.png'});await dialog.getByRole('button',{name:'Cerrar simulación'}).click();await expect(dialog).toHaveCount(0);
+ await page.locator('.payout-variant').nth(1).getByRole('button',{name:'Simular llegada del resultado'}).click();const dialog=page.getByRole('dialog');await expect(dialog.locator('.demo-result')).toBeVisible();expect(await dialog.evaluate(el=>el.scrollWidth<=el.clientWidth)).toBe(true);await expect(dialog.locator('.money')).toHaveAttribute('aria-label','Ganancia neta: +0,018 SOL');
+ await dialog.getByRole('button',{name:'Repetir secuencia'}).click();await expect(dialog.locator('.browser-stage')).toHaveAttribute('data-result','closed');await expect(dialog.locator('.demo-result')).toBeVisible();await page.screenshot({path:'test-results/payout-showcase-opening.png'});await dialog.getByRole('button',{name:'Cerrar simulación'}).click();await expect(dialog).toHaveCount(0);
 });
 
 
-test('opening preview keeps the main amount visible at the 700 by 600 extension size',async({page})=>{
- await page.setViewportSize({width:700,height:600});await page.emulateMedia({reducedMotion:'reduce'});await page.goto('/payout-showcase.html');await page.locator('.payout-variant').first().getByRole('button',{name:'Probar con la extensión cerrada'}).click();const dialog=page.getByRole('dialog');await expect(dialog.locator('.simulated-popup')).toBeVisible();const money=dialog.locator('.money');await expect(money).toBeInViewport({ratio:1});expect(await money.evaluate(el=>el.scrollWidth<=el.clientWidth)).toBe(true);await page.screenshot({path:'test-results/payout-showcase-extension-size.png'});
+test('opening preview keeps the main amount visible at the 700 by 600 viewport',async({page})=>{
+ await page.setViewportSize({width:700,height:600});await page.emulateMedia({reducedMotion:'reduce'});await page.goto('/payout-showcase.html');await page.locator('.payout-variant').first().getByRole('button',{name:'Simular llegada del resultado'}).click();const dialog=page.getByRole('dialog');await expect(dialog.locator('.demo-result')).toBeVisible();const money=dialog.locator('.money');await expect(money).toBeInViewport({ratio:1});expect(await money.evaluate(el=>el.scrollWidth<=el.clientWidth)).toBe(true);await page.screenshot({path:'test-results/payout-showcase-compact.png'});
 });
 
 test('colors and completion pulse replay together and font files load',async({page})=>{

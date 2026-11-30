@@ -11,7 +11,7 @@ import {channelFromPath,StreamerIdentity,QrBlock,SearchLink,StreamerMarket,Strea
 import {type ByteConfig,type DisplayByteMarket} from '../byte-model.js';
 import type {TwitchPreview} from '../twitch-preview.js';
 import {TwitchMarketPreview} from './byte-market.js';
-import {reconcileBytePredictions} from '../popup-cache.js';
+import {reconcileBytePredictions} from '../byte-predictions.js';
 import {PlotMascot,PlotBrandLink} from './components/plot.js';
 import {Button} from './components/button.js';
 import {enhanceGlowStage} from '@/components/ui/spotlight-card';

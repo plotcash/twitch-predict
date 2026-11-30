@@ -1,6 +1,6 @@
 import {test,expect} from '@playwright/test';
 
-test('direct Chrome Web Store policy URL serves the policy without authentication',async({page})=>{
+test('direct privacy URL serves the policy without authentication',async({page})=>{
   const response=await page.goto('/privacy.html');
   expect(response?.status()).toBe(200);
   expect(new URL(page.url()).pathname).toBe('/privacy.html');

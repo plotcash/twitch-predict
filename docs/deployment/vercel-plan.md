@@ -6,9 +6,9 @@ Base funcional: commit `947633c`, con web, extensión y app Expo Android en SOL 
 
 ## Resultado buscado
 
-La web, la extensión y Android consumen una API HTTPS estable que funciona con el Mac apagado. El seguimiento de Twitch continúa aunque no haya usuarios conectados. Cuentas, mercados, operaciones y resultados sobreviven a reinicios y despliegues. El despliegue seguirá en SOL devnet. Mainnet y el prototipo legacy de Doppler no se activan en esta migración; el modo de puntos y las cuentas existentes se contemplan en la persistencia y las pruebas.
+La web y Android consumen una API HTTPS estable que funciona con el Mac apagado. El seguimiento de Twitch continúa aunque no haya usuarios conectados. Cuentas, mercados, operaciones y resultados sobreviven a reinicios y despliegues. El despliegue seguirá en SOL devnet. Mainnet y el prototipo legacy de Doppler no se activan en esta migración; el modo de puntos y las cuentas existentes se contemplan en la persistencia y las pruebas.
 
-Vercel alojará la web. Se recomienda Railway para la API Express y el worker continuo de Twitch, en dos servicios separados. Railway alojará PostgreSQL con volumen persistente; no se requiere una base local para operar el sistema. Android seguirá siendo una app instalada y la extensión seguirá ejecutándose en Chrome. Sus binarios podrán distribuirse desde una página de descargas; su ejecución no se traslada al servidor.
+Vercel alojará la web. Se recomienda Railway para la API Express y el worker continuo de Twitch, en dos servicios separados. Railway alojará PostgreSQL con volumen persistente; no se requiere una base local para operar el sistema. Android seguirá siendo una app instalada.
 
 ## Arquitectura propuesta
 
@@ -27,8 +27,6 @@ Los límites de solicitudes, TTL y leases se implementarán inicialmente en Post
 `src/offchain-server.ts` mezcla arranque HTTP, lectura/escritura de datos, permisos locales y un intervalo de sincronización cada cinco segundos. `src/byte.ts`, `src/points.ts` y `src/byte-twitch.ts` persisten JSON y serializan operaciones solo dentro del proceso. Los desafíos de firma, los flujos de vinculación y OAuth viven en Maps de memoria. Esas garantías no se conservan al repartir solicitudes entre instancias.
 
 `src/mobile-gateway.ts` está pensado para consultar un backend en loopback. En el backend Railway, las rutas móviles usarán los mismos servicios de negocio que la web, sin depender del Mac ni hacer una llamada HTTP interna a localhost. Se mantendrán sus contratos públicos, incluido el health que valida Android.
-
-La extensión tiene dominios locales fijados tanto en JavaScript como en el manifiesto y en `externally_connectable`. Se actualizarán mediante configuración de build, preservando la clave pública y el ID de extensión.
 
 ## 1. Probar conectividad y preparar staging
 
@@ -62,9 +60,9 @@ Criterio de salida: tests contra un base PostgreSQL aislada que fuercen solicitu
 
 Extraer una fábrica de aplicación y un entrypoint HTTP para Railway sin efectos de arranque locales ni bucles de seguimiento. Conservar un lanzador local independiente con Portless. El build cloud debe publicar únicamente assets necesarios y el backend: no incluir datos locales, archivos de entorno, wallets, fixtures, logs ni artifacts Android como parte del runtime.
 
-Conservar el mismo origen público para web y API mediante los rewrites de Vercel hacia Railway. Reutilizar `/api/byte/*` y exponer la búsqueda móvil por canal. El contrato de `/api/health` debe seguir sirviendo a la extensión y satisfacer la identificación que espera Android. Agregar readiness de base, worker y configuración sin devolver secretos.
+Conservar el mismo origen público para web y API mediante los rewrites de Vercel hacia Railway. Reutilizar `/api/byte/*` y exponer la búsqueda móvil por canal. El contrato de `/api/health` debe satisfacer la identificación que espera Android. Agregar readiness de base, worker y configuración sin devolver secretos.
 
-Eliminar en cloud `/api/pair`, el bridge global, su entrega durante la vinculación y cualquier privilegio basado en loopback. Un visitante del mismo origen no es un operador. Mantener sesiones distintas para panel y extensión y permitir administración únicamente a wallets habilitadas.
+Eliminar en cloud `/api/pair`, el bridge global, su entrega durante la vinculación y cualquier privilegio basado en loopback. Un visitante del mismo origen no es un operador. Permitir administración únicamente a wallets habilitadas.
 
 Definir la política de alta/seguimiento de canales para conservar la réplica automática sin otorgar permisos generales de creación o resolución. La propuesta para el piloto es controlar los canales admitidos y las cuotas desde el operador; los viewers pueden consultar y seguir esos canales.
 
@@ -82,9 +80,7 @@ Medir la latencia por canal con varios canales y fallos de red. Objetivo inicial
 
 Criterio de salida: con web y Chrome cerrados, una predicción se replica y termina correctamente; al reiniciar o desplegar el worker no aparecen mercados ni resoluciones duplicados. Si el worker cae, las apuestas sobre fuentes vencidas quedan bloqueadas.
 
-## 5. Conectar la extensión y Android
-
-Generar una versión de extensión que permita el origen HTTPS de staging/producción, conserve el ID y complete la vinculación sin recibir un secreto global de operador. Probar detección de canal, consulta, firma, rechazo y recuperación como en la versión local.
+## 5. Conectar Android
 
 Compilar el APK normal con `EXPO_PUBLIC_API_URL` apuntando al origen HTTPS y sin `EXPO_PUBLIC_LOCAL_GATEWAY`. Publicar identidad e icono HTTPS de la app. La URL también podrá configurarse desde Conexión. Si se incorporan Android App Links, configurar el vínculo de dominio y certificado de firma correspondiente.
 

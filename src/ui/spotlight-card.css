@@ -84,7 +84,7 @@
   .plot-glow-stage::before { display: none; }
 }
 
-/* App panels reuse the extension surface without its outlined rim. */
+/* App panels reuse the shared card surface without its outlined rim. */
 body:has(#markets) .plot-translucent-panel{border:0;background:var(--plot-card-surface);backdrop-filter:blur(var(--plot-card-blur));box-shadow:none}
 body:has(#markets) .plot-translucent-panel.plot-glow-card::before{display:none}
 body:has(#markets) :is(.points-option,.position-outcomes>div){border:0;background:rgb(20 20 20 / .4);box-shadow:none}

@@ -12,7 +12,7 @@ Supabase no se utiliza. Sus proyectos existentes no se modificaron. La organizac
 
 - Web y API canónica: https://plot-devnet.vercel.app
 - APK: https://plot-devnet.vercel.app/downloads/plot-android.apk
-- Extensión MV3: https://plot-devnet.vercel.app/downloads/plot-extension.zip
+- La extensión de Chrome se retiró; la app web sigue disponible.
 - Vercel: proyecto plot-devnet, scope ramirocshubs-projects.
 - Railway: proyecto plot, ID 6ba664d5-18dd-48dd-8c55-df51e364a893, workspace Ramiro's Projects. Entorno staging, ID 9c5d02d2-0748-408d-aace-029522fbc0bf. El entorno llamado production sigue vacío; el origen público sirve este piloto devnet.
 - API: 726bc6ab-4ae8-4f9b-b7ef-56519ffcc914. Dominio interno de despliegue público https://api-staging-c32d.up.railway.app, con los mismos controles de permisos. Vercel reenvía /api y /auth.
@@ -20,7 +20,7 @@ Supabase no se utiliza. Sus proyectos existentes no se modificaron. La organizac
 - PostgreSQL 18: 174d9bbf-436a-45a1-93fd-01808fab7650. Región us-west2 y volumen postgres-volume. API y worker usan DATABASE_URL por referencia privada al servicio.
 - Backups: f1ef46a9-653f-4378-93d8-3b9784da377e. Cron 0 6 * * *, volumen backups-volume, retención de siete días. Sin ampliación de plan. Los snapshots administrados fueron rechazados porque requieren Pro; se usa pg_dump con pg_restore de comprobación en una base temporal.
 
-El origen de firma y callbacks se toma de AUTH_ORIGIN, nunca del hostname interno o headers enviados por un cliente. /api/pair y el bridge global no existen en cloud. Panel y extensión reciben sesiones distintas de la misma cuenta. La clave pública de la extensión se conserva. Las operaciones manuales se rechazan sin una wallet configurada; la web oculta los controles correspondientes.
+El origen de firma y callbacks se toma de AUTH_ORIGIN, nunca del hostname interno o headers enviados por un cliente. /api/pair y el bridge global no existen en cloud. Las operaciones manuales se rechazan sin una wallet configurada; la web oculta los controles correspondientes.
 
 Los secretos existentes se trasladaron opacamente a vault y a Railway por stdin. Vercel no recibe claves SQL ni Byte. Las variables son unmanaged en .railway/railway.ts: IaC no lee ni escribe valores. Twitch OAuth queda deshabilitado por falta de TWITCH_CLIENT_ID y TWITCH_CLIENT_SECRET para este origen; buscar mercados, conectar wallets y apostar no dependen de ese OAuth.
 
@@ -35,10 +35,9 @@ La persistencia inicial usa agregados JSONB con SELECT FOR UPDATE y transaccione
 ## Validación
 
 - npm run check: typecheck, lint, 51 pruebas locales aprobadas y build. Las cinco pruebas SQL se ejecutan por separado con una base real.
-- npm run test:e2e: 34 aprobadas; seis omitidas, incluyendo la prueba cloud opt-in que se ejecutó por separado y escenarios de otros modos. Se corrigió la preparación de la extensión de prueba para incluir app-config.js, donde ahora vive el origen configurable.
-- E2E_MARKET_MODE=byte: réplica MV3 aprobada por separado, desde detección hasta resolución sin tabs Twitch.
+- npm run test:e2e: 34 aprobadas; seis omitidas, incluyendo la prueba cloud opt-in que se ejecutó por separado y escenarios de otros modos.
 - test:cloud contra PostgreSQL Railway real: cinco aprobadas. Tres procesos concurrentes, rollback entre agregados, nonce consumido una sola vez, sesiones persistidas, rate limit compartido, fencing del worker, creación Byte única, bloqueo de bridge/operador local y OAuth durable sin transacciones abiertas durante llamadas externas.
-- E2E público: login con firma Ed25519, extensión descargada desde Vercel, sesión de extensión distinta sin bridge y vinculación desde el panel. Los controles manuales no conceden acceso. La extensión cloud lleva versión 0.10.0; cada inicio de su worker migra una URL local al origen público, borra el bridge local y conserva la sesión de wallet.
+- E2E público: login con firma Ed25519, sin credenciales de operador. Los controles manuales no conceden acceso.
 - Prueba desde un contenedor Railway: base accesible, configuración Byte devnet válida, 18 mercados del partner y Twitch GraphQL accesible.
 - Backup y restauración: ejecución a599614f-33fb-407e-b53a-d6744e938aec produjo un dump de 12502 bytes y restauró seis agregados en una base temporal que luego se eliminó. Se conservan las ejecuciones fallidas iniciales: la fuente de imagen oficial impedía usar el Dockerfile de backups; se desconectó esa fuente antes de desplegar el script.
 - Android: APK release instalado en el emulador normal plot_mobile_api36 / emulator-5554. Instalación limpia, API HTTPS por defecto, health móvil, búsqueda de eggsterr, estado vacío verificado y preferencia de servidor después de reiniciar. MWA mostró el origen público y devnet en la wallet oficial Fake Wallet; la app recibió la clave pública. No se utilizó un Seeker físico ni Phantom Android en esta corrida.
@@ -61,11 +60,9 @@ Railway Hobby cobra consumo por encima de los USD 5 incluidos; no se configuró 
 
 ## Dependencias y configuración declarativa
 
-El contenedor backend instala exclusivamente cloud/package-lock.json (Express, pg, Zod y Solana Kit); npm audit --prefix cloud --omit=dev informó cero advisories. El árbol raíz conserva cuatro avisos moderados heredados de la cadena Node RPC de web3 v1, cuya actualización automática exige un cambio mayor. stream-json no entra en los bundles de navegador inspeccionados; no se aplicó una actualización mayor que pudiera romper MWA o la extensión.
+El contenedor backend instala exclusivamente cloud/package-lock.json (Express, pg, Zod y Solana Kit); npm audit --prefix cloud --omit=dev informó cero advisories. El árbol raíz conserva cuatro avisos moderados heredados de la cadena Node RPC de web3 v1, cuya actualización automática exige un cambio mayor. stream-json no entra en los bundles de navegador inspeccionados; no se aplicó una actualización mayor que pudiera romper MWA.
 
 La configuración .railway/railway.ts conserva los servicios y volúmenes existentes y deja los secretos fuera de IaC. El plan previo al apply no añadía ni destruía recursos. Un apply inicial falló al decodificar una respuesta de Railway; el siguiente confirmó tres actualizaciones de servicios. Se verificaron por GraphQL ON_FAILURE para API/worker, NEVER para backups, cron diario y sleepApplication false. La CLI puede volver a mostrar diferencias null en esos campos pese a que el estado efectivo consultado es correcto; no se modificaron las suscripciones ni se reemplazaron volúmenes.
-
-La prueba pública final incluyó cerrar Chrome, cambiar la versión del paquete en el perfil de prueba y volver a abrirlo: conservó la sesión y migró la URL local a HTTPS. Las corridas fallidas previas se conservan; se corrigió la preparación de Phantom para no recargar una autenticación automática en curso y la migración dejó de depender exclusivamente de onInstalled.
 
 ## Cierre y limpieza
 

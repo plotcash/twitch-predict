@@ -12,7 +12,7 @@ import {AsyncLocalStorage} from 'node:async_hooks';
 import {execFile} from 'node:child_process';
 import {promisify} from 'node:util';
 import { readFile, writeFile, mkdir } from 'node:fs/promises';
-import { randomBytes, timingSafeEqual, createHash } from 'node:crypto';
+import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
@@ -67,10 +67,10 @@ app.use((req,res,next)=>{
   // the same trusted set instead of comparing it to req.hostname.
   let originUrl:URL|undefined;
   if(origin)try{originUrl=new URL(origin);}catch{res.status(403).json({error:'Origen inválido'});return;}
-  if(origin&&!/^chrome-extension:\/\/[a-p]{32}$/.test(origin)&&!trustedHost(originUrl!.hostname)){res.status(403).json({error:'Untrusted origin'});return;}
+  if(originUrl&&(!['http:','https:'].includes(originUrl.protocol)||!trustedHost(originUrl.hostname))){res.status(403).json({error:'Untrusted origin'});return;}
   // A local POC with anonymous points: never allow a foreign website to create accounts or place bets.
   const documentNavigation=req.method==='GET'&&req.get('sec-fetch-mode')==='navigate'&&req.get('sec-fetch-dest')==='document'&&!req.path.startsWith('/api');
-  if(req.get('sec-fetch-site')==='cross-site'&&!origin?.startsWith('chrome-extension://')&&!documentNavigation){res.status(403).json({error:'Untrusted site'});return;}
+  if(req.get('sec-fetch-site')==='cross-site'&&!documentNavigation){res.status(403).json({error:'Untrusted site'});return;}
   res.set('Referrer-Policy','no-referrer');res.set('Cache-Control','no-store');res.set('X-Content-Type-Options','nosniff');
   res.set('Content-Security-Policy',contentSecurityPolicyForPath(req.path));next();
 });
@@ -94,7 +94,6 @@ app.post(['/api/waitlist','/waitlist'],express.urlencoded({extended:false,limit:
 });
 const bearer=(req:express.Request)=>req.get('authorization')?.replace(/^Bearer /,'')??'';
 app.get('/api/live/markets',(req,res)=>{
-  const origin=req.get('origin');if(origin&&/^chrome-extension:\/\/[a-p]{32}$/.test(origin))res.set('Access-Control-Allow-Origin',origin).vary('Origin');
   if(marketEvents.listenerCount('markets')>=100){res.status(503).set('Retry-After','5').end();return;}
   res.status(200).set({'Content-Type':'text/event-stream; charset=utf-8','Cache-Control':'no-cache, no-transform','X-Accel-Buffering':'no','Connection':'keep-alive'});res.flushHeaders();
   const changed=()=>{if(!res.destroyed)res.write('event: markets\ndata: {}\n\n');};marketEvents.on('markets',changed);res.write('retry: 5000\nevent: ready\ndata: {}\n\n');
@@ -217,14 +216,9 @@ app.post('/api/twitch/complete',route(async(req,res)=>{
 }));
 app.post('/api/twitch/disconnect',route(async(req,res)=>res.json(await points.unlinkTwitch(bearer(req)))));
 app.get('/api/auth/config',(req,res)=>res.json({origin:process.env.AUTH_ORIGIN??appOrigin(req)}));
-app.post('/api/auth/extension/start',route((req,res)=>{
-  const i=z.object({extensionId:z.string().regex(/^[a-p]{32}$/),state:z.string().regex(/^[a-f0-9]{64}$/)}).parse(req.body);
-  res.json(auth.start(i.extensionId,i.state,bearer(req)||undefined,appOrigin(req)));
-}));
-app.get('/api/auth/flow/:flowId',route((req,res)=>res.json(auth.context(String(req.params.flowId)))));
 app.post('/api/auth/challenge',route((req,res)=>{
-  const i=z.object({address:z.string().min(32).max(44),flowId:z.string().regex(/^[a-f0-9]{64}$/).optional()}).parse(req.body);
-  res.json(auth.challenge(i.address,appOrigin(req),i.flowId,bearer(req)||undefined));
+  const i=z.object({address:z.string().min(32).max(44)}).parse(req.body);
+  res.json(auth.challenge(i.address,appOrigin(req),bearer(req)||undefined));
 }));
 app.post('/api/auth/verify',route(async(req,res)=>{
   const i=z.object({challengeId:z.string().regex(/^[a-f0-9]{64}$/),signature:z.string().max(128)}).parse(req.body);
@@ -241,16 +235,6 @@ app.get('/api/pollar/config',(_req,res)=>{
   if(!publishableKey.startsWith('pub_')){res.status(503).json({error:'POLLAR_PUBLISHABLE_KEY missing'});return;}
   res.json({publishableKey,memoProgram:MEMO_PROGRAM.toBase58(),network:'devnet'});
 });
-app.post('/api/auth/extension/authorize',route((req,res)=>{
-  if(req.get('sec-fetch-site')!=='same-origin'||req.get('origin')!==appOrigin(req))throw new Error('Vinculá la cuenta desde el mismo panel');
-  const i=z.object({flowId:z.string().regex(/^[a-f0-9]{64}$/)}).parse(req.body);
-  res.json(auth.authorize(i.flowId,bearer(req),appOrigin(req)));
-}));
-app.post('/api/auth/extension/complete',route(async(req,res)=>{
-  const i=z.object({flowId:z.string().regex(/^[a-f0-9]{64}$/),state:z.string().regex(/^[a-f0-9]{64}$/),code:z.string().regex(/^[a-f0-9]{64}$/),extensionId:z.string().regex(/^[a-p]{32}$/)}).parse(req.body);
-  if(req.get('origin')&&req.get('origin')!==`chrome-extension://${i.extensionId}`)throw new Error('Origen de extensión inválido');
-  res.json({...await auth.complete(i.flowId,i.state,i.code,i.extensionId),bridgeToken:token});
-}));
 app.post('/api/points/session',(_req,res)=>res.status(410).json({error:'Iniciá sesión con Twitch o Phantom'}));
 // Plan 2: proposals API (session 2). Mounted beside /api/points/me: same bearer session, identity resolved
 // server-side from the linked account; owner evidence via capabilities() inside the aggregate, never from the body.
@@ -294,9 +278,7 @@ const betInput=z.object({key:z.string().min(1).max(300),outcomeId:z.string().min
 app.post('/api/points/bet',route(async(req,res)=>{const i=betInput.parse(req.body);res.json(await points.bet(bearer(req),i.key,i.outcomeId,i.amount,i.requestId));}));
 const claimInput=z.object({key:z.string().min(1).max(300),requestId:z.string().uuid()});
 app.post('/api/points/claim',route(async(req,res)=>{const i=claimInput.parse(req.body);res.json(await points.claim(bearer(req),i.key,i.requestId));}));
-const extensionManifest=JSON.parse(await readFile(`${root}/extension/manifest.json`,'utf8'));
-const extensionId=[...createHash('sha256').update(Buffer.from(extensionManifest.key,'base64')).digest('hex').slice(0,32)].map(c=>String.fromCharCode(97+parseInt(c,16))).join('');
-app.use('/api/byte',byteRouter(byte,points,token,process.env,extensionId,byteMirror));
+app.use('/api/byte',byteRouter(byte,points,token,process.env,byteMirror));
 app.use('/api',(req,res,next)=>{const given=Buffer.from(bearer(req));const expected=Buffer.from(token);if(given.length!==expected.length||!timingSafeEqual(given,expected)){res.status(401).json({error:'Bridge pairing required'});return;}next();});
 app.post('/api/operator/streamers',route(async(req,res)=>{
   if(req.get('sec-fetch-site')!=='same-origin'||req.get('origin')!==appOrigin(req))throw new Error('La asignación se hace desde el panel del operador local');
@@ -339,7 +321,6 @@ app.get('/wallet.html',(_req,res)=>res.redirect('/app#balance'));
 app.get('/byte',(_req,res)=>res.sendFile('byte.html',{root:`${root}/public`}));
 app.get(['/app','/app.html'],(_req,res)=>res.sendFile(byteMode?'byte.html':'index.html',{root:`${root}/public`}));
 app.use(express.static(`${root}/public`));
-app.use('/extension',express.static(`${root}/extension`));
 const server=app.listen(Number(process.env.PORT??3000),'127.0.0.1',async()=>{
   console.log('Prediction Mirror ready (centralized offchain points).');
   const port=(server.address() as {port:number}).port;

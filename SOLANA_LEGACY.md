@@ -1,6 +1,6 @@
 # Twitch → Solana: Prediction Mirror
 
-POC de una extensión Chrome MV3 que consulta las predicciones activas del canal abierto en Twitch y crea automáticamente un mercado Doppler en Solana. Conserva título, IDs y opciones de Twitch. Crea un oracle, un mercado y un token SPL por resultado. La wallet del puente firma sin confirmaciones por mercado.
+POC local del puente de mercados Doppler en Solana. Conserva título, IDs y opciones de Twitch en su contrato de ingestión. La extensión de Chrome se retiró; el panel conserva la predicción de ejemplo. Crea un oracle, un mercado y un token SPL por resultado. La wallet del puente firma sin confirmaciones por mercado.
 
 ## Ejecutar
 
@@ -13,19 +13,7 @@ npm run setup
 npm run dev
 ```
 
-Portless imprime la URL del panel. En este equipo es `http://twitch-predict.localhost:1356`. El puerto del proxy puede variar; usá la URL que imprime Portless al conectar la extensión.
-
-También podés ejecutar `npm run chrome -- xarola_`: abre Chromium con la extensión cargada, la conecta al puente y abre el canal indicado. Requiere el navegador de Playwright (`npx playwright install chromium`).
-
-Para usar tu Chrome habitual:
-
-1. Abrí `chrome://extensions`, activá modo desarrollador y elegí **Cargar descomprimida**.
-2. Seleccioná la carpeta `extension` de este checkout.
-3. Abrí el panel en el mismo Chrome, pegá el ID de la extensión y elegí **Conectar extensión**.
-4. Abrí un canal en `https://www.twitch.tv/<canal>`. La extensión consulta cada cinco segundos mientras esa pestaña permanezca abierta, incluso si está en segundo plano.
-5. Al aparecer una predicción ACTIVE con tiempo restante, el panel muestra su creación y su dirección on-chain. La extensión no apuesta puntos ni SOL.
-
-No se necesitan claves de Twitch. La consulta utiliza el identificador público del cliente web de Twitch y su API GraphQL interna. No es una integración oficial ni tiene garantía de estabilidad. Errores de permisos, cambios de esquema y límites de consultas aparecen en el popup. No se lee el vídeo ni se transcribe audio.
+Portless imprime la URL del panel. En este equipo es `http://twitch-predict.localhost:1356`. El puerto del proxy puede variar; usá la URL que imprime Portless para abrir el panel.
 
 ## Red y fondos
 
@@ -55,21 +43,9 @@ npm run check
 npm run test:e2e
 ```
 
-La suite E2E usa Playwright con Chromium persistente y carga la extensión MV3 real. Requiere el puente y el validador local anteriores activos. Si falta el navegador: `npx playwright install chromium`.
+La suite E2E del flujo legacy usa Playwright con Chromium. Requiere el puente y el validador local anteriores activos. Si falta el navegador: `npx playwright install chromium`.
 
-Una prueba crea desde el panel y verifica el owner del mercado, los dos mints SPL y sus confirmaciones por RPC. Otra conecta la extensión desde el panel, sirve una respuesta controlada de Twitch GraphQL y verifica creación automática y deduplicación tras recargar. Las pruebas de lifecycle usan la UI para comprar ambos resultados, resolver y cobrar; verifican el aumento de SOL nativo, el fondo reclamado on-chain, el rechazo del segundo cobro y los reembolsos de un mercado void. La respuesta Twitch de esa prueba es un fixture; las transacciones de Solana se ejecutan sobre los contratos reales clonados. Las pruebas no demuestran detección de una predicción de un streamer en vivo.
-
-## Vista de la apuesta en la extensión
-
-La versión 0.2.0 muestra la pregunta, todos los resultados, sus puntos y participantes, la distribución porcentual de puntos, el total, el tiempo restante y el estado nativo de Twitch. Los porcentajes representan puntos, no probabilidades de ganar.
-
-El bloque **Mercado automático** indica si el mercado está pendiente, creándose, creado o sin conexión; muestra la red real del puente y permite abrir el mercado. La pregunta y sus resultados se detectan sin claves de Twitch y se muestran incluso sin emparejar el puente. El emparejamiento es necesario para crear mercados.
-
-El popup selecciona el canal de la pestaña activa de Twitch al invocarlo y permite cambiar entre los canales consultados. Cada canal tiene su snapshot separado. Las actualizaciones muestran cuándo se consultó Twitch y conservan el último dato con una advertencia cuando la fuente falla. Si la apuesta desaparece de la lista activa de Twitch, la vista informa que no hay apuestas disponibles; no inventa un ganador.
-
-Se consulta cada cinco segundos con el canal abierto. La pregunta, los IDs, las opciones y el horario inicial se consideran la identidad del mercado; las métricas y el estado de Twitch se actualizan sin crear otro mercado. La resolución on-chain continúa siendo manual.
-
-Para actualizar una instalación descomprimida, cargá la carpeta **extension de este checkout** en chrome://extensions y conectá su ID desde el panel. Al cambiar de worktree cambia el ID de una extensión sin clave fija: desactivá la versión anterior para evitar dos iconos. `npm run chrome -- warthunder_esports` abre un perfil de pruebas con esta versión cargada y emparejada.
+Una prueba crea desde el panel y verifica el owner del mercado, los dos mints SPL y sus confirmaciones por RPC. Las pruebas de lifecycle usan la UI para comprar ambos resultados, resolver y cobrar; verifican el aumento de SOL nativo, el fondo reclamado on-chain, el rechazo del segundo cobro y los reembolsos de un mercado void. Las transacciones de Solana se ejecutan sobre los contratos reales clonados. Las pruebas no demuestran detección de una predicción de un streamer en vivo.
 
 ## Apostar, resolver y cobrar
 
@@ -87,13 +63,13 @@ La cola serializa creación, compras, resolución y cobros. Cada operación tien
 
 ## Límites de esta POC
 
-- Replica la creación automáticamente y ofrece compra, resolución manual, liquidación y cobro on-chain. No sincroniza automáticamente lock, cancelación ni ganador de Twitch.
+- Ofrece creación, compra, resolución manual, liquidación y cobro on-chain. No sincroniza automáticamente lock, cancelación ni ganador de Twitch.
 - El puente rechaza compras después de la hora de cierre local. Doppler no impone esa hora por sí mismo: la protección on-chain comienza al finalizar el oracle. Esta POC no debe usarse con fondos reales.
 - El título y los textos de opciones quedan en el registro local. On-chain se guardan IDs hash de los resultados, oracle, mercado y mints; no hay publicación de metadatos de texto.
 - Los tokens usan una curva buy-only de Doppler denominada en WSOL; no replica cuotas ni liquidez de los puntos de Twitch.
 - La cola es de un solo proceso y acepta hasta diez creaciones pendientes. Cada combinación canal/ID de predicción se procesa una vez.
 - Una creación que falla queda visible. No se reintenta automáticamente después de un timeout ni de un reinicio: inspeccioná las transacciones guardadas antes de recuperar una operación parcial.
-- La wallet y el token de emparejamiento viven en `data` con permisos 600. Nunca se incluyen en el build ni en Git. Se firma sólo en el puente; la extensión recibe únicamente el token del puente.
+- La wallet y el token de emparejamiento viven en `data` con permisos 600. Nunca se incluyen en el build ni en Git. Se firma sólo en el puente; el navegador recibe únicamente el token del puente.
 - El puente escucha en loopback y valida Host, Origin y token. El endpoint de emparejamiento sólo responde a solicitudes del mismo origen del panel.
 
 ## Referencias

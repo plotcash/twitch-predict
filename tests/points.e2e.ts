@@ -1,6 +1,5 @@
-import {test,expect,chromium,type Page} from '@playwright/test';
-import {mkdtemp,rm,writeFile,cp,readFile} from 'node:fs/promises';
-import {tmpdir} from 'node:os';
+import {test,expect,type Page} from '@playwright/test';
+import {writeFile} from 'node:fs/promises';
 import {resolve} from 'node:path';
 import {randomUUID} from 'node:crypto';
 import {signIn,phantomProvider} from './fixtures/phantom.js';
@@ -21,49 +20,6 @@ test('consumer UI: two accounts bet, winner claims, loser cannot claim, refund p
 await expect(page.locator('#own-balance')).toContainText('10.660');await expect(refunded).toContainText('Reembolso');await expect(refunded.locator('.plot-resolution.count')).toHaveAttribute('data-state','void');await expect(refunded.locator('.resolution-net')).toHaveText('0 pts');await expect(refunded.getByRole('button',{name:/Cobrar/})).toHaveCount(0);expect((await ownRequest(page,'/api/points/claim',{key:refund.key,requestId:randomUUID()})).status).toBe(400);
  }finally{await second.close();}
 });
-test('MV3 detects a prediction, automatically creates one mirror, bets own points and claims after server tracks Twitch result without extension polling',async()=>{
-  const profile=await mkdtemp(`${tmpdir()}/points-extension-`);const extension=resolve(profile,'extension');await cp(resolve('extension'),extension,{recursive:true});
-  for(const file of ['background.js','popup.js','app-config.js']){const path=resolve(extension,file);await writeFile(path,(await readFile(path,'utf8')).replaceAll('http://twitch-predict.localhost:1356',base));}
-  const prediction={id:randomUUID(),channel:`fixture_${randomUUID().replaceAll('-','').slice(0,12)}`,title:'¿Gana el equipo azul?',status:'ACTIVE',createdAt:new Date().toISOString(),predictionWindowSeconds:600,lockedAt:null,endedAt:null,winningOutcome:null as null|{id:string},outcomes:[{id:'blue',title:'Azul',color:'BLUE',totalPoints:9_000_000,totalUsers:500},{id:'red',title:'Rojo',color:'PINK',totalPoints:1_000_000,totalUsers:200}]};
-  await writeFile(fixture,JSON.stringify([prediction]));
-  const context=await chromium.launchPersistentContext(profile,{channel:'chromium',headless:true,args:[`--disable-extensions-except=${extension}`,`--load-extension=${extension}`]});
-  try{
-    await context.route('http://twitch-predict.localhost:1356/**',async route=>{const url=new URL(route.request().url());const response=await route.fetch({url:`${base}${url.pathname}${url.search}`});await route.fulfill({response});});
-    await context.route('https://gql.twitch.tv/gql',route=>route.fulfill({json:{data:{channel:{activePredictionEvents:prediction.status==='ACTIVE'?[prediction]:[]}}}}));
-    await context.route(`https://www.twitch.tv/${prediction.channel}`,route=>route.fulfill({contentType:'text/html',body:'<!doctype html><title>Twitch fixture</title>'}));
-    const worker=context.serviceWorkers()[0]??await context.waitForEvent('serviceworker');const id=new URL(worker.url()).host;
-    const dashboard=await context.newPage();await dashboard.goto(`${base}/app`);
-    await phantomProvider(context);
-    await expect.poll(()=>context.pages().find(p=>p.url().includes('/app#flow='))?.url(),{timeout:15000}).toBeTruthy();
-    // This install tab may have been created while exposeBinding was being registered.
-    // Continue the same real auth flow in a new document created after fixture installation.
-    const installedTab=context.pages().find(p=>p.url().includes('/app#flow='))!;
-    const entry=await context.newPage();await entry.goto(installedTab.url());await installedTab.close();
-    await entry.getByRole('button',{name:'Conectar Phantom',exact:true}).click();await entry.waitForURL('**/app#markets');
-    const twitch=await context.newPage();await twitch.goto(`https://www.twitch.tv/${prediction.channel}`);
-    const popup=await context.newPage();await popup.goto(`chrome-extension://${id}/popup.html`);await expect(popup.getByRole('heading',{name:prediction.title})).toBeVisible();await expect(popup.locator('.points-pool')).toContainText('0 pts');await expect(popup.locator('#own-balance')).toHaveText('10,000');
-    await popup.getByLabel('Points to stake').fill('250');await popup.getByRole('button',{name:'Refresh prediction',exact:true}).click();await expect(popup.getByRole('button',{name:'Refresh prediction',exact:true})).toBeEnabled();await expect(popup.getByLabel('Points to stake')).toHaveValue('250');await popup.getByRole('button',{name:'Stake on Azul',exact:true}).click();await expect(popup.locator('#own-balance')).toHaveText('9,750');await expect(popup.locator('.points-pool')).toContainText('250 pts');
-    await popup.screenshot({path:'test-results/offchain-extension.png',fullPage:true});
-    const [userConsole]=await Promise.all([context.waitForEvent('page'),popup.getByRole('link',{name:'My stakes ↗',exact:true}).click()]);await userConsole.waitForURL('**/app#history');await expect(userConsole.locator('h1')).toHaveText('Mis apuestas');await expect(userConsole.locator('#own-balance')).toContainText('9.750');await userConsole.close();
-    await popup.close();await twitch.close();
-    prediction.status='RESOLVED';prediction.winningOutcome={id:'blue'};await writeFile(fixture,JSON.stringify([prediction]));
-    await expect.poll(async()=>{const r=await dashboard.request.get(`${base}/api/markets`);return (await r.json()).find((m:{prediction:{id:string}})=>m.prediction.id===prediction.id)?.phase;},{timeout:20000}).toBe('resolved');
-    const reopened=await context.newPage();await reopened.goto(`chrome-extension://${id}/popup.html`);await expect(reopened.locator('#own-balance')).toHaveText('9,750');const resolution=reopened.locator('.plot-resolution.count');await expect(resolution).toHaveAttribute('data-state','won');await expect(resolution.locator('.resolution-result')).toContainText('Azul');await expect(resolution.locator('.resolution-outcomes')).toHaveCount(0);await expect(resolution.locator('.resolution-net')).toHaveText('−10 pts');await expect(resolution.locator('.resolution-receipt')).toContainText('240 pts');
-    expect(await resolution.evaluate(el=>getComputedStyle(el,'::before').animationName)).toBe('none');
-    const claim=reopened.getByRole('button',{name:'Claim 240 pts',exact:true});
-    const claimPosition=await claim.boundingBox();expect(claimPosition!.y+claimPosition!.height).toBeLessThan(560);
-    await claim.click();await expect(reopened.locator('#own-balance')).toHaveText('9,990');await expect(resolution.locator('.resolution-credited')).toContainText('Payout credited');await expect(resolution.locator('.resolution-net')).toHaveText('−10 pts');await expect(resolution.locator('.points-claim')).toHaveCount(0);
-    await expect(resolution.locator('.resolution-count')).toHaveAttribute('data-complete','true');const amountNode=await resolution.locator('.resolution-count').elementHandle();
-    await reopened.getByRole('button',{name:'Refresh prediction',exact:true}).click();await expect(reopened.getByRole('button',{name:'Refresh prediction',exact:true})).toBeEnabled();
-    expect(await resolution.locator('.resolution-count').evaluate((el,previous)=>el===previous,amountNode)).toBe(true);await expect(resolution.locator('.resolution-count')).toHaveAttribute('data-complete','true');
-    await reopened.screenshot({path:'test-results/liquid-extension-settled.png',fullPage:true});
-    await reopened.emulateMedia({reducedMotion:'reduce'});expect(await resolution.evaluate(el=>getComputedStyle(el,'::before').animationName)).toBe('none');
-    const all=await(await dashboard.request.get(`${base}/api/markets`)).json();expect(all.filter((m:{prediction:{id:string}})=>m.prediction.id===prediction.id)).toHaveLength(1);
-    const live=all.find((m:{prediction:{id:string}})=>m.prediction.id===prediction.id);
-    await expect(operator(dashboard,'/api/demo/resolve',{key:live.key,winnerId:'red'})).rejects.toThrow(/Solo/);
-  }finally{await context.close();await rm(profile,{recursive:true,force:true});await writeFile(fixture,'[]');}
-});
-
 test('following a channel creates a fresh mirror automatically and skips an expired ACTIVE entry',async({page})=>{
   const source={id:randomUUID(),channel:'watched_fixture',title:'Predicción del canal seguido',status:'ACTIVE',createdAt:new Date().toISOString(),predictionWindowSeconds:600,outcomes:[{id:'yes',title:'Sí',totalPoints:999999,totalUsers:100},{id:'no',title:'No',totalPoints:111111,totalUsers:20}]};
   const expired={...source,id:randomUUID(),createdAt:new Date(Date.now()-3600_000).toISOString()};

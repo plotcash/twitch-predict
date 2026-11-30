@@ -59,7 +59,7 @@ html,body{margin:0;min-width:0;background:#080808;color:#f2f2f2}*{box-sizing:bor
 .phone-bet-sheet:not([data-choice-tone=neutral]) .phone-quick button[aria-pressed=true]{background:rgb(var(--choice-rgb) / .16);color:var(--choice-ink)}
 .phone-brand{display:flex;align-items:center;width:84px;height:40px;overflow:visible;mix-blend-mode:normal}
 .phone-brand img{position:static;display:block;width:84px;max-width:100%;height:auto;max-height:40px;object-fit:contain;transform:none}
-/* Pool share uses the same fixed option colors as the extension controls. */
+/* Pool share uses the fixed option colors. */
 .phone-pool-split{display:flex;gap:3px;height:5px;width:100%;margin:0 0 18px;border-radius:999px;background:#ffffff0c;overflow:hidden}
 .phone-pool-share{display:block;flex:none;height:100%;min-width:0}
 .phone-pool-first{background:#59d29b}
@@ -252,7 +252,7 @@ html,body{margin:0;min-width:0;background:#080808;color:#f2f2f2}*{box-sizing:bor
 .phone-app .liquid-metal-frame,
 .phone-app .phone-outcome[data-chosen="true"],
 .phone-app .phone-outcome .plot-button-content{border-radius:8px!important}
-/* Streamer workspace: the same market cards as the feed, one column in the popup.
+/* Streamer workspace: the same market cards as the feed, one column at compact widths.
    At 700px: 24 + 652 + 24 = 700. At 360px: 16 + 328 + 16 = 360. */
 .phone-manager{display:grid;gap:12px;padding-bottom:16px;min-width:0}
 .phone-manager-heading{display:flex;justify-content:space-between;align-items:center;gap:16px}
@@ -333,7 +333,7 @@ html,body{margin:0;min-width:0;background:#080808;color:#f2f2f2}*{box-sizing:bor
 .points-fees{padding:14px 0;font-size:13px}.points-fees dl{display:grid;gap:8px;margin:0}.points-fees dl>div{display:flex;justify-content:space-between;gap:16px}.points-fees dt{font-weight:400}.points-fees dd{margin:0;font-variant-numeric:tabular-nums;text-align:right;white-space:nowrap}.points-fees dl>div:last-child{font-weight:600}.points-fees p,.points-fee-note{font-size:12px;line-height:1.5;margin:12px 0 0}.phone-bet-sheet .points-fees{max-height:180px;overflow:auto}
 .phone-bet-sheet .phone-confirm{position:sticky;bottom:0;z-index:2}
 
-/* Resolution uses the extension card at the width of its web container. */
+/* Resolution adapts to the width of its container. */
 .phone-app .plot-resolution{container-type:inline-size}
 .phone-app .plot-resolution.count .resolution-net{font-size:clamp(48px,16cqw,80px)}
 .phone-app .plot-resolution .points-claim{width:100%;min-height:44px}

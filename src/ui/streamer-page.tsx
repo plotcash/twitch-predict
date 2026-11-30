@@ -111,7 +111,7 @@ export function StreamerStates({login,loading,loadError,markets,previews,hasPoin
   return <>{children}</>;
 }
 
-/** Minimal connect flow for the public page: Phantom sign-in without extension pairing. */
+/** Minimal connect flow for the public page: Phantom sign-in. */
 export async function connectWallet():Promise<string>{
   const provider=phantom() as ReturnType<typeof phantom>&{isPhantom?:boolean;signMessage?:(message:Uint8Array,display:string)=>Promise<{signature:Uint8Array;publicKey?:{toString():string}}>};
   if(!provider?.isPhantom||!provider.signMessage)throw new Error('No detectamos una wallet en este navegador. Tocá "Abrir en Phantom" para continuar en su navegador integrado.');

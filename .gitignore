@@ -24,8 +24,6 @@ public/byte-ui.js
 
 .vercel
 
-extension/app-config.js
-
 artifacts/
 
 public/streamer-ui.js

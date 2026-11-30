@@ -21,5 +21,5 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 Paper Shaders (@paper-design/shaders) is Apache-2.0, with upstream LICENSE and
-NOTICE preserved in public/brand and extension/brand by the build.
+NOTICE preserved in public/brand by the build.
 Spotlight and halftone behaviors are local implementations, credited in materials.tsx.

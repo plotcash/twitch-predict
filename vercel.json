@@ -82,15 +82,6 @@
       ]
     },
     {
-      "source": "/downloads/(.*)",
-      "headers": [
-        {
-          "key": "Cache-Control",
-          "value": "no-store"
-        }
-      ]
-    },
-    {
       "source": "/landing",
       "headers": [
         {

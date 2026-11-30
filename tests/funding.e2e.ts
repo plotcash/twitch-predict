@@ -1,6 +1,5 @@
-import {test,expect,chromium,type Page} from '@playwright/test';
-import {readFile,writeFile,mkdtemp,rm} from 'node:fs/promises';
-import {tmpdir} from 'node:os';
+import {test,expect,type Page} from '@playwright/test';
+import {readFile,writeFile} from 'node:fs/promises';
 import {resolve} from 'node:path';
 import {getAddressDecoder} from '@solana/kit';
 import {ComputeBudgetProgram,Message,Keypair,Transaction} from '@solana/web3.js';
@@ -58,35 +57,6 @@ test('pending withdrawal survives reload, reserves points, then returns them on 
   await page.reload();await expect(page.getByRole('region',{name:'Saldo',exact:true})).toContainText('8.000');await expect(page.locator('.funding-row')).toContainText('Confirmación pendiente');
   const pending=await state();pending.finalize=true;pending.fail=true;await writeFile(await fixture(),JSON.stringify(pending));await expect(page.getByRole('region',{name:'Saldo',exact:true})).toContainText('10.000',{timeout:15000});await expect(page.locator('.funding-row')).toContainText('Falló en Solana');
 });
-test('extension opens the same wallet balance and the form fits 700 and 360 pixels',async()=>{
-  const profile=await mkdtemp(`${tmpdir()}/funding-extension-`),extension=resolve('extension');
-  const context=await chromium.launchPersistentContext(profile,{channel:'chromium',headless:true,args:[`--disable-extensions-except=${extension}`,`--load-extension=${extension}`]});
-  try{
-    const page=await context.newPage();await login(page);const base=new URL(page.url()).origin,token=await page.evaluate(()=>localStorage.getItem('pointsToken'));
-    const worker=context.serviceWorkers()[0]??await context.waitForEvent('serviceworker');
-    await worker.evaluate(async({base,token})=>{await (globalThis as unknown as {chrome:{storage:{local:{set(value:unknown):Promise<void>}}}}).chrome.storage.local.set({bridgeUrl:base,pointsToken:token});},{base,token});
-    const popup=await context.newPage();await popup.goto(`chrome-extension://${new URL(worker.url()).host}/popup.html`);
-    await expect(popup.getByRole('link',{name:'Buy / withdraw ↗',exact:true})).toHaveAttribute('href',`${base}/app#balance`);
-    const [walletPage]=await Promise.all([context.waitForEvent('page'),popup.getByRole('link',{name:'Buy / withdraw ↗',exact:true}).click()]);
-    await expect(walletPage.getByRole('button',{name:'Saldo',exact:true})).toHaveAttribute('aria-current','page');
-    await expect(walletPage.getByRole('region',{name:'Saldo',exact:true})).toContainText('10.000');await expect(walletPage.locator('.phone-app')).toHaveCount(1);await expect(walletPage.locator('.funding-panel[data-slot=liquid-glass]')).toHaveCount(2);
-    for(const width of [700,360]){
-      await walletPage.setViewportSize({width,height:600});
-      await expect(walletPage.getByRole('button',{name:'Comprar puntos',exact:true})).toBeVisible();
-      await expect.poll(async()=>{const active=await walletPage.getByRole('button',{name:'Saldo',exact:true}).boundingBox(),indicator=await walletPage.locator('.phone-nav-indicator').boundingBox();return active&&indicator?Math.abs(active.x+active.width/2-indicator.x-indicator.width/2):999;}).toBeLessThan(2);
-      expect(await walletPage.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
-      expect(await walletPage.locator('.funding-package-grid').evaluate(el=>Array.from(el.querySelectorAll('label')).every(label=>label.scrollWidth<=label.clientWidth))).toBe(true);
-      await walletPage.getByRole('radio',{name:'1.000 puntos 1 USDC',exact:true}).check();
-      await expect(walletPage.getByRole('radio',{name:'SOL',exact:true})).toBeVisible();
-      await walletPage.screenshot({path:`test-results/funding-${width}.png`,fullPage:true});
-      if(width===700){
-        const html=await walletPage.evaluate(()=>{const copy=document.documentElement.cloneNode(true) as HTMLElement;copy.querySelectorAll('script').forEach(el=>el.remove());copy.querySelectorAll('link[href],img[src]').forEach(el=>{const key=el.tagName==='LINK'?'href':'src',value=el.getAttribute(key);if(value?.startsWith('/'))el.setAttribute(key,'/public'+value);});return '<!doctype html>'+copy.outerHTML;});
-        await writeFile('test-results/packages-visual.html',html);
-      }
-    }
-  }finally{await context.close();await rm(profile,{recursive:true,force:true});}
-});
-
 test('a temporary account refresh failure keeps the balance screen and entered withdrawal',async({page})=>{
   await login(page);
   await page.getByRole('button',{name:'Retirar puntos',exact:true}).click();

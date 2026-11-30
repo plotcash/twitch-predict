@@ -38,10 +38,6 @@ El servidor escucha en `127.0.0.1` y permite solamente los hosts locales conocid
 
 El pozo es parimutuel con peso temporal, no una compra de participaciones a precio fijo. Los porcentajes mostrados son proporciones de los pozos. Las comisiones documentadas se aplican a la ganancia: 2% de protocolo y 0,5% de creador cuando corresponde. Los mercados manuales se resuelven con evidencia. Las réplicas verifican el resultado por el ID original de la predicción de Twitch; no interpretan el video.
 
-## Extensión
-
-Cargar la carpeta `extension` de este checkout como extensión descomprimida en Chrome. En `/byte`, pulsar **Vincular extensión**. El popup consulta el modo del backend, muestra los mercados byte del canal y abre la web filtrada por canal para firmar con Phantom. En modo byte el background registra el canal con el backend para replicar predicciones elegibles en Byte, sin crear una copia offchain paralela. Las operaciones con fondos se firman en la página de la aplicación; no en el popup.
-
 ## Recuperación y persistencia
 
 - `data/byte.json` conserva reglas por canal, identificadores de creación y evidencia de resolución mediante reemplazo atómico. Mantener un solo proceso escritor por `DATA_DIR` y respaldar el directorio.
@@ -62,6 +58,6 @@ Las pruebas unitarias e integración verifican codificación de instrucciones y 
 
 La prueba contra byte requiere una key habilitada y fondos devnet en las wallets. Con la key vacía la creación permanece deshabilitada. Los E2E legacy de Doppler están excluidos del modo offchain/byte y no constituyen validación de este contrato.
 
-La UI compartida del panel y la extensión, el flujo de selección y la validación están en [docs/history/byte-shared-ui.md](docs/history/byte-shared-ui.md).
+El diseño inicial de la UI del panel y el flujo de selección están en [docs/history/byte-shared-ui.md](docs/history/byte-shared-ui.md).
 
 La réplica de Twitch, las ventanas admitidas y las pruebas están en [docs/history/byte-twitch-mirror.md](docs/history/byte-twitch-mirror.md).

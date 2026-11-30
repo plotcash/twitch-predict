@@ -1,5 +1,5 @@
 import { TWITCH_CLIENT_ID, closesAt, type Prediction } from './prediction.js';
-import { parseTwitchPrediction } from './extension-model.js';
+import { parseTwitchPrediction } from './twitch-prediction.js';
 import type { Points } from './points.js';
 const fields='id title status createdAt predictionWindowSeconds lockedAt endedAt winningOutcome {id} channel {name} outcomes {id title color totalPoints totalUsers}';
 const channelQuery=`query FollowedStreamer($channel:String!){user(login:$channel){id displayName stream {title viewersCount}} channel(name:$channel){activePredictionEvents{${fields}}}}`;
@@ -56,7 +56,7 @@ export class TwitchSource {
         }
       }catch(e){const error=(e as Error).message;this.statuses.set(channel,{...this.statuses.get(channel),channel,error});failures.push(`${channel}: ${error}`);}
     }
-    // Track saved IDs even after they disappear from activePredictionEvents or the extension closes.
+    // Track saved IDs even after they disappear from activePredictionEvents.
     const pending=this.points.pendingSources();
     for(let i=0;i<pending.length;i+=4)await Promise.all(pending.slice(i,i+4).map(async p=>{
       try {await this.points.accept(await this.prediction(p.id,p.channel));}catch(e){failures.push(`${p.channel}: ${(e as Error).message}`);}

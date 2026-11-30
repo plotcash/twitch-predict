@@ -51,12 +51,12 @@ function Landing(){useEffect(()=>{const node=document.querySelector<HTMLElement>
       <div className="hero-copy"><h1 id="landing-title">El stream juega.<br/>Vos elegís.</h1><p>Predicciones de Twitch con un pozo propio. Elegí tu lado y seguí la jugada con tu comunidad.</p><WaitlistForm/></div>
       <div className="hero-product"><div className="plot-scene landing-scene"><BalloonWordmark/></div><PredictionPreview/></div>
     </section>
-    <section className="landing-how" id="como-funciona" aria-labelledby="how-title"><div className="how-heading"><h2 id="how-title">Tu primera jugada, acá.</h2><p>Del stream a tu lado del pozo.</p></div><div className="how-details"><article><h3>Elegí tu lado</h3><p>Abrí un mercado y participá con puntos de prueba. El resultado sigue la predicción original de Twitch.</p></article><article><h3>Llevá tu cuenta</h3><p>Conectá Phantom para conservar tu saldo e historial entre el panel y la extensión.</p></article></div></section>
+    <section className="landing-how" id="como-funciona" aria-labelledby="how-title"><div className="how-heading"><h2 id="how-title">Tu primera jugada, acá.</h2><p>Del stream a tu lado del pozo.</p></div><div className="how-details"><article><h3>Elegí tu lado</h3><p>Abrí un mercado y participá con puntos de prueba. El resultado sigue la predicción original de Twitch.</p></article><article><h3>Llevá tu cuenta</h3><p>Conectá Phantom para conservar tu saldo e historial en Plot.</p></article></div></section>
     <section className="landing-search" id="streamer-search" aria-labelledby="search-title"><h2 id="search-title">Buscá a tu streamer</h2><p>Encontrá las predicciones de tu canal por nombre, @usuario o enlace de Twitch.</p><StreamerSearch/></section>
   </main>
   <footer className="landing-footer"><PlotLogo className="landing-brand"/><p>La próxima jugada está por empezar.</p><a className="waitlist-link" href="#waitlist">Entrar a la waitlist</a></footer>
 </div>;}
-// Keep bookmarks and older extension links pointing at app sections working.
+// Keep bookmarks and older links pointing at app sections working.
 const legacyAppLink=location.pathname==='/'&&(['#markets','#history','#streamer','#channels'].includes(location.hash)||['twitch_ticket','twitch_error','channel','market','view'].some(key=>new URLSearchParams(location.search).has(key)));
 if(legacyAppLink)location.replace(`/app${location.search}${location.hash}`);
 else createRoot(document.getElementById('landing-root')!).render(<Landing/>);

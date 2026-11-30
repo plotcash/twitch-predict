@@ -4,7 +4,7 @@ La funcionalidad parte de `origin/main` en `07157a0`. Usa el saldo actual, las i
 
 ## Acceso y operaciones
 
-La extensión ofrece **Buy / withdraw**, que abre `/app#balance`, la sección Saldo de la app actual, con la sesión del usuario en ese navegador. `/wallet.html` redirige a esa misma sección para conservar enlaces anteriores. Si la cuenta entró con Twitch y todavía no tiene wallet, el acceso a Phantom usa el vínculo de cuentas existente. Para comprar o retirar se necesita una wallet vinculada; para apostar los puntos existentes sigue bastando la identidad admitida por la app.
+La sección **Saldo** de la app está en `/app#balance`. `/wallet.html` redirige a esa misma sección para conservar enlaces anteriores. Si la cuenta entró con Twitch y todavía no tiene wallet, el acceso a Phantom usa el vínculo de cuentas existente. Para comprar o retirar se necesita una wallet vinculada; para apostar los puntos existentes sigue bastando la identidad admitida por la app.
 
 La compra ofrece paquetes de 1.000, 5.000, 10.000 y 25.000 puntos (1, 5, 10 y 25 USDC). Después de elegir el paquete se selecciona SOL o USDC; no se ingresa un monto libre. El servidor calcula el pago y conserva la cantidad exacta de puntos del paquete. Comprar solicita la firma de Phantom. Retirar solicita confirmación del importe y envía los fondos exclusivamente a la wallet de la cuenta. El usuario paga la red y la creación de cuenta USDC cuando compra; la tesorería paga esos costos al retirar. La aplicación no agrega una comisión de compra o retiro. Las comisiones de las apuestas siguen las reglas actuales de main.
 
@@ -24,7 +24,7 @@ Las operaciones permanecen deshabilitadas por defecto.
 
 | Variable | Uso |
 | --- | --- |
-| `POINTS_PAYMENTS_ENABLED` | `true` habilita el servicio. En local selecciona el flujo actual de puntos para `/app`; en cloud anuncia puntos a la extensión y el worker sincroniza esos mercados. |
+| `POINTS_PAYMENTS_ENABLED` | `true` habilita el servicio. En local selecciona el flujo actual de puntos para `/app`; en cloud el worker sincroniza esos mercados. |
 | `POINTS_NETWORK` | `devnet` por defecto; `mainnet-beta` selecciona la red de fondos reales. |
 | `POINTS_RPC_URL` | RPC del servidor; vacío elige el público de esa red. Se comprueba el genesis antes de operar. |
 | `POINTS_TREASURY_KEYPAIR` | Keypair JSON, exclusivamente en el servidor. Provisionar con `vault-env`; no copiar valores a cliente, documentación o logs. |
@@ -33,7 +33,7 @@ La tesorería necesita SOL para red y liquidez en SOL/USDC para los retiros. Rec
 
 ## Validación y límite
 
-Las pruebas nuevas cubren importes exactos, firma alterada, idempotencia, reservas, reembolsos, fallas de disco, redes distintas y concurrencia entre instancias PostgreSQL. Los E2E usan el servidor y la interfaz actuales, firmas reales y un transporte RPC exclusivo de pruebas. Cubren compra → apuesta con ese saldo → retiro y el acceso desde la extensión a 700 y 360 px.
+Las pruebas nuevas cubren importes exactos, firma alterada, idempotencia, reservas, reembolsos, fallas de disco, redes distintas y concurrencia entre instancias PostgreSQL. Los E2E usan el servidor y la interfaz actuales, firmas reales y un transporte RPC exclusivo de pruebas. Cubren compra → apuesta con ese saldo → retiro.
 
 Estas pruebas no acreditan transferencias en una red pública. Esa validación necesita una tesorería provisionada y fondos en las wallets. No se activaron pagos ni se movieron fondos reales durante esta implementación.
 

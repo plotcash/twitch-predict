@@ -12,7 +12,7 @@ export function LatexAtmosphere(){
   const paint=()=>{
    ctx.setTransform(dpr,0,0,dpr,0,0);ctx.clearRect(0,0,w,h);ctx.fillStyle='#080808';ctx.fillRect(0,0,w,h);
    if(!loaded)return;
-   // Staggered rows cover compact popups and large pages without stretching.
+   // Staggered rows cover compact layouts and large pages without stretching.
    const cols=Math.max(3,Math.ceil(w/175)),rows=Math.max(4,Math.ceil(h/170));
    root.dataset.balloons=String(cols*rows);
    ctx.globalCompositeOperation='screen';

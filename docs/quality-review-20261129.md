@@ -26,7 +26,7 @@ Referencia: `src/ui/plot-market-panel.tsx`.
 
 `npm run test:e2e -- --max-failures=1` inició 187 pruebas y la primera, `tests/auth.e2e.ts:8`, agotó los 60 segundos; las otras 186 no se ejecutaron. Playwright también informó un error fuera de los tests sin detalle adicional en la salida. No se ha establecido la causa del timeout. Las pruebas focalizadas que pasaron no sustituyen esta suite.
 
-Actualización del 30 de noviembre: el timeout de `tests/auth.e2e.ts:8` venía de etiquetas desactualizadas (`Conectar Phantom`) y del saldo de puntos anterior. Se actualizó junto con los tests de Phantom móvil, la vista móvil y los paquetes de saldo.
+Actualización del 30 de noviembre: el timeout de `tests/auth.e2e.ts:8` venía de etiquetas desactualizadas (`Conectar Phantom`) y del saldo de puntos anterior. Se actualizó junto con los tests de Phantom móvil, la vista móvil y los paquetes de saldo. Después se retiraron los E2E de funciones eliminadas (puntos internos en la app, login con Twitch en la portada, panel de streamer anterior, página de mercados PLOT retirada) y se actualizaron los textos del resto: la suite completa terminó con 115 aprobados, 13 omitidos y ningún fallo.
 
 ### Media · Documentación histórica y configuración incompleta
 

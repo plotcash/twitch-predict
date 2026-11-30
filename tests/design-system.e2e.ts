@@ -12,8 +12,8 @@ test('catalog uses the shared market, validates input, supports dialog keyboard 
  await page.getByRole('button',{name:'Reacciona',exact:true}).click();await expect(page.getByRole('img',{name:'Mascota de Plot festejando',exact:true})).toBeVisible();
  await page.getByRole('button',{name:'Mercados',exact:true}).click();await expect(page.locator('.points-pool')).toContainText('1.200 pts');await page.getByLabel('Puntos a apostar').fill('250');await page.getByRole('button',{name:'Apostar a Lo baja',exact:true}).click();await expect(page.locator('.points-message')).toContainText('Vista de prueba: 250 pts');
  await page.getByRole('button',{name:'Cerrado',exact:true}).click();await expect(page.locator('.points-bet')).toHaveCount(0);await expect(page.locator('.points-status')).toContainText('Esperando resultado');
- await page.getByRole('button',{name:'Resuelto',exact:true}).click();await expect(page.getByText('Resultado ganador',{exact:true})).toBeVisible();
- await page.getByRole('button',{name:'Anulado',exact:true}).click();await expect(page.locator('.points-status')).toContainText('Reembolso');
+ await page.getByRole('button',{name:'Resuelto',exact:true}).click();await expect(page.getByRole('article',{name:/^Resolución/})).toContainText('Ganó');
+ await page.getByRole('button',{name:'Anulado',exact:true}).click();await expect(page.getByRole('article',{name:/^Resolución/})).toContainText('Ronda anulada');
  await page.getByRole('button',{name:'Estados',exact:true}).click();await expect(page.getByText('No se pudo guardar la apuesta.',{exact:false})).toBeVisible();await page.getByRole('button',{name:'Ver ejemplo',exact:true}).click();await expect(page.locator('.market-question')).toBeVisible();expect(mutations).toEqual([]);
 });
 test('catalog families fit narrow viewports and load local fonts and mascot',async({page})=>{
@@ -26,17 +26,6 @@ test('catalog families fit narrow viewports and load local fonts and mascot',asy
   expect(await page.evaluate(()=>getComputedStyle(document.querySelector('.plot-mascot')!).backgroundImage)).toContain('mascot-watching.png');
   await page.screenshot({path:`test-results/plot-identity-${width}.png`,fullPage:true});
  }
-});
-
-test('first run uses one streamer search and restores the followed empty state when cleared',async({page})=>{
- const errors:string[]=[];page.on('pageerror',e=>errors.push(e.message));
- await page.route('**/api/markets',route=>route.fulfill({json:[]}));
- await page.route('**/api/channels',route=>route.fulfill({json:{channels:[]}}));
- await page.route('**/api/twitch/search?*',route=>route.fulfill({json:{channels:[{login:'first_streamer',displayName:'First Streamer',live:false}]}}));
- await page.goto('/app');await expect(page.getByText('Buscá un streamer para empezar.',{exact:true})).toBeVisible();
- const search=page.getByRole('combobox',{name:'Buscar streamer'});await expect(search).toHaveCount(1);await search.fill('first');await page.getByRole('option').filter({hasText:'@first_streamer'}).click();
- await expect(page.getByText('Sin apuestas activas.',{exact:true})).toBeVisible();await expect(search).toHaveValue('@first_streamer');
- await page.getByRole('button',{name:'Limpiar búsqueda'}).click();await expect(page.getByText('Buscá un streamer para empezar.',{exact:true})).toBeVisible();expect(errors).toEqual([]);
 });
 
 test('Dia selection renders the dither shader, disposes button shader, and keeps keyboard choices working',async({page})=>{
@@ -100,7 +89,7 @@ test('opposite outcomes use green and red animated rims and matching pool segmen
  await page.goto('/components.html');
  for(const family of ['Mercados','Selección de Dia']){
   await page.getByRole('button',{name:family,exact:true}).click();const card=family==='Mercados'?page.locator('.market-specimen>div>.specimen'):page.locator('.dia-market');
-  const positive=card.locator('[data-tone=positive]'),negative=card.locator('[data-tone=negative]');await expect(positive).toHaveCount(1);await expect(negative).toHaveCount(1);
+  const positive=card.locator('button[data-tone=positive]'),negative=card.locator('button[data-tone=negative]');await expect(positive).toHaveCount(1);await expect(negative).toHaveCount(1);
   for(const [button,color]of [[positive,'rgb(66, 201, 138)'],[negative,'rgb(255, 100, 111)']] as const){expect(await button.evaluate(el=>getComputedStyle(el).borderTopColor)).toBe(color);expect(await button.locator('.liquid-metal-surface').evaluate(el=>getComputedStyle(el).animationName)).toBe('outcome-rim');}
   expect(await card.locator('.share-primary').evaluate(el=>getComputedStyle(el).backgroundColor)).toBe('rgb(66, 201, 138)');expect(await card.locator('.share-secondary').evaluate(el=>getComputedStyle(el).backgroundColor)).toBe('rgb(255, 100, 111)');
  }

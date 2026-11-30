@@ -37,7 +37,7 @@ for(const mode of ['offchain','byte'])test(`${mode}: sign-in keeps provider acti
   await page.route('**/api/health',route=>route.fulfill({json:{marketMode:mode}}));
   for(const path of ['/app','/app#profile']){
     await page.goto(path);
-    await expect(page.getByRole('button',{name:'Continuar con Twitch'})).toBeVisible();
+    await expect(page.getByRole('button',{name:'Continue with Phantom'})).toBeVisible();
     await expect(page.locator('.auth-note')).toHaveCount(0);
   }
 });

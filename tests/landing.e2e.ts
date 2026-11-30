@@ -83,8 +83,8 @@ test('root is the landing, app has its own route and existing section links keep
   await page.goto('/');await expect(page.getByRole('form',{name:'Lista de espera'})).toBeVisible();
   await expect(page.locator('#markets')).toHaveCount(0);
   await page.goto('/landing');await expect(page.getByRole('form',{name:'Lista de espera'})).toBeVisible();
-  await page.goto('/app');await expect(page.locator('.phone-search-wrap')).toBeAttached();await expect(page.locator('#waitlist')).toHaveCount(0);
-  await page.goto('/#history');await expect(page).toHaveURL(/\/app#history$/);await expect(page.getByRole('heading',{level:1})).toHaveText('Mis apuestas');
+  await page.goto('/app');await expect(page.getByRole('region',{name:'Sign in'})).toBeVisible();await expect(page.locator('#waitlist')).toHaveCount(0);
+  await page.goto('/#history');await expect(page).toHaveURL(/\/app#history$/);await expect(page.getByRole('heading',{level:1})).toHaveText('My bets');
   await page.goto('/?channel=eggsterr');await expect(page).toHaveURL(/\/app\?channel=eggsterr$/);
   await page.goto('/#waitlist');await expect(page).toHaveURL(/\/#waitlist$/);await expect(page.getByRole('form',{name:'Lista de espera'})).toBeVisible();
 });

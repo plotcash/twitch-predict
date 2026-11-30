@@ -30,9 +30,9 @@ test('a linked Twitch account sees channel tools only with the operator grant',a
 
 test('a wallet sign-in that fails keeps the account signed out and shows the reason',async({page})=>{
  await phantomProvider(page,undefined,true);await page.goto('/app');
- await page.getByRole('button',{name:'Conectar Phantom',exact:true}).click();
+ await page.getByRole('button',{name:'Continue with Phantom',exact:true}).click();
  await expect(page.getByRole('alert')).toContainText('Cancelaste');
- await expect(page.getByRole('region',{name:'Iniciar sesión'})).toBeVisible();
+ await expect(page.getByRole('region',{name:'Sign in'})).toBeVisible();
  expect(await page.evaluate(()=>localStorage.getItem('pointsToken'))).toBeNull();
 });
 
@@ -50,7 +50,7 @@ test('Twitch cancellation keeps the account usable and permits a retry',async({p
  await phantomProvider(page);
  await page.route('https://id.twitch.tv/oauth2/authorize?**',async route=>{const url=new URL(route.request().url());const callback=new URL(url.searchParams.get('redirect_uri')!);callback.searchParams.set('state',url.searchParams.get('state')!);callback.searchParams.set('error','access_denied');await route.fulfill({contentType:'text/html',body:`<a href="${callback.href}">Cancelar</a>`});});
  await page.goto('/app');
- await page.getByRole('button',{name:'Conectar Phantom',exact:true}).click();await page.waitForURL('**/app#markets');
+ await page.getByRole('button',{name:'Continue with Phantom',exact:true}).click();await page.waitForURL('**/app#markets');
  await page.goto('/app#profile');
  await page.getByRole('region',{name:'Cuentas conectadas'}).getByRole('button',{name:'Conectar',exact:true}).first().click();
  await page.getByRole('link',{name:'Cancelar'}).click();

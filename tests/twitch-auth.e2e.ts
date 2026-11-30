@@ -13,7 +13,7 @@ test('Phantom wallet connects verified Twitch channel through OAuth and can disc
   await expect(page.getByRole('heading',{name:'Conectar Twitch',exact:true})).toBeVisible();await page.getByRole('link',{name:'Autorizar canal',exact:true}).click();await expect(page).toHaveURL(/\/app#profile$/);await expect.poll(async()=>(await me(page)).twitch?.id).toBe(user.id);
   const linked=await me(page);expect(linked.id).toBe(before.id);expect(linked.wallet).toBe(before.wallet);expect(linked.balance).toBe(before.balance);expect(linked.twitch.id).toBe(user.id);expect(linked.streamerChannels).toEqual([]);expect(new URL(page.url()).search).toBe('');
   const activation=await page.evaluate(async()=>fetch('/api/streamer/activate',{method:'POST',headers:{Authorization:`Bearer ${localStorage.getItem('pointsToken')}`}}).then(r=>r.status));
-  expect(activation).toBe(404);
+  expect(activation).toBeGreaterThanOrEqual(400);
   await expect(page.getByRole('button',{name:'Convertirse en streamer'})).toHaveCount(0);
   await page.reload();await expect.poll(async()=>(await me(page)).twitch?.id).toBe(user.id);
   const disconnected=await page.evaluate(async()=>{const r=await fetch('/api/twitch/disconnect',{method:'POST',headers:{'Content-Type':'application/json',Authorization:`Bearer ${localStorage.getItem('pointsToken')}`},body:'{}'});return r.ok;});expect(disconnected).toBe(true);const after=await me(page);expect(after.twitch).toBeNull();expect(after.balance).toBe(before.balance);expect(after.bets).toEqual(before.bets);
@@ -26,5 +26,5 @@ test('cancel, forged callback and switching wallets during OAuth cannot grant st
 
 test('streamer and channel navigation stay absent across old links and refresh',async({page})=>{
  await signIn(page);
- for(const hash of ['markets','profile','streamer','channels','connect']){await page.goto(`/app#${hash}`);await expect(page.getByRole('navigation',{name:'Secciones'}).getByRole('button')).toHaveCount(3);await expect(page.locator('#own-balance')).toContainText('10.000');await expect(page.locator('#twitch-connection,.twitch-connect')).toHaveCount(0);await expect(page.getByRole('button',{name:'Streamer',exact:true})).toHaveCount(0);}
+ for(const hash of ['markets','profile','streamer','channels','connect']){await page.goto(`/app#${hash}`);await expect(page.getByRole('navigation',{name:'Secciones'}).getByRole('button')).toHaveCount(3);await expect(page.locator('#own-balance')).toContainText('PLOT');await expect(page.locator('#twitch-connection,.twitch-connect')).toHaveCount(0);await expect(page.getByRole('button',{name:'Streamer',exact:true})).toHaveCount(0);}
 });

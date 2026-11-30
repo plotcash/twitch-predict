@@ -1,10 +1,9 @@
 import {test,expect} from '@playwright/test';
-import {signIn} from './fixtures/phantom.js';
 
 for(const layout of ['direct','pool','context','hybrid'])test(`${layout}: detail, responsive actions, simulated bet and back preserve the feed`,async({page})=>{
  const errors:string[]=[],writes:string[]=[];page.on('pageerror',e=>errors.push(e.message));page.on('request',request=>{if(request.method()==='POST')writes.push(request.url());});
  await page.goto(`/mobile-preview.html?layout=${layout}`);
- await page.getByRole('combobox',{name:'Buscar streamer'}).fill('juan');await page.getByRole('option').filter({hasText:'@juansguarnizo'}).click();
+ await page.getByRole('combobox',{name:'Search streamers'}).fill('juan');await page.getByRole('option').filter({hasText:'@juansguarnizo'}).click();
  await page.getByRole('link',{name:'Ver detalle: ¿Quién gana el duelo?',exact:true}).click();
  const detail=page.getByRole('region',{name:'Detalle del mercado'});await expect(detail).toHaveAttribute('data-layout',layout);await expect(detail.getByRole('heading',{name:'¿Quién gana el duelo?',exact:true})).toBeVisible();await expect(page).toHaveURL(/market=demo-2/);
  if(layout==='hybrid'){
@@ -30,13 +29,6 @@ test('detail comparison offers three independent previews and full screen deep l
  await page.goto('/market-detail-preview.html?market=missing');await expect(page.getByText('Mercado no disponible.',{exact:true})).toBeVisible();await page.getByRole('button',{name:'Volver a apuestas'}).click();await expect(page.locator('.phone-market')).toHaveCount(3);
 });
 
-test('live detail keeps real betting and shows market result separately from the personal receipt',async({page})=>{
- await page.setViewportSize({width:360,height:800});await signIn(page);
- const operator=async(path:string,body:unknown)=>page.evaluate(async({path,body})=>{const {token}=await(await fetch('/api/pair')).json();const response=await fetch(path,{method:'POST',headers:{'Content-Type':'application/json',Authorization:`Bearer ${token}`},body:JSON.stringify(body)});if(!response.ok)throw new Error(await response.text());return response.json();},{path,body});
- const market=await operator('/api/demo',{});await page.goto(`/app?market=${encodeURIComponent(market.key)}&layout=pool`);
- const detail=page.getByRole('region',{name:'Detalle del mercado'});await expect(detail).toHaveAttribute('data-layout','hybrid');await expect(detail).toBeVisible();await detail.getByRole('button',{name:'Apostar a Gana',exact:true}).click();await page.getByLabel('Puntos a apostar',{exact:true}).fill('300');await page.getByRole('button',{name:'Confirmar apuesta',exact:false}).click();await expect(page.locator('#own-balance')).toHaveText('9.700 pts');await expect(detail.locator('.detail-own')).toContainText('300 pts');
- await operator('/api/demo/resolve',{key:market.key,winnerId:'victory'});await page.reload();const resolution=detail.locator('.plot-resolution.count');await expect(resolution).toHaveCount(1);await expect(resolution.locator('.resolution-result')).toContainText('Ganó Gana');await expect(resolution.locator('.resolution-result')).toContainText('Perdió Pierde');await expect(resolution.locator('.resolution-receipt')).toContainText('Tu apuesta300 pts');await expect(resolution.locator('.resolution-receipt')).toContainText('Cobro total288 pts');await expect(resolution.locator('.resolution-net')).toHaveText('−12 pts');await expect(detail.locator('.detail-duel,.detail-result,.detail-heading')).toHaveCount(0);await expect(detail.getByRole('button',{name:'Apostar a Gana',exact:true})).toHaveCount(0);await detail.getByRole('button',{name:'Cobrar 288 pts',exact:true}).click();await expect(page.locator('#own-balance')).toHaveText('9.988 pts');
-});
 
 test('opening a scrolled market restores the feed position and history also opens details',async({page})=>{
  await page.setViewportSize({width:360,height:600});await page.goto('/mobile-preview.html');

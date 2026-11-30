@@ -24,10 +24,10 @@ test('profile offers a working Disconnect button for a linked Twitch account',as
   const twitchRow=page.locator('.phone-connected-row').filter({hasText:'Twitch'});
   const disconnect=twitchRow.getByRole('button',{name:'Desconectar'});
   await expect(disconnect).toBeVisible({timeout:10_000});
-  await expect(twitchRow.getByRole('link',{name:'Conectar'})).toHaveCount(0);
+  await expect(twitchRow.getByRole('button',{name:'Conectar',exact:true})).toHaveCount(0);
 
   // Clicking it unlinks server-side and the row flips back to Conectar.
   await disconnect.click();
-  await expect(twitchRow.getByRole('link',{name:'Conectar'})).toBeVisible({timeout:10_000});
+  await expect(twitchRow.getByRole('button',{name:'Conectar',exact:true})).toBeVisible({timeout:10_000});
   await expect.poll(async()=>(await me(page)).twitch,{timeout:10_000}).toBeNull();
 });

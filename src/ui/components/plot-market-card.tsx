@@ -1,6 +1,6 @@
 import {type ReactNode,useState} from 'react';
 import {Check} from 'lucide-react';
-import type {PlotReadMarket} from '../../../mobile/src/lib/plot-read-client.js';
+import type {PlotReadMarket} from '../../plot/plot-read-client.js';
 import {formatPlot} from '../../plot/ui-bridge.js';
 import {Button} from './button.js';
 import {PhoneGlass as Glass} from './phone-glass.js';

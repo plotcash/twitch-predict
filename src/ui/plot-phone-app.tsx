@@ -1,8 +1,8 @@
 import {useEffect,useId,useMemo,useRef,useState} from 'react';
 import {ArrowLeft,ArrowUpRight,Check,Layers3,Loader2,RefreshCw,Search,UserRound,Wallet,X} from 'lucide-react';
-import {accountFinalized,claimAvailable,predictionAvailable} from '../../mobile/src/lib/plot-action-guards.js';
-import {plotEstimate} from '../../mobile/src/lib/plot-estimate.js';
-import type {PlotReadMarket} from '../../mobile/src/lib/plot-read-client.js';
+import {accountFinalized,claimAvailable,predictionAvailable} from '../plot/plot-action-guards.js';
+import {plotEstimate} from '../plot/plot-estimate.js';
+import type {PlotReadMarket} from '../plot/plot-read-client.js';
 import {formatPlot,formatSol,isDecimalU64,shortWallet,type PlotUiActions,type PlotUiState} from '../plot/ui-bridge.js';
 import {plotBrand} from '../brand.js';
 import {Button} from './components/button.js';

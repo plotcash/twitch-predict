@@ -1,6 +1,6 @@
 import {PlotFundingPanel} from './plot-funding-panel.js';
 import {PlotMarketPanel} from './plot-market-panel.js';
-import {parsePlotAccount,type PlotAccount} from '../../mobile/src/lib/plot-account-client.js';
+import {parsePlotAccount,type PlotAccount} from '../plot/plot-account-client.js';
 import {formatPlot} from '../plot/ui-bridge.js';
 import {PointsResolution} from './points-resolution.js';
 import {hasPointsIdentity} from '../points-identity.js';

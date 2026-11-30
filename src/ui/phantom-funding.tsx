@@ -7,7 +7,7 @@ import {PLOT_PACKAGES,type NewPlotPackageId} from '../plot/packages.js';
 import {SolPurchaseClient,formatSol,type SolPurchase} from '../plot/sol-purchase.js';
 import {PlotBrowserWallet,plotBrowserWallets} from '../plot/browser-wallet.js';
 import {apiSolBroadcaster} from '../plot/sol-broadcast.js';
-import {plotTransport} from '../../mobile/src/lib/plot-account-client.js';
+import {plotTransport} from '../plot/plot-account-client.js';
 
 const store={getItem:async(k:string)=>localStorage.getItem(k),setItem:async(k:string,v:string)=>localStorage.setItem(k,v),deleteItem:async(k:string)=>localStorage.removeItem(k)};
 export function PhantomFunding(){

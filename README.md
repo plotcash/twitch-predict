@@ -22,7 +22,6 @@ La integración on-chain de PLOT utiliza Solana **devnet** y un token Token-2022
 | Web y UI compartida | `public/`, `src/ui/` | App móvil web, páginas de canal y overlay. |
 | API y worker cloud | `src/cloud/` | Persistencia PostgreSQL, integración Twitch y coordinación de operaciones. |
 | Programa Solana | `programs/plot/` | Emisión de PLOT, mercados, posiciones y liquidación. |
-| Cliente Android | `mobile/` | App Expo con Mobile Wallet Adapter y Seeker Connect. |
 | Extensión histórica | `extension/` | Cliente de navegador y herramientas de publicación. |
 
 ## Integración con Pollar
@@ -67,15 +66,12 @@ Para revocar el permiso, usá `false` en la misma consulta. En el servidor local
 npm run check
 npx playwright install chromium
 npm run test:e2e
-npm --prefix mobile ci
-npm run check:mobile
 ```
 
 `check` ejecuta typecheck, lint, pruebas y build. La suite Playwright usa un servidor de prueba aislado; algunas pruebas requieren dependencias o configuración adicionales. Una prueba simulada, una prueba local y una transacción real en devnet son evidencias diferentes. Para reproducir la integración completa con PostgreSQL y un validador Solana, seguí la [guía on-chain](docs/plot-onchain-integration.md). Sus recibos y limitaciones reflejan el momento en que se ejecutaron, no garantizan el estado actual del despliegue.
 
 ## Más documentación
 
-- [Android y Seeker](docs/mobile/implementation.md): compilación, gateway y pruebas en emulador y dispositivo.
 - [Extensión de navegador](docs/legacy/browser-extension.md): instalación, operación y publicación.
 - [Revisión de calidad del 29 de noviembre](docs/quality-review-20261129.md): hallazgos y resultados de pruebas.
 - [Historial](docs/history/) y [despliegues](docs/deployment/): registros y recibos anteriores.

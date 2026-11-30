@@ -1,14 +1,14 @@
 import {Buffer} from 'buffer';
 import {PublicKey} from '@solana/web3.js';
 import type {Transaction} from '@solana/web3.js';
-import {PlotSessionClient,type PlotSessionStore} from '../../mobile/src/lib/plot-session-client.js';
-import {PlotAccountClient,plotTransport,type PlotAccount} from '../../mobile/src/lib/plot-account-client.js';
-import {PlotHttpReadClient,type PlotReadMarket} from '../../mobile/src/lib/plot-read-client.js';
-import {PlotHttpIntentApi,PlotIntentController,type IntentState} from '../../mobile/src/lib/plot-intent-client.js';
-import {PlotWalletSigner} from '../../mobile/src/lib/plot-transaction-signer.js';
-import type {PlotSigningPolicy} from '../../mobile/src/lib/plot-transaction-policy.js';
-import type {PlotStorage} from '../../mobile/src/lib/plot-fixture-client.js';
-import {accountFinalized,claimAvailable,predictionAvailable} from '../../mobile/src/lib/plot-action-guards.js';
+import {PlotSessionClient,type PlotSessionStore} from './plot-session-client.js';
+import {PlotAccountClient,plotTransport,type PlotAccount} from './plot-account-client.js';
+import {PlotHttpReadClient,type PlotReadMarket} from './plot-read-client.js';
+import {PlotHttpIntentApi,PlotIntentController,type IntentState} from './plot-intent-client.js';
+import {PlotWalletSigner} from './plot-transaction-signer.js';
+import type {PlotSigningPolicy} from './plot-transaction-policy.js';
+import type {PlotStorage} from './storage.js';
+import {accountFinalized,claimAvailable,predictionAvailable} from './plot-action-guards.js';
 import {apiSolBroadcaster} from './sol-broadcast.js';
 import {SolPurchaseClient,type SolPurchase,type SolPurchaseBroadcast} from './sol-purchase.js';
 import {PollarIntentClient,PollarPurchaseClient,validatePollarInstruction,type PollarActionClient} from './pollar-actions.js';
@@ -73,7 +73,7 @@ type ActiveSession={
  purchase:SolPurchaseClient|PollarPurchaseClient;
 };
 
-/** Portable PLOT session, purchase, prediction, and claim coordinator shared by Web and Android. */
+/** Browser PLOT session, purchase, prediction, and claim coordinator. */
 export class PlotClientController {
  private active:ActiveSession|null=null;
  private readOnly=false;

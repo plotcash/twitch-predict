@@ -5,7 +5,7 @@ import {PhoneGlass as Glass} from './components/phone-glass.js';
 import {PLOT_PACKAGES,type NewPlotPackageId} from '../plot/packages.js';
 import {PollarPurchaseClient,type PollarActionClient} from '../plot/pollar-actions.js';
 import type {SolPurchase} from '../plot/sol-purchase.js';
-import {plotTransport} from '../../mobile/src/lib/plot-account-client.js';
+import {plotTransport} from '../plot/plot-account-client.js';
 import {FundingPackages} from './funding-packages.js';
 import {PhantomFunding} from './phantom-funding.js';
 

@@ -4,7 +4,7 @@ import type {Wallet,WalletAccount} from '@wallet-standard/base';
 import type {StandardConnectFeature} from '@wallet-standard/features';
 import type {SolanaSignMessageFeature,SolanaSignTransactionFeature} from '@solana/wallet-standard-features';
 import {PublicKey,Transaction} from '@solana/web3.js';
-import {verifySignedMessage} from '../../mobile/src/lib/message-signature.js';
+import {verifySignedMessage} from './message-signature.js';
 
 export function plotBrowserWallets(){return getWallets().get().filter(w=>w.chains.includes('solana:devnet')&&'standard:connect' in w.features&&'solana:signMessage' in w.features&&'solana:signTransaction' in w.features);}
 export class PlotBrowserWallet {

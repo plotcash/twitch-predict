@@ -1,10 +1,10 @@
 # PLOT on-chain: integración de prueba
 
-El modo PLOT usa una mint Token-2022 no transferible y mantiene sus saldos separados del ledger retirable y de Byte. Este documento conserva evidencia y comandos de distintas etapas. Además del proveedor mock de los harnesses, el código incluye proveedores de pago SOL y USDC en devnet; consultá [Pollar](pollar-integration.md) para el flujo actual. Hay evidencia de prueba en devnet para HTTP y Android, detallada más abajo. El ID del IDL versionado es el del validador local; para una instancia devnet se debe fijar y verificar también el hash del binario desplegado.
+El modo PLOT usa una mint Token-2022 no transferible y mantiene sus saldos separados del ledger retirable y de Byte. Este documento conserva evidencia y comandos de distintas etapas. Además del proveedor mock de los harnesses, el código incluye proveedores de pago SOL y USDC en devnet; consultá [Pollar](pollar-integration.md) para el flujo actual. Hay evidencia de prueba en devnet por HTTP, detallada más abajo. El ID del IDL versionado es el del validador local; para una instancia devnet se debe fijar y verificar también el hash del binario desplegado.
 
 ## Validación local
 
-Requisitos: Node.js, PostgreSQL 16, Portless, Agave `solana-test-validator` 4.1.2, Anchor 0.31.1, `cargo-build-sbf` 4.6.0 y platform-tools v1.58. Instalar las dependencias con `npm ci`, `npm --prefix mobile ci` y `npm --prefix programs/plot/tests ci`. Desde `programs/plot`, generar el IDL y el binario SBF según [el README del programa](../programs/plot/onchain/README.md). El harness necesita `programs/plot/onchain/target/deploy/plot.so` y el IDL generado en `programs/plot/target/idl/plot.json`. No modifica un validador existente: crea otro con ledger y claves temporales.
+Requisitos: Node.js, PostgreSQL 16, Portless, Agave `solana-test-validator` 4.1.2, Anchor 0.31.1, `cargo-build-sbf` 4.6.0 y platform-tools v1.58. Instalar las dependencias con `npm ci` y `npm --prefix programs/plot/tests ci`. Desde `programs/plot`, generar el IDL y el binario SBF según [el README del programa](../programs/plot/onchain/README.md). El harness necesita `programs/plot/onchain/target/deploy/plot.so` y el IDL generado en `programs/plot/target/idl/plot.json`. No modifica un validador existente: crea otro con ledger y claves temporales.
 
 Para una base descartable en un socket privado, desde la raíz y con los binarios PostgreSQL 16 en PATH:
 
@@ -21,20 +21,9 @@ pg_ctl -D "$PLOT_PG_DIR/data" stop -m fast
 
 El usuario PostgreSQL debe poder crear y borrar la base temporal de sponsor. El ensayo automático firma un desafío SIWS, compra 600 PLOT simulados con una wallet sin SOL ni ATA, crea la ATA y acredita en una transacción, apuesta 400 mediante sponsor y verifica la cancelación y el claim. `scripts/plot-validator-e2e.mjs` prueba además los constructores contra el validador y el caso 600/400 con cobro 960 y comisiones 20/20. No usar estos resultados como prueba devnet.
 
-La regresión ejecutada en la rama integrada incluyó `npm run check` (238 aprobadas, 27 omitidas sin las bases opcionales), `npm run check:mobile`, ocho pruebas cloud con PostgreSQL y ocho pruebas HTTP/PostgreSQL de PLOT. El harness completo pasó en un validador local. También pasaron cuatro pruebas Rust de liquidación, `cargo fmt --check` y Clippy con advertencias como errores. Las pruebas omitidas no cuentan como aprobadas. `node scripts/check-plot-idl.mjs programs/plot/idl/plot.json` verifica los campos y cuentas que consume el adaptador; repetirlo con el IDL generado antes de habilitar la red.
+La regresión ejecutada en la rama integrada incluyó `npm run check` (238 aprobadas, 27 omitidas sin las bases opcionales), ocho pruebas cloud con PostgreSQL y ocho pruebas HTTP/PostgreSQL de PLOT. El harness completo pasó en un validador local. También pasaron cuatro pruebas Rust de liquidación, `cargo fmt --check` y Clippy con advertencias como errores. Las pruebas omitidas no cuentan como aprobadas. `node scripts/check-plot-idl.mjs programs/plot/idl/plot.json` verifica los campos y cuentas que consume el adaptador; repetirlo con el IDL generado antes de habilitar la red.
 
-## Android local
-
-Para dejar el stack abierto, usar la base de prueba anterior y la clave **pública** de la wallet del emulador. No exportar su clave privada:
-
-```sh
-PLOT_E2E_KEEP_OPEN=1 \
-PLOT_E2E_WALLET_PUBLIC_KEY="$WALLET_PUBLICA" \
-PLOT_E2E_AUTH_ORIGIN=http://127.0.0.1:18080 \
-portless plot-android-local node --import tsx scripts/plot-cloud-validator-e2e.mjs "$(pwd)/programs/plot"
-```
-
-El proceso imprime `controlPid`, `apiPort`, `rpcPort`, programa, mint, wallet e identidad del mercado. En otra terminal, ejecutar `adb reverse tcp:18080 tcp:<apiPort>` y, si la wallet necesita el RPC, `adb reverse tcp:18899 tcp:<rpcPort>`. La app local usa `http://127.0.0.1:18080`; su build necesita `EXPO_PUBLIC_LOCAL_GATEWAY=1`, `EXPO_PUBLIC_PLOT_NETWORK=localnet` y los IDs públicos de programa y mint que imprime el harness. La excepción HTTP sólo admite loopback y flags explícitos de red de prueba, tanto localnet como devnet. El proceso crea la ATA del emulador con fondos locales y termina con SIGTERM o Ctrl-C. Para ensayar una devolución, `kill -USR2 <controlPid>` cancela el mercado local, espera finalización y actualiza su proyección; después se puede solicitar el claim desde la app. El control no existe fuera del harness de prueba.
+## API
 
 Con una sesión SIWS válida, la compra usa `POST /api/plot/v1/orders` con `{ "idempotencyKey": "...", "package": "small" }`, seguido por `POST /api/plot/v1/orders/<key>/confirm` y `POST /api/plot/v1/orders/<key>/reconcile`. `small` acredita 600 PLOT; `medium`, 400. La confirmación mock está habilitada únicamente por configuración de prueba.
 
@@ -50,9 +39,9 @@ El 27 de noviembre se verificaron el genesis devnet, el programa [`6sj6…3C`](h
 
 El [recibo HTTP devnet](devnet/plot-devnet-http-20261127.json) registra 15 firmas finalizadas: compras simuladas 600/400, resolución con [20 PLOT para cada destinatario](https://explorer.solana.com/tx/65wQY4uswYUbqkw2BrMPtx9DZ2DKuhbEAe8LRQ4Sc8FAHKfa5ctqK4QbgStTBupnQR2QuKqv2zxqT9D9jJTSUktk?cluster=devnet), [cobro ganador de 960](https://explorer.solana.com/tx/24j4X756xxAzfxnVteb5kZee8MmqAZP7Q4BYKr2u4BLmYjTqh6TqNdiY1Nm7ryHGcdAYsUDbXzcvJK57ox2t9TRT?cluster=devnet) y un segundo mercado cancelado con devolución de 600/400. Las dos wallets de participantes conservaron cero SOL. Los IDs de Twitch fueron sintéticos y la compra fue mock.
 
-El [recibo Android devnet](devnet/plot-devnet-android-20261127.json) cubre por separado SIWS, compra mock de 600 con creación de ATA, predicción 600 firmada con MWA, cancelación y claim de 600; la wallet del emulador conservó cero SOL. No cubre el resultado ganador 600/400 desde Android. El APK se construyó desde el árbol integrado con el ajuste de desconexión MWA de esta rama.
+El cliente Android se retiró del repositorio; su [recibo devnet](devnet/plot-devnet-android-20261127.json) se conserva sólo como registro histórico.
 
-El vault lista `PLOT_DEVNET_TREASURY_KEYPAIR`; no se usó esa entrada. El RPC dedicado y las identidades efímeras autorizadas se consumieron mediante archivos locales fuera de Git, sin publicar sus valores. Siguen pendientes el flujo con EventSub real, un pago externo verificable, la prueba Android del ganador 600/400 y la revisión de seguridad.
+El vault lista `PLOT_DEVNET_TREASURY_KEYPAIR`; no se usó esa entrada. El RPC dedicado y las identidades efímeras autorizadas se consumieron mediante archivos locales fuera de Git, sin publicar sus valores. Siguen pendientes el flujo con EventSub real, un pago externo verificable y la revisión de seguridad.
 
 Los envíos de crédito y comandos de mercado se registran antes de transmitir. Si el proceso cae en un punto ambiguo, el intento queda retenido hasta observar el estado en cadena; no se retransmite automáticamente una orden cuya ausencia no está demostrada. No usar este modo como producción sin resolver esa recuperación y revisar sus límites operativos.
 

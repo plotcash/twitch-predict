@@ -19,8 +19,6 @@
     "localnet": "bash scripts/localnet.sh",
     "chrome": "tsx scripts/chrome.ts",
     "dev:byte": "portless twitch-predict-byte tsx watch --include .env src/server.ts",
-    "dev:mobile-api": "portless plot-mobile-api tsx scripts/mobile-server.ts",
-    "check:mobile": "npm --prefix mobile run check",
     "test:cloud": "tsx --test tests/cloud.test.ts",
     "import:supabase": "tsx scripts/import-plot-dev.ts",
     "publish:cws": "tsx scripts/publish-cws.ts"
@@ -30,6 +28,7 @@
   "license": "ISC",
   "type": "module",
   "dependencies": {
+    "@noble/curves": "1.9.7",
     "@paper-design/shaders": "0.0.82",
     "@pollar/core": "^0.12.1-rc.32",
     "@pollar/react": "^0.12.1-rc.32",

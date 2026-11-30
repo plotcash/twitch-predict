@@ -5,7 +5,7 @@ import {Search} from 'lucide-react';
 import {PlotBrowserWallet,plotBrowserWallets} from '../plot/browser-wallet.js';
 import {PlotClientController,type PlotControllerSnapshot} from '../plot/client-controller.js';
 import type {PollarActionClient} from '../plot/pollar-actions.js';
-import {accountFinalized,claimAvailable,predictionAvailable} from '../../mobile/src/lib/plot-action-guards.js';
+import {accountFinalized,claimAvailable,predictionAvailable} from '../plot/plot-action-guards.js';
 import {PlotMarketCard} from './components/plot-market-card.js';
 import {PlotResolutionCard} from './components/plot-resolution-card.js';
 import {PhoneGlass as Glass} from './components/phone-glass.js';

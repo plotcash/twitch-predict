@@ -22,21 +22,12 @@ public/byte-ui.js
 .taste-skill/black-showcase/
 .taste-skill/landing/inspect/
 
-# Android/Expo build outputs
-mobile/.expo/
-mobile/android/
-mobile/ios/
-mobile/dist/
-mobile/artifacts/
-mobile/coverage/
 .vercel
 
 extension/app-config.js
 
 artifacts/
 
-public/downloads/*.apk
 public/streamer-ui.js
 .e2e-fixtures/
 .codegraph/
-mobile/public/

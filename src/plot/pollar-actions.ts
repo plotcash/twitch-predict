@@ -1,11 +1,11 @@
-import type {PlotAuthenticatedTransport} from '../../mobile/src/lib/plot-account-client.js';
-import type {PlotStorage} from '../../mobile/src/lib/plot-fixture-client.js';
-import type {IntentState,PlotRequest} from '../../mobile/src/lib/plot-intent-client.js';
+import type {PlotAuthenticatedTransport} from './plot-account-client.js';
+import type {PlotStorage} from './storage.js';
+import type {IntentState,PlotRequest} from './plot-intent-client.js';
 import type {SolPurchase} from './sol-purchase.js';
 import {PLOT_PACKAGES,type NewPlotPackageId} from './packages.js';
 import {Buffer} from 'buffer';
 import {PublicKey,Transaction,TransactionInstruction} from '@solana/web3.js';
-import {validatePlotTransaction,type PlotSigningPolicy} from '../../mobile/src/lib/plot-transaction-policy.js';
+import {validatePlotTransaction,type PlotSigningPolicy} from './plot-transaction-policy.js';
 
 export type PollarInstruction={programId:string;accounts:{pubkey:string;isSigner:boolean;isWritable:boolean}[];data:string|Uint8Array};
 export type PollarOutcome={status?:string;hash?:string};

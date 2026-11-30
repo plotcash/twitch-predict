@@ -11,7 +11,7 @@ S2. "Al escanear el QR: abrir directamente las predicciones, sin mostrar otra pa
 
 S3. QR apunta a `/s/twitch/:login` (nunca a /join ni al overlay). "El QR identifica al streamer, no a una predicción que vence."
 
-S4. Home con búsqueda visible "Buscá a tu streamer". Acepta nombre de canal, @usuario y enlace canónico de Twitch. Normalizar con `twitchChannel()` (src/mobile-model.ts). No enviar URL cruda a /api/twitch/search.
+S4. Home con búsqueda visible "Buscá a tu streamer". Acepta nombre de canal, @usuario y enlace canónico de Twitch. Normalizar con `twitchChannel()` (src/twitch-channel.ts). No enviar URL cruda a /api/twitch/search.
 
 S5. "Seleccionar un resultado abre directamente las predicciones del canal. No pasar por la pantalla de QR." Búsqueda y visita públicas: "no deben activar seguimiento, registrar canales ni crear mercados" (sin watch()).
 

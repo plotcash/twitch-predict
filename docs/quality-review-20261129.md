@@ -14,6 +14,8 @@ Referencias: `src/plot/sol-purchase.ts` (`start`, `resume`, `abandon`) y `src/ui
 
 `npm run check:mobile` falla: `mobile/src/components/plot-app-dom.tsx` no implementa `loginWithSession` en `PlotUiActions`, y `mobile/src/components/plot-real.tsx` no aporta `readOnly` ni `usdcEnabled` requeridos por `PlotUiState`. El comando se detiene antes de lint; no se debe presentar como una comprobación móvil aprobada. Se usaron dependencias de un checkout con el mismo hash de `mobile/package-lock.json`.
 
+Actualización del 30 de noviembre: el cliente Android se retiró del repositorio, por lo que este hallazgo ya no aplica.
+
 ### Media · Los mercados públicos no se cargan antes de conectar la wallet
 
 `PlotMarketExperience` no llama `loadPublic()` al montar. La actualización periódica comienza solo cuando el controlador tiene wallet; una sesión Phantom debe volver a conectar antes de poblar la lista. Aunque el endpoint público devuelva mercados, la pantalla puede mostrar una lista vacía. El filtro de búsqueda compara el ID de broadcaster y el título, no un nombre visible de Twitch.
@@ -23,6 +25,8 @@ Referencia: `src/ui/plot-market-panel.tsx`.
 ### Media · Cobertura E2E completa bloqueada por timeout
 
 `npm run test:e2e -- --max-failures=1` inició 187 pruebas y la primera, `tests/auth.e2e.ts:8`, agotó los 60 segundos; las otras 186 no se ejecutaron. Playwright también informó un error fuera de los tests sin detalle adicional en la salida. No se ha establecido la causa del timeout. Las pruebas focalizadas que pasaron no sustituyen esta suite.
+
+Actualización del 30 de noviembre: el timeout de `tests/auth.e2e.ts:8` venía de etiquetas desactualizadas (`Conectar Phantom`) y del saldo de puntos anterior. Se actualizó junto con los tests de Phantom móvil, la vista móvil y los paquetes de saldo.
 
 ### Media · Documentación histórica y configuración incompleta
 

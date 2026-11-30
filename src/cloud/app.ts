@@ -16,7 +16,6 @@ import {ByteService} from '../byte.js';
 import {byteRouter} from '../byte-router.js';
 import {ByteTwitchMirror} from '../byte-twitch.js';
 import {TwitchSource} from '../twitch-source.js';
-import {twitchChannel} from '../mobile-model.js';
 import {capabilities} from '../market-contract.js';
 import {ProposalError} from '../proposals.js';
 import {Documents} from './documents.js';
@@ -299,9 +298,6 @@ export function cloudApp(documents:Documents,env:NodeJS.ProcessEnv=process.env,p
   await new TwitchSource(points).watch(channel);res.json({channels:points.channels()});
  }));
  app.post('/api/points/session',(_req,res)=>res.status(410).json({error:'Iniciá sesión con Twitch o Phantom'}));
- app.get('/api/mobile/channels/:channel',route(async(req,res)=>{
-  const channel=twitchChannel(String(req.params.channel)),markets=(await context(res).byte.list()).filter(m=>m.notes?.channel===channel&&m.status==='open'&&m.currency==='sol'&&m.bettable&&m.closeMs>Date.now());res.json({channel,markets,checkedAt:Date.now()});
- }));
  app.post('/api/byte/twitch/watch',route(async(req,res)=>{
   const i=z.object({channel:z.string().regex(/^[a-zA-Z0-9_]{1,40}$/).transform(v=>v.toLowerCase())}).parse(req.body);
   context(res).points.me(bearer(req));

@@ -1,6 +1,6 @@
 import {searchTwitch} from './twitch-search.js';
 import ExpandableSearchBar from '@/components/ui/expandable-search-bar';
-import {twitchChannel} from '../mobile-model.js';
+import {twitchChannel} from '../twitch-channel.js';
 import {useEffect,useRef,useState,type FormEvent} from 'react';
 import {createRoot} from 'react-dom/client';
 import {RefreshCw,Wallet,Plus,ExternalLink} from 'lucide-react';

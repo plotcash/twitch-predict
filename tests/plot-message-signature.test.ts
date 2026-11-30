@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createPrivateKey, sign } from 'node:crypto';
 import { Keypair } from '@solana/web3.js';
-import { verifySignedMessage } from '../mobile/src/lib/message-signature.js';
+import { verifySignedMessage } from '../src/plot/message-signature.js';
 
 test('MWA message payload binds signature to exact bytes and connected wallet', () => {
   const wallet = Keypair.generate();

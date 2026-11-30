@@ -1,6 +1,6 @@
-import type {PlotAccount} from '../../mobile/src/lib/plot-account-client.js';
-import type {PlotReadMarket} from '../../mobile/src/lib/plot-read-client.js';
-import type {IntentState} from '../../mobile/src/lib/plot-intent-client.js';
+import type {PlotAccount} from './plot-account-client.js';
+import type {PlotReadMarket} from './plot-read-client.js';
+import type {IntentState} from './plot-intent-client.js';
 import type {SolPurchase} from './sol-purchase.js';
 import type {PollarActionClient} from './pollar-actions.js';
 

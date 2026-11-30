@@ -1,5 +1,5 @@
 export {phantomBrowseUrl} from './lib/phantom-browser.js';
-import {twitchChannel} from '../mobile-model.js';
+import {twitchChannel} from '../twitch-channel.js';
 import {publicChannelPath} from '../public-paths.js';
 import {useEffect,useRef,useState} from 'react';
 import QRCode from 'qrcode';

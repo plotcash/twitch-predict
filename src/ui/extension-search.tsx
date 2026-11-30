@@ -3,7 +3,7 @@ import {useState} from 'react';
 import {ArrowUpRight} from 'lucide-react';
 import {createRoot} from 'react-dom/client';
 import ExpandableSearchBar from '@/components/ui/expandable-search-bar';
-import {twitchChannel} from '../mobile-model.js';
+import {twitchChannel} from '../twitch-channel.js';
 import type {TwitchChannelResult} from '../twitch-search.js';
 
 function englishChannelError(error:unknown){

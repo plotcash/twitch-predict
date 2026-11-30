@@ -4,7 +4,6 @@
 !package-lock.json
 !tsconfig.json
 !src/**
-!mobile/src/**
 !scripts/**
 !public/**
 !extension/**

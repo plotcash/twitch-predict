@@ -1,7 +1,7 @@
 import {Check,Minus,RotateCcw,ShieldCheck,Trophy,X} from 'lucide-react';
-import type {PlotAccount} from '../../../mobile/src/lib/plot-account-client.js';
-import type {PlotReadMarket} from '../../../mobile/src/lib/plot-read-client.js';
-import {accountFinalized,claimAvailable} from '../../../mobile/src/lib/plot-action-guards.js';
+import type {PlotAccount} from '../../plot/plot-account-client.js';
+import type {PlotReadMarket} from '../../plot/plot-read-client.js';
+import {accountFinalized,claimAvailable} from '../../plot/plot-action-guards.js';
 import {formatPlot} from '../../plot/ui-bridge.js';
 import {Button} from './button.js';
 

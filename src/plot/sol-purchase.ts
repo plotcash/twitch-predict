@@ -1,8 +1,8 @@
 import {Buffer} from 'buffer';
 import bs58 from 'bs58';
 import {PublicKey,SystemInstruction,SystemProgram,Transaction} from '@solana/web3.js';
-import type {PlotAuthenticatedTransport} from '../../mobile/src/lib/plot-account-client.js';
-import type {PlotStorage} from '../../mobile/src/lib/plot-fixture-client.js';
+import type {PlotAuthenticatedTransport} from './plot-account-client.js';
+import type {PlotStorage} from './storage.js';
 import {formatSol} from './ui-bridge.js';
 import {PLOT_PACKAGES,type NewPlotPackageId} from './packages.js';
 

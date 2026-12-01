@@ -5,7 +5,7 @@ import bs58 from 'bs58';
 import {prepareSolPayment} from '../src/cloud/plot/sol-payment.js';
 
 test('Phantom signs the chosen SOL payment once and the PLOT credit is reconciled',async({page})=>{
- const bundle=await build({entryPoints:['tests/fixtures/phantom-funding-harness.tsx'],bundle:true,platform:'browser',format:'esm',write:false,define:{'process.env.NODE_ENV':'"production"'}});
+ const bundle=await build({entryPoints:['tests/fixtures/phantom-funding-harness.tsx'],bundle:true,platform:'browser',format:'esm',write:false,alias:{crypto:'./src/ui/shims/node-crypto.ts'},define:{'process.env.NODE_ENV':'"production"'}});
  const payer=Keypair.generate(),wallet=payer.publicKey.toBase58(),recipient=Keypair.generate().publicKey.toBase58(),id='a'.repeat(64);let signs=0,sends=0;
  const tx=prepareSolPayment({id,wallet,recipient,lamports:5000000,createdAt:Date.now(),expiresAt:Date.now()+60000},Keypair.generate().publicKey.toBase58());
  await page.exposeBinding('signTestTransaction',(_source,bytes:number[])=>{signs++;const t=Transaction.from(Buffer.from(bytes));t.partialSign(payer);return Array.from(t.serialize());});

@@ -1,17 +1,29 @@
 import {test,expect} from '@playwright/test';
+import {existsSync,readFileSync} from 'node:fs';
 
-test('the main app offers Pollar without requiring an existing wallet',async({page})=>{
- await page.route('**/api/pollar/config',route=>route.fulfill({status:200,contentType:'application/json',body:JSON.stringify({publishableKey:'pub_testnet_fixture'})}));
- await page.goto('/app');
- await expect(page.getByRole('button',{name:'Continue with Google or email'})).toBeVisible();
- await expect(page.getByRole('button',{name:'Continue with Phantom'})).toBeVisible();
- const phantom=await page.getByRole('button',{name:'Continue with Phantom'}).boundingBox(),pollar=await page.getByRole('button',{name:'Continue with Google or email'}).boundingBox();expect(phantom&&pollar&&pollar.y-(phantom.y+phantom.height)).toBeGreaterThanOrEqual(10);
+// The Crossmint SDK checks the client key signature in the browser, so the enabled case needs the
+// real staging client key from .env (a public, browser-side key). Without it that case is skipped.
+const clientApiKey=existsSync('.env')?readFileSync('.env','utf8').match(/^CROSSMINT_CLIENT_API_KEY=(ck_staging_\S+)$/m)?.[1]:undefined;
+const config=(body:object,status=200)=>({status,contentType:'application/json',body:JSON.stringify(body)});
+
+test('the main app offers Google or email sign-in without requiring an existing wallet',async({page})=>{
+ test.skip(!clientApiKey,'CROSSMINT_CLIENT_API_KEY is not configured');
+ await page.route('**/api/managed-wallet/config',route=>route.fulfill(config({provider:'crossmint',clientApiKey,environment:'staging',chain:'solana',network:'devnet'})));
+ for(const width of [360,320]){
+  await page.setViewportSize({width,height:740});await page.goto('/app');
+  const managed=page.getByRole('button',{name:'Continue with Google or email'});
+  await expect(managed).toBeVisible();await expect(page.getByRole('button',{name:'Continue with Phantom'})).toBeVisible();
+  const phantom=await page.getByRole('button',{name:'Continue with Phantom'}).boundingBox(),box=await managed.boundingBox();
+  expect(box&&box.height).toBeGreaterThanOrEqual(44);
+  expect(phantom&&box&&Math.abs(box.y-phantom.y)).toBeGreaterThanOrEqual(10);
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=document.documentElement.clientWidth)).toBe(true);
+ }
 });
 
-test('the main app reports an unavailable Pollar configuration',async({page})=>{
- await page.route('**/api/pollar/config',route=>route.fulfill({status:503,contentType:'application/json',body:'{}'}));
+test('the main app reports an unavailable managed sign-in configuration',async({page})=>{
+ await page.route('**/api/managed-wallet/config',route=>route.fulfill(config({},503)));
  await page.goto('/app');
- await expect(page.getByText('Acceso con Pollar no disponible.')).toBeVisible();
+ await expect(page.getByText('Google and email sign-in is not available right now.')).toBeVisible();
 });
 
 test('the old market page returns to the main app',async({page})=>{
@@ -19,20 +31,24 @@ test('the old market page returns to the main app',async({page})=>{
  await expect(page).toHaveURL(/\/app$/);
 });
 
-test('the existing saldo layout shows three PLOT packages without a misleading payment action',async({page})=>{
+test('the saldo screen shows one purchase card with three packages and a payment choice',async({page})=>{
  await page.addInitScript(()=>localStorage.setItem('pointsToken','fixture'));
  await page.route('**/api/points/me',route=>route.fulfill({json:{id:'fixture',wallet:'fixture-wallet',name:'Fixture',balance:0,bets:[],streamerChannels:[]}}));
- await page.route('**/api/pollar/config',route=>route.fulfill({json:{publishableKey:'pub_testnet_fixture'}}));
+  await page.route('**/api/managed-wallet/config',route=>route.fulfill(config({},503)));
  await page.route('**/api/markets',route=>route.fulfill({json:[]}));
- await page.route('**/api/pollar/config',route=>route.fulfill({json:{publishableKey:'pub_testnet_fixture'}}));
- await page.route('**/api/channels',route=>route.fulfill({json:{channels:[]}}));
+  await page.route('**/api/channels',route=>route.fulfill({json:{channels:[]}}));
  for(const size of [{width:360,height:640},{width:700,height:600}]){
   await page.setViewportSize(size);await page.goto('/app#balance');
   await expect(page.getByRole('heading',{name:'Tus puntos'})).toHaveCSS('font-family',/Inter/);
-  await expect(page.getByRole('radio',{name:/PLOT/})).toHaveCount(6);
-  const phantomCards=page.getByRole('region',{name:'Buy with Phantom'}).locator('.funding-package');await expect(phantomCards).toHaveCount(3);await expect(phantomCards.first()).toHaveCSS('border-radius','12px');
+  // One purchase card: one package group and one payment choice, never two parallel boxes.
+  await expect(page.locator('.funding-panel')).toHaveCount(1);
+  await expect(page.getByRole('radio',{name:/PLOT/})).toHaveCount(3);
+  await expect(page.getByRole('heading',{name:'Buy points'})).toHaveCSS('font-family',/Inter/);
+  const cards=page.locator('.funding-package');await expect(cards.first()).toHaveCSS('border-radius','12px');
+  await page.getByRole('radio',{name:'USDC · Google or email'}).check();
   for(const price of ['1 USDC','3 USDC','5 USDC'])await expect(page.getByText(price,{exact:true})).toBeVisible();
-  await expect(page.getByRole('button',{name:'Continue with Pollar'})).toBeDisabled();
+  await expect(page.getByRole('button',{name:/Add .*USDC/})).toHaveCount(0);
+  await expect(page.getByRole('button',{name:'Buy points'})).toBeDisabled();
   await expect(page.getByText('PLOT purchases are not available yet.')).toBeVisible();
   expect(await page.evaluate(()=>document.documentElement.scrollWidth<=document.documentElement.clientWidth)).toBe(true);
  }

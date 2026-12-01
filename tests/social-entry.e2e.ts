@@ -30,11 +30,11 @@ test('a retired /onboarding link still lands on the app with its query intact',a
   await expect(page.getByRole('region',{name:'Sign in'})).toBeVisible();
 });
 
-test('sign-in offers a clear Phantom action and reports Pollar availability without extra wallet copy',async({page})=>{
-  await page.route('**/api/pollar/config',route=>route.fulfill({status:503,json:{}}));
+test('sign-in offers a clear Phantom action and reports managed sign-in availability without extra wallet copy',async({page})=>{
+  await page.route('**/api/managed-wallet/config',route=>route.fulfill({status:503,json:{}}));
   await page.goto('/app');
   await page.getByRole('button',{name:'Continue with Phantom'}).click();
   await expect(page.getByRole('link',{name:'Instalar Phantom'})).toBeVisible();
-  await expect(page.getByText('Acceso con Pollar no disponible.')).toBeVisible();
+  await expect(page.getByText('Google and email sign-in is not available right now.')).toBeVisible();
   await expect(page.getByText(/La firma de acceso|Después de instalarla/)).toHaveCount(0);
 });

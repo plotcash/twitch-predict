@@ -10,7 +10,7 @@ const body=z.discriminatedUnion('operation',[
 ]);
 const submitBody=z.object({signature:z.string().min(64).max(90)}).strict();
 
-/** Mount at /api/plot/v1/pollar-intents. Managed wallets submit their own transaction. */
+/** Mount at /api/plot/v1/managed-intents. Managed wallets submit their own transaction. */
 export function createManagedIntentsRouter(service:ManagedIntents,resolveUser:(request:Request)=>Promise<string|null>):Router{
   const router=Router();
   router.use(async(req,res,next)=>{

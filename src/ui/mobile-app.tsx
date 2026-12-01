@@ -24,6 +24,7 @@ import {createPointsClient,number} from './points-ui.js';
 import {enhancePointerGlow} from '@/components/ui/spotlight-card';
 import {appThemes,applyDemoBet,demoSnapshot,isAppTheme,type AppMarket,type AppSnapshot,type AppTheme} from './mobile-app-data.js';
 import {PlotStreamerManager} from './plot-streamer-manager.js';
+import {ManagedWalletProvider} from './managed-wallet-provider.js';
 
 type SearchResult={login:string;displayName:string;live:boolean};
 
@@ -196,5 +197,5 @@ function BackgroundOptions(){
 export function PhonePage(){
 const params=new URLSearchParams(location.search),theme=params.get('theme');
 const mode=document.body.dataset.mode;
-return mode==='backgrounds'?<BackgroundOptions/>:mode==='details'?<DetailOptions/>:mode==='options'?<AppOptions/>:<PhoneApp theme={isAppTheme(theme)?theme:'ember'} demo={mode==='demo'} background={mode==='demo'?(isBackdrop(params.get('background'))?params.get('background') as Backdrop:'sparks'):undefined} detailLayout={mode==='demo'&&isDetailLayout(params.get('layout'))?params.get('layout') as DetailLayout:'hybrid'}/>;
+return mode==='backgrounds'?<BackgroundOptions/>:mode==='details'?<DetailOptions/>:mode==='options'?<AppOptions/>:<ManagedWalletProvider><PhoneApp theme={isAppTheme(theme)?theme:'ember'} demo={mode==='demo'} background={mode==='demo'?(isBackdrop(params.get('background'))?params.get('background') as Backdrop:'sparks'):undefined} detailLayout={mode==='demo'&&isDetailLayout(params.get('layout'))?params.get('layout') as DetailLayout:'hybrid'}/></ManagedWalletProvider>;
 }

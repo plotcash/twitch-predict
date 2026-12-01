@@ -51,16 +51,14 @@ test('concurrent proofs cannot mint duplicate accounts or overwrite an existing 
   const anon=await p.createAccount();const c2=a.challenge(w.address,origin,anon.token);const known=await a.authenticate(c2.challengeId,w.signature(c2.message),origin);assert.equal(known.account.id,first.value.account.id);assert.notEqual(known.account.id,anon.account.id);assert.equal(p.me(anon.token).balance,0);
 }));
 
-test('stored auth documents drop retired flows and preserve SIWS and Pollar challenges',()=>fixture(async(p)=>{
-  const w=wallet();let memo='';
-  const verifier=async()=>({wallet:w.address,memo});
-  const original=new Auth(p,undefined,verifier),c=original.challenge(w.address,origin),pollar=original.pollarChallenge();memo=pollar.memo;
+test('stored auth documents drop retired flows and Pollar challenges and preserve SIWS challenges',()=>fixture(async(p)=>{
+  const w=wallet();
+  const original=new Auth(p),c=original.challenge(w.address,origin);
   const saved=original.exportState(),retired='a'.repeat(64);
-  const old={...saved,flows:{old:{code:'retired'}},challenges:{...saved.challenges,[retired]:{...saved.challenges[c.challengeId],id:retired,flowId:'old'}}};
-  const restored=new Auth(p,undefined,verifier);restored.importState(old);
+  const old={...saved,pollar:{['b'.repeat(24)]:{expires:Date.now()+60000}},flows:{old:{code:'retired'}},challenges:{...saved.challenges,[retired]:{...saved.challenges[c.challengeId],id:retired,flowId:'old'}}};
+  const restored=new Auth(p);restored.importState(old);
   assert.deepEqual(restored.exportState(),saved);
   await assert.rejects(restored.authenticate(retired,w.signature(c.message),origin),/venció/);
   const siws=await restored.authenticate(c.challengeId,w.signature(c.message),origin);
-  const confirmed=await restored.pollarAuthenticate(pollar.nonce,'signature');
-  assert.equal(siws.account.id,confirmed.account.id);
+  assert.equal(siws.account.wallet,w.address);
 }));

@@ -2,7 +2,7 @@ import {test,expect} from '@playwright/test';
 import {build} from 'esbuild';
 
 for(const width of [360,700])test(`market creation closes the form and keeps controls usable at ${width}px`,async({page})=>{
- const bundle=await build({entryPoints:['tests/fixtures/plot-manager-harness.tsx'],bundle:true,platform:'browser',format:'esm',write:false});
+ const bundle=await build({entryPoints:['tests/fixtures/plot-manager-harness.tsx'],bundle:true,platform:'browser',format:'esm',write:false,alias:{crypto:'./src/ui/shims/node-crypto.ts'}});
  let phase='open',created=false;
  const attempts:string[]=[];
  await page.setViewportSize({width,height:600});

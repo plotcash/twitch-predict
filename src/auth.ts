@@ -1,23 +1,21 @@
 import {randomBytes,createPublicKey,verify} from 'node:crypto';
 import {address,getAddressEncoder} from '@solana/kit';
 import type {Points} from './points.js';
-import type {MemoVerifier} from './pollar-memo.js';
+import type {CrossmintSessionVerifier} from './crossmint-session.js';
 const id=()=>randomBytes(32).toString('hex');
 const ttl=5*60_000;
 type Challenge={id:string;address:string;origin:string;message:string;expires:number;preferredToken?:string};
-type PollarChallenge={expires:number};
-type PersistedAuth={challenges:Record<string,Challenge&{flowId?:string}>;pollar?:Record<string,PollarChallenge>;flows?:unknown};
+type PersistedAuth={challenges:Record<string,Challenge&{flowId?:string}>;pollar?:unknown;flows?:unknown};
 function publicKey(value:string){const bytes=getAddressEncoder().encode(address(value));return createPublicKey({key:Buffer.concat([Buffer.from('302a300506032b6570032100','hex'),Buffer.from(bytes)]),format:'der',type:'spki'});}
 export class Auth {
-  private challenges=new Map<string,Challenge>();private pollar=new Map<string,PollarChallenge>();
-  constructor(readonly points:Points,readonly clock=()=>Date.now(),private readonly memoVerifier?:MemoVerifier){}
-  exportState(){return {challenges:Object.fromEntries(this.challenges),pollar:Object.fromEntries(this.pollar)};}
+  private challenges=new Map<string,Challenge>();
+  constructor(readonly points:Points,readonly clock=()=>Date.now(),private readonly crossmintVerifier?:CrossmintSessionVerifier){}
+  exportState(){return {challenges:Object.fromEntries(this.challenges)};}
   importState(state:PersistedAuth){
     // Old handoff challenges were bound to the retired flow, not standalone logins.
     this.challenges=new Map(Object.entries(state.challenges).filter(([,challenge])=>!challenge.flowId));
-    this.pollar=new Map(Object.entries(state.pollar??{}));
   }
-  private prune(){for(const [key,c] of this.challenges)if(c.expires<=this.clock())this.challenges.delete(key);for(const [key,c] of this.pollar)if(c.expires<=this.clock())this.pollar.delete(key);}
+  private prune(){for(const [key,c] of this.challenges)if(c.expires<=this.clock())this.challenges.delete(key);}
   challenge(wallet:string,origin:string,preferredToken?:string){
     this.prune();publicKey(wallet);const url=new URL(origin);if(!['http:','https:'].includes(url.protocol)||url.origin!==origin)throw new Error('Origen inválido');
     if(preferredToken){try{this.points.me(preferredToken);}catch{preferredToken=undefined;}}
@@ -37,27 +35,10 @@ export class Auth {
     this.challenges.delete(challengeId);
     return this.points.walletLogin(c.address,c.preferredToken);
   }
-  pollarChallenge(){
-    this.prune();
-    if(!this.memoVerifier)throw new Error('El acceso con Pollar no está habilitado.');
-    if(this.pollar.size>=1000)throw new Error('Demasiados intentos de acceso');
-    const nonce=id().slice(0,24),expires=this.clock()+ttl;this.pollar.set(nonce,{expires});
-    return {nonce,memo:`PLOT:${nonce}`,expiresAt:new Date(expires).toISOString()};
-  }
-  async pollarAuthenticate(nonce:string,signature:string){
-    const challenge=this.pollar.get(nonce);
-    if(!challenge||challenge.expires<=this.clock())throw new Error('El acceso con Pollar venció. Volvé a intentar.');
-    if(!this.memoVerifier)throw new Error('El acceso con Pollar no está habilitado.');
-    // Reserve while the RPC read runs, then put it back if the proof is not usable yet:
-    // the client may verify before the memo transaction is confirmed and retry.
-    this.pollar.delete(nonce);
-    try{
-      const proof=await this.memoVerifier(signature);
-      if(proof.memo!==`PLOT:${nonce}`)throw new Error('El memo no corresponde a este acceso.');
-      return await this.points.walletLogin(proof.wallet);
-    }catch(e){
-      if(challenge.expires>this.clock())this.pollar.set(nonce,challenge);
-      throw e;
-    }
+  /** Crossmint: the JWT proves the user, and the server (not the client) resolves their wallet. */
+  async crossmintSession(jwt:string){
+    if(!this.crossmintVerifier)throw new Error('El acceso con Crossmint no está habilitado.');
+    const proof=await this.crossmintVerifier(jwt);
+    return this.points.walletLogin(proof.wallet);
   }
 }

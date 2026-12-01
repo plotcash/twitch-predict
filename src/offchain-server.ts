@@ -17,7 +17,9 @@ import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
 import {Auth} from './auth.js';
-import {createMemoVerifier,MEMO_PROGRAM} from './pollar-memo.js';
+import {createCrossmintSessionVerifier,crossmintConfig} from './crossmint-session.js';
+import {createOnrampOrder,usdcBalanceUnits} from './cloud/plot/onramp.js';
+import {PLOT_PACKAGES,type NewPlotPackageId} from './plot/packages.js';
 import {Connection} from '@solana/web3.js';
 import {Waitlist} from './waitlist.js';
 import {TwitchAuth} from './twitch-auth.js';
@@ -39,9 +41,10 @@ await mkdir(directory,{recursive:true,mode:0o700});
 try{await writeFile(`${directory}/bridge-token`,randomBytes(32).toString('hex'),{mode:0o600,flag:'wx'});}catch(e){if((e as NodeJS.ErrnoException).code!=='EEXIST')throw e;}
 const token=(await readFile(`${directory}/bridge-token`,'utf8')).trim();
 const points=new Points(directory);await points.load();const funding=new Funding(points);const source=new TwitchSource(points);
-// Pollar login proves wallet control with a Memo transaction, so it needs a Solana RPC.
-const pollarRpc=process.env.SOLANA_RPC_URL?.trim()||'https://api.devnet.solana.com';
-const auth=new Auth(points,undefined,createMemoVerifier(new Connection(pollarRpc,'confirmed')));
+// Managed-wallet transactions take their blockhash from this RPC (devnet unless configured).
+const solanaRpc=new Connection(process.env.SOLANA_RPC_URL?.trim()||'https://api.devnet.solana.com','confirmed');
+const crossmint=crossmintConfig();
+const auth=new Auth(points,undefined,crossmint?createCrossmintSessionVerifier(crossmint):undefined);
 const marketEvents=new EventEmitter();marketEvents.setMaxListeners(0);
 const byte=new ByteService(directory,process.env.BYTE_API_KEY??'',process.env.BYTE_BASE_URL||undefined,fetch,undefined,()=>marketEvents.emit('markets'));await byte.load();
 const byteMirror=new ByteTwitchMirror(directory,byte,source,Date.now,undefined,()=>marketEvents.emit('markets'));await byteMirror.load();
@@ -224,16 +227,26 @@ app.post('/api/auth/verify',route(async(req,res)=>{
   const i=z.object({challengeId:z.string().regex(/^[a-f0-9]{64}$/),signature:z.string().max(128)}).parse(req.body);
   res.json(await auth.authenticate(i.challengeId,i.signature,appOrigin(req)));
 }));
-// Pollar: the user has no Phantom, so proof of key control is the signed Memo transaction.
-app.post('/api/auth/pollar/challenge',route((_req,res)=>res.json(auth.pollarChallenge())));
-app.post('/api/auth/pollar/verify',route(async(req,res)=>{
-  const i=z.object({nonce:z.string().regex(/^[a-f0-9]{24}$/),signature:z.string().min(64).max(90)}).parse(req.body);
-  res.json(await auth.pollarAuthenticate(i.nonce,i.signature));
+// Crossmint: a verified session JWT maps to the user's smart wallet; the client never names it.
+app.post('/api/auth/crossmint/session',route(async(req,res)=>{
+  const i=z.object({jwt:z.string().min(20).max(8192)}).parse(req.body);
+  res.json(await auth.crossmintSession(i.jwt));
 }));
-app.get('/api/pollar/config',(_req,res)=>{
-  const publishableKey=process.env.POLLAR_PUBLISHABLE_KEY?.trim()??'';
-  if(!publishableKey.startsWith('pub_')){res.status(503).json({error:'POLLAR_PUBLISHABLE_KEY missing'});return;}
-  res.json({publishableKey,memoProgram:MEMO_PROGRAM.toBase58(),network:'devnet'});
+app.post('/api/onramp/orders',route(async(req,res)=>{
+  if(!crossmint){res.status(503).json({error:'Crossmint is not configured'});return;}
+  const i=z.object({package:z.enum(Object.keys(PLOT_PACKAGES) as [NewPlotPackageId,...NewPlotPackageId[]]),receiptEmail:z.string().max(254)}).parse(req.body);
+  const me=points.me(bearer(req));if(!me.wallet)throw new Error('Necesitás una wallet vinculada para cargar saldo.');
+  res.json(await createOnrampOrder(crossmint,{wallet:me.wallet,package:i.package,receiptEmail:i.receiptEmail,balanceUnits:await usdcBalanceUnits(solanaRpc,me.wallet)}));
+}));
+app.get('/api/managed-wallet/usdc-balance',route(async(req,res)=>{const me=points.me(bearer(req));if(!me.wallet)throw new Error('Necesitás una wallet vinculada.');res.set('Cache-Control','no-store').json({units:String(await usdcBalanceUnits(solanaRpc,me.wallet))});}));
+app.get('/api/managed-wallet/blockhash',route(async(_req,res)=>{
+  if(!crossmint){res.status(503).json({error:'Crossmint is not configured'});return;}
+  const {blockhash,lastValidBlockHeight}=await solanaRpc.getLatestBlockhash('confirmed');
+  res.set('Cache-Control','no-store').json({blockhash,lastValidBlockHeight});
+}));
+app.get('/api/managed-wallet/config',(_req,res)=>{
+  if(!crossmint){res.status(503).json({error:'Crossmint is not configured'});return;}
+  res.json({provider:'crossmint',clientApiKey:crossmint.clientApiKey,environment:crossmint.environment,chain:'solana',network:'devnet'});
 });
 app.post('/api/points/session',(_req,res)=>res.status(410).json({error:'Iniciá sesión con Twitch o Phantom'}));
 // Plan 2: proposals API (session 2). Mounted beside /api/points/me: same bearer session, identity resolved

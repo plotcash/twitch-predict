@@ -18,7 +18,7 @@ test('all streamer market phases share proposal glass, result frames and action 
   const path=new URL(route.request().url()).pathname;if(route.request().method()!=='GET')writes.push(path);
   return route.fulfill({json:path==='/api/points/me'?account:path==='/api/markets'?markets:path==='/api/streamer/console'?{channels:['ramitapai'],markets}:path==='/api/channels'?{channels:['ramitapai']}:path.startsWith('/api/proposals/channels/')?{proposals:[{id:'proposal-frame',shortId:'P1',channelId:'ramitapai',status:'pending',input:{title:'¿Gana la próxima partida?',options:['Sí','No'],durationSeconds:120},createdAt:'2026-11-11T18:10:00Z'}]}:[]});
  });
- const bundle=await build({entryPoints:['tests/fixtures/plot-manager-harness.tsx'],bundle:true,platform:'browser',format:'esm',write:false});
+ const bundle=await build({entryPoints:['tests/fixtures/plot-manager-harness.tsx'],bundle:true,platform:'browser',format:'esm',write:false,alias:{crypto:'./src/ui/shims/node-crypto.ts'}});
  await page.route('**/manager-harness.js',r=>r.fulfill({contentType:'application/javascript',body:bundle.outputFiles[0].text}));
  await page.route('**/manager-harness?legacy',r=>r.fulfill({contentType:'text/html',body:'<meta name="viewport" content="width=device-width"><link rel="stylesheet" href="/points-ui.css"><link rel="stylesheet" href="/mobile-app.css"><div id="root"></div><script type="module" src="/manager-harness.js"></script>'}));
  await page.goto('/manager-harness?legacy');await expect(page.locator('[data-streamer-key]')).toHaveCount(4);

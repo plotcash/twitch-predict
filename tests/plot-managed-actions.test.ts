@@ -3,6 +3,10 @@ import assert from 'node:assert/strict';
 import {Keypair,PublicKey,type ParsedTransactionWithMeta,type VersionedTransactionResponse} from '@solana/web3.js';
 import {verifyFinalizedSolPayment} from '../src/cloud/plot/sol-payment.js';
 import {verifyManagedIntent} from '../src/cloud/plot/managed-intents.js';
+import type {ManagedWalletClient} from '../src/plot/managed-wallet.js';
+
+/** Test double shaped like the old SDK fakes: `callProgram` executes, `sendPayment` pays. */
+const managed=(fake:{solana?:{callProgram:(...a:never[])=>Promise<{hash?:string}>};sendPayment?:(...a:never[])=>Promise<{hash?:string}>}):ManagedWalletClient=>({providerName:'Test wallet',executeInstructions:async()=>fake.solana!.callProgram(),pay:async()=>fake.sendPayment!()});
 
 const wallet=Keypair.generate().publicKey.toBase58();
 const recipient=Keypair.generate().publicKey.toBase58();
@@ -69,13 +73,13 @@ test('a managed intent outside its window is rejected',()=>{
   assert.throws(()=>verifyManagedIntent(intentTransaction(instruction.data,[0,1],2_000_000),proof),/vigencia/i);
 });
 
-test('an uncertain Pollar submission cannot be sent twice',async()=>{
- const {PollarPurchaseClient}=await import('../src/plot/pollar-actions.js');
+test('an uncertain managed-wallet payment cannot be sent twice',async()=>{
+ const {ManagedPurchaseClient}=await import('../src/plot/managed-wallet.js');
  const state=new Map<string,string>();let sends=0;
  const store={getItem:async(k:string)=>state.get(k)??null,setItem:async(k:string,v:string)=>{state.set(k,v);},deleteItem:async(k:string)=>{state.delete(k);}};
  const api={request:async(path:string)=>path.endsWith('/prepare')?{recipient,lamports:'1000',expiresAt:new Date(Date.now()+60000).toISOString()}:{id:orderId,wallet,amount:'600'}};
  const client={sendPayment:async()=>{sends++;throw new Error('connection lost');},solana:{callProgram:async()=>({})}};
- const purchase=new PollarPurchaseClient(store,api as never,'test',wallet,client as never);
+ const purchase=new ManagedPurchaseClient(store,api as never,'test',wallet,managed(client));
  await purchase.start('request-1','small');await purchase.quote();
  await assert.rejects(purchase.pay(),/connection lost/);
  await assert.rejects(purchase.pay(),/Prepará la compra/);
@@ -91,35 +95,35 @@ test('PLOT package prices are exactly one USDC per thousand PLOT',async()=>{
 });
 
 test('each configured PLOT package is bound to the expected order amount',async()=>{
- const {PollarPurchaseClient}=await import('../src/plot/pollar-actions.js');
+ const {ManagedPurchaseClient}=await import('../src/plot/managed-wallet.js');
  for(const [pack,amount] of [['plot-1000','1000'],['plot-3000','3000'],['plot-5000','5000']] as const){
   const state=new Map<string,string>();const store={getItem:async(k:string)=>state.get(k)??null,setItem:async(k:string,v:string)=>{state.set(k,v);},deleteItem:async(k:string)=>{state.delete(k);}};
   const api={request:async()=>({id:orderId,wallet,amount})};
   const client={sendPayment:async()=>({status:'success',hash:'x'}),solana:{callProgram:async()=>({})}};
-  const purchase=new PollarPurchaseClient(store,api as never,pack,wallet,client as never,'USDC');
+  const purchase=new ManagedPurchaseClient(store,api as never,pack,wallet,managed(client),'USDC');
   const order=await purchase.start('request',pack);assert.equal(order.package,pack);assert.equal(order.stage,'pending');
  }
 });
 
 test('managed intent keeps its signature and retries registration without signing twice',async()=>{
- const {PollarIntentClient}=await import('../src/plot/pollar-actions.js');
+ const {ManagedIntentClient}=await import('../src/plot/managed-wallet.js');
  const state=new Map<string,string>();let calls=0,submits=0;
  const store={getItem:async(k:string)=>state.get(k)??null,setItem:async(k:string,v:string)=>{state.set(k,v);},deleteItem:async(k:string)=>{state.delete(k);}};
  const api={request:async(path:string)=>{if(path.endsWith('/submit')){if(++submits===1)throw new Error('lost response');return {status:'confirmed'};}if(path.endsWith('/reconcile'))return {status:'confirmed'};return {id:'intent',instruction:{programId:program,accounts:[],data:'AQ=='},expiresAt:new Date(Date.now()+60000).toISOString()};}};
  const client={solana:{callProgram:async()=>{calls++;return {hash:'signature'};}},sendPayment:async()=>({})};
- const controller=new PollarIntentClient(store,api as never,'test',wallet,client as never,()=>{});
+ const controller=new ManagedIntentClient(store,api as never,'test',wallet,managed(client),()=>{});
  await controller.start('key',{wallet,operation:'claim',parameters:{marketIdentity:'a'.repeat(64)}});
  await assert.rejects(controller.signAndSubmit(),/lost response/);
  assert.equal((await controller.state())?.signature,'signature');
  assert.equal((await controller.reconcile()).stage,'confirmed');assert.equal(calls,1);assert.equal(submits,2);
 });
 
-test('managed intent never re-signs after an uncertain Pollar call',async()=>{
- const {PollarIntentClient}=await import('../src/plot/pollar-actions.js');const values=new Map<string,string>();let calls=0;
+test('managed intent never re-signs after an uncertain provider call',async()=>{
+ const {ManagedIntentClient}=await import('../src/plot/managed-wallet.js');const values=new Map<string,string>();let calls=0;
  const store={getItem:async(k:string)=>values.get(k)??null,setItem:async(k:string,v:string)=>{values.set(k,v);},deleteItem:async(k:string)=>{values.delete(k);}};
  const api={request:async(path:string)=>path.endsWith('/reconcile')?{status:'prepared'}:{id:'intent',instruction:{programId:program,accounts:[],data:'AQ=='},expiresAt:new Date(Date.now()+60000).toISOString()}};
  const client={solana:{callProgram:async()=>{calls++;throw new Error('response lost');}},sendPayment:async()=>({})};
- const intent=new PollarIntentClient(store,api as never,'test',wallet,client as never,()=>{});
+ const intent=new ManagedIntentClient(store,api as never,'test',wallet,managed(client),()=>{});
  await intent.start('key',{wallet,operation:'claim',parameters:{marketIdentity:'a'.repeat(64)}});
  await assert.rejects(intent.signAndSubmit(),/response lost/);await assert.rejects(intent.signAndSubmit(),/no preparada/);
  assert.equal((await intent.reconcile()).stage,'submitting');await assert.rejects(intent.signAndSubmit(),/no preparada/);assert.equal(calls,1);

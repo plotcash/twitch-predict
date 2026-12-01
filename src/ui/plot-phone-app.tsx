@@ -9,8 +9,7 @@ import {Button} from './components/button.js';
 import {PhoneGlass as Glass} from './components/phone-glass.js';
 import {PlotMarketCard} from './components/plot-market-card.js';
 import {PlotResolutionCard} from './components/plot-resolution-card.js';
-import {PollarLoginButton} from './pollar-login-button.js';
-import {usePollar} from '@pollar/react';
+import {ManagedLoginButton} from './managed-login-button.js';
 import {OutcomeFrame} from './vendor/corsair/outcome-frame.js';
 import {LiquidGlass} from './vendor/opaline/liquid-glass.js';
 import {useActiveIndicator} from './vendor/opaline/use-active-indicator.js';
@@ -27,11 +26,6 @@ function formatUsdc(units:string):string {
 function formatDate(iso:string):string {
  const d=new Date(iso);
  return Number.isNaN(d.getTime())?'Sin datos':new Intl.DateTimeFormat('es-AR',{day:'2-digit',month:'short',hour:'2-digit',minute:'2-digit'}).format(d);
-}
-
-function PollarRampButton(){
- const {openRampModal,isAuthenticated,verified}=usePollar();
- return <Button type="button" variant="secondary" disabled={!isAuthenticated||!verified} onClick={()=>openRampModal({direction:'buy',asset:'USDC'})}>Comprar USDC con dinero</Button>;
 }
 
 function SolCheckoutPanel({
@@ -52,7 +46,7 @@ function SolCheckoutPanel({
    <h2 style={{fontSize:compact?19:20,margin:0}}>Comprar PLOT · {state.usdcEnabled?'SOL o USDC':'SOL'} Devnet</h2>
    <small style={{fontSize:12,opacity:.8}}>{configuredPrices?'Precio configurable · Devnet':'Pago finalizado · Sin simulación'}</small>
   </div>
-  {locked&&<p role="status" style={{fontSize:12,opacity:.85,margin:'0 0 10px'}}>Sesión de Pollar: comprar PLOT llega en el próximo paso. Mientras tanto podés consultar saldo y mercados.</p>}
+  {locked&&<p role="status" style={{fontSize:12,opacity:.85,margin:'0 0 10px'}}>Sesión de solo lectura: entrá con Google, email o Phantom para comprar PLOT. Mientras tanto podés consultar saldo y mercados.</p>}
   {!active?(
    <div className="funding-package-grid" style={{display:'grid',gridTemplateColumns:'repeat(2,minmax(0,1fr))',gap:10}}>
     {(packages.flatMap(packageOffer=>[
@@ -78,7 +72,7 @@ function SolCheckoutPanel({
       {purchase.stage==='creating'?'Creando orden de compra en el servidor…':
        purchase.stage==='pending'?'Orden creada; falta preparar la transferencia vinculada.':
        purchase.stage==='signed'?purchase.broadcastOutcome==='preflight_rejected'?'La simulación previa rechazó el envío; no se transmitió un segundo pago.':'Firma guardada localmente; podés reenviar los mismos bytes o revisar el crédito.':
-       purchase.stage==='submitted'&&!purchase.signature?'El resultado del envío es incierto. Revisá la operación en Pollar antes de intentar otro pago.':'Pago enviado a Solana Devnet; esperando confirmación finalizada y acreditación idempotente.'}
+       purchase.stage==='submitted'&&!purchase.signature?'El resultado del envío es incierto. Revisá la operación en tu wallet antes de intentar otro pago.':'Pago enviado a Solana Devnet; esperando confirmación finalizada y acreditación idempotente.'}
      </p>
     )}
     <div style={{display:'flex',flexWrap:'wrap',gap:10}}>
@@ -296,7 +290,7 @@ function PlotMarketDetailView({
 
 /** Shared PLOT interface mounted identically in Web and Android Expo DOM. */
 export function PlotPhoneApp({
- pollarEnabled=false,
+ managedEnabled=false,
  state,
  actions,
  baseUrl='/',
@@ -305,7 +299,7 @@ export function PlotPhoneApp({
  onNavigationStateChange,
  detailControlRef,
 }:{
- pollarEnabled?:boolean;
+ managedEnabled?:boolean;
  state:PlotUiState;
  actions:PlotUiActions;
  baseUrl?:string;
@@ -513,14 +507,13 @@ export function PlotPhoneApp({
         </>
        ):(
         <div style={{display:'grid',gap:10}}>
-         {pollarEnabled&&<PollarLoginButton busy={state.busy} onSession={session=>actions.loginWithSession(session)}/>}
+         {managedEnabled&&<ManagedLoginButton busy={state.busy} onSession={session=>actions.loginWithSession(session)}/>}
 
         </div>
        )}
       </div>
      </section>
      <div className="funding-layout">
-      {pollarEnabled&&state.wallet&&<PollarRampButton/>}
       <SolCheckoutPanel state={state} actions={actions}/>
       <Glass className="funding-panel">
        <h2>Condiciones de operación</h2>
@@ -534,7 +527,7 @@ export function PlotPhoneApp({
      <div className="phone-profile-identity">
       <div className="phone-avatar-large"><UserRound size={28}/></div>
       <strong title={state.wallet??undefined}>{state.wallet?shortWallet(state.wallet):'Sin sesión PLOT'}</strong>
-      {state.readOnly&&<span style={{fontSize:12,opacity:.8}}>Sesión Pollar · sólo lectura por ahora</span>}
+      {state.readOnly&&<span style={{fontSize:12,opacity:.8}}>Sesión de solo lectura</span>}
       <p style={{fontSize:13,textAlign:'center',maxWidth:'36ch',opacity:.85}}>
        Red Solana Devnet · Programa y mint Token-2022 verificados. Separado de puntos internos y de Byte.
       </p>
@@ -554,7 +547,7 @@ export function PlotPhoneApp({
          Desconectar
         </button>
        ):(
-        pollarEnabled?<PollarLoginButton busy={state.busy} onSession={session=>actions.loginWithSession(session)}/>:<span>Acceso no disponible</span>
+        managedEnabled?<ManagedLoginButton busy={state.busy} onSession={session=>actions.loginWithSession(session)}/>:<span>Acceso no disponible</span>
        )}
       </div>
      </section>
@@ -573,7 +566,7 @@ export function PlotPhoneApp({
        <h2>PLOT en Devnet</h2>
        <p>Iniciá sesión con Google o email para comprar PLOT, participar y cobrar tus resultados.</p>
        <div className="phone-sign-in-actions">
-        {pollarEnabled?<PollarLoginButton busy={state.busy} onSession={session=>actions.loginWithSession(session)}/>:<p role="status">El acceso con Pollar no está disponible.</p>}
+        {managedEnabled?<ManagedLoginButton busy={state.busy} onSession={session=>actions.loginWithSession(session)}/>:<p role="status">El acceso con Google o email no está disponible.</p>}
        </div>
       </div>
      ):(

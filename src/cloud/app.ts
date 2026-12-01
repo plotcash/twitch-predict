@@ -21,7 +21,9 @@ import {ProposalError} from '../proposals.js';
 import {Documents} from './documents.js';
 import {CloudAuth} from './auth.js';
 import {Connection} from '@solana/web3.js';
-import {createMemoVerifier,MEMO_PROGRAM} from '../pollar-memo.js';
+import {createCrossmintSessionVerifier,crossmintConfig} from '../crossmint-session.js';
+import {createOnrampOrder,usdcBalanceUnits} from './plot/onramp.js';
+import {PLOT_PACKAGES,type NewPlotPackageId} from '../plot/packages.js';
 import {CloudGoogleAuth} from './google-auth.js';
 import {CloudTwitchAuth} from './twitch-auth.js';
 import {CloudTwitchBot} from './twitch-bot.js';
@@ -33,6 +35,9 @@ import {EventSubAdapter} from './plot/twitch-adapter.js';
 import {TwitchProjection} from './plot/twitch.js';
 export function cloudApp(documents:Documents,env:NodeJS.ProcessEnv=process.env,plot?:PlotRouterDependencies){
  const config=cloudConfig(env),app=express(),channelSearch=new TwitchChannelSearch();app.disable('x-powered-by');app.set('trust proxy',false);
+ // Built once per app: the verifier caches Crossmint's JWKS across requests.
+ const crossmint=crossmintConfig(env),crossmintVerifier=crossmint?createCrossmintSessionVerifier(crossmint):undefined;
+ const solanaRpc=new Connection(env.SOLANA_RPC_URL?.trim()||env.PLOT_TEST_RPC_URL?.trim()||'https://api.devnet.solana.com','confirmed');
  const allowedOrigins=new Set(config.origins);
  const allowedHostToOrigin=new Map(config.origins.map(o=>[new URL(o).host.toLowerCase(),o]));
  const requestOrigin=new AsyncLocalStorage<string>();
@@ -129,7 +134,7 @@ export function cloudApp(documents:Documents,env:NodeJS.ProcessEnv=process.env,p
    points.moderatorRevalidator=channel=>bot.freshModerators(channel.id,channel.login);
    res.locals.context={
     points,byte,mirror,
-    auth:new CloudAuth(points,documents,createMemoVerifier(new Connection(process.env.SOLANA_RPC_URL?.trim()||process.env.PLOT_TEST_RPC_URL?.trim()||'https://api.devnet.solana.com','confirmed'))),
+    auth:new CloudAuth(points,documents,crossmintVerifier),
     twitch:new CloudTwitchAuth(points,documents,{clientId:env.TWITCH_CLIENT_ID??'',clientSecret:env.TWITCH_CLIENT_SECRET??'',origin:activeOrigin}),
     google:new CloudGoogleAuth(points,documents,{clientId:env.GOOGLE_CLIENT_ID??'',clientSecret:env.GOOGLE_CLIENT_SECRET,origin:activeOrigin}),
    };next();
@@ -137,16 +142,18 @@ export function cloudApp(documents:Documents,env:NodeJS.ProcessEnv=process.env,p
  });
  if(env.PLOT_ONCHAIN_TWITCH_ENABLED==='true')app.get('/api/plot/v1/markets',marketReadHandler(documents.pool,documents.namespace,plot?.chainMarketRead));
  if(plot?.intentsRouter)app.use('/api/plot/v1/intents',plot.intentsRouter);
- if(plot?.managedIntentsRouter)app.use('/api/plot/v1/pollar-intents',plot.managedIntentsRouter);
+ if(plot?.managedIntentsRouter)app.use('/api/plot/v1/managed-intents',plot.managedIntentsRouter);
  if(plot)app.use('/api/plot/v1',plotRouter(plot));
  const context=(res:express.Response)=>res.locals.context as {points:Points;byte:ByteService;mirror:ByteTwitchMirror;auth:CloudAuth;twitch:CloudTwitchAuth;google:CloudGoogleAuth};
  const isTrustedOriginHeader=(req:express.Request)=>{const o=req.get('origin');return !!o&&allowedOrigins.has(o);};
  app.get('/api/auth/config',(_req,res)=>res.json({origin:activeOrigin()}));
  app.post('/api/auth/challenge',route(async(req,res)=>{const i=z.object({address:z.string().min(32).max(44)}).parse(req.body);res.json(await context(res).auth.challenge(i.address,activeOrigin(),bearer(req)||undefined));}));
  app.post('/api/auth/verify',route(async(req,res)=>{const i=z.object({challengeId:z.string().regex(/^[a-f0-9]{64}$/),signature:z.string().max(128)}).parse(req.body);res.json(await context(res).auth.authenticate(i.challengeId,i.signature,activeOrigin()));}));
- app.post('/api/auth/pollar/challenge',route(async(_req,res)=>res.json(await context(res).auth.pollarChallenge())));
- app.post('/api/auth/pollar/verify',route(async(req,res)=>{const i=z.object({nonce:z.string().regex(/^[a-f0-9]{24}$/),signature:z.string().min(64).max(90)}).parse(req.body);res.json(await context(res).auth.pollarAuthenticate(i.nonce,i.signature));}));
- app.get('/api/pollar/config',(_req,res)=>{const publishableKey=process.env.POLLAR_PUBLISHABLE_KEY?.trim()??'';if(!publishableKey.startsWith('pub_')){res.status(503).json({error:'POLLAR_PUBLISHABLE_KEY missing'});return;}res.json({publishableKey,memoProgram:MEMO_PROGRAM.toBase58(),network:'devnet'});});
+ app.post('/api/auth/crossmint/session',route(async(req,res)=>{const i=z.object({jwt:z.string().min(20).max(8192)}).parse(req.body);res.json(await context(res).auth.crossmintSession(i.jwt));}));
+ app.post('/api/onramp/orders',route(async(req,res)=>{if(!crossmint){res.status(503).json({error:'Crossmint is not configured'});return;}const i=z.object({package:z.enum(Object.keys(PLOT_PACKAGES) as [NewPlotPackageId,...NewPlotPackageId[]]),receiptEmail:z.string().max(254)}).parse(req.body);const me=context(res).points.me(bearer(req));if(!me.wallet)throw new Error('Necesitás una wallet vinculada para cargar saldo.');res.json(await createOnrampOrder(crossmint,{wallet:me.wallet,package:i.package,receiptEmail:i.receiptEmail,balanceUnits:await usdcBalanceUnits(solanaRpc,me.wallet)}));}));
+ app.get('/api/managed-wallet/usdc-balance',route(async(req,res)=>{const me=context(res).points.me(bearer(req));if(!me.wallet)throw new Error('Necesitás una wallet vinculada.');res.set('Cache-Control','no-store').json({units:String(await usdcBalanceUnits(solanaRpc,me.wallet))});}));
+ app.get('/api/managed-wallet/blockhash',route(async(_req,res)=>{if(!crossmint){res.status(503).json({error:'Crossmint is not configured'});return;}const {blockhash,lastValidBlockHeight}=await solanaRpc.getLatestBlockhash('confirmed');res.set('Cache-Control','no-store').json({blockhash,lastValidBlockHeight});}));
+ app.get('/api/managed-wallet/config',(_req,res)=>{if(!crossmint){res.status(503).json({error:'Crossmint is not configured'});return;}res.json({provider:'crossmint',clientApiKey:crossmint.clientApiKey,environment:crossmint.environment,chain:'solana',network:'devnet'});});
  const cookieSecure=new URL(config.origin).protocol==='https:';
  const cookieName='twitch_link',cookieOptions={httpOnly:true,secure:cookieSecure,sameSite:'lax' as const,path:'/',maxAge:600000};
  const cookie=(req:express.Request)=>{const value=req.get('cookie')?.split(';').map(v=>v.trim()).find(v=>v.startsWith(cookieName+'='))?.slice(cookieName.length+1)??'';return /^[a-f0-9]{64}$/.test(value)?value:'';};
@@ -217,7 +224,7 @@ export function cloudApp(documents:Documents,env:NodeJS.ProcessEnv=process.env,p
  app.use('/api/funding',fundingRouter((_req,res)=>new Funding(context(res).points,env)));
  app.get('/api/points/me',route((req,res)=>res.json(context(res).points.me(bearer(req)))));
  if(env.PLOT_ONCHAIN_ENABLED==='true'&&plot?.twitch){
-  const streamer=(req:express.Request,res:express.Response)=>{const {points}=context(res),me=points.me(bearer(req));if(!me.wallet||!me.twitch||points.streamerChannel(me.twitch.id)?.id!==me.twitch.id)throw new Error('Se requiere una cuenta de streamer vinculada a Twitch y Pollar');return me as typeof me&{wallet:string;twitch:NonNullable<typeof me.twitch>};};
+  const streamer=(req:express.Request,res:express.Response)=>{const {points}=context(res),me=points.me(bearer(req));if(!me.wallet||!me.twitch||points.streamerChannel(me.twitch.id)?.id!==me.twitch.id)throw new Error('Se requiere una cuenta de streamer vinculada a Twitch y a una wallet');return me as typeof me&{wallet:string;twitch:NonNullable<typeof me.twitch>};};
   app.post('/api/plot/manage/create',route(async(req,res)=>{
    const me=streamer(req,res),i=z.object({title:z.string().trim().min(1).max(140),options:z.array(z.string().trim().min(1).max(60)).min(2).max(6),durationSeconds:z.number().int().min(30).max(86400),intentId:z.string().min(8).max(120)}).strict().parse(req.body);
    const prediction='plot-'+createHash('sha256').update(JSON.stringify([me.id,i.intentId])).digest('hex'),outcomes=i.options.map((_,n)=>String(n)),labels=Object.fromEntries(outcomes.map((id,n)=>[id,i.options[n]]));

@@ -2,7 +2,7 @@ import type {PlotAccount} from './plot-account-client.js';
 import type {PlotReadMarket} from './plot-read-client.js';
 import type {IntentState} from './plot-intent-client.js';
 import type {SolPurchase} from './sol-purchase.js';
-import type {PollarActionClient} from './pollar-actions.js';
+import type {ManagedWalletClient} from './managed-wallet.js';
 
 export type PlotPackageId='small'|'medium';
 export type PlotPackageOffer={id:PlotPackageId;plot:string;lamports:string|null;usdc:string|null};
@@ -41,7 +41,7 @@ export interface PlotClaimInput {
 export interface PlotUiActions {
  selectWallet(walletId:string):Promise<void>;
  login(walletId?:string):Promise<void>;
- loginWithSession(session:{wallet:string;token:string;client:PollarActionClient}):Promise<void>;
+ loginWithSession(session:{wallet:string;token:string;client:ManagedWalletClient}):Promise<void>;
  disconnect():Promise<void>;
  refresh():Promise<void>;
  startPurchase(pack:PlotPackageId,currency?:'SOL'|'USDC'):Promise<void>;

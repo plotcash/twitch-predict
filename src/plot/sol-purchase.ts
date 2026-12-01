@@ -8,7 +8,7 @@ import {PLOT_PACKAGES,type NewPlotPackageId} from './packages.js';
 
 export {formatSol};
 const memoProgram=new PublicKey('MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr');
-export type SolPurchase={key:string;package:'small'|'medium'|NewPlotPackageId;currency?:'SOL'|'USDC';stage:'creating'|'pending'|'quoted'|'signed'|'submitted'|'finalized'|'expired_absent';orderId?:string;broadcastOutcome?:'not_sent'|'unknown'|'preflight_rejected';quote?:{transaction:string;recipient:string;lamports:string;expiresAt:string};signed?:string;signature?:string};
+export type SolPurchase={key:string;/** Managed wallets: the provider's id for the payment, to ask whether it was ever sent. */providerRef?:string;package:'small'|'medium'|NewPlotPackageId;currency?:'SOL'|'USDC';stage:'creating'|'pending'|'quoted'|'signed'|'submitted'|'finalized'|'expired_absent';orderId?:string;broadcastOutcome?:'not_sent'|'unknown'|'preflight_rejected';quote?:{transaction:string;recipient:string;lamports:string;expiresAt:string};signed?:string;signature?:string};
 export class DefinitivePreflightError extends Error {}
 export interface SolPurchaseWallet {connect():Promise<{publicKey:PublicKey}>;signTransaction(tx:Transaction):Promise<Transaction>}
 export interface SolPurchaseBroadcast {send(bytes:Uint8Array):Promise<string>;expiredAbsent(signature:string,blockhash:string):Promise<boolean>}

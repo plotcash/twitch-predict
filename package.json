@@ -26,10 +26,10 @@
   "license": "ISC",
   "type": "module",
   "dependencies": {
+    "@crossmint/client-sdk-react-ui": "^5.5.1",
+    "@crossmint/server-sdk": "^1.2.105",
     "@noble/curves": "1.9.7",
     "@paper-design/shaders": "0.0.82",
-    "@pollar/core": "^0.12.1-rc.32",
-    "@pollar/react": "^0.12.1-rc.32",
     "@radix-ui/react-slot": "^1.5.0",
     "@solana/kit": "^6.10.0",
     "@solana/wallet-standard-features": "^1.5.0",

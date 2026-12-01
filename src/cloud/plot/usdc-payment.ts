@@ -1,6 +1,7 @@
 import {PublicKey,type Connection,type ParsedTransactionWithMeta} from '@solana/web3.js';
 import type {Pool} from 'pg';
 import type {PaymentOrder,PaymentProvider} from './payment.js';
+import {parsedExecution} from './swig-execution.js';
 
 export const USDC_DEVNET='4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU';
 const TOKEN_PROGRAM=new PublicKey('TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA');
@@ -14,11 +15,10 @@ export interface UsdcPaymentTerms{id:string;wallet:string;recipient:string;mint:
 /** Call only with getParsedTransaction(signature,{commitment:'finalized'}). */
 export function verifyFinalizedUsdcPayment(tx:ParsedTransactionWithMeta|null,terms:UsdcPaymentTerms):void{
   if(!tx||!tx.meta||tx.meta.err||tx.blockTime==null||tx.blockTime*1000>terms.expiresAt||tx.blockTime*1000<terms.createdAt-1000)throw new Error('Payment not finalized within order validity');
-  const accounts=tx.transaction.message.accountKeys;
-  if(!accounts.some(account=>account.pubkey.toBase58()===terms.wallet&&account.signer))throw new Error('Wrong payer');
   const source=ata(terms.wallet,terms.mint).toBase58(),destination=ata(terms.recipient,terms.mint).toBase58();
   let transfer=false,memo:string|undefined;
-  for(const instruction of tx.transaction.message.instructions){
+  // Top-level signer, or a Swig smart wallet whose transfer runs by CPI (see swig-execution).
+  for(const instruction of parsedExecution(tx,terms.wallet,'Wrong payer')){
     if('parsed' in instruction&&instruction.programId.equals(TOKEN_PROGRAM)){
       if(transfer)throw new Error('Unexpected instructions');
       const parsed=instruction.parsed as {type?:string;info?:{mint?:string;authority?:string;source?:string;destination?:string;tokenAmount?:{amount?:string}}};

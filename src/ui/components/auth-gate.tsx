@@ -2,8 +2,7 @@ import {mobileBrowser} from '../lib/phantom-browser.js';
 import {startPhantomMobile} from '../lib/phantom-mobile.js';
 import {PhantomHandoff} from './phantom-handoff.js';
 import {useEffect,useRef,useState} from 'react';
-import {PollarProvider} from '@pollar/react';
-import {PollarLoginButton} from '../pollar-login-button.js';
+import {ManagedLoginButton} from '../managed-login-button.js';
 import {PlotMascot} from './plot.js';
 
 type Provider={isPhantom?:boolean;connect():Promise<{publicKey:{toString():string}}>;signMessage(message:Uint8Array,display:string):Promise<{signature:Uint8Array;publicKey?:{toString():string}}>};
@@ -36,8 +35,6 @@ export async function connectProvider(provider:'twitch'|'google'|'phantom',optio
 }
 /** The one sign-in surface. It used to live on /onboarding; the app renders it inline. */
 export function AuthGate({onSignedIn}:{onSignedIn:()=>Promise<void>|void}){
- const [pollarKey,setPollarKey]=useState('');
- useEffect(()=>{let live=true;void fetch('/api/pollar/config').then(async r=>r.ok?r.json():null).then((x:{publishableKey?:string}|null)=>{if(live&&x?.publishableKey?.startsWith('pub_'))setPollarKey(x.publishableKey);}).catch(()=>{});return()=>{live=false;};},[]);
  const [phase,setPhase]=useState('ready'),[error,setError]=useState(''),[installed,setInstalled]=useState(!!phantomWallet()?.isPhantom),[missingPhantom,setMissingPhantom]=useState(false);
  const social=async(social:'twitch'|'google')=>{
   setError('');setPhase('connecting');
@@ -88,7 +85,7 @@ export function AuthGate({onSignedIn}:{onSignedIn:()=>Promise<void>|void}){
    {/* Mobile browsers have no injected wallet: hand off to the Phantom app and return via deep link. */}
    <button type="button" disabled={busy} onClick={()=>{if(!installed&&!phantomWallet()?.isPhantom&&mobileBrowser()){startPhantomMobile(null);return;}void connect();}}>{busy?'Connecting…':'Continue with Phantom'}</button>
    {!installed&&missingPhantom&&<PhantomHandoff className="auth-phantom" allowMobile={false} showIcon/>}
-   {pollarKey?<PollarProvider client={{apiKey:pollarKey}}><PollarLoginButton busy={busy} onSession={async session=>{localStorage.setItem('pointsToken',session.token);localStorage.setItem('plotLoginMethod','pollar');await finish();}}/></PollarProvider>:<p role="status">Acceso con Pollar no disponible.</p>}
+   <ManagedLoginButton busy={busy} onSession={async session=>{const previous=localStorage.getItem('pointsToken');if(previous&&previous!==session.token)localStorage.setItem('previousPointsToken',previous);localStorage.setItem('pointsToken',session.token);localStorage.setItem('plotLoginMethod','crossmint');await finish();}}/>
   </div>
   {error&&<p className="auth-error" role="alert">{error}</p>}
  </section>;

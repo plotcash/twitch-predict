@@ -60,3 +60,11 @@
 .phone-funding .funding-purchase>button{align-self:stretch}
 
 .phone-funding .funding-package input{position:absolute;top:12px;right:12px}
+
+/* One purchase card: same type family as the page title, payment choice as full-width rows. */
+.phone-funding .funding-panel :is(h2,legend){font-family:Inter,system-ui,sans-serif}
+.phone-funding .funding-panel h2{font-weight:600;letter-spacing:-.01em}
+.phone-funding .funding-panel .funding-payment{display:grid;gap:8px;margin:16px 0}
+.phone-funding .funding-panel .funding-payment label{display:flex;margin:0;padding:0 12px;border:1px solid rgb(255 255 255 / .14);border-radius:12px}
+.phone-funding .funding-panel .funding-payment label:has(input:checked){border-color:var(--accent)}
+.phone-funding .funding-panel .funding-actions{display:grid;gap:10px}

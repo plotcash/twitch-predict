@@ -1,8 +1,7 @@
 import {createHash,randomUUID} from 'node:crypto';
 import {readFileSync} from 'node:fs';
-import {Buffer} from 'node:buffer';
 import {PublicKey,type Connection,type VersionedTransactionResponse} from '@solana/web3.js';
-import bs58 from 'bs58';
+import {compiledExecution} from './swig-execution.js';
 import type {Pool} from 'pg';
 import type {SponsorDependencies,SponsorOperation} from '../../plot/sponsor.js';
 
@@ -32,34 +31,25 @@ function canonical(value:unknown):string{
   throw new Error('Unsupported JSON value');
 }
 
-/** A managed wallet submits its own transaction, so the stored instruction must match on-chain. */
+/**
+ * A managed wallet submits its own transaction, so the stored instruction must match on-chain.
+ * Keypair wallets sign it top-level; Swig smart wallets (Crossmint) run it by CPI, see swig-execution.
+ */
 export function verifyManagedIntent(tx:VersionedTransactionResponse|null,expected:ManagedIntentProof):void{
   if(!tx||!tx.meta||tx.meta.err||tx.blockTime==null)throw new Error('La transacción no está confirmada.');
   const at=tx.blockTime*1000;
   if(at>expected.expiresAt||at<expected.createdAt-1000)throw new Error('La transacción quedó fuera de la vigencia.');
-  const message=tx.transaction.message as unknown as {
-    accountKeys?:PublicKey[];staticAccountKeys?:PublicKey[];
-    instructions?:{programIdIndex:number;accounts:number[];data:Uint8Array|string}[];
-    compiledInstructions?:{programIdIndex:number;accounts?:number[];accountKeyIndexes?:number[];data:Uint8Array|string}[];
-    isAccountSigner?:(index:number)=>boolean;
-  };
-  const keys=message.accountKeys??message.staticAccountKeys??[];
-  const instructions=(message.compiledInstructions??message.instructions??[]).map(instruction=>{
-    const raw=instruction as {programIdIndex:number;accounts?:number[];accountKeyIndexes?:number[];data:Uint8Array|string};
-    return {programIdIndex:raw.programIdIndex,accounts:raw.accounts??raw.accountKeyIndexes??[],data:raw.data};
-  });
-  const isSigner=(index:number)=>message.isAccountSigner?.(index)===true;
-  const walletIndex=keys.findIndex((key,index)=>key.toBase58()===expected.wallet&&isSigner(index));
-  if(walletIndex<0)throw new Error('La wallet no firmó la transacción.');
-  const matches=instructions.filter(instruction=>keys[instruction.programIdIndex]?.toBase58()===expected.programId);
+  const execution=compiledExecution(tx,expected.wallet,'La wallet no firmó la transacción.');
+  const matches=execution.instructions.filter(instruction=>instruction.programId===expected.programId);
   if(matches.length!==1)throw new Error('La transacción no ejecutó la instrucción esperada.');
   const [instruction]=matches;
-  const data=typeof instruction.data==='string'?bs58.decode(instruction.data):instruction.data;
-  if(Buffer.from(data).toString('base64')!==expected.data)throw new Error('Los argumentos no coinciden.');
+  if(instruction.data.toString('base64')!==expected.data)throw new Error('Los argumentos no coinciden.');
   if(instruction.accounts.length!==expected.accounts.length)throw new Error('Las cuentas no coinciden.');
   for(let index=0;index<instruction.accounts.length;index++){
     const key=instruction.accounts[index],want=expected.accounts[index];
-    if(keys[key]?.toBase58()!==want.pubkey||isSigner(key)!==want.isSigner)throw new Error('Las cuentas no coinciden.');
+    if(key!==want.pubkey)throw new Error('Las cuentas no coinciden.');
+    // CPI carries no signer flags; the program itself rejects an unsigned owner (see swig-execution).
+    if(!execution.swig&&execution.isSigner(key)!==want.isSigner)throw new Error('Las cuentas no coinciden.');
   }
 }
 

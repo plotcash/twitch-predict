@@ -11,7 +11,7 @@ import type {PlotStorage} from './storage.js';
 import {accountFinalized,claimAvailable,predictionAvailable} from './plot-action-guards.js';
 import {apiSolBroadcaster} from './sol-broadcast.js';
 import {SolPurchaseClient,type SolPurchase,type SolPurchaseBroadcast} from './sol-purchase.js';
-import {PollarIntentClient,PollarPurchaseClient,validatePollarInstruction,type PollarActionClient} from './pollar-actions.js';
+import {ManagedIntentClient,ManagedPurchaseClient,validateManagedInstruction,type ManagedWalletClient} from './managed-wallet.js';
 import {
  isDecimalU64,
  validateClaimArgs,
@@ -67,10 +67,10 @@ type ActiveSession={
  wallet:string;
  adapter:PlotUnifiedWallet;
  account:PlotAccountClient;
- intents:PlotIntentController|PollarIntentClient;
- solPurchase:SolPurchaseClient|PollarPurchaseClient;
- usdcPurchase:PollarPurchaseClient|null;
- purchase:SolPurchaseClient|PollarPurchaseClient;
+ intents:PlotIntentController|ManagedIntentClient;
+ solPurchase:SolPurchaseClient|ManagedPurchaseClient;
+ usdcPurchase:ManagedPurchaseClient|null;
+ purchase:SolPurchaseClient|ManagedPurchaseClient;
 };
 
 /** Browser PLOT session, purchase, prediction, and claim coordinator. */
@@ -140,23 +140,23 @@ export class PlotClientController {
   return this.refresh();
  }
 
- async loginWithSession(input:{wallet:string;token:string;client?:PollarActionClient}):Promise<PlotControllerSnapshot> {
+ async loginWithSession(input:{wallet:string;token:string;client?:ManagedWalletClient}):Promise<PlotControllerSnapshot> {
   if(!this.options.base)throw new Error('Configurá primero el servidor en Conexión.');
-  if(!/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(input.wallet)||!/^[a-f0-9]{64}$/.test(input.token))throw new Error('La sesión de Pollar no es válida.');
+  if(!/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(input.wallet)||!/^[a-f0-9]{64}$/.test(input.token))throw new Error('La sesión de la wallet gestionada no es válida.');
   const {wallet,token,client}=input;
   const adapter={
    connect:async()=>({publicKey:new PublicKey(wallet)}),
-   signMessage:async()=>{throw new Error('La sesión de Pollar no firma mensajes.');},
-   signTransaction:async()=>{throw new Error('La sesión de Pollar no firma transacciones; usá sus acciones.');},
+   signMessage:async()=>{throw new Error('La wallet gestionada no firma mensajes.');},
+   signTransaction:async()=>{throw new Error('La wallet gestionada no firma transacciones; usá sus acciones.');},
   } as unknown as PlotUnifiedWallet;
   const transport=plotTransport(this.options.base,()=>Promise.resolve(token),(url,init)=>this.fetcher(url,init));
   const scope=encodeScope(this.options.base,wallet);
   this.readOnly=!client;
-  const solPurchase=client?new PollarPurchaseClient(this.options.stateStore,transport,scope,wallet,client):new SolPurchaseClient(this.options.stateStore,transport,scope,wallet,adapter,{send:async():Promise<string>=>{throw new Error('Sesión sin firma.');},expiredAbsent:async():Promise<boolean>=>{throw new Error('Sesión sin firma.');}});
-  const usdcPurchase=client?new PollarPurchaseClient(this.options.stateStore,transport,scope,wallet,client,'USDC','4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU'):null;
+  const solPurchase=client?new ManagedPurchaseClient(this.options.stateStore,transport,scope,wallet,client):new SolPurchaseClient(this.options.stateStore,transport,scope,wallet,adapter,{send:async():Promise<string>=>{throw new Error('Sesión sin firma.');},expiredAbsent:async():Promise<boolean>=>{throw new Error('Sesión sin firma.');}});
+  const usdcPurchase=client?new ManagedPurchaseClient(this.options.stateStore,transport,scope,wallet,client,'USDC','4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU'):null;
   const pendingUsdc=await usdcPurchase?.state();
   const purchase=pendingUsdc&&!['finalized','expired_absent'].includes(pendingUsdc.stage)?usdcPurchase!:solPurchase;
-  this.active={wallet,adapter,account:new PlotAccountClient(transport,wallet),intents:client?new PollarIntentClient(this.options.stateStore,transport,scope,wallet,client,(ix,request)=>validatePollarInstruction(ix,request,this.options.signingPolicy())):new PlotIntentController(this.options.stateStore,new PlotHttpIntentApi(transport),{sign:async():Promise<string>=>{throw new Error('Sesión sin firma.');}},scope),solPurchase,usdcPurchase,purchase};
+  this.active={wallet,adapter,account:new PlotAccountClient(transport,wallet),intents:client?new ManagedIntentClient(this.options.stateStore,transport,scope,wallet,client,(ix,request)=>validateManagedInstruction(ix,request,this.options.signingPolicy())):new PlotIntentController(this.options.stateStore,new PlotHttpIntentApi(transport),{sign:async():Promise<string>=>{throw new Error('Sesión sin firma.');}},scope),solPurchase,usdcPurchase,purchase};
   // The session is already valid; a failing read must not undo the login.
   try{return await this.refresh();}catch{return this.snapshot();}
  }

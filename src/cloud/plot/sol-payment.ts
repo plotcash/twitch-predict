@@ -1,5 +1,6 @@
 import {PublicKey,SendTransactionError,SystemInstruction,SystemProgram,Transaction,TransactionInstruction,type ParsedTransactionWithMeta} from '@solana/web3.js';
 import bs58 from 'bs58';
+import {parsedExecution} from './swig-execution.js';
 
 const MEMO_PROGRAM=new PublicKey('MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr');
 export class SolPreflightRejectedError extends Error {}
@@ -19,11 +20,10 @@ export function prepareSolPayment(terms:SolPaymentTerms,blockhash:string):Transa
 /** Call only with getParsedTransaction(signature, {commitment:'finalized'}). */
 export function verifyFinalizedSolPayment(tx:ParsedTransactionWithMeta|null,terms:SolPaymentTerms):void {
  if(!tx||!tx.meta||tx.meta.err||tx.blockTime==null||tx.blockTime*1000>terms.expiresAt||tx.blockTime*1000<terms.createdAt-1000)throw new Error('Payment not finalized within order validity');
- const accounts=tx.transaction.message.accountKeys;
- // The fee payer may be the app's gas wallet (managed wallets), so the payer is the transfer source.
- if(!accounts.some(account=>account.pubkey.toBase58()===terms.wallet&&account.signer))throw new Error('Wrong payer');
- const instructions=tx.transaction.message.instructions;
- // Managed wallets (Pollar) add a ComputeBudget instruction and send no order memo, so
+ // The fee payer may be a gas wallet (managed wallets), so the payer is the transfer source:
+ // a top-level signer, or a Swig smart wallet whose transfer runs by CPI (see swig-execution).
+ const instructions=parsedExecution(tx,terms.wallet,'Wrong payer');
+ // Managed wallets (Crossmint) add a ComputeBudget instruction and send no order memo, so
  // pick the single system transfer and treat the memo as optional.
  const compute='ComputeBudget111111111111111111111111111111';
  let transfer:ParsedTransactionWithMeta['transaction']['message']['instructions'][number]|undefined,memo:ParsedTransactionWithMeta['transaction']['message']['instructions'][number]|undefined;

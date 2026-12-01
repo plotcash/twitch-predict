@@ -1,6 +1,6 @@
 # PLOT on-chain: integración de prueba
 
-El modo PLOT usa una mint Token-2022 no transferible y mantiene sus saldos separados del ledger retirable y de Byte. Este documento conserva evidencia y comandos de distintas etapas. Además del proveedor mock de los harnesses, el código incluye proveedores de pago SOL y USDC en devnet; consultá [Pollar](pollar-integration.md) para el flujo actual. Hay evidencia de prueba en devnet por HTTP, detallada más abajo. El ID del IDL versionado es el del validador local; para una instancia devnet se debe fijar y verificar también el hash del binario desplegado.
+El modo PLOT usa una mint Token-2022 no transferible y mantiene sus saldos separados del ledger retirable y de Byte. Este documento conserva evidencia y comandos de distintas etapas. Además del proveedor mock de los harnesses, el código incluye proveedores de pago SOL y USDC en devnet; consultá [Crossmint](crossmint-integration.md) para el flujo actual de wallet gestionada. Hay evidencia de prueba en devnet por HTTP, detallada más abajo. El ID del IDL versionado es el del validador local; para una instancia devnet se debe fijar y verificar también el hash del binario desplegado.
 
 ## Validación local
 

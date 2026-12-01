@@ -1,4 +1,4 @@
 import {createRoot} from 'react-dom/client';
-import {PhantomFunding} from '../../src/ui/phantom-funding.js';
+import {PlotPurchaseExperience} from '../../src/ui/plot-funding-panel.js';
 localStorage.setItem('pointsToken','a'.repeat(64));
-createRoot(document.getElementById('root')!).render(<PhantomFunding/>);
+createRoot(document.getElementById('root')!).render(<PlotPurchaseExperience managed={{ready:false,client:null}} checkout={()=>null}/>);

@@ -5,7 +5,7 @@ import {Keypair,PublicKey} from '@solana/web3.js';
 import {buildIdlPlotInstruction,type PlotIdl} from '../src/plot/instructions.js';
 
 test('on-chain bet recovers a lost registration response without signing twice',async({page})=>{
- const bundle=await build({entryPoints:['tests/fixtures/plot-market-harness.tsx'],bundle:true,platform:'browser',format:'esm',write:false,define:{'process.env.NODE_ENV':'"production"'}});
+ const bundle=await build({entryPoints:['tests/fixtures/plot-market-harness.tsx'],bundle:true,platform:'browser',format:'esm',write:false,alias:{crypto:'./src/ui/shims/node-crypto.ts'},define:{'process.env.NODE_ENV':'"production"'}});
  const wallet=Keypair.generate().publicKey,program=new PublicKey('6sj6Mq8obPN8yBbsU2fd68aNoVpjjXF8UPhsT3QQxr3C'),mint=new PublicKey('BTvdvF5UUeL7Et8VDH9WfaWfrAcAVSoKkD6rfZNPpVQE');
  const idl=JSON.parse(readFileSync('tests/fixtures/plot/idl-ae18a73.json','utf8')) as PlotIdl;idl.address=program.toBase58();
  const identity='a'.repeat(64);let submits=0,confirmed=false,resolved=false,claimed=false;
@@ -17,7 +17,7 @@ test('on-chain bet recovers a lost registration response without signing twice',
   if(u.pathname.endsWith('/markets'))json={markets:[resolved?{...market,twitchStatus:'resolved',chainStatus:'resolved',winnerId:'yes',streamerFee:'5',treasuryFee:'5'}:market]};
   else if(u.pathname.endsWith('/packages'))json={packages:[]};
   else if(u.pathname.endsWith('/account'))json={wallet:wallet.toBase58(),balance:claimed?'1090':confirmed?'900':'1000',readStatus:'finalized',positions:confirmed?[{marketId:market.id,optionId:'yes',optionIndex:0,sequence:'1',stake:'100',payout:resolved?'190':null,claimed,chainStatus:resolved?'resolved':'open'}]:[]};
-  else if(u.pathname.endsWith('/pollar-intents')){
+  else if(u.pathname.endsWith('/managed-intents')){
    const operation=(route.request().postDataJSON() as {operation:'place_prediction'|'claim'}).operation;
    const ix=buildIdlPlotInstruction(idl,program,operation==='claim'?{operation,owner:wallet,mint,marketIdentity:Buffer.from(identity,'hex'),existingPosition:true}:{operation,owner:wallet,payer:wallet,allowOwnerPayer:true,mint,marketIdentity:Buffer.from(identity,'hex'),existingPosition:false,option:0,amount:100n,sequence:0n});
    json={id:'intent-id',status:'prepared',expiresAt:new Date(Date.now()+60000).toISOString(),instruction:{programId:program.toBase58(),accounts:ix.keys.map(k=>({pubkey:k.pubkey.toBase58(),isSigner:k.isSigner,isWritable:k.isWritable})),data:ix.data.toString('base64')}};
@@ -35,13 +35,13 @@ test('on-chain bet recovers a lost registration response without signing twice',
  await expect(page.getByRole('button',{name:'Cobrado'})).toBeDisabled();expect(submits).toBe(3);expect(await page.evaluate(()=>(window as unknown as {plotTestCalls:number}).plotTestCalls)).toBe(2);
 });
 
-test('a restored Pollar wallet does not hijack a Phantom session',async({page})=>{
- const bundle=await build({entryPoints:['tests/fixtures/plot-market-harness.tsx'],bundle:true,platform:'browser',format:'esm',write:false,define:{'process.env.NODE_ENV':'"production"'}});
+test('a restored managed wallet does not hijack a Phantom session',async({page})=>{
+ const bundle=await build({entryPoints:['tests/fixtures/plot-market-harness.tsx'],bundle:true,platform:'browser',format:'esm',write:false,alias:{crypto:'./src/ui/shims/node-crypto.ts'},define:{'process.env.NODE_ENV':'"production"'}});
  const wallet=Keypair.generate().publicKey.toBase58(),other=Keypair.generate().publicKey.toBase58();let calls=0;
  await page.route('**/plot-test-harness.js',route=>route.fulfill({contentType:'application/javascript',body:bundle.outputFiles[0].text}));
  await page.route('**/plot-test-harness?*',route=>route.fulfill({contentType:'text/html',body:'<div id="root"></div><script type="module" src="/plot-test-harness.js"></script>'}));
  await page.route('**/api/plot/v1/**',async route=>{calls++;await route.fulfill({json:{markets:[],packages:[]}});});
- await page.goto(`/plot-test-harness?wallet=${wallet}&pollarWallet=${other}&method=phantom`);
+ await page.goto(`/plot-test-harness?wallet=${wallet}&managedWallet=${other}&method=phantom`);
  await expect(page.getByRole('button',{name:'Connect Phantom to bet'})).toBeVisible();
  await expect(page.getByText(/no coincide|does not match/i)).toHaveCount(0);
  expect(calls).toBe(0);

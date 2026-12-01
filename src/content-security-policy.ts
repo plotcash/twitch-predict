@@ -1,7 +1,10 @@
 // Paper Shaders 0.0.82 injects this fixed stylesheet when mounting its first canvas.
 // Keep the hash tied to the installed stylesheet; tests detect dependency drift.
 const paperShaderStyle="'sha256-bcX2M6hOeEgeI9Ttj3KtXWZuoRsKenyQAlXswSnLakA='";
-export const contentSecurityPolicy=`default-src 'self'; script-src 'self'; style-src 'self' ${paperShaderStyle}; img-src 'self' data: https://*.pollar.xyz https://lh3.googleusercontent.com; connect-src 'self' https://sdk.api.pollar.xyz https://hub.api.pollar.xyz https://server.api.pollar.xyz wss://sdk.api.pollar.xyz; frame-src 'self' https://hub.api.pollar.xyz https://accounts.google.com https://dashboard.pollar.xyz; frame-ancestors 'none'`;
+// Crossmint's UI uses Emotion: it mounts one empty <style> and adds rules through CSSOM
+// (insertRule), which CSP does not gate. Only the empty element needs allowing (sha256 of "").
+export const emotionEmptyStyle="'sha256-47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU='";
+export const contentSecurityPolicy=`default-src 'self'; script-src 'self'; style-src 'self' ${paperShaderStyle} ${emotionEmptyStyle}; img-src 'self' data: https://*.crossmint.com https://lh3.googleusercontent.com; connect-src 'self' https://staging.crossmint.com https://www.crossmint.com https://*.crossmint.com wss://*.crossmint.com https://staging.devicekey.store https://devicekey.store; frame-src 'self' https://staging.crossmint.com https://www.crossmint.com https://*.crossmint.com https://staging.devicekey.store https://devicekey.store https://accounts.google.com; frame-ancestors 'none'`;
 
 // public/pitch/index.html is one offline file: an inline stylesheet, style attributes,
 // one inline script, and data: fonts and images. Style attributes cannot be hashed, so

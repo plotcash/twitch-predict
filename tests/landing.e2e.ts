@@ -10,7 +10,7 @@ test('landing uses current balloon artwork and previews a prediction locally',as
   await expect(page.locator('.plot-balloon-wordmark')).toHaveAttribute('data-renderer','balloon');
   await expect(page.locator('.plot-latex-field')).toHaveCount(0);
   await expect(page.locator('body')).toHaveCSS('background-color','rgb(0, 0, 0)');
-  await expect(page.locator('.landing-header img')).toHaveAttribute('src','/brand/plot-logo-transparent.png');
+  await expect(page.locator('.landing-header img')).toHaveAttribute('src','/brand/plot-logo.webp');
   const fade=()=>page.locator('.landing').evaluate(el=>{const style=getComputedStyle(el,'::before');return {animation:style.animationName,pointer:style.pointerEvents,background:style.backgroundImage};});
   expect(await fade()).toMatchObject({animation:'none',pointer:'none'});
   expect((await fade()).background).toContain('radial-gradient');

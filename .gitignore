@@ -14,7 +14,6 @@ data
 # Local visual audit screenshots and reports
 .taste-skill/before/
 .taste-skill/after/
-public/byte-ui.js
 
 .taste-skill/catalog/
 .taste-skill/final/

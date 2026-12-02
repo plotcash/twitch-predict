@@ -1,0 +1,10 @@
+class LolListSummonerMatches: data
+class Data: game_history
+class GameHistory: id,created_at,game_type,game_length_second,participants,teams
+class Participant: summoner,champion_name,team_key,stats
+class Summoner: puuid,game_name,tagline
+class Stats: kill,death,assist,result
+class Team: key,game_stat
+class GameStat: is_win
+
+LolListSummonerMatches(Data([GameHistory("m_eaDVNbCj-PJl0HG2MskNDjLMeO0tzpeHjxSn4RXwE=","2026-10-17T01:53:14+09:00","SOLORANKED",1011,[Participant(Summoner("XbXYoWgmpJEwCvxzt9B5vtVZCf6HyqDKd1vSLULuOzKY22q2NMirjt3u75JjyUZumP7RMXU07pPNGQ","Hide on bush","KR1"),"Galio","RED",Stats(7,4,6,"WIN"))],[Team("BLUE",GameStat(false)),Team("RED",GameStat(true))]),GameHistory("m_eaDVNbCj8fhZnFEy8EanqUBywfuG3cvwZe5G7zOTQ=","2026-10-17T01:32:01+09:00","SOLORANKED",1452,[Participant(Summoner("XbXYoWgmpJEwCvxzt9B5vtVZCf6HyqDKd1vSLULuOzKY22q2NMirjt3u75JjyUZumP7RMXU07pPNGQ","Hide on bush","KR1"),"LeBlanc","BLUE",Stats(2,6,2,"LOSE"))],[Team("BLUE",GameStat(false)),Team("RED",GameStat(true))]),GameHistory("m_eaDVNbCj8_oFP874Fq88zDtGSiDrLbFikrlI4QD0I=","2026-10-17T00:02:12+09:00","SOLORANKED",1479,[Participant(Summoner("XbXYoWgmpJEwCvxzt9B5vtVZCf6HyqDKd1vSLULuOzKY22q2NMirjt3u75JjyUZumP7RMXU07pPNGQ","Hide on bush","KR1"),"Rumble","BLUE",Stats(8,4,9,"WIN"))],[Team("BLUE",GameStat(true)),Team("RED",GameStat(false))]),GameHistory("m_eaDVNbCj_Cbr3C4EAVU43xi6hmJv_eu5b_R7GkyAI=","2026-10-16T01:28:10+09:00","SOLORANKED",916,[Participant(Summoner("XbXYoWgmpJEwCvxzt9B5vtVZCf6HyqDKd1vSLULuOzKY22q2NMirjt3u75JjyUZumP7RMXU07pPNGQ","Hide on bush","KR1"),"Annie","BLUE",Stats(7,2,0,"WIN"))],[Team("BLUE",GameStat(true)),Team("RED",GameStat(false))]),GameHistory("m_eaDVNbCj-hoS3Fwq830pK3j4mG-Tm566aP5sJDDHc=","2026-10-16T01:03:17+09:00","SOLORANKED",1567,[Participant(Summoner("XbXYoWgmpJEwCvxzt9B5vtVZCf6HyqDKd1vSLULuOzKY22q2NMirjt3u75JjyUZumP7RMXU07pPNGQ","Hide on bush","KR1"),"Rell","BLUE",Stats(0,4,20,"WIN"))],[Team("BLUE",GameStat(true)),Team("RED",GameStat(false))])]))

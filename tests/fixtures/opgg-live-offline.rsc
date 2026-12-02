@@ -1,0 +1,1 @@
+UpB4H5x_6Gov7SuqjsNihoIgELyi0Rgj_YK3ZoUaIouItU6qxq64xrNPWATA:en",{"puuid":"ge-lO85RDugGBfW1uVUpB4H5x_6Gov7SuqjsNihoIgELyi0Rgj_YK3ZoUaIouItU6qxq64xrNPWATA","region":"las","locale":"en","periodic":true,"initialResult":{"data":"$undefined","fetchedAt":1796218203320}]]

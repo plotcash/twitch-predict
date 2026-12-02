@@ -1,0 +1,94 @@
+/* Operator page for LoL markets (/operador/lol). Mobile first: designed at 360 px, checked at 320 px. */
+:root{--lol-bg:#080808;--lol-surface:#141210;--lol-surface-2:#1f1b18;--lol-line:#2a2522;--lol-text:#f4f0ed;--lol-muted:#b1aaa5;--lol-accent:#ff9c78;--lol-live:#7fd7a6;--lol-warn:#ffcf70;--lol-error:#ff8f9f;color-scheme:dark}
+html,body{margin:0;background:var(--lol-bg);color:var(--lol-text)}
+*{box-sizing:border-box}
+.lol-page{max-width:640px;margin:0 auto;padding:calc(16px + env(safe-area-inset-top)) max(16px,env(safe-area-inset-right)) calc(112px + env(safe-area-inset-bottom)) max(16px,env(safe-area-inset-left));font:14px/1.5 Inter,system-ui,sans-serif;font-variant-numeric:tabular-nums}
+.lol-page h1{font-size:22px;font-weight:600;letter-spacing:-.3px;margin:0}
+.lol-page h2{font-size:17px;font-weight:600;margin:0;overflow-wrap:anywhere}
+.lol-page p{margin:0}
+.lol-page a{color:var(--lol-accent)}
+.lol-page-head{display:flex;justify-content:space-between;align-items:flex-start;gap:12px;margin-bottom:16px}
+.lol-page-head p{color:var(--lol-muted);margin-top:4px}
+.lol-list{display:grid;gap:12px}
+.lol-empty{color:var(--lol-muted);padding:24px 16px;border:1px dashed var(--lol-line);border-radius:16px;text-align:center}
+.lol-card{background:var(--lol-surface);border:1px solid var(--lol-line);border-radius:20px;padding:16px;display:grid;gap:12px;min-width:0}
+.lol-card-head{display:flex;justify-content:space-between;align-items:flex-start;gap:10px}
+.lol-card-head a{display:inline-flex;align-items:center;min-height:44px;font-size:12px;text-decoration:none;color:var(--lol-muted)}
+.lol-state{display:inline-flex;align-items:center;gap:6px;flex-shrink:0;font-size:12px;font-weight:600;padding:5px 10px;border-radius:999px;background:var(--lol-surface-2);color:var(--lol-muted);white-space:nowrap}
+.lol-state[data-tone=open]{color:var(--lol-accent)}
+.lol-state[data-tone=playing]{color:var(--lol-live)}
+.lol-state[data-tone=closed]{color:var(--lol-warn)}
+.lol-detail,.lol-hint{color:var(--lol-muted);font-size:13px}
+.lol-markets{list-style:none;margin:0;padding:0;display:grid;gap:1px;border:1px solid var(--lol-line);border-radius:12px;overflow:hidden}
+.lol-markets li{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:2px 12px;padding:6px 12px;background:var(--lol-surface-2);min-width:0}
+.lol-market-name{font-size:13px;font-weight:500;overflow-wrap:anywhere}
+.lol-market-name small{display:block;color:var(--lol-muted);font-weight:400;font-size:12px}
+.lol-market-pool{font-size:12px;color:var(--lol-muted)}
+.lol-market-pool a{display:inline-flex;align-items:center;min-height:44px;min-width:44px;justify-content:center}
+.lol-accounts{list-style:none;margin:0;padding:0;display:grid;gap:8px}
+.lol-accounts li{display:grid;gap:2px;padding:10px 12px;background:var(--lol-surface-2);border-radius:12px;min-width:0}
+.lol-account-name{font-weight:500;overflow-wrap:anywhere}
+.lol-account-name small{color:var(--lol-muted);font-weight:400}
+.lol-muted,.lol-playing,.lol-warning,.lol-ok{display:inline-flex;align-items:center;gap:6px;font-size:12px;color:var(--lol-muted)}
+.lol-playing{color:var(--lol-live)}
+.lol-warning{color:var(--lol-warn)}
+.lol-ok{color:var(--lol-live)}
+.lol-last{display:flex;align-items:flex-start;gap:6px;font-size:13px;color:var(--lol-muted)}
+.lol-last svg{flex-shrink:0;margin-top:2px}
+.lol-error{display:flex;align-items:flex-start;gap:6px;font-size:13px;color:var(--lol-error);overflow-wrap:anywhere}
+.lol-error svg{flex-shrink:0;margin-top:3px}
+.lol-actions{display:grid;gap:8px}
+.lol-actions .plot-button{width:100%;min-height:44px}
+.lol-card-foot{display:flex;justify-content:space-between;align-items:center;gap:8px;border-top:1px solid var(--lol-line);padding-top:8px}
+.lol-foot-buttons{display:flex;gap:4px}
+.lol-icon-button{display:inline-grid;place-items:center;width:44px;height:44px;border:0;border-radius:999px;background:transparent;color:var(--lol-muted);flex-shrink:0}
+.lol-icon-button:hover{background:var(--lol-surface-2);color:var(--lol-text)}
+.lol-switch{display:flex;align-items:center;gap:10px;min-height:44px;cursor:pointer}
+.lol-switch input{width:22px;height:22px;accent-color:var(--lol-accent);margin:0;flex-shrink:0}
+.lol-switch small{display:block;color:var(--lol-muted);font-size:12px}
+.lol-bottom-bar{position:fixed;left:0;right:0;bottom:0;padding:12px max(16px,env(safe-area-inset-right)) calc(12px + env(safe-area-inset-bottom)) max(16px,env(safe-area-inset-left));background:linear-gradient(transparent,var(--lol-bg) 30%);display:flex;flex-direction:column;align-items:center;gap:6px}
+.lol-bottom-note{margin:0;font-size:12px;color:var(--lol-muted);text-align:center;max-width:608px}
+.lol-bottom-bar .plot-button{width:100%;max-width:608px;min-height:48px}
+.lol-form{display:grid;gap:16px}
+.lol-form-head{display:flex;justify-content:space-between;align-items:center;gap:8px}
+.lol-field{display:grid;gap:6px;border:0;padding:0;margin:0;min-width:0}
+.lol-field>span,.lol-field legend{font-size:13px;font-weight:500;padding:0}
+.lol-field small{color:var(--lol-muted);font-weight:400}
+.lol-field legend{margin-bottom:6px}
+.lol-form .plot-input,.lol-form select{width:100%;min-height:44px;font-size:16px}
+.lol-form select{background:var(--lol-surface-2);color:var(--lol-text);border:1px solid var(--lol-line);border-radius:12px;padding:0 10px}
+.lol-suggestions{list-style:none;margin:-8px 0 0;padding:4px;background:var(--lol-surface);border:1px solid var(--lol-line);border-radius:14px}
+.lol-suggestions button{display:flex;align-items:center;gap:8px;width:100%;min-height:44px;padding:6px 10px;border:0;border-radius:10px;background:transparent;color:var(--lol-text);text-align:left}
+.lol-suggestions button:hover{background:var(--lol-surface-2)}
+.lol-suggestions small{color:var(--lol-muted);margin-right:auto}
+.lol-account-row{display:grid;gap:8px;padding:12px;background:var(--lol-surface);border:1px solid var(--lol-line);border-radius:14px}
+.lol-account-inputs{display:grid;grid-template-columns:minmax(0,1fr) 84px auto;gap:8px;align-items:center}
+.lol-account-inputs:not(:has(.lol-icon-button)){grid-template-columns:minmax(0,1fr) 84px}
+.lol-account-check{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+.lol-account-check .plot-button{min-height:44px}
+@media (max-width:340px){.lol-account-inputs{grid-template-columns:minmax(0,1fr) 76px auto}.lol-state{padding:5px 8px}}
+@media (min-width:720px){.lol-actions{grid-auto-flow:column;grid-auto-columns:1fr}}
+@media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
+/* Account search and live verification */
+.lol-search,.lol-results{display:grid;gap:8px;padding:12px;background:var(--lol-surface);border:1px solid var(--lol-line);border-radius:14px}
+.lol-search .plot-button,.lol-results>.plot-button{width:100%;min-height:44px}
+.lol-candidates,.lol-verify-list{list-style:none;margin:0;padding:0;display:grid;gap:8px}
+.lol-candidate label{display:flex;gap:10px;align-items:flex-start;padding:10px 12px;background:var(--lol-surface-2);border:1px solid transparent;border-radius:12px;cursor:pointer;min-height:44px}
+.lol-candidate label:has(input:checked){border-color:var(--lol-accent)}
+.lol-candidate label:has(input:disabled){cursor:default;opacity:.7}
+.lol-candidate input{width:22px;height:22px;margin:1px 0 0;accent-color:var(--lol-accent);flex-shrink:0}
+.lol-candidate[data-lookalike] label{border-style:dashed;border-color:var(--lol-line)}
+.lol-candidate-body{display:grid;gap:3px;min-width:0;flex:1}
+.lol-candidate-meta{color:var(--lol-muted);font-size:12px}
+.lol-chips{display:flex;flex-wrap:wrap;gap:4px}
+.lol-chip{font-size:11px;padding:2px 8px;border-radius:999px;background:var(--lol-surface);color:var(--lol-muted);border:1px solid var(--lol-line)}
+.lol-verify{display:grid;gap:10px;padding:12px;background:var(--lol-surface);border:1px solid var(--lol-line);border-radius:14px}
+.lol-verify figure{margin:0;display:grid;gap:6px}
+.lol-verify figure img{width:100%;height:auto;aspect-ratio:16/9;object-fit:cover;border-radius:10px;background:var(--lol-surface-2)}
+.lol-verify figcaption{font-size:12px;color:var(--lol-muted);overflow-wrap:anywhere}
+.lol-hint-line{display:flex;align-items:flex-start;gap:6px;font-size:13px;margin:0}
+.lol-hint-line svg{flex-shrink:0;margin-top:3px}
+.lol-verify-list li{display:flex;flex-wrap:wrap;align-items:center;gap:10px;padding:10px 12px;background:var(--lol-surface-2);border-radius:12px}
+.lol-verify-list img{width:40px;height:40px;border-radius:999px;flex-shrink:0}
+.lol-verify-list .plot-button{min-height:44px;margin-left:auto}
+.lol-draft-account{display:flex!important;align-items:center;gap:8px}

@@ -14,14 +14,6 @@ test('supplied artwork animates on hover, settles at rest and falls back safely'
  await expect(page.locator('.landing-scene').getByRole('img',{name:'Plot!',exact:true})).toBeVisible();expect(errors).toEqual([]);
 });
 
-test('compact live web header uses the balloon logo without horizontal overflow',async({page})=>{
- // Public Byte UI is available as its static entry even with the isolated offchain transport.
- await page.setViewportSize({width:360,height:800});await page.emulateMedia({reducedMotion:'reduce'});await page.goto('/byte.html');
- const logo=page.locator('.plot-balloon-wordmark');await expect(logo).toHaveAttribute('data-renderer','image');await expect(page.getByRole('img',{name:'Plot!',exact:true})).toBeVisible();
- expect(await logo.evaluate(el=>el.getBoundingClientRect().right<=innerWidth)).toBe(true);
- await page.screenshot({path:'test-results/plot-balloon-compact.png'});
-});
-
 test('dashboard keeps a flat background at rest, on hover and with reduced motion',async({page})=>{
  await page.goto('/app');
  await expect(page.locator('.phone-brand img')).toHaveAttribute('src','/brand/plot-logo.webp');

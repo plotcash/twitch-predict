@@ -4,7 +4,7 @@ import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { randomUUID } from 'node:crypto';
 import { parseLiveGamePayload, rscFromHtml, type LiveStatus } from '../src/lol/opgg-live.js';
-import { advance, LolMarkets, predictionFor, RESULT_GRACE_MS, START_GRACE_MS, type LolLink } from '../src/lol/lol-markets.js';
+import { advance, LolMarkets, predictionsFor, statLines, RESULT_GRACE_MS, START_GRACE_MS, type LolLink } from '../src/lol/lol-markets.js';
 import type { LolMatch } from '../src/lol/opgg-mcp.js';
 import { Points } from '../src/points.js';
 
@@ -62,7 +62,7 @@ function deps(live: LiveStatus | Error | Record<string, LiveStatus | Error>, mat
   return {
     calls,
     live: { status: async (player: { gameName: string }) => { const v = pick(live, player.gameName); if (v instanceof Error) throw v; return v as LiveStatus; } },
-    history: { recentMatches: async (player: { gameName: string }) => { calls.history++; calls.historyFor.push(player.gameName); return pick(matches, player.gameName) ?? []; } },
+    history: { recentMatches: async (player: { gameName: string }) => { calls.history++; calls.historyFor.push(player.gameName); const v = pick(matches, player.gameName) as LolMatch[] | Error | undefined; if (v instanceof Error) throw v; return v ?? []; } },
   };
 }
 async function opened() { return advance(link(), deps(notInGame), min(0)); }
@@ -115,7 +115,7 @@ test('waits while the game is live, then resolves from the match history by game
   assert.equal(lost.round?.status, 'RESOLVED');
   assert.equal(lost.round?.winningOutcomeId, 'lose');
   assert.equal(lost.round?.result?.kills, 1);
-  const prediction = predictionFor(lost, lost.round!);
+  const [prediction] = predictionsFor(lost, lost.round!);
   assert.equal(prediction.status, 'RESOLVED');
   assert.deepEqual(prediction.outcomes.map(o => o.id), ['win', 'lose']);
 });
@@ -332,4 +332,75 @@ test('migrates version 1 state (one Riot ID per channel)', async () => {
     assert.equal(migrated.history[0].openedBy, 'auto');
     assert.equal('riotId' in migrated, false);
   } finally { await rm(dir, { recursive: true }); }
+});
+
+// ---------------------------------------------------------------------------
+// Kills, deaths and assists over/under markets
+// ---------------------------------------------------------------------------
+
+test('stat lines use the last ranked games across accounts, skip remakes and end in .5', async () => {
+  const two = link({ accounts: [{ riotId: 'Meph#LAS', region: 'LAS' }, { riotId: 'Smurf#LAS', region: 'LAS' }] });
+  const { stats, error } = await statLines(two, deps(notInGame, {
+    Meph: [match({ id: 'a', start: -100, kills: 6, deaths: 3, assists: 8 }), match({ id: 'r', start: -50, kills: 30, lengthSeconds: 200 }), match({ id: 'n', start: -40, kills: 30, gameType: 'ARAM' })],
+    Smurf: [match({ id: 'b', start: -200, kills: 4, deaths: 5, assists: 10 }), match({ id: 'c', start: -300, kills: 8, deaths: 4, assists: 6 })],
+  }));
+  assert.equal(error, undefined);
+  assert.deepEqual(stats, [
+    { stat: 'kills', line: 6.5, average: 6, games: 3 },
+    { stat: 'deaths', line: 4.5, average: 4, games: 3 },
+    { stat: 'assists', line: 8.5, average: 8, games: 3 },
+  ]);
+  // Too few games: only the win market; a failing account is reported, not fatal.
+  const few = await statLines(two, deps(notInGame, { Meph: [match({ id: 'a', start: -100 })], Smurf: new Error('timeout') as never }));
+  assert.deepEqual(few.stats, []);
+  assert.match(few.error!, /Smurf#LAS/);
+});
+
+test('a round opens four markets that lock and resolve together from the same game', async () => {
+  const dir = await mkdtemp(`${tmpdir()}/lol-stats-`);
+  try {
+    const points = new Points(dir); await points.load();
+    let now = Date.now() - 20 * 60_000;
+    let live: LiveStatus = { inGame: false, fetchedAt: new Date(now) };
+    const past = (n: number, kills: number, deaths: number, assists: number): LolMatch => ({ id: `p${n}`, startedAt: new Date(now - (n + 1) * 3_600_000), endedAt: new Date(now - n * 3_600_000 - 1_000), lengthSeconds: 1800, gameType: 'SOLORANKED', result: 'WIN', champion: 'Ahri', kills, deaths, assists });
+    let history: LolMatch[] = [past(1, 5, 3, 7), past(2, 7, 5, 9), past(3, 6, 4, 8)];
+    const lol = new LolMarkets(dir, { live: { status: async () => live }, history: { recentMatches: async () => history }, publish: p => points.accept(p), now: () => now });
+    await lol.load();
+    await lol.saveLink({ channel: 'StreamerLoL', displayName: 'Meph', accounts: [{ riotId: 'Meph#LAS', region: 'LAS' }] });
+    await lol.tick();
+    const markets = () => points.markets().filter(m => m.prediction.id.startsWith('lol-'));
+    assert.deepEqual(markets().map(m => m.prediction.title).sort(), [
+      '¿Meph gana su próxima partida ranked de LoL?',
+      '¿Meph hace más de 6,5 kills en su próxima ranked?',
+      '¿Meph hace más de 8,5 asistencias en su próxima ranked?',
+      '¿Meph muere más de 4,5 veces en su próxima ranked?',
+    ]);
+    const kills = markets().find(m => m.prediction.id.endsWith('-kills'))!;
+    assert.deepEqual(kills.prediction.outcomes.map(o => o.title), ['Más de 6,5', 'Menos de 6,5']);
+    const viewer = await points.createAccount();
+    await points.linkTwitch(viewer.token, { id: '998', login: 'fan', displayName: 'Fan', linkedAt: new Date().toISOString() });
+    await points.bet(viewer.token, kills.key, 'over', 500, randomUUID());
+
+    now += 60_000;
+    live = { inGame: true, fetchedAt: new Date(now), game: { id: 'G1', startedAt: new Date(now - 5_000), gameType: 'SOLORANKED', map: 'SUMMONERS_RIFT', participants: [] } };
+    await lol.tick();
+    assert.ok(markets().every(m => m.phase === 'locked'));
+
+    now += 30 * 60_000;
+    live = { inGame: false, fetchedAt: new Date(now) };
+    history = [{ id: 'G1', startedAt: new Date(now - 30 * 60_000), endedAt: new Date(now - 60_000), lengthSeconds: 1740, gameType: 'SOLORANKED', result: 'LOSE', champion: 'Vex', kills: 9, deaths: 4, assists: 12 }, ...history];
+    await lol.tick();
+    const roundId = lol.links()[0].round!.predictionId;
+    const winners = Object.fromEntries(markets().map(m => [m.prediction.id === roundId ? 'win' : m.prediction.id.slice(roundId.length + 1), m.prediction.winningOutcomeId]));
+    assert.deepEqual(winners, { win: 'lose', kills: 'over', deaths: 'under', assists: 'over' });
+    assert.ok(markets().every(m => ['resolved', 'void'].includes(m.phase)));
+  } finally { await rm(dir, { recursive: true }); }
+});
+
+test('a remake refunds every market of the round', async () => {
+  const opened = await advance(link({ round: { predictionId: 'lol-x', createdAt: new Date(min(0)).toISOString(), windowSeconds: 600, status: 'LOCKED', openedBy: 'auto', gameId: 'g1', gameStartedAt: new Date(min(3)).toISOString(), riotId: 'Meph#LAS', region: 'LAS', stats: [{ stat: 'kills', line: 6.5, average: 6, games: 5 }] } }),
+    deps(notInGame, [match({ id: 'g1', start: 3, lengthSeconds: 200 })]), min(10));
+  const predictions = predictionsFor(opened, opened.round!);
+  assert.equal(predictions.length, 2);
+  assert.ok(predictions.every(p => p.status === 'CANCELED' && p.winningOutcomeId === null));
 });

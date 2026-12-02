@@ -12,7 +12,7 @@ import {AsyncLocalStorage} from 'node:async_hooks';
 import {execFile} from 'node:child_process';
 import {promisify} from 'node:util';
 import { readFile, writeFile, mkdir } from 'node:fs/promises';
-import { randomBytes, timingSafeEqual } from 'node:crypto';
+import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
@@ -29,6 +29,10 @@ import { TwitchSource } from './twitch-source.js';
 import {LolMarkets} from './lol/lol-markets.js';
 import {OpggLiveGame} from './lol/opgg-live.js';
 import {OpggMcpClient} from './lol/opgg-mcp.js';
+import {OpggSummonerSearch} from './lol/opgg-search.js';
+import {Lolpros} from './lol/lolpros.js';
+import {ChampionVision} from './lol/champion-vision.js';
+import {TwitchStream} from './twitch-stream.js';
 import {proposalsRouter, type ProposalActorResolver} from './proposals-router.js';
 import {ProposalService} from './proposals-service.js';
 import {ProposalError} from './proposals.js';
@@ -54,7 +58,10 @@ const byteMirror=new ByteTwitchMirror(directory,byte,source,Date.now,undefined,(
 const channelSearch=new TwitchChannelSearch();
 // LoL POC: automatic point markets for linked streamers, resolved from OP.GG (LOL_MARKETS=off disables polling).
 const opgg=new OpggMcpClient({clientApp:'plot-lol-poc/0.1'});
-const lol=new LolMarkets(directory,{live:new OpggLiveGame(),history:opgg,profiles:opgg,publish:p=>points.accept(p)});await lol.load();
+// Account search and live verification (operator only). The AI hint is optional: OPENCODE_API_KEY (OpenCode Go).
+const vision=process.env.OPENCODE_API_KEY?new ChampionVision({apiKey:process.env.OPENCODE_API_KEY,model:process.env.LOL_VISION_MODEL,minProbability:process.env.LOL_VISION_MIN_PROBABILITY?Number(process.env.LOL_VISION_MIN_PROBABILITY):undefined}):undefined;
+const lol=new LolMarkets(directory,{live:new OpggLiveGame(),history:opgg,profiles:opgg,search:new OpggSummonerSearch(),lolpros:new Lolpros(),stream:new TwitchStream(),...(vision?{vision}:{}),
+ verificationSecret:createHash('sha256').update(`lol-verification:${token}`).digest('hex'),publish:p=>points.accept(p)});await lol.load();
 const waitlist=new Waitlist(directory);await waitlist.load();
 // Plan 2 (session 2): proposal service over the shared Points aggregate; the bot derives viewer !plot crear here.
 const proposals=new ProposalService(points);
@@ -319,6 +326,8 @@ app.post('/api/demo/resolve',route(async(req,res)=>{const input=z.object({key:z.
 app.get('/api/lol/links',(_req,res)=>res.json({links:lol.links()}));
 // Operator-only (bridge token): streamers are linked by us, not by viewers.
 app.post('/api/lol/lookup',route(async(req,res)=>res.json(await lol.lookup(req.body))));
+app.post('/api/lol/search',route(async(req,res)=>res.json(await lol.search(req.body))));
+app.post('/api/lol/verify',route(async(req,res)=>res.json(await lol.verify(req.body))));
 app.post('/api/lol/links',route(async(req,res)=>res.status(201).json(await lol.saveLink(req.body))));
 app.delete('/api/lol/links/:channel',route(async(req,res)=>res.json({removed:await lol.unlink(String(req.params.channel))})));
 app.post('/api/lol/links/:channel/auto-open',route(async(req,res)=>res.json(await lol.setAutoOpen(String(req.params.channel),z.object({autoOpen:z.boolean()}).parse(req.body).autoOpen))));

@@ -1,0 +1,66 @@
+{
+ "name": "Agurin",
+ "slug": "agurin",
+ "social_media": {
+  "twitch": "agurin"
+ },
+ "league_player": {
+  "accounts": [
+   {
+    "server": "EUW",
+    "summoner_name": "EMPEROR AGURIN#ROYAL",
+    "gamename": "EMPEROR AGURIN",
+    "tagline": "ROYAL",
+    "rank": {
+     "tier": "30_diamond",
+     "division": 1,
+     "league_points": 75
+    }
+   },
+   {
+    "server": "EUW",
+    "summoner_name": "Bgurin#4000",
+    "gamename": "Bgurin",
+    "tagline": "4000",
+    "rank": {
+     "tier": "35_emerald",
+     "division": 1,
+     "league_points": 65
+    }
+   },
+   {
+    "server": "EUW",
+    "summoner_name": "NAgurin#EU1",
+    "gamename": "NAgurin",
+    "tagline": "EU1",
+    "rank": {
+     "tier": "90_unranked",
+     "division": 0,
+     "league_points": 0
+    }
+   },
+   {
+    "server": "EUW",
+    "summoner_name": "Wufo#xdd",
+    "gamename": "Wufo",
+    "tagline": "xdd",
+    "rank": {
+     "tier": "90_unranked",
+     "division": 0,
+     "league_points": 0
+    }
+   },
+   {
+    "server": "EUW",
+    "summoner_name": "P0ST LEEMONT#EUW",
+    "gamename": "P0ST LEEMONT",
+    "tagline": "EUW",
+    "rank": {
+     "tier": "90_unranked",
+     "division": 0,
+     "league_points": 0
+    }
+   }
+  ]
+ }
+}

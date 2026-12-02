@@ -1,0 +1,154 @@
+{
+ "data": [
+  {
+   "game_name": "Kingen",
+   "tagline": "KR1",
+   "level": 1118,
+   "updated_at": "2026-12-03T05:02:52+09:00",
+   "revision_at": "2026-12-03T03:45:23+09:00",
+   "profile_image_url": "https://opgg-static.akamaized.net/meta/images/profile_icons/profileIcon6622.jpg",
+   "solo_tier_info": {
+    "tier": "GRANDMASTER",
+    "division": 1,
+    "lp": 1902
+   },
+   "player": {
+    "nickname": "Kingen"
+   }
+  },
+  {
+   "game_name": "Kingen",
+   "tagline": "ΚR1",
+   "level": 70,
+   "updated_at": "2026-12-01T04:44:47+09:00",
+   "revision_at": "2026-11-28T16:01:32+09:00",
+   "profile_image_url": "https://opgg-static.akamaized.net/meta/images/profile_icons/profileIcon29.jpg",
+   "solo_tier_info": {
+    "tier": "DIAMOND",
+    "division": 2,
+    "lp": 43
+   },
+   "player": null
+  },
+  {
+   "game_name": "Kingen",
+   "tagline": "KR11",
+   "level": 415,
+   "updated_at": "2026-11-27T00:09:30+09:00",
+   "revision_at": "2026-11-17T03:11:24+09:00",
+   "profile_image_url": "https://opgg-static.akamaized.net/meta/images/profile_icons/profileIcon6981.jpg",
+   "solo_tier_info": {
+    "tier": "DIAMOND",
+    "division": 4,
+    "lp": 16
+   },
+   "player": null
+  },
+  {
+   "game_name": "Kingen",
+   "tagline": "0114",
+   "level": 124,
+   "updated_at": "2026-11-26T02:41:29+09:00",
+   "revision_at": "2026-11-24T15:14:44+09:00",
+   "profile_image_url": "https://opgg-static.akamaized.net/meta/images/profile_icons/profileIcon6500.jpg",
+   "solo_tier_info": {
+    "tier": "EMERALD",
+    "division": 4,
+    "lp": 49
+   },
+   "player": null
+  },
+  {
+   "game_name": "Kingen",
+   "tagline": "0319",
+   "level": 209,
+   "updated_at": "2026-12-03T01:16:32+09:00",
+   "revision_at": "2026-12-02T17:11:38+09:00",
+   "profile_image_url": "https://opgg-static.akamaized.net/meta/images/profile_icons/profileIcon6.jpg",
+   "solo_tier_info": {
+    "tier": "GOLD",
+    "division": 3,
+    "lp": 51
+   },
+   "player": null
+  },
+  {
+   "game_name": "Kingen",
+   "tagline": "1129",
+   "level": 358,
+   "updated_at": "2026-12-03T03:42:32+09:00",
+   "revision_at": "2026-11-10T00:20:31+09:00",
+   "profile_image_url": "https://opgg-static.akamaized.net/meta/images/profile_icons/profileIcon6380.jpg",
+   "solo_tier_info": {
+    "tier": "GOLD",
+    "division": 4,
+    "lp": 75
+   },
+   "player": null
+  },
+  {
+   "game_name": "Kingen",
+   "tagline": "1222",
+   "level": 89,
+   "updated_at": "2026-12-02T01:32:50+09:00",
+   "revision_at": "2026-12-02T01:25:15+09:00",
+   "profile_image_url": "https://opgg-static.akamaized.net/meta/images/profile_icons/profileIcon29.jpg",
+   "solo_tier_info": {
+    "tier": "SILVER",
+    "division": 1,
+    "lp": 82
+   },
+   "player": null
+  },
+  {
+   "game_name": "Kingen",
+   "tagline": "5617",
+   "level": 82,
+   "updated_at": "2026-11-24T05:22:20+09:00",
+   "revision_at": "2026-10-17T19:57:43+09:00",
+   "profile_image_url": "https://opgg-static.akamaized.net/meta/images/profile_icons/profileIcon4887.jpg",
+   "solo_tier_info": {
+    "tier": "SILVER",
+    "division": 3,
+    "lp": 40
+   },
+   "player": null
+  },
+  {
+   "game_name": "Kingen",
+   "tagline": "OnlyA",
+   "level": 166,
+   "updated_at": "2026-12-01T15:41:36+09:00",
+   "revision_at": "2026-11-26T18:30:34+09:00",
+   "profile_image_url": "https://opgg-static.akamaized.net/meta/images/profile_icons/profileIcon3592.jpg",
+   "solo_tier_info": {
+    "tier": "SILVER",
+    "division": 3,
+    "lp": 12
+   },
+   "player": null
+  },
+  {
+   "game_name": "Kingen",
+   "tagline": "311",
+   "level": 126,
+   "updated_at": "2026-11-29T17:01:11+09:00",
+   "revision_at": "2026-11-20T23:38:21+09:00",
+   "profile_image_url": "https://opgg-static.akamaized.net/meta/images/profile_icons/profileIcon7277.jpg",
+   "solo_tier_info": {
+    "tier": "SILVER",
+    "division": 3,
+    "lp": 10
+   },
+   "player": null
+  }
+ ],
+ "meta": {
+  "current_page": 1,
+  "from": 0,
+  "last_page": 4,
+  "per_page": 10,
+  "to": 10,
+  "total": 33
+ }
+}

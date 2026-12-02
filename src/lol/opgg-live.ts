@@ -9,7 +9,7 @@
  */
 import type { LolRegion, RiotId } from './opgg-mcp.js';
 
-export type LiveParticipant = { gameName: string; tagLine: string; champion: string; team: string };
+export type LiveParticipant = { gameName: string; tagLine: string; champion: string; team: string; championId?: number; championImageUrl?: string };
 export type LiveGame = {
   /** Same identifier OP.GG uses in the match history once the game ends. */
   id: string;
@@ -56,7 +56,11 @@ export function parseLiveGamePayload(payload: string, player: RiotId): LiveStatu
   const gameType = typeof data.game_type === 'object' && data.game_type ? (data.game_type as { game_type?: unknown }).game_type : data.game_type;
   if (typeof data.game_id !== 'string' || Number.isNaN(startedAt.getTime()) || typeof gameType !== 'string') throw new Error('OP.GG devolvió una partida en vivo incompleta.');
   const participants = Object.values(data.teamsData ?? {}).flatMap(team => Array.isArray(team?.participants) ? team.participants as Array<Record<string, unknown>> : [])
-    .map(p => ({ gameName: String(p.game_name ?? ''), tagLine: String(p.tagline ?? ''), champion: String(p.champion_name ?? ''), team: String(p.team_key ?? '') }));
+    .map(p => ({
+      gameName: String(p.game_name ?? ''), tagLine: String(p.tagline ?? ''), champion: String(p.champion_name ?? ''), team: String(p.team_key ?? ''),
+      ...(typeof p.champion_id === 'number' ? { championId: p.champion_id } : {}),
+      ...(typeof p.champion_image_url === 'string' && /^https:\/\/opgg-static\.akamaized\.net\//.test(p.champion_image_url) ? { championImageUrl: p.champion_image_url } : {}),
+    }));
   const same = (a: string, b: string) => a.normalize('NFKC').toLowerCase().replace(/\s+/g, '') === b.normalize('NFKC').toLowerCase().replace(/\s+/g, '');
   // Never attribute someone else's game to the player because the page layout changed.
   if (participants.length && !participants.some(p => same(p.gameName, player.gameName) && same(p.tagLine, player.tagLine)))

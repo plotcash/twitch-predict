@@ -1,6 +1,6 @@
 import {type ReactNode,useState} from 'react';
 import {Check} from 'lucide-react';
-import type {PlotReadMarket} from '../../plot/plot-read-client.js';
+import {plotChannelLabel,type PlotReadMarket} from '../../plot/plot-read-client.js';
 import {formatPlot} from '../../plot/ui-bridge.js';
 import {Button} from './button.js';
 import {PhoneGlass as Glass} from './phone-glass.js';
@@ -47,7 +47,7 @@ export function PlotMarketCard({
  const losers=market.winnerId?market.options.filter(o=>o.id!==market.winnerId).map(o=>o.label??o.id).join(', '):'';
  return <Glass data-key={market.id} data-choice-tone={tone} data-chosen-outcome={chosenOutcome??selected} className="phone-market phone-card-clickable phone-market-ember">
   <div className="phone-market-top">
-   <span className="phone-channel"><span className="streamer-avatar">{market.broadcasterId.slice(0,1).toUpperCase()}</span>@{market.broadcasterId}</span>
+   <span className="phone-channel" title={market.broadcasterName??undefined}><span className="streamer-avatar">{plotChannelLabel(market).slice(0,1).toUpperCase()}</span>@{plotChannelLabel(market)}</span>
    <span className="phone-status">{ready?<><span/>Abierta</>:status}</span>
   </div>
   <h2>{onDetail?<a className="phone-card-link" href={`?market=${encodeURIComponent(market.id)}`} aria-label={`Ver detalle: ${title}`} onClick={event=>{if(!event.metaKey&&!event.ctrlKey&&!event.shiftKey&&!event.altKey&&event.button===0){event.preventDefault();onDetail();}}}>{title}</a>:title}</h2>

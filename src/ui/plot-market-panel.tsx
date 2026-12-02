@@ -11,6 +11,7 @@ import {PlotResolutionCard} from './components/plot-resolution-card.js';
 import {PhoneGlass as Glass} from './components/phone-glass.js';
 import {Button} from './components/button.js';
 import {plotEstimate} from '../plot/plot-estimate.js';
+import {plotChannelMatches} from '../plot/plot-read-client.js';
 import {formatPlot} from '../plot/ui-bridge.js';
 
 const store={getItem:async(k:string)=>localStorage.getItem(k),setItem:async(k:string,v:string)=>localStorage.setItem(k,v),deleteItem:async(k:string)=>localStorage.removeItem(k)};
@@ -39,7 +40,7 @@ export function PlotMarketExperience({wallet,canBet,managed}:{wallet:string;canB
  const pending=snapshot.intent&&!['confirmed','failed','expired_absent'].includes(snapshot.intent.stage);
  const execute=()=>{if(!selection)return;void run(async()=>{try{await controller.preparePrediction({marketId:selection.marketId,optionId:selection.optionId,amount});await controller.signAndSubmitIntent();await controller.reconcileIntent();setAmount('');}finally{setSelection(null);}});};
  const claim=(marketId:string)=>void run(async()=>{await controller.prepareClaim({marketId});await controller.signAndSubmitIntent();await controller.reconcileIntent();});
- const markets=snapshot.markets.filter(m=>!query||m.broadcasterId.toLowerCase().includes(query.toLowerCase())||(m.title??'').toLowerCase().includes(query.toLowerCase()));
+ const markets=snapshot.markets.filter(m=>!query||plotChannelMatches(m,query)||(m.title??'').toLowerCase().includes(query.toLowerCase()));
  const liveMarkets=markets.filter(m=>m.chainStatus==='open'||m.chainStatus==='locked');
  return <>
   <div className="phone-search-wrap"><Glass className="phone-search"><Search size={18}/><input aria-label="Search streamers" placeholder="Search streamers" value={query} onChange={e=>setQuery(e.target.value)}/></Glass></div>

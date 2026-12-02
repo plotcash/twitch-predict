@@ -2,7 +2,7 @@ import {useEffect,useId,useMemo,useRef,useState} from 'react';
 import {ArrowLeft,ArrowUpRight,Check,Layers3,Loader2,RefreshCw,Search,UserRound,Wallet,X} from 'lucide-react';
 import {accountFinalized,claimAvailable,predictionAvailable} from '../plot/plot-action-guards.js';
 import {plotEstimate} from '../plot/plot-estimate.js';
-import type {PlotReadMarket} from '../plot/plot-read-client.js';
+import {plotChannelLabel,plotChannelMatches,type PlotReadMarket} from '../plot/plot-read-client.js';
 import {formatPlot,formatSol,isDecimalU64,shortWallet,type PlotUiActions,type PlotUiState} from '../plot/ui-bridge.js';
 import {plotBrand} from '../brand.js';
 import {Button} from './components/button.js';
@@ -213,7 +213,7 @@ function PlotMarketDetailView({
   </div>
   <div className="detail-scroll" tabIndex={0} aria-label="Información del mercado">
    <header className="detail-heading">
-    <span className="phone-channel">@{market.broadcasterId}</span>
+    <span className="phone-channel">@{plotChannelLabel(market)}</span>
     <h2>{title}</h2>
    </header>
    <div className="detail-pool-overview">
@@ -278,7 +278,7 @@ function PlotMarketDetailView({
    <details className="detail-more">
     <summary>Fuente y tiempos</summary>
     <dl className="detail-timeline">
-     <div><dt>Canal</dt><dd>@{market.broadcasterId}</dd></div>
+     <div><dt>Canal</dt><dd>@{plotChannelLabel(market)}</dd></div>
      <div><dt>Identidad on-chain</dt><dd>{market.marketIdentity.slice(0,10)}…{market.marketIdentity.slice(-8)}</dd></div>
      <div><dt>Cierre de apuestas</dt><dd>{formatDate(market.closesAt)}</dd></div>
      <div><dt>Vencimiento de resolución</dt><dd>{formatDate(market.timeoutAt)}</dd></div>
@@ -362,14 +362,16 @@ export function PlotPhoneApp({
 
  const channels=useMemo(()=>{
   const unique=[...new Set(state.markets.map(m=>m.broadcasterId))];
-  return unique.filter(ch=>!q||ch.toLowerCase().includes(q)).slice(0,6);
+  return unique.filter(ch=>!q||state.markets.some(m=>m.broadcasterId===ch&&plotChannelMatches(m,q))).slice(0,6);
  },[state.markets,q]);
+
+ const channelLabel=(id:string)=>{const m=state.markets.find(x=>x.broadcasterId===id);return m?plotChannelLabel(m):id;};
 
  const filteredMarkets=useMemo(()=>{
   const list=state.markets.filter(m=>{
-   if(selectedChannel)return m.broadcasterId.toLowerCase()===selectedChannel.toLowerCase();
+   if(selectedChannel)return m.broadcasterId===selectedChannel;
    if(!q)return true;
-   return m.broadcasterId.toLowerCase().includes(q)||(m.title??'').toLowerCase().includes(q);
+   return plotChannelMatches(m,q)||(m.title??'').toLowerCase().includes(q);
   });
   return [...list].sort((a,b)=>{
    const aOpen=Number(a.twitchStatus==='open'&&a.chainStatus==='open');
@@ -383,9 +385,9 @@ export function PlotPhoneApp({
   return positions.filter(pos=>{
    const m=state.markets.find(item=>item.id===pos.marketId);
    if(!m)return !q&&!selectedChannel;
-   if(selectedChannel)return m.broadcasterId.toLowerCase()===selectedChannel.toLowerCase();
+   if(selectedChannel)return m.broadcasterId===selectedChannel;
    if(!q)return true;
-   return m.broadcasterId.toLowerCase().includes(q)||(m.title??'').toLowerCase().includes(q);
+   return plotChannelMatches(m,q)||(m.title??'').toLowerCase().includes(q);
   });
  },[state.account,state.markets,selectedChannel,q]);
 
@@ -624,10 +626,10 @@ export function PlotPhoneApp({
             type="button"
             role="option"
             aria-selected={selectedChannel===channel}
-            onClick={()=>{setSelectedChannel(channel);setQuery(`@${channel}`);setSearchOpen(false);}}
+            onClick={()=>{setSelectedChannel(channel);setQuery(`@${channelLabel(channel)}`);setSearchOpen(false);}}
            >
-            <span className="streamer-avatar">{channel.slice(0,1).toUpperCase()}</span>
-            <span><strong>@{channel}</strong><small>{state.markets.filter(m=>m.broadcasterId===channel).length} mercados</small></span>
+            <span className="streamer-avatar">{channelLabel(channel).slice(0,1).toUpperCase()}</span>
+            <span><strong>@{channelLabel(channel)}</strong><small>{state.markets.filter(m=>m.broadcasterId===channel).length} mercados</small></span>
            </button>
           </div>
          ))}
@@ -639,7 +641,7 @@ export function PlotPhoneApp({
      <div ref={feedTabsRef} className="phone-feed-tabs" role="group" aria-label="Ver mercados">
       {feedIndicator&&<span className="phone-feed-indicator" aria-hidden="true" style={{left:feedIndicator.left,width:feedIndicator.width}}/>}
       <button type="button" data-state={feedTab==='active'?'active':undefined} aria-pressed={feedTab==='active'} onClick={()=>setFeedTab('active')}>
-       {selectedChannel?`@${selectedChannel}`:'Mercados'}<span>{filteredMarkets.length}</span>
+       {selectedChannel?`@${channelLabel(selectedChannel)}`:'Mercados'}<span>{filteredMarkets.length}</span>
       </button>
       <button type="button" data-state={feedTab==='own'?'active':undefined} aria-pressed={feedTab==='own'} onClick={()=>setFeedTab('own')}>
        Mis jugadas<span>{ownEntries.length}</span>

@@ -39,7 +39,10 @@ test('streamer creates and resolves only their own PLOT market in PostgreSQL',{s
   await projection.register({wallet:'owner-wallet',twitch:{id:'123'}},{...register,prediction:'legacy'});
   await docs.pool.query("UPDATE plot_private.plot_twitch_markets SET created_at=NULL WHERE namespace=$1 AND prediction='legacy'",[docs.namespace]);
   const list=await fetch(base+'/api/plot/v1/markets');
-  assert.equal(list.status,200);assert.deepEqual((await list.json()).markets.map((m:{predictionId:string})=>m.predictionId),[newMarket.id,market.id,'legacy']);
+  assert.equal(list.status,200);const listed=(await list.json()).markets as {predictionId:string;broadcasterLogin:string|null;broadcasterName:string|null}[];
+  assert.deepEqual(listed.map(m=>m.predictionId),[newMarket.id,market.id,'legacy']);
+  // New markets store the login; the legacy row is labelled from the linked streamer account.
+  assert.deepEqual(listed.map(m=>[m.broadcasterLogin,m.broadcasterName]),[['streamer','Streamer'],['streamer','Streamer'],['streamer',null]]);
   await docs.pool.query(`INSERT INTO plot_private.plot_twitch_markets
    (namespace,broadcaster,prediction,wallet,outcomes,closes_at,timeout_at)
    SELECT $1,'456','plot-other-'||n,'other','["0","1"]'::jsonb,now()+interval '1 hour',now()+interval '2 hours'

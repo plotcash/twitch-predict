@@ -10,6 +10,9 @@ import {PlotMarketCard} from './components/plot-market-card.js';
 import {PlotResolutionCard} from './components/plot-resolution-card.js';
 import {PhoneGlass as Glass} from './components/phone-glass.js';
 import {Button} from './components/button.js';
+import {plotEstimate} from '../plot/plot-estimate.js';
+import {plotChannelMatches} from '../plot/plot-read-client.js';
+import {formatPlot} from '../plot/ui-bridge.js';
 
 const store={getItem:async(k:string)=>localStorage.getItem(k),setItem:async(k:string,v:string)=>localStorage.setItem(k,v),deleteItem:async(k:string)=>localStorage.removeItem(k)};
 const signingPolicy=()=>({program:new PublicKey('6sj6Mq8obPN8yBbsU2fd68aNoVpjjXF8UPhsT3QQxr3C'),mint:new PublicKey('BTvdvF5UUeL7Et8VDH9WfaWfrAcAVSoKkD6rfZNPpVQE')});
@@ -37,7 +40,7 @@ export function PlotMarketExperience({wallet,canBet,managed}:{wallet:string;canB
  const pending=snapshot.intent&&!['confirmed','failed','expired_absent'].includes(snapshot.intent.stage);
  const execute=()=>{if(!selection)return;void run(async()=>{try{await controller.preparePrediction({marketId:selection.marketId,optionId:selection.optionId,amount});await controller.signAndSubmitIntent();await controller.reconcileIntent();setAmount('');}finally{setSelection(null);}});};
  const claim=(marketId:string)=>void run(async()=>{await controller.prepareClaim({marketId});await controller.signAndSubmitIntent();await controller.reconcileIntent();});
- const markets=snapshot.markets.filter(m=>!query||m.broadcasterId.toLowerCase().includes(query.toLowerCase())||(m.title??'').toLowerCase().includes(query.toLowerCase()));
+ const markets=snapshot.markets.filter(m=>!query||plotChannelMatches(m,query)||(m.title??'').toLowerCase().includes(query.toLowerCase()));
  const liveMarkets=markets.filter(m=>m.chainStatus==='open'||m.chainStatus==='locked');
  return <>
   <div className="phone-search-wrap"><Glass className="phone-search"><Search size={18}/><input aria-label="Search streamers" placeholder="Search streamers" value={query} onChange={e=>setQuery(e.target.value)}/></Glass></div>
@@ -48,7 +51,22 @@ export function PlotMarketExperience({wallet,canBet,managed}:{wallet:string;canB
   {error&&<div className="phone-error" role="alert">{error}<button type="button" onClick={()=>void run(refresh)}>Retry</button></div>}
   {pending&&snapshot.intent&&<Glass className="phone-position"><p role="status">Hay una operación pendiente de confirmación.</p><Button type="button" disabled={busy} onClick={()=>void run(async()=>{if(snapshot.intent?.stage==='preparing')await controller.resumeIntent();else if(snapshot.intent?.stage==='prepared')await controller.signAndSubmitIntent();else await controller.reconcileIntent();})}>Check transaction</Button></Glass>}
   {tab==='active'?<div className="phone-feed">{liveMarkets.map(m=><PlotMarketCard key={m.id} market={m} enabled={canBet&&!busy&&!pending&&predictionAvailable(snapshot.account,m)} chosenOutcome={snapshot.account?.positions.find(p=>p.marketId===m.id)?.optionId} chosenStake={snapshot.account?.positions.find(p=>p.marketId===m.id)?.stake} onChoose={optionId=>{setSelection({marketId:m.id,optionId});setAmount('');}}/>)}{snapshot.wallet&&!liveMarkets.length&&!error&&<p className="phone-empty">No markets available.</p>}</div>:<div className="phone-bets">{snapshot.account?.positions.map(position=>{const market=snapshot.markets.find(m=>m.id===position.marketId);return market?<PlotResolutionCard key={position.marketId} market={market} account={snapshot.account} position={position} busy={busy} pending={!!pending} onClaim={()=>claim(position.marketId)}/>:null;})}{!snapshot.account?.positions.length&&<p className="phone-empty">No bets yet.</p>}</div>}
-  {selection&&<dialog ref={dialog} aria-label="Confirm bet" className="phone-bet-sheet" onCancel={e=>{e.preventDefault();if(!busy)setSelection(null);}}><form onSubmit={e=>{e.preventDefault();execute();}}><div className="phone-sheet-head"><h2>Your bet</h2><button type="button" className="phone-icon-button" aria-label="Close bet" onClick={()=>setSelection(null)}>×</button></div><p>{snapshot.markets.find(m=>m.id===selection.marketId)?.options.find(o=>o.id===selection.optionId)?.label??selection.optionId}</p><label className="phone-amount-label">PLOT to bet<input inputMode="numeric" pattern="[0-9]+" required value={amount} onChange={e=>setAmount(e.target.value)}/></label><Button type="submit" disabled={busy||!!pending||!accountFinalized(snapshot.account)||!/^\d+$/.test(amount)||BigInt(amount||'0')<1n}>Confirm bet</Button></form></dialog>}
+  {selection&&(()=>{const market=snapshot.markets.find(m=>m.id===selection.marketId);const optionIndex=market?.options.findIndex(o=>o.id===selection.optionId)??-1;const label=market?.options[optionIndex]?.label??selection.optionId;const balance=accountFinalized(snapshot.account)?BigInt(snapshot.account.balance):null;const value=/^\d+$/.test(amount)?BigInt(amount):0n;const overBalance=balance!==null&&value>balance;const tone=optionIndex<0?'neutral':optionIndex===0?'positive':'negative';const position=snapshot.account?.positions.find(p=>p.marketId===selection.marketId&&p.optionId===selection.optionId);const existing=position?BigInt(position.stake):0n;const estimate=market&&value>0n&&!overBalance?plotEstimate(market,selection.optionId,value.toString(),existing.toString()):null;const feePct=market&&market.treasuryBps!==null&&market.streamerBps!==null?(market.treasuryBps+market.streamerBps)/100:null;
+   return <dialog ref={dialog} aria-label="Confirm bet" className="phone-bet-sheet" data-choice-tone={tone} onCancel={e=>{e.preventDefault();if(!busy)setSelection(null);}}><form onSubmit={e=>{e.preventDefault();execute();}}>
+    <div className="phone-sheet-head"><h2>Your bet</h2><button type="button" className="phone-icon-button" aria-label="Close bet" onClick={()=>setSelection(null)}>×</button></div>
+    <p>{market?.title?<>{market.title} · </>:null}<strong className="phone-bet-choice">{label}</strong></p>
+    <label className="phone-amount-big"><input inputMode="numeric" pattern="[0-9]+" required placeholder="0" aria-label="PLOT to bet" aria-describedby="phone-amount-hint" value={amount} onChange={e=>setAmount(e.target.value.replace(/\D/g,''))}/><span>PLOT</span></label>
+    <p id="phone-amount-hint" className="phone-amount-hint">Tap to enter an amount{balance!==null?<> · Balance {balance.toString()} PLOT</>:null}</p>
+    <div className="phone-quick phone-quick-4" role="group" aria-label="Quick amounts">{(['10','50','100'] as const).map(v=><button key={v} type="button" aria-pressed={amount===v} disabled={balance!==null&&BigInt(v)>balance} onClick={()=>setAmount(v)}>{v}</button>)}<button type="button" aria-pressed={balance!==null&&balance>0n&&amount===balance.toString()} disabled={!balance} onClick={()=>balance&&setAmount(balance.toString())}>Max</button></div>
+    {estimate&&<div className="phone-bet-estimate" aria-live="polite">
+     <div><span>Your bet</span><b>{formatPlot(value.toString())} PLOT{existing>0n&&<small> · position {formatPlot((existing+value).toString())} PLOT</small>}</b></div>
+     <div><span>If {label} wins, you get</span><b className="phone-estimate-win">{formatPlot(estimate.payout)} PLOT <small>({BigInt(estimate.net)>=0n?'+':'−'}{formatPlot((BigInt(estimate.net)<0n?-BigInt(estimate.net):BigInt(estimate.net)).toString())} net)</small></b></div>
+     <div><span>If {label} loses</span><b className="phone-estimate-loss">−{formatPlot((existing+value).toString())} PLOT</b></div>
+     <small>Estimate from the current pool{feePct!==null?`, after ${feePct}% fees`:''}. It changes as others bet.</small>
+    </div>}
+    {overBalance&&<p role="alert">Exceeds your balance of {balance!.toString()} PLOT.</p>}
+    <Button type="submit" className="phone-confirm" tone={tone} disabled={busy||!!pending||!accountFinalized(snapshot.account)||value<1n||overBalance}><span>Confirm bet</span>{value>0n&&!overBalance&&<span>{value.toString()} PLOT</span>}</Button>
+   </form></dialog>;})()}
   {snapshot.account?.positions.some(p=>{const m=snapshot.markets.find(x=>x.id===p.marketId);return m&&claimAvailable(snapshot.account,m);})&&tab==='active'&&<p role="status">Tenés cobros disponibles en My bets.</p>}
  </>;
 }

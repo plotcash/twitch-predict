@@ -20,6 +20,15 @@ test('Postgres mock survives restart and duplicate reconciliation credits once',
   await assert.rejects(service.create({id:'purchase',wallet:'other',amount:'600'}));
  }finally{await d.pool.query('DELETE FROM plot_private.plot_mock_payments WHERE namespace=$1',[d.namespace]);await d.pool.query('DELETE FROM plot_private.plot_payment_orders WHERE namespace=$1',[d.namespace]);await d.close();}
 });
+test('market registration keeps the streamer login and display name for readers', {skip:!url},async()=>{
+ const d=new Documents(url!,`plot_test_${randomUUID()}`);await d.migrate();try{
+  const p=new TwitchProjection(d.pool,d.namespace),input={broadcaster:'238990532',prediction:'p',outcomes:['yes','no'],closesAt:'2030-01-01T00:00:00Z',timeoutAt:'2030-01-02T00:00:00Z'};
+  await p.register({wallet:'w',twitch:{id:'238990532',login:'Ram4Dev',displayName:'Ram4Dev'}},input);
+  await p.register({wallet:'w',twitch:{id:'238990532'}},input);
+  const {rows}=await d.pool.query('SELECT broadcaster_login,broadcaster_name FROM plot_private.plot_twitch_markets WHERE namespace=$1',[d.namespace]);
+  assert.deepEqual(rows[0],{broadcaster_login:'ram4dev',broadcaster_name:'Ram4Dev'});
+ }finally{await d.pool.query('DELETE FROM plot_private.plot_twitch_markets WHERE namespace=$1',[d.namespace]);await d.close();}
+});
 test('Twitch rejects unverified broadcaster and deduplicates late events', {skip:!url},async()=>{
  const d=new Documents(url!,`plot_test_${randomUUID()}`);await d.migrate();try{
   const p=new TwitchProjection(d.pool,d.namespace),input={broadcaster:'b',prediction:'p',outcomes:['yes','no'],closesAt:'2030-01-01T00:00:00Z',timeoutAt:'2030-01-02T00:00:00Z'};

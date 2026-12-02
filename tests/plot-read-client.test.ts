@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import { strict as assert } from 'node:assert';
-import { PlotHttpReadClient, parsePlotMarkets } from '../src/plot/plot-read-client.js';
+import { PlotHttpReadClient, parsePlotMarkets, plotChannelLabel, plotChannelMatches } from '../src/plot/plot-read-client.js';
 const market = { id: 'm', broadcasterId: 'b', predictionId: 'p', marketIdentity: 'ab'.repeat(32), title: null, options: [{id:'yes',label:'Sí',optionIndex:null,stake:null},{id:'no',label:null,optionIndex:null,stake:null}], twitchStatus:'resolved', winnerId:'yes', chainStatus:null, streamerFee:null, treasuryFee:null, treasuryBps:null, streamerBps:null, closesAt:'2026-11-27T00:00:00Z', timeoutAt:'2026-11-28T00:00:00Z' };
 test('read client requests public projection and preserves unconfirmed chain fields', async () => {
  let path = '', authorization: unknown;
@@ -22,4 +22,13 @@ test('accepts verified indices and amounts without inferring fees', () => {
 test('rejects unverified or excessive fee snapshots',()=>{
  assert.throws(()=>parsePlotMarkets({markets:[{...market,treasuryBps:200}]}));
  assert.throws(()=>parsePlotMarkets({markets:[{...market,chainStatus:'open',treasuryBps:7000,streamerBps:4000}]}));
+});
+test('labels markets by the streamer login and finds them by login or display name', () => {
+ const [legacy] = parsePlotMarkets({ markets:[{...market, broadcasterId:'238990532'}] });
+ assert.equal(legacy.broadcasterLogin, null); assert.equal(plotChannelLabel(legacy), '238990532');
+ const [named] = parsePlotMarkets({ markets:[{...market, broadcasterId:'238990532', broadcasterLogin:'ram4dev', broadcasterName:'Ram4Dev'}] });
+ assert.equal(plotChannelLabel(named), 'ram4dev');
+ assert.ok(plotChannelMatches(named, '@RAM4')); assert.ok(plotChannelMatches(named, 'ram4dev')); assert.ok(plotChannelMatches(named, '2389'));
+ assert.ok(!plotChannelMatches(named, 'otro'));
+ assert.throws(() => parsePlotMarkets({ markets:[{...market, broadcasterLogin:'Not A Login'}] }));
 });

@@ -1,6 +1,6 @@
 import {Check,Minus,RotateCcw,ShieldCheck,Trophy,X} from 'lucide-react';
 import type {PlotAccount} from '../../plot/plot-account-client.js';
-import type {PlotReadMarket} from '../../plot/plot-read-client.js';
+import {plotChannelLabel,type PlotReadMarket} from '../../plot/plot-read-client.js';
 import {accountFinalized,claimAvailable} from '../../plot/plot-action-guards.js';
 import {formatPlot} from '../../plot/ui-bridge.js';
 import {Button} from './button.js';
@@ -71,7 +71,7 @@ export function PlotResolutionCard({
  return <article className={`plot-resolution count${onDetail?' resolution-clickable':''}`} data-state={state} aria-label={`Resolución de ${title}`}>
   <div className="resolution-content">
    <div className="resolution-meta">
-    <span>@{market.broadcasterId}</span>
+    <span>@{plotChannelLabel(market)}</span>
     <span><ShieldCheck size={13} aria-hidden="true"/>{canceled?'Cancelada · Reembolso':'Resuelta en Devnet'}</span>
    </div>
    <h3>{onDetail?<a className="resolution-market-link" href={`?market=${encodeURIComponent(market.id)}`} onClick={event=>{if(!event.metaKey&&!event.ctrlKey&&!event.shiftKey&&!event.altKey&&event.button===0){event.preventDefault();onDetail();}}}>{title}</a>:title}</h3>

@@ -1,6 +1,6 @@
 /** Public Twitch projection. Chain fields are deliberately nullable until reconciled. */
 export type PlotReadMarket = {
-  id: string; broadcasterId: string; predictionId: string; marketIdentity: string; title: string | null;
+  id: string; broadcasterId: string; broadcasterLogin: string | null; broadcasterName: string | null; predictionId: string; marketIdentity: string; title: string | null;
   options: { id: string; label: string | null; optionIndex: number | null; stake: string | null }[];
   twitchStatus: 'open' | 'locked' | 'resolved' | 'canceled';
   treasuryBps: number | null; streamerBps: number | null; winnerId: string | null; chainStatus: 'open' | 'locked' | 'resolved' | 'canceled' | null; streamerFee: string | null; treasuryFee: string | null;
@@ -15,8 +15,8 @@ const nullableText = (v: unknown) => v === null || typeof v === 'string';
 export function parsePlotMarkets(body: unknown): PlotReadMarket[] {
   if (!record(body) || !Array.isArray(body.markets)) throw new Error('Respuesta de mercados PLOT inválida.');
   return body.markets.map((value: unknown) => {
-    if (!record(value) || typeof value.id !== 'string' || typeof value.broadcasterId !== 'string' || typeof value.predictionId !== 'string' || typeof value.marketIdentity !== 'string' || !/^[0-9a-f]{64}$/.test(value.marketIdentity) || !nullableText(value.title) || !bps(value.treasuryBps) || !bps(value.streamerBps) || (value.treasuryBps !== null && value.streamerBps !== null && Number(value.treasuryBps)+Number(value.streamerBps)>10000) || !nullableText(value.winnerId) || !['open', 'locked', 'resolved', 'canceled'].includes(String(value.twitchStatus)) || !(value.chainStatus === null || ['open','locked','resolved','canceled'].includes(String(value.chainStatus))) || !(value.streamerFee === null || amount(value.streamerFee)) || !(value.treasuryFee === null || amount(value.treasuryFee)) || typeof value.closesAt !== 'string' || typeof value.timeoutAt !== 'string' || !Array.isArray(value.options) || value.options.length < 2 || value.options.length > 6 || !value.options.every((o: unknown) => record(o) && typeof o.id === 'string' && nullableText(o.label) && (o.optionIndex === null || (Number.isInteger(o.optionIndex) && Number(o.optionIndex) >= 0 && Number(o.optionIndex) <= 5)) && (o.stake === null || amount(o.stake)))) throw new Error('Datos de mercado PLOT incompatibles.');
-    const market = value as PlotReadMarket;
+    if (!record(value) || typeof value.id !== 'string' || typeof value.broadcasterId !== 'string' || !(value.broadcasterLogin === undefined || value.broadcasterLogin === null || (typeof value.broadcasterLogin === 'string' && /^[a-z0-9_]{1,40}$/.test(value.broadcasterLogin))) || !(value.broadcasterName === undefined || nullableText(value.broadcasterName)) || typeof value.predictionId !== 'string' || typeof value.marketIdentity !== 'string' || !/^[0-9a-f]{64}$/.test(value.marketIdentity) || !nullableText(value.title) || !bps(value.treasuryBps) || !bps(value.streamerBps) || (value.treasuryBps !== null && value.streamerBps !== null && Number(value.treasuryBps)+Number(value.streamerBps)>10000) || !nullableText(value.winnerId) || !['open', 'locked', 'resolved', 'canceled'].includes(String(value.twitchStatus)) || !(value.chainStatus === null || ['open','locked','resolved','canceled'].includes(String(value.chainStatus))) || !(value.streamerFee === null || amount(value.streamerFee)) || !(value.treasuryFee === null || amount(value.treasuryFee)) || typeof value.closesAt !== 'string' || typeof value.timeoutAt !== 'string' || !Array.isArray(value.options) || value.options.length < 2 || value.options.length > 6 || !value.options.every((o: unknown) => record(o) && typeof o.id === 'string' && nullableText(o.label) && (o.optionIndex === null || (Number.isInteger(o.optionIndex) && Number(o.optionIndex) >= 0 && Number(o.optionIndex) <= 5)) && (o.stake === null || amount(o.stake)))) throw new Error('Datos de mercado PLOT incompatibles.');
+    const market = {...value, broadcasterLogin: value.broadcasterLogin ?? null, broadcasterName: value.broadcasterName ?? null} as PlotReadMarket;
     if (market.chainStatus === null && (market.options.some(o => o.stake !== null || o.optionIndex !== null) || market.streamerFee !== null || market.treasuryFee !== null || market.streamerBps !== null || market.treasuryBps !== null)) throw new Error('Estado de cadena inconsistente.');
     if (market.chainStatus !== null && (market.options.some(o => o.stake === null || o.optionIndex === null) || new Set(market.options.map(o => o.optionIndex)).size !== market.options.length || market.options.some(o => o.optionIndex! >= market.options.length))) throw new Error('Opciones de cadena incompletas.');
     return market;
@@ -29,4 +29,11 @@ export class PlotHttpReadClient implements PlotReadPort {
     if (!response.ok) throw new Error('No se pudieron consultar los mercados PLOT.');
     return parsePlotMarkets(await response.json());
   }
+}
+/** Human channel label: the Twitch login when known, never only the numeric id unless nothing else exists. */
+export function plotChannelLabel(market: Pick<PlotReadMarket, 'broadcasterId' | 'broadcasterLogin'>): string { return market.broadcasterLogin ?? market.broadcasterId; }
+/** Search over the id, login and display name, so a streamer is found by the name viewers know. */
+export function plotChannelMatches(market: Pick<PlotReadMarket, 'broadcasterId' | 'broadcasterLogin' | 'broadcasterName'>, query: string): boolean {
+  const q = query.trim().toLowerCase().replace(/^@/, '');
+  return [market.broadcasterId, market.broadcasterLogin, market.broadcasterName].some(v => !!v && v.toLowerCase().includes(q));
 }

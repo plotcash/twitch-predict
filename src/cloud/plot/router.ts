@@ -11,7 +11,7 @@ import {twitchMarketHash} from './identity.js';
 import {PointsSessionError} from '../../points-identity.js';
 import {PLOT_PACKAGES} from '../../plot/packages.js';
 
-export interface PlotActor { id:string; wallet:string|null; twitch:{id:string}|null; isStreamer?:boolean }
+export interface PlotActor { id:string; wallet:string|null; twitch:{id:string;login?:string;displayName?:string}|null; isStreamer?:boolean }
 export interface PlotRouterDependencies {
  payments:PaymentReconciler;
  intentsRouter?:import('express').Router;
@@ -106,18 +106,20 @@ export function plotRouter(deps:PlotRouterDependencies){
  return router;
 }
 
-export function marketReadHandler(pool:Pool,namespace:string,chainMarketRead?:PlotRouterDependencies['chainMarketRead']){
+/** `channelOf` labels markets stored before the broadcaster login was recorded. */
+export function marketReadHandler(pool:Pool,namespace:string,chainMarketRead?:PlotRouterDependencies['chainMarketRead'],channelOf?:(res:import('express').Response,broadcaster:string)=>{login:string}|null){
  return async (req:Request,res:import('express').Response)=>{try{
   const filter=z.string().regex(/^\d{1,40}$/).optional().safeParse(req.query.plotBroadcaster);
   if(!filter.success){res.status(400).json({error:'Canal de Twitch inválido'});return;}
-  const {rows}=await pool.query(`SELECT broadcaster,prediction,title,outcomes,outcome_labels,phase,winner,closes_at,timeout_at
+  const {rows}=await pool.query(`SELECT broadcaster,broadcaster_login,broadcaster_name,prediction,title,outcomes,outcome_labels,phase,winner,closes_at,timeout_at
    FROM plot_private.plot_twitch_markets
    WHERE namespace=$1 AND ($2::text IS NULL OR (broadcaster=$2 AND prediction LIKE 'plot-%'))
    ORDER BY created_at DESC NULLS LAST, closes_at DESC, broadcaster, prediction LIMIT 100`,[namespace,filter.data??null]);
   const markets=await Promise.all(rows.map(async m=>{
    let chain:Awaited<ReturnType<NonNullable<PlotRouterDependencies['chainMarketRead']>>>|null=null;
    if(chainMarketRead)try{const candidate=await chainMarketRead(m.broadcaster,m.prediction);const ids=candidate.options.map(o=>o.id);if(ids.length===m.outcomes.length&&new Set(ids).size===ids.length&&m.outcomes.every((id:string)=>ids.includes(id)))chain=candidate;}catch{/* Source unavailable: never infer chain state. */}
-   return {id:`${m.broadcaster}:${m.prediction}`,broadcasterId:m.broadcaster,predictionId:m.prediction,marketIdentity:twitchMarketHash(m.broadcaster,m.prediction),title:m.title,options:m.outcomes.map((id:string)=>{const option=chain?.options.find(o=>o.id===id);return {id,label:m.outcome_labels?.[id]??null,stake:option?.stake??null,optionIndex:option?.optionIndex??null};}),twitchStatus:m.phase,winnerId:m.winner,chainStatus:chain?.chainStatus??null,streamerBps:chain?.streamerBps??null,treasuryBps:chain?.treasuryBps??null,streamerFee:chain?.streamerFee??null,treasuryFee:chain?.treasuryFee??null,closesAt:m.closes_at.toISOString(),timeoutAt:m.timeout_at.toISOString()};
+   let login:string|null=m.broadcaster_login??null;if(!login&&channelOf)try{login=channelOf(res,m.broadcaster)?.login??null;}catch{/* Label only. */}
+   return {id:`${m.broadcaster}:${m.prediction}`,broadcasterId:m.broadcaster,broadcasterLogin:login,broadcasterName:m.broadcaster_name??null,predictionId:m.prediction,marketIdentity:twitchMarketHash(m.broadcaster,m.prediction),title:m.title,options:m.outcomes.map((id:string)=>{const option=chain?.options.find(o=>o.id===id);return {id,label:m.outcome_labels?.[id]??null,stake:option?.stake??null,optionIndex:option?.optionIndex??null};}),twitchStatus:m.phase,winnerId:m.winner,chainStatus:chain?.chainStatus??null,streamerBps:chain?.streamerBps??null,treasuryBps:chain?.treasuryBps??null,streamerFee:chain?.streamerFee??null,treasuryFee:chain?.treasuryFee??null,closesAt:m.closes_at.toISOString(),timeoutAt:m.timeout_at.toISOString()};
   }));res.json({markets});
  }catch{res.status(503).json({error:'Mercados no disponibles'});}};
 }

@@ -1,0 +1,183 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#080808">
+<title>Campo de apuesta · Plot</title>
+<style>
+@font-face{font-family:Inter;src:url('fonts/inter.ttf') format('truetype');font-weight:100 900;font-display:swap}
+@font-face{font-family:Fraunces;src:url('fonts/fraunces.ttf') format('truetype');font-weight:300 800;font-display:swap}
+:root{--bg:#080808;--sheet:#141614;--ink:#f2f2f2;--muted:#b6b1ad;--faint:#8f8a86;--line:#ffffff24;--choice:89 210 155;--choice-ink:#91e9bd;--accent:#ff9c78}
+*{box-sizing:border-box}
+html,body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.5 Inter,system-ui,sans-serif}
+header{padding:28px 16px 8px;max-width:1200px;margin:auto}
+header h1{margin:0 0 6px;font:600 28px/1.15 Fraunces,Georgia,serif;letter-spacing:-.03em}
+header p{margin:0;color:var(--muted);max-width:640px}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(320px,360px));justify-content:center;gap:28px 24px;padding:24px 16px 64px;max-width:1200px;margin:auto}
+.opt>h3{margin:0 0 2px;font-size:15px}
+.opt>.why{margin:0 0 12px;color:var(--faint);font-size:12.5px;min-height:38px}
+.tag{display:inline-block;font-size:11px;font-weight:600;padding:1px 8px;border-radius:999px;margin-left:6px;vertical-align:2px;background:#ffffff14;color:var(--muted)}
+.tag.rec{background:rgb(var(--choice)/.16);color:var(--choice-ink)}
+.tag.bad{background:#ff6c7f22;color:#ff9aa8}
+
+/* phone frame: the sheet sits at the bottom like on the device */
+.phone{position:relative;width:100%;max-width:360px;height:640px;border-radius:32px;border:1px solid #ffffff14;background:radial-gradient(ellipse at 60% 10%,#ff784422,transparent 60%),#0d0c0b;overflow:hidden;display:flex;flex-direction:column;justify-content:flex-end}
+.phone::before{content:'';position:absolute;inset:0;background:#0009}
+.sheet{position:relative;margin:0 12px 12px;padding:20px;border-radius:28px;background:var(--sheet);border:1px solid rgb(var(--choice)/.55);box-shadow:0 -8px 50px rgb(var(--choice)/.08),0 -10px 60px #0008}
+.head{display:flex;justify-content:space-between;align-items:center;gap:12px}
+.head h2{margin:0;font:600 24px/1.15 Fraunces,Georgia,serif;letter-spacing:-.03em;color:var(--choice-ink)}
+.x{width:44px;height:44px;border:0;border-radius:50%;background:#ffffff0d;color:var(--ink);font-size:20px;cursor:pointer}
+.pick{display:flex;align-items:center;gap:8px;margin:6px 0 18px;color:var(--muted);font-size:13px}
+.pill{display:inline-flex;align-items:center;gap:6px;padding:3px 10px;border-radius:999px;background:rgb(var(--choice)/.14);color:var(--choice-ink);font-weight:700;font-size:12px;letter-spacing:.04em}
+.pill::before{content:'✓'}
+.lbl{display:flex;justify-content:space-between;font-size:13px;color:var(--muted);margin-bottom:8px}
+.lbl b{font-weight:500;color:var(--faint)}
+.chips{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin-top:12px}
+.chips button{min-height:44px;border:1px solid var(--line);border-radius:999px;background:#ffffff08;color:var(--ink);font:500 14px Inter,sans-serif;cursor:pointer}
+.chips button[aria-pressed=true]{background:rgb(var(--choice)/.16);border-color:rgb(var(--choice)/.5);color:var(--choice-ink)}
+.sum{margin:16px 0 0;padding:12px 14px;border-radius:16px;background:#ffffff06;border:1px solid #ffffff10;font-size:13px;display:grid;gap:4px}
+.sum div{display:flex;justify-content:space-between;gap:8px}
+.sum span{color:var(--muted)}
+.sum .win{color:var(--choice-ink);font-weight:600}
+.sum .lose{color:#ff9aa8}
+.confirm{width:100%;min-height:52px;margin-top:14px;border:0;border-radius:999px;background:var(--choice-ink);color:#06140d;font:700 15px Inter,sans-serif;display:flex;justify-content:space-between;align-items:center;padding:0 20px;cursor:pointer}
+.confirm:disabled{opacity:.4;cursor:default}
+.err{color:#ffb4a7;font-size:12.5px;margin-top:8px;min-height:18px}
+input{font-family:inherit}
+input:focus{outline:none}
+
+/* 0 — actual */
+.v0 .sheet{border-color:#ffffff1c;box-shadow:0 -10px 60px #0008}.v0 .head h2{color:var(--ink)}.v0 .pill{background:none;color:var(--muted);padding:0;font-weight:400;font-size:14px;letter-spacing:0}.v0 .pill::before{content:none}.v0 .x{background:none}
+.v0 .lbl{display:grid;gap:12px}
+.v0 input{border:0;background:none;color:var(--ink);font:500 28px Inter,system-ui,sans-serif;min-height:40px;padding:0;width:100%}
+.v0 .confirm{justify-content:center;background:#e9e6e3;color:#111}
+
+/* A — campo clásico con borde y sufijo */
+.vA .field{display:flex;align-items:center;gap:10px;min-height:64px;padding:0 16px;border-radius:16px;background:#0a0b0a;border:1.5px solid #ffffff38;cursor:text;transition:border-color .15s,box-shadow .15s}
+.vA .field:focus-within{border-color:var(--choice-ink);box-shadow:0 0 0 4px rgb(var(--choice)/.18)}
+.vA .field input{flex:1;min-width:0;border:0;background:none;color:var(--ink);font:600 28px Inter,system-ui,sans-serif;padding:0}
+.vA .field input::placeholder{color:#5f5b58}
+.vA .unit{font-weight:600;color:var(--choice-ink);font-size:14px}
+.vA .field .pen{color:var(--faint);font-size:16px}
+
+/* B — monto gigante centrado */
+.vB .big{display:flex;flex-direction:column;align-items:center;gap:2px;padding:14px 0 10px;border-radius:20px;background:rgb(var(--choice)/.05);border:1.5px dashed rgb(var(--choice)/.45);cursor:text}
+.vB .big:focus-within{border-style:solid;border-color:var(--choice-ink);background:rgb(var(--choice)/.08)}
+.vB .big input{width:100%;text-align:center;border:0;background:none;color:var(--ink);font:700 52px/1.1 Inter,system-ui,sans-serif;letter-spacing:-.03em;padding:0;caret-color:var(--choice-ink)}
+.vB .big input::placeholder{color:#4d4a47}
+.vB .big small{font-size:12px;font-weight:700;letter-spacing:.12em;color:var(--choice-ink)}
+.vB .hint{text-align:center;color:var(--faint);font-size:12px;margin-top:6px}
+
+/* C — stepper */
+.vC .step{display:grid;grid-template-columns:56px 1fr 56px;align-items:center;gap:8px;padding:6px;border-radius:20px;background:#0a0b0a;border:1.5px solid #ffffff38}
+.vC .step:focus-within{border-color:var(--choice-ink);box-shadow:0 0 0 4px rgb(var(--choice)/.18)}
+.vC .step button{height:56px;border:0;border-radius:14px;background:#ffffff12;color:var(--ink);font-size:26px;cursor:pointer}
+.vC .step button:active{background:#ffffff22}
+.vC .mid{display:flex;flex-direction:column;align-items:center}
+.vC .mid input{width:100%;text-align:center;border:0;background:none;color:var(--ink);font:700 30px/1.1 Inter,system-ui,sans-serif;padding:0}
+.vC .mid small{font-size:11px;color:var(--choice-ink);font-weight:700;letter-spacing:.1em}
+
+/* D — keypad propio */
+.vD .display{display:flex;align-items:baseline;justify-content:center;gap:8px;min-height:64px;border-bottom:2px solid var(--choice-ink);margin-bottom:12px}
+.vD .display output{font:700 44px/1.2 Inter,system-ui,sans-serif;letter-spacing:-.03em}
+.vD .display output.empty{color:#4d4a47}
+.vD .display span{font-weight:700;color:var(--choice-ink);font-size:13px;letter-spacing:.1em}
+.vD .caret{display:inline-block;width:2px;height:38px;background:var(--choice-ink);align-self:center;animation:blink 1s steps(1) infinite}
+@keyframes blink{50%{opacity:0}}
+@media(prefers-reduced-motion:reduce){.vD .caret{animation:none}}
+.vD .pad{display:grid;grid-template-columns:repeat(3,1fr);gap:6px}
+.vD .pad button{min-height:46px;border:0;border-radius:12px;background:#ffffff0c;color:var(--ink);font:600 20px Inter,system-ui,sans-serif;cursor:pointer}
+.vD .pad button:active{background:#ffffff22}
+.vD .sheet{padding:16px 16px 14px}
+.vD .chips{margin:0 0 10px}
+.vD .sum{display:none}
+.vD .mini{text-align:center;font-size:12.5px;color:var(--muted);margin:6px 0 0}
+.vD .mini b{color:var(--choice-ink)}
+
+/* E — slider + campo */
+.vE .row{display:flex;align-items:center;gap:12px}
+.vE .field{display:flex;align-items:center;gap:6px;width:130px;min-height:56px;padding:0 12px;border-radius:14px;background:#0a0b0a;border:1.5px solid #ffffff38}
+.vE .field:focus-within{border-color:var(--choice-ink);box-shadow:0 0 0 4px rgb(var(--choice)/.18)}
+.vE .field input{width:100%;min-width:0;border:0;background:none;color:var(--ink);font:700 22px Inter,system-ui,sans-serif;padding:0}
+.vE .field span{color:var(--choice-ink);font-weight:700;font-size:12px}
+.vE input[type=range]{flex:1;accent-color:var(--choice-ink);height:44px}
+.vE .ticks{display:flex;justify-content:space-between;color:var(--faint);font-size:11px;margin-top:-4px;padding-left:142px}
+</style>
+</head>
+<body>
+<header>
+  <h1>Campo de monto · opciones</h1>
+  <p>Elegida: <b>B</b> (ya aplicada en el panel real). Hoy el campo “PLOT to bet” no tiene borde ni fondo: se ve como texto suelto y cuesta encontrar dónde tocar. Abajo hay cinco alternativas a 360 px. Son interactivas (escribí, tocá los chips). Datos de ejemplo: saldo 250 PLOT, cuota estimada ×1,85. No se ejecuta ninguna transacción.</p>
+</header>
+<main class="grid" id="grid"></main>
+
+<template id="summary">
+  <div class="sum" aria-live="polite">
+    <div><span>Tu apuesta</span><b data-stake>—</b></div>
+    <div><span>Si gana YES, cobrás</span><b class="win" data-payout>—</b></div>
+    <div><span>Si gana NO, perdés</span><b class="lose" data-loss>—</b></div>
+  </div>
+</template>
+
+<script>
+const BAL=250, ODDS=1.85;
+const fmt=n=>n.toLocaleString('es-AR',{maximumFractionDigits:2});
+const head=`<div class="head"><h2>Tu apuesta</h2><button class="x" aria-label="Cerrar">×</button></div><div class="pick">Elegiste <span class="pill">YES</span> · ¿Gana el streamer la partida?</div>`;
+const chips=`<div class="chips">${[10,50,100].map(v=>`<button type="button" data-chip="${v}">${v}</button>`).join('')}<button type="button" data-chip="max">Máx</button></div>`;
+const lbl=t=>`<div class="lbl"><span>${t}</span><b>Saldo ${BAL} PLOT</b></div>`;
+const sum=()=>document.getElementById('summary').innerHTML;
+const confirm=`<button class="confirm" type="submit" disabled><span>Confirmar apuesta</span><span data-cta></span></button><div class="err" role="alert"></div>`;
+
+const variants=[
+ {id:'v0',name:'Actual',tag:'bad',tagText:'hoy',why:'El input no tiene contenedor visible: el 12 flota y la zona táctil no se distingue.',
+  body:`<div class="lbl">PLOT to bet<input inputmode="numeric" value="12"></div><button class="confirm" type="submit">Confirm bet</button>`},
+ {id:'vA',name:'A · Campo clásico',tag:'rec',tagText:'recomendada',why:'Caja con borde claro, unidad PLOT pegada y anillo de foco. Es el cambio mínimo y más reconocible.',
+  body:`${lbl('Monto a apostar')}<label class="field"><input inputmode="numeric" placeholder="0" aria-label="Monto en PLOT"><span class="unit">PLOT</span><span class="pen" aria-hidden="true">✎</span></label>${chips}${sum()}${confirm}`},
+ {id:'vB',name:'B · Monto protagonista',why:'El número es el centro de la pantalla, con borde punteado que invita a tocar. Más emocional, estilo app de pagos.',
+  body:`<label class="big"><input inputmode="numeric" placeholder="0" aria-label="Monto en PLOT"><small>PLOT</small></label><div class="hint">Tocá para escribir · saldo ${BAL} PLOT</div>${chips}${sum()}${confirm}`},
+ {id:'vC',name:'C · Stepper − / +',why:'Botones grandes para sumar o restar de a 5; también se puede escribir. Funciona sin abrir el teclado.',
+  body:`${lbl('Monto a apostar')}<div class="step"><button type="button" data-step="-5" aria-label="Restar 5">−</button><label class="mid"><input inputmode="numeric" placeholder="0" aria-label="Monto en PLOT"><small>PLOT</small></label><button type="button" data-step="5" aria-label="Sumar 5">+</button></div>${chips}${sum()}${confirm}`},
+ {id:'vD',name:'D · Teclado propio',why:'Sin teclado del sistema: nada tapa el botón y todo queda al alcance del pulgar. Requiere más código.',
+  body:`<div class="display"><output class="empty" data-out>0</output><i class="caret" aria-hidden="true"></i><span>PLOT</span></div>${chips}<div class="pad">${[1,2,3,4,5,6,7,8,9].map(n=>`<button type="button" data-key="${n}">${n}</button>`).join('')}<button type="button" data-key="00">00</button><button type="button" data-key="0">0</button><button type="button" data-key="del" aria-label="Borrar">⌫</button></div><p class="mini" data-mini>Elegí un monto</p>${confirm}`},
+ {id:'vE',name:'E · Slider + campo',why:'Arrastrás para elegir proporción del saldo y ajustás fino en la caja. Bueno si los montos varían mucho.',
+  body:`${lbl('Monto a apostar')}<div class="row"><label class="field"><input inputmode="numeric" placeholder="0" aria-label="Monto en PLOT"><span>PLOT</span></label><input type="range" min="0" max="${BAL}" value="0" aria-label="Proporción del saldo"></div><div class="ticks"><span>0</span><span>½</span><span>Máx</span></div>${chips}${sum()}${confirm}`},
+];
+
+const grid=document.getElementById('grid');
+for(const v of variants){
+  const el=document.createElement('section');el.className='opt '+v.id;
+  el.innerHTML=`<h3>${v.name}${v.tag||v.tagText?`<span class="tag ${v.tag||''}">${v.tagText}</span>`:''}</h3><p class="why">${v.why}</p><div class="phone"><form class="sheet" onsubmit="event.preventDefault()">${head}${v.body}</form></div>`;
+  grid.append(el);
+  if(v.id!=='v0') wire(el.querySelector('form'),v.id==='vD');
+}
+
+function wire(form,keypad){
+  let val='';
+  const input=form.querySelector('input[inputmode]'), range=form.querySelector('input[type=range]'), out=form.querySelector('[data-out]');
+  const set=(s,from)=>{
+    s=String(s).replace(/\D/g,'').replace(/^0+(?=\d)/,'').slice(0,7);val=s;
+    const n=Number(s||0);
+    if(input&&from!=='input')input.value=s;
+    if(range&&from!=='range')range.value=Math.min(n,BAL);
+    if(out){out.textContent=s||'0';out.classList.toggle('empty',!s)}
+    form.querySelectorAll('[data-chip]').forEach(b=>b.setAttribute('aria-pressed',String((b.dataset.chip==='max'?BAL:+b.dataset.chip)===n&&n>0)));
+    const over=n>BAL, ok=n>=1&&!over;
+    form.querySelector('.err').textContent=over?`Supera tu saldo de ${BAL} PLOT`:'';
+    form.querySelector('.confirm').disabled=!ok;
+    form.querySelector('[data-cta]').textContent=ok?`${fmt(n)} PLOT`:'';
+    const pay=n*ODDS;
+    const q=k=>form.querySelector(k);
+    if(q('[data-stake]')){q('[data-stake]').textContent=n?`${fmt(n)} PLOT`:'—';q('[data-payout]').textContent=n?`${fmt(pay)} PLOT (+${fmt(pay-n)} neto)`:'—';q('[data-loss]').textContent=n?`−${fmt(n)} PLOT`:'—'}
+    if(q('[data-mini]'))q('[data-mini]').innerHTML=n&&!over?`Si gana YES cobrás <b>${fmt(pay)} PLOT</b> (+${fmt(pay-n)} neto) · si pierde, −${fmt(n)} PLOT`:over?'':'Elegí un monto';
+  };
+  input&&input.addEventListener('input',()=>set(input.value,'input'));
+  range&&range.addEventListener('input',()=>set(range.value,'range'));
+  form.querySelectorAll('[data-chip]').forEach(b=>b.onclick=()=>set(b.dataset.chip==='max'?BAL:b.dataset.chip));
+  form.querySelectorAll('[data-step]').forEach(b=>b.onclick=()=>set(Math.max(0,Number(val||0)+Number(b.dataset.step))));
+  form.querySelectorAll('[data-key]').forEach(b=>b.onclick=()=>{const k=b.dataset.key;set(k==='del'?val.slice(0,-1):val+k)});
+  set("12");
+}
+</script>
+</body>
+</html>

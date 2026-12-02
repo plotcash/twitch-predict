@@ -451,3 +451,23 @@ html,body{margin:0;min-width:0;background:#080808;color:#f2f2f2}*{box-sizing:bor
 .phone-manager-chain-options{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}.phone-manager .phone-manager-chain-option{display:flex;align-items:center;gap:10px;min-width:0;min-height:48px;padding:12px;border:1px solid #59514c;border-radius:10px;background:#26221f;color:#f4f0ed;overflow-wrap:anywhere}.phone-manager .phone-manager-chain-option input[type=radio]{appearance:auto;flex:none;width:18px;height:18px;min-height:0;margin:0;padding:0;accent-color:var(--accent)}.phone-manager-chain-option:has(input:checked){outline:2px solid var(--accent);outline-offset:2px}
 
 .phone-app.theme-ember .phone-manager .phone-market{border-color:rgb(var(--accent-rgb) / .65)}
+.phone-amount-big{display:flex;flex-direction:column;align-items:center;gap:2px;padding:14px 12px 12px;border-radius:20px;background:#ffffff06;border:1.5px dashed #ffffff4d;cursor:text}
+.phone-amount-big:focus-within{border-style:solid;border-color:#f2f2f2;background:#ffffff0c}
+.phone-amount-big input{width:100%;min-width:0;margin:0;padding:0;border:0;background:none;box-shadow:none;outline:none;text-align:center;color:#f2f2f2;font:700 52px/1.1 Inter,system-ui,sans-serif;letter-spacing:-.03em;font-variant-numeric:tabular-nums}
+.phone-amount-big input::placeholder{color:#58534f}
+.phone-amount-big span{font-size:12px;font-weight:700;letter-spacing:.12em;color:#b7b1ad}
+.phone-bet-sheet .phone-amount-hint{margin:8px 0 0;text-align:center;font-size:12px;color:#98938f}
+.phone-quick.phone-quick-4{grid-template-columns:repeat(4,1fr)}
+.phone-bet-choice{font-weight:700;color:#f2f2f2}
+.phone-bet-sheet:not([data-choice-tone=neutral]) .phone-amount-big{border-color:rgb(var(--choice-rgb) / .5);background:rgb(var(--choice-rgb) / .05)}
+.phone-bet-sheet:not([data-choice-tone=neutral]) .phone-amount-big:focus-within{border-color:var(--choice-ink);background:rgb(var(--choice-rgb) / .09)}
+.phone-bet-sheet:not([data-choice-tone=neutral]) :is(.phone-amount-big span,.phone-bet-choice){color:var(--choice-ink)}
+.phone-amount-big input{caret-color:var(--choice-ink,#f2f2f2)}
+.phone-bet-estimate{display:grid;gap:6px;margin:4px 0 12px;padding:12px 14px;border-radius:16px;background:#ffffff06;border:1px solid #ffffff12;font-size:13px}
+.phone-bet-estimate>div{display:flex;justify-content:space-between;align-items:baseline;gap:12px}
+.phone-bet-estimate>div>span{color:#b6b1ad;min-width:0;overflow-wrap:anywhere}
+.phone-bet-estimate b{font-weight:600;text-align:end;white-space:nowrap}
+.phone-bet-sheet .phone-bet-estimate b small{display:inline;margin:0;font-size:12px;font-weight:500;color:#b6b1ad}
+.phone-bet-sheet .phone-bet-estimate>small{margin:2px 0 0;text-align:start;font-size:11px;color:#98938f}
+.phone-estimate-win{color:#91e9bd}
+.phone-estimate-loss{color:#ff9aa8}

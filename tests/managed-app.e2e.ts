@@ -39,7 +39,7 @@ test('the saldo screen shows one purchase card with three packages and a payment
   await page.route('**/api/channels',route=>route.fulfill({json:{channels:[]}}));
  for(const size of [{width:360,height:640},{width:700,height:600}]){
   await page.setViewportSize(size);await page.goto('/app#balance');
-  await expect(page.getByRole('heading',{name:'Tus puntos'})).toHaveCSS('font-family',/Inter/);
+  await expect(page.getByRole('heading',{name:'Your points'})).toHaveCSS('font-family',/Inter/);
   // One purchase card: one package group and one payment choice, never two parallel boxes.
   await expect(page.locator('.funding-panel')).toHaveCount(1);
   await expect(page.getByRole('radio',{name:/PLOT/})).toHaveCount(3);
@@ -77,7 +77,7 @@ test('streamer controls send lock and resolution to PLOT endpoints',async({page}
  let phase='open';const prediction='plot-'+'a'.repeat(64);
  await page.route(url=>url.pathname==='/api/plot/v1/markets'&&url.searchParams.get('plotBroadcaster')==='123',route=>route.fulfill({json:{markets:[{id:`123:${prediction}`,broadcasterId:'123',predictionId:prediction,title:'¿Gana?',twitchStatus:phase,chainStatus:phase,options:[{id:'0',label:'Sí'},{id:'1',label:'No'}]}]}}));
  const actions:string[]=[];await page.route('**/api/plot/manage/action',async route=>{const body=route.request().postDataJSON();actions.push(body.action);phase=body.action==='lock'?'locked':'resolved';await route.fulfill({json:{status:'pending_chain'}});});
- await page.goto('/app');await expect(page.getByRole('heading',{name:'Tu canal'})).toBeVisible();
+ await page.goto('/app');await expect(page.getByRole('heading',{name:'Your channel'})).toBeVisible();
  await page.getByRole('button',{name:'Close bets'}).click();await page.getByRole('radio',{name:'Sí'}).check();await page.getByRole('button',{name:'Confirm winner'}).click();
  expect(actions).toEqual(['lock','resolve']);
 });

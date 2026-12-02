@@ -56,7 +56,7 @@ export async function createPlotRuntime(documents:Documents,options:RuntimeOptio
  };
  await initializeManagedIntents(sponsorPool);
  const intentsRouter=createPlotSponsorRouter(guardedService,resolveUser),mock=new PostgresMockPaymentProvider(documents.pool,documents.namespace);
- const managedIntentsRouter=createManagedIntentsRouter(new ManagedIntents(sponsorPool,buildManaged,connection,program),resolveUser);
+ const managedIntentsRouter=createManagedIntentsRouter(new ManagedIntents(sponsorPool,buildManaged,connection,program,undefined,{payer:sponsor,policy}),resolveUser);
  const sol=options.solConfig?new SolPaymentProvider(documents.pool,documents.namespace,connection,options.solConfig.recipient,options.solConfig.prices):undefined;
  const usdc=options.usdcConfig?new UsdcPaymentProvider(documents.pool,documents.namespace,connection,options.usdcConfig.recipient,options.usdcConfig.prices,options.usdcConfig.mint):undefined;
  const usdcPayments=usdc?new PaymentReconciler(documents.pool,documents.namespace,usdc,chain,false):undefined;

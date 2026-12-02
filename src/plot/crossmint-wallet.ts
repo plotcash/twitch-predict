@@ -75,11 +75,16 @@ export function crossmintWallet(wallet:CrossmintSolanaWallet,options:{blockhash:
     await onPrepared?.(prepared.transactionId);
     try{
       const approved=await wallet.approve({transactionId:prepared.transactionId});
-      return {hash:approved?.hash??(await status(prepared.transactionId)).hash};
+      if(approved?.hash)return {hash:approved.hash};
+      // approve can resolve with a transaction that failed on-chain (e.g. a program error): nothing landed.
+      const found=await status(prepared.transactionId);
+      if(found.status==='failed')throw new NotSubmittedError('The bet could not be placed on-chain. Nothing was charged; you can try again.');
+      return {hash:found.hash};
     }catch(error){
       // A slow or failed confirmation (expired code, cancelled prompt, signer error) is only
       // retryable when Crossmint itself says the transaction never went out.
       const found=await status(prepared.transactionId).catch(()=>null);
+      if(found?.status==='failed')throw new NotSubmittedError('The bet could not be placed on-chain. Nothing was charged; you can try again.');
       if(found&&UNSENT.has(found.status))throw new NotSubmittedError(unsentMessage(error));
       throw error;
     }

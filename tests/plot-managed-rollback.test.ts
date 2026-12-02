@@ -57,3 +57,8 @@ test('a purchase left ambiguous recovers from the provider: unsent goes back to 
     assert.equal(recovered?.stage,stage);assert.equal(recovered?.signature,signature);
   }
 });
+
+test('an approval that resolves with a failed on-chain transaction is reported as not submitted',async()=>{
+  await assert.rejects(adapter(async()=>({}),{status:'failed'}).pay({destination:recipient,amount:'1'}),(e:unknown)=>e instanceof NotSubmittedError&&/could not be placed on-chain/.test((e as Error).message));
+  assert.deepEqual(await adapter(async()=>({}),{status:'success',onChain:{txId:'3'.repeat(88)}}).pay({destination:recipient,amount:'1'}),{hash:'3'.repeat(88)});
+});

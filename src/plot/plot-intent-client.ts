@@ -4,7 +4,7 @@ export type PlotOperation = 'place_prediction' | 'claim';
 export type PlotRequest = { wallet: string; operation: PlotOperation; parameters: { marketIdentity: string; option?: number; amount?: string; sequence?: string } };
 export type IntentStatus = 'prepared' | 'submitted' | 'confirmed' | 'failed' | 'expired_absent';
 export type Prepared = { id: string; transaction: string; lastValidBlockHeight: number; status: IntentStatus };
-export type IntentState = { key: string; request: PlotRequest; id?: string; signature?: string; stage: 'preparing' | 'prepared' | 'submitting' | 'submitted' | 'confirmed' | 'failed' | 'expired_absent' };
+export type IntentState = { key: string; request: PlotRequest; id?: string; signature?: string; /** Wallet provider's transaction id (managed wallets). */ providerRef?: string; stage: 'preparing' | 'prepared' | 'submitting' | 'submitted' | 'confirmed' | 'failed' | 'expired_absent' };
 export interface PlotIntentApi { prepare(key: string, request: PlotRequest): Promise<Prepared>; submit(id: string, transaction: string): Promise<void>; reconcile(id: string): Promise<IntentStatus> }
 export interface PlotTransactionSigner { sign(transaction: string, expectedWallet: string, request: PlotRequest): Promise<string> }
 const statuses: IntentStatus[] = ['prepared','submitted','confirmed','failed','expired_absent'];

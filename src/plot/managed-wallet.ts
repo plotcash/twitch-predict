@@ -126,7 +126,7 @@ export class ManagedIntentClient {
     const {prepared}=await this.prepare(state);
     const instruction=prepared.instruction as ManagedInstruction;
     state.stage='submitting';await this.save(state);
-    const outcome=await this.client.executeInstructions([instruction],{idempotencyKey:`plot-intent-${state.id}`})
+    const outcome=await this.client.executeInstructions([instruction],{idempotencyKey:`plot-intent-${state.id}`,onPrepared:async ref=>{state.providerRef=ref;await this.save(state);}})
       .catch(async(error:unknown)=>{if(error instanceof NotSubmittedError){state.stage='prepared';await this.save(state);}throw error;});
     if(!outcome?.hash)throw new Error(`${this.client.providerName} did not return the operation signature.`);
     state.signature=outcome.hash;await this.save(state);
@@ -135,6 +135,12 @@ export class ManagedIntentClient {
   });}
   reconcile(){return this.run(async()=>{
     const state=await this.load();if(!state?.id||!['submitting','submitted'].includes(state.stage))throw new Error('Nothing sent to reconcile.');
+    // No signature yet: ask the wallet provider what happened to its transaction.
+    if(state.stage==='submitting'&&!state.signature&&state.providerRef&&this.client.lookup){
+     const found=await this.client.lookup(state.providerRef);
+     if(!found.sent){state.stage='failed';await this.save(state);return state;}
+     if(found.hash){state.signature=found.hash;await this.save(state);}
+    }
     if(state.stage==='submitting'&&state.signature){
      await this.api.request(`${MANAGED_INTENTS_PATH}/${encodeURIComponent(state.id)}/submit`,{method:'POST',body:JSON.stringify({signature:state.signature})});
      state.stage='submitted';await this.save(state);
@@ -144,6 +150,10 @@ export class ManagedIntentClient {
     const map:Record<string,IntentState['stage']>={prepared:'prepared',confirmed:'confirmed',failed:'failed',expired_absent:'expired_absent'};
     // A transaction may already have been broadcast even if the server never
     // received its signature. A server-side "prepared" is not proof of absence.
+    // A server-side "prepared" is not proof of absence while the transaction could still land. Once the
+    // intent is past its window (plus the blockhash lifetime) with no signature anywhere, it never will.
+    const lapsed=typeof response.expiresAt==='string'&&Date.parse(response.expiresAt)+120_000<Date.now();
+    if(response.status==='prepared'&&!state.signature&&!response.signature&&lapsed){state.stage='expired_absent';await this.save(state);return state;}
     state.stage=response.status==='prepared'?'submitting':map[response.status]??'submitted';await this.save(state);return state;
   });}
 }

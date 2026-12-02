@@ -38,6 +38,12 @@ test('reads verified receipt and finalized balances and settlement from program 
  market[446]=3;assert.equal((await adapter.account(owner.toBase58(),[{broadcaster:'b',prediction:'p'}])).positions[0].payout,'600');
  await adapter.resolve('b','p','yes');assert.equal(sent[0],'9b1750ad2e4a17ef00');
  receipt[81]=0;await assert.rejects(adapter.findPaymentReceipt(key));
+ // A batching transport serves the whole account (token, markets, positions) in one read.
+ const batches:number[]=[];let singles=0;
+ const batched=new SolanaPlotAdapter({...transport,async account(address){singles++;return accounts.get(address.toBase58())??null;},async accounts(addresses){batches.push(addresses.length);return addresses.map(address=>accounts.get(address.toBase58())??null);}},{program,mint,paymentAuthority:payment,resolver,binding:async()=>({identity,optionHashes:{yes,no}})});
+ const viaBatch=await batched.account(owner.toBase58(),[{broadcaster:'b',prediction:'p'},{broadcaster:'b',prediction:'p'}]);
+ assert.equal(viaBatch.balance,'100');assert.equal(viaBatch.positions.length,2);assert.equal(viaBatch.positions[0].payout,'600');
+ assert.deepEqual(batches,[5]);assert.equal(singles,1,'only the program config is read on its own');
 });
 
 test('network selection rejects remote localnet before connecting',async()=>{

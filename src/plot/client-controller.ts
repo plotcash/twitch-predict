@@ -140,7 +140,7 @@ export class PlotClientController {
   return this.refresh();
  }
 
- async loginWithSession(input:{wallet:string;token:string;client?:ManagedWalletClient}):Promise<PlotControllerSnapshot> {
+ async loginWithSession(input:{wallet:string;token:string;client?:ManagedWalletClient;refresh?:boolean}):Promise<PlotControllerSnapshot> {
   if(!this.options.base)throw new Error('Configure the server under Connection first.');
   if(!/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(input.wallet)||!/^[a-f0-9]{64}$/.test(input.token))throw new Error('The managed wallet session is invalid.');
   const {wallet,token,client}=input;
@@ -157,6 +157,7 @@ export class PlotClientController {
   const pendingUsdc=await usdcPurchase?.state();
   const purchase=pendingUsdc&&!['finalized','expired_absent'].includes(pendingUsdc.stage)?usdcPurchase!:solPurchase;
   this.active={wallet,adapter,account:new PlotAccountClient(transport,wallet),intents:client?new ManagedIntentClient(this.options.stateStore,transport,scope,wallet,client,(ix,request)=>validateManagedInstruction(ix,request,this.options.signingPolicy())):new PlotIntentController(this.options.stateStore,new PlotHttpIntentApi(transport),{sign:async():Promise<string>=>{throw new Error('Session has no signer.');}},scope),solPurchase,usdcPurchase,purchase};
+  if(input.refresh===false)return this.snapshot();
   // The session is already valid; a failing read must not undo the login.
   try{return await this.refresh();}catch{return this.snapshot();}
  }
@@ -185,6 +186,7 @@ export class PlotClientController {
     .then(async r=>r.ok?parsePackages(await r.json()):this.packagesCache)
     .catch(()=>this.packagesCache),
   ]);
+  if(this.active!==current)return this.snapshot();
   this.accountCache=account;
   this.marketsCache=markets;
   this.intentCache=intent;

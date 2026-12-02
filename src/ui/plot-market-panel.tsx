@@ -1,4 +1,5 @@
 import {useEffect,useMemo,useRef,useState} from 'react';
+import type {PlotAccount} from '../plot/plot-account-client.js';
 import {PublicKey} from '@solana/web3.js';
 import {Search} from 'lucide-react';
 import {PlotBrowserWallet,plotBrowserWallets} from '../plot/browser-wallet.js';
@@ -17,7 +18,7 @@ import {formatPlot} from '../plot/ui-bridge.js';
 const store={getItem:async(k:string)=>localStorage.getItem(k),setItem:async(k:string,v:string)=>localStorage.setItem(k,v),deleteItem:async(k:string)=>localStorage.removeItem(k)};
 const signingPolicy=()=>({program:new PublicKey('6sj6Mq8obPN8yBbsU2fd68aNoVpjjXF8UPhsT3QQxr3C'),mint:new PublicKey('BTvdvF5UUeL7Et8VDH9WfaWfrAcAVSoKkD6rfZNPpVQE')});
 
-export function PlotMarketExperience({wallet,canBet,managed}:{wallet:string;canBet:boolean;managed:{ready:boolean;wallet?:string;client:ManagedWalletClient|null}}){
+export function PlotMarketExperience({wallet,canBet,managed,onAccount}:{wallet:string;canBet:boolean;managed:{ready:boolean;wallet?:string;client:ManagedWalletClient|null};onAccount?:(account:PlotAccount|null)=>void}){
  const {ready,client:managedClient}=managed;
  const managedWallet=managed.wallet;
  const controller=useMemo(()=>new PlotClientController({base:location.origin,sessionStore:store,stateStore:store,signingPolicy,randomId:()=>crypto.randomUUID()}),[]);
@@ -29,10 +30,33 @@ export function PlotMarketExperience({wallet,canBet,managed}:{wallet:string;canB
  const refresh=async()=>{const result=await controller.refresh();setSnapshot(result);};
  useEffect(()=>{let active=true;if(localStorage.getItem('plotLoginMethod')!=='crossmint'||!ready||!managedClient||!managedWallet||managedWallet!==wallet||connected.current===wallet)return;
   connected.current=wallet;const token=localStorage.getItem('pointsToken');if(!token){connected.current='';return;}
-  void controller.loginWithSession({wallet,token,client:managedClient}).then(async()=>{if(active)await refresh();}).catch(e=>{connected.current='';if(active)setError(e instanceof Error?e.message:'Could not load markets.');});
-  return()=>{active=false;};
+  void controller.loginWithSession({wallet,token,client:managedClient,refresh:false}).then(result=>{
+   if(active){setSnapshot(result);setError('');}
+  }).catch(e=>{connected.current='';if(active)setError(e instanceof Error?e.message:'Could not load markets.');});
+  return()=>{active=false;if(controller.snapshot().wallet!==wallet)connected.current='';};
  },[ready,managedWallet,wallet,controller,managedClient]);
- useEffect(()=>{if(!snapshot.wallet)return;const timer=setInterval(()=>{void refresh().catch(e=>setError(e instanceof Error?e.message:'Could not load markets.')); },10000);return()=>clearInterval(timer);},[snapshot.wallet]);
+ useEffect(()=>{
+  let active=true,timer:ReturnType<typeof setTimeout>;
+  const load=async()=>{
+   try{const result=await controller.loadPublic();if(active)setSnapshot(result);}
+   catch(e){if(active)setError(e instanceof Error?e.message:'Could not load markets.');}
+   finally{if(active)timer=setTimeout(()=>void load(),10000);}
+  };
+  void load();
+  return()=>{active=false;clearTimeout(timer);};
+ },[controller]);
+ useEffect(()=>{
+  if(!snapshot.wallet)return;
+  let active=true,timer:ReturnType<typeof setTimeout>;
+  const load=async()=>{
+   try{const result=await controller.refresh();if(active)setSnapshot(result);}
+   catch(e){if(active)setError(e instanceof Error?e.message:'Could not load your PLOT account.');}
+   finally{if(active)timer=setTimeout(()=>void load(),10000);}
+  };
+  void load();
+  return()=>{active=false;clearTimeout(timer);};
+ },[controller,snapshot.wallet]);
+ useEffect(()=>{onAccount?.(snapshot.account);},[onAccount,snapshot.account]);
  const run=async(work:()=>Promise<unknown>)=>{if(busy)return;setBusy(true);setError('');try{await work();await refresh();}catch(e){setError(e instanceof Error?e.message:'Could not complete the operation.');await refresh().catch(()=>{});}finally{setBusy(false);}};
  const connectPhantom=async()=>{if(busy)return;setBusy(true);setError('');try{const found=plotBrowserWallets().find(w=>w.name.toLowerCase().includes('phantom'));if(!found)throw new Error('Open Phantom and switch to Solana Devnet.');const adapter=new PlotBrowserWallet(found);const account=await adapter.connect();if(account.publicKey.toBase58()!==wallet)throw new Error('Connect the same wallet you signed in with.');const next=await controller.login(adapter);localStorage.setItem('plotLoginMethod','phantom');connected.current=wallet;setSnapshot(next);}catch(e){setError(e instanceof Error?e.message:'Could not connect Phantom.');}finally{setBusy(false);}};
  // A Google/email session never falls back to Phantom copy, even while the controller reconnects.
@@ -70,7 +94,7 @@ export function PlotMarketExperience({wallet,canBet,managed}:{wallet:string;canB
   {snapshot.account?.positions.some(p=>{const m=snapshot.markets.find(x=>x.id===p.marketId);return m&&claimAvailable(snapshot.account,m);})&&tab==='active'&&<p role="status">You have payouts to claim in My bets.</p>}
  </>;
 }
-export function PlotMarketPanel({wallet,canBet}:{wallet:string;canBet:boolean}){
+export function PlotMarketPanel({wallet,canBet,onAccount}:{wallet:string;canBet:boolean;onAccount?:(account:PlotAccount|null)=>void}){
  const managed=useManagedWallet();
- return <PlotMarketExperience wallet={wallet} canBet={canBet} managed={{ready:managed.status==='ready',wallet:managed.address,client:managed.client}}/>;
+ return <PlotMarketExperience key={wallet} wallet={wallet} canBet={canBet} onAccount={onAccount} managed={{ready:managed.status==='ready',wallet:managed.address,client:managed.client}}/>;
 }

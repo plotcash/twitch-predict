@@ -22,8 +22,8 @@ test.describe('public streamer web',()=>{
     const channel='eggsterr';
     await seedTwitch([]);
     await page.goto(`${base}/#streamer-search`);
-    await page.getByLabel('Buscar streamer').fill(`https://www.twitch.tv/${channel}?ref=home`);
-    await page.getByRole('button',{name:'Buscar',exact:true}).click();
+    await page.getByLabel('Search streamer').fill(`https://www.twitch.tv/${channel}?ref=home`);
+    await page.getByRole('button',{name:'Search',exact:true}).click();
     await expect(page.getByRole('link',{name:/@eggsterr/}).first()).toBeVisible();
     await page.getByRole('link',{name:/@eggsterr/}).first().click();
     await expect(page).toHaveURL(new RegExp(`/app\\?channel=${channel}#markets$`));

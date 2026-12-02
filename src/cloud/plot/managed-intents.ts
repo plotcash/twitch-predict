@@ -12,6 +12,7 @@ export type ManagedRentFunding={payer:Keypair;policy:Pick<SponsorPolicy,'maxRent
 export type ManagedInstruction={programId:string;accounts:{pubkey:string;isSigner:boolean;isWritable:boolean}[];data:string};
 export type ManagedIntentRequest={userId:string;idempotencyKey:string;wallet:string;operation:SponsorOperation;parameters:unknown};
 export type ManagedIntentProof={programId:string;accounts:{pubkey:string;isSigner:boolean}[];data:string;wallet:string;createdAt:number;expiresAt:number};
+export type ManagedIntentRecovery=(proof:ManagedIntentProof)=>Promise<{status:'failed'}|{signature:string}|null>;
 export type ManagedIntent={id:string;instruction:ManagedInstruction;expiresAt:string;status:string};
 
 /** Managed intents live in the separate sponsor database, not the app database. */
@@ -59,7 +60,7 @@ export function verifyManagedIntent(tx:VersionedTransactionResponse|null,expecte
 }
 
 export class ManagedIntents {
-  constructor(private readonly pool:Pool,private readonly build:SponsorDependencies['build'],private readonly connection:Connection,private readonly program:PublicKey,private readonly lifetimeMs=5*60_000,private readonly rentFunding?:ManagedRentFunding){}
+  constructor(private readonly pool:Pool,private readonly build:SponsorDependencies['build'],private readonly connection:Connection,private readonly program:PublicKey,private readonly lifetimeMs=5*60_000,private readonly rentFunding?:ManagedRentFunding,private readonly recover?:ManagedIntentRecovery){}
   async prepare(request:ManagedIntentRequest):Promise<ManagedIntent>{
     if(!request.userId||request.userId.length>256||!request.idempotencyKey||request.idempotencyKey.length>128)throw new Error('Invalid request');
     const wallet=new PublicKey(request.wallet).toBase58();
@@ -111,6 +112,14 @@ export class ManagedIntents {
   }
   async reconcile(userId:string,id:string):Promise<{id:string;status:string;signature:string|null;expiresAt:string}>{
     const row=await this.getIntent(userId,id);
+    if(row.status==='prepared'&&!row.signature&&this.recover){
+      const found=await this.pool.query('SELECT * FROM plot_managed_intents WHERE id=$1 AND user_id=$2',[id,userId]);
+      const stored=found.rows[0];
+      const recovered=await this.recover({programId:stored.program_id,accounts:stored.accounts,data:stored.instruction,wallet:stored.wallet,createdAt:new Date(stored.created_at).getTime(),expiresAt:new Date(stored.expires_at).getTime()});
+      if(recovered&&'signature' in recovered)await this.submit(userId,id,recovered.signature);
+      else if(recovered?.status==='failed')await this.pool.query("UPDATE plot_managed_intents SET status='failed' WHERE id=$1 AND user_id=$2 AND status='prepared' AND signature IS NULL",[id,userId]);
+      return this.getIntent(userId,id);
+    }
     if(row.status==='confirmed'||!row.signature)return row;
     const tx=await this.connection.getTransaction(row.signature,{commitment:'finalized',maxSupportedTransactionVersion:0});
     if(!tx)return row;

@@ -9,7 +9,7 @@ test('CSP permits exactly the installed Paper Shaders stylesheet, the empty Emot
  const hash=createHash('sha256').update(css).digest('base64');
  const styles=contentSecurityPolicy.split(';').find(v=>v.trim().startsWith('style-src'))?.trim();
  assert.equal(styles,`style-src 'self' 'sha256-${hash}' 'sha256-${createHash('sha256').update('').digest('base64')}'`);
- assert.ok(contentSecurityPolicy.includes("script-src 'self';"));assert.ok(!contentSecurityPolicy.includes('unsafe-inline'));assert.ok(!contentSecurityPolicy.includes('unsafe-eval'));
+ assert.ok(contentSecurityPolicy.includes("script-src 'self' https://static.cloudflareinsights.com;"));assert.ok(!contentSecurityPolicy.includes('unsafe-inline'));assert.ok(!contentSecurityPolicy.includes('unsafe-eval'));
 });
 test('pitch deck CSP allowlists its inline script and stays off every other route',async()=>{
  const html=await readFile(new URL('../public/pitch/index.html',import.meta.url),'utf8');

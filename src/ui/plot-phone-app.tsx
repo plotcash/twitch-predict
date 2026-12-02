@@ -391,7 +391,7 @@ export function PlotPhoneApp({
   });
  },[state.account,state.markets,selectedChannel,q]);
 
- const logoSrc=`${baseUrl.endsWith('/')?baseUrl:`${baseUrl}/`}brand/plot-logo-transparent.png`;
+ const logoSrc=`${baseUrl.endsWith('/')?baseUrl:`${baseUrl}/`}brand/plot-logo.webp`;
  const detailMarket=detailMarketId?state.markets.find(m=>m.id===detailMarketId):undefined;
  const showSuggestions=searchOpen&&q.length>0&&!selectedChannel&&channels.length>0;
 

@@ -12,6 +12,10 @@ export const contentSecurityPolicy=`default-src 'self'; script-src 'self'; style
 const pitchScript="'sha256-b/d+Fb3QTqMPskXnVvgJl8HBOBtE4MfAobbX434T0E4='";
 export const pitchContentSecurityPolicy=`default-src 'self'; script-src 'self' ${pitchScript}; style-src 'self' 'unsafe-inline'; font-src 'self' data:; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'`;
 
+// The LoL operator page shows champion icons from OP.GG's CDN; stream previews arrive as data: URLs.
+export const lolOperatorContentSecurityPolicy=contentSecurityPolicy.replace("img-src 'self' data:","img-src 'self' data: https://opgg-static.akamaized.net");
+
 export function contentSecurityPolicyForPath(path:string){
+  if(path==='/operador/lol'||path==='/operador/lol/')return lolOperatorContentSecurityPolicy;
   return path==='/pitch'||path.startsWith('/pitch/')?pitchContentSecurityPolicy:contentSecurityPolicy;
 }

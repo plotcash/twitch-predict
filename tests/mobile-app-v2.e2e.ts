@@ -22,7 +22,7 @@ test.describe('touch',()=>{test.use({viewport:{width:360,height:800},isMobile:tr
 
 test('Ember uses option colors for hover, confirmation and named outcomes, with a real transparent PNG',async({page})=>{
  await page.setViewportSize({width:360,height:800});await page.goto('/mobile-preview.html?theme=ember');
- const logo=page.locator('.phone-brand img');await expect(logo).toHaveAttribute('src','/brand/plot-logo-transparent.png');
+ const logo=page.locator('.phone-brand img');await expect(logo).toHaveAttribute('src','/brand/plot-logo.webp');
  expect(await logo.evaluate(async node=>{const img=node as HTMLImageElement;if(!img.complete)await img.decode();const canvas=document.createElement('canvas');canvas.width=img.naturalWidth;canvas.height=img.naturalHeight;const ctx=canvas.getContext('2d')!;ctx.drawImage(img,0,0);return ctx.getImageData(0,0,1,1).data[3];})).toBe(0);
  const duel=page.locator('[data-key="demo-2"]');await expect(duel.getByRole('img',{name:'Distribución de puntos: Vitalik 42%, 9z 58%'})).toBeVisible();const vitalik=duel.getByRole('button',{name:'Bet on Vitalik',exact:true}),nineZ=duel.getByRole('button',{name:'Bet on 9z',exact:true});
  await vitalik.hover();await expect(duel).toHaveAttribute('data-choice-tone','positive');await expect.poll(()=>duel.evaluate(el=>getComputedStyle(el).borderTopColor)).toBe('rgba(89, 210, 155, 0.65)');

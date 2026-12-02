@@ -129,6 +129,33 @@ test('managed intent never re-signs after an uncertain provider call',async()=>{
  assert.equal((await intent.reconcile()).stage,'submitting');await assert.rejects(intent.signAndSubmit(),/Intent not prepared\./);assert.equal(calls,1);
 });
 
+test('an expired unsigned managed intent is dropped instead of blocking new bets',async()=>{
+ const {ManagedIntentClient}=await import('../src/plot/managed-wallet.js');const values=new Map<string,string>();let calls=0,expiresAt=Date.now()+60000;
+ const store={getItem:async(k:string)=>values.get(k)??null,setItem:async(k:string,v:string)=>{values.set(k,v);},deleteItem:async(k:string)=>{values.delete(k);}};
+ const api={request:async()=>({id:'intent',instruction:{programId:program,accounts:[],data:'AQ=='},expiresAt:new Date(expiresAt).toISOString(),status:'prepared'})};
+ const client={solana:{callProgram:async()=>{calls++;return {hash:'signature'};}},sendPayment:async()=>({})};
+ const intent=new ManagedIntentClient(store,api as never,'test',wallet,managed(client),()=>{});
+ await intent.start('key',{wallet,operation:'claim',parameters:{marketIdentity:'a'.repeat(64)}});
+ expiresAt=Date.now()-1000;
+ await assert.rejects(intent.signAndSubmit(),/expired before it was signed/);
+ assert.equal((await intent.state())?.stage,'expired_absent');assert.equal(calls,0);
+ expiresAt=Date.now()+60000;
+ assert.equal((await intent.start('next',{wallet,operation:'claim',parameters:{marketIdentity:'a'.repeat(64)}})).state.stage,'prepared');
+});
+
+test('an unsigned managed intent is replaced by a new bet, a signed one still blocks',async()=>{
+ const {ManagedIntentClient}=await import('../src/plot/managed-wallet.js');const values=new Map<string,string>();
+ const store={getItem:async(k:string)=>values.get(k)??null,setItem:async(k:string,v:string)=>{values.set(k,v);},deleteItem:async(k:string)=>{values.delete(k);}};
+ const api={request:async(path:string)=>{if(path.endsWith('/submit'))throw new Error('lost response');return {id:'intent',instruction:{programId:program,accounts:[],data:'AQ=='},expiresAt:new Date(Date.now()+60000).toISOString()};}};
+ const client={solana:{callProgram:async()=>({hash:'signature'})},sendPayment:async()=>({})};
+ const intent=new ManagedIntentClient(store,api as never,'test',wallet,managed(client),()=>{});
+ const request={wallet,operation:'claim' as const,parameters:{marketIdentity:'a'.repeat(64)}};
+ await intent.start('first',request);
+ assert.equal((await intent.start('second',request)).state.key,'second');
+ await assert.rejects(intent.signAndSubmit(),/lost response/);
+ await assert.rejects(intent.start('third',request),/still being reconciled/);
+});
+
 test('managed intent validates legacy Solana messages whose instruction data is base58',async()=>{
  const bs58=(await import('bs58')).default;
  const tx=intentTransaction() as unknown as {transaction:{message:{instructions:{data:string|Uint8Array}[]}}};

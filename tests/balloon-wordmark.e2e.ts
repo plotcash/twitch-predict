@@ -16,7 +16,7 @@ test('supplied artwork animates on hover, settles at rest and falls back safely'
 
 test('dashboard keeps a flat background at rest, on hover and with reduced motion',async({page})=>{
  await page.goto('/app');
- await expect(page.locator('.phone-brand img')).toHaveAttribute('src','/brand/plot-logo-transparent.png');
+ await expect(page.locator('.phone-brand img')).toHaveAttribute('src','/brand/plot-logo.webp');
  await expect(page.locator('body > .popup-atmosphere')).toHaveCount(0);
  const app=page.locator('.phone-app');
  for(const [width,height] of [[360,800],[700,600],[1440,900]]){

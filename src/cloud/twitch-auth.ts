@@ -15,7 +15,7 @@ export class CloudTwitchAuth {
   // Errors after consumption must not roll back consumption (denial/code validation is done after commit).
   const [state,cookie,code,denied]=args;
   const flow=await this.update(auth=>auth.consume(state,cookie,'consumed'));
-  if(denied||!code||code.length>2048)throw new Error('Conexión con Twitch cancelada o inválida');
+  if(denied||!code||code.length>2048)throw new Error('Twitch connection canceled or invalid');
   const auth=this.instance({flows:{},pending:{}}),ticket=await auth.exchange(flow,code);
   const pending=auth.exportState().pending[ticket];
   await this.documents.update('twitch-auth',():State=>({flows:{},pending:{}}),state=>{state.pending[ticket]=pending;});return ticket;

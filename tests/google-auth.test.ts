@@ -80,7 +80,7 @@ test('linking google to an existing session preserves accountId; conflicts never
   const s2=auth.start(other.token);
   nonceByCode.set('code-4',new URL(s2.url).searchParams.get('nonce')!);
   const ticket2=await auth.callback(new URL(s2.url).searchParams.get('state')!,s2.cookie,'code-4');
-  await assert.rejects(auth.complete(other.token,ticket2,s2.cookie),/otra cuenta de Plot/);
+  await assert.rejects(auth.complete(other.token,ticket2,s2.cookie),/another Plot account/);
   // The same subject via a different Plot account cannot steal it, even with matching email.
   const direct=await p.loginWithGoogle({id:'110169584',email:'viewer@example.com',displayName:'Other',linkedAt:new Date().toISOString()});
   assert.equal(direct.created,false);assert.equal(direct.account.id,before.id);

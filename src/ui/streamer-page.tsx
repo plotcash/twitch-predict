@@ -18,11 +18,11 @@ async function request<T>(path:string,body?:unknown):Promise<T>{
   const token=localStorage.getItem('pointsToken');
   const response=await fetch(`/api${path}`,{method:body===undefined?'GET':'POST',headers:{...(token?{authorization:`Bearer ${token}`}:{'accept':'application/json'}),...(body===undefined?{}:{'content-type':'application/json'})},body:body===undefined?undefined:JSON.stringify(body),signal:AbortSignal.timeout(30000)});
   const data=await response.json();
-  if(!response.ok)throw new Error(data.error??'No se pudo completar la operación');
+  if(!response.ok)throw new Error(data.error??'Could not complete the operation');
   return data;
 }
 
-export function walletError(e:unknown){const error=e as Error&{code?:number;status?:number};return error.code===4001?'Cancelaste la operación en Phantom. Podés volver a intentar.':error.message;}
+export function walletError(e:unknown){const error=e as Error&{code?:number;status?:number};return error.code===4001?'You canceled the operation in Phantom. You can try again.':error.message;}
 
 /** Parses /s/:platform/:login, /join/:platform/:login or /overlay/:platform/:login. */
 export type StreamerChannel={view:'s'|'join'|'overlay';platform:'twitch';login:string;path:string};
@@ -63,11 +63,11 @@ function Avatar({login}:{login:string}){
 }
 
 export function StreamerIdentity({login,platform='twitch'}:{login:string;platform?:string}){
-  return <div className="streamer-identity"><Avatar login={login}/><div><h1>@{login}</h1><p className="streamer-platform">{platform==='twitch'?'Twitch':platform} · predicciones en plot</p></div></div>;
+  return <div className="streamer-identity"><Avatar login={login}/><div><h1>@{login}</h1><p className="streamer-platform">{platform==='twitch'?'Twitch':platform} · predictions on Plot</p></div></div>;
 }
 
 export function SearchLink(){
-  return <a className="streamer-search-link" href="/#streamer-search">Buscar otro streamer</a>;
+  return <a className="streamer-search-link" href="/#streamer-search">Find another streamer</a>;
 }
 
 export function QrBlock({value,size=180,label}:{value:string;size?:number;label:string}){
@@ -86,16 +86,16 @@ export function StreamerMarket({market:m,config,wallet,disabled,onDone,intention
   const [selection,setSelection]=useState<ByteSelection>(initial??{amount:'0.01',option:0}),[busy,setBusy]=useState(false),[message,setMessage]=useState(''),[failed,setFailed]=useState(false);
   const bet=async(next:ByteSelection)=>{
     setSelection(next);
-    if(!wallet){setMessage('Conectá tu wallet para apostar.');return;}
+    if(!wallet){setMessage('Connect your wallet to bet.');return;}
     if(busy||!config)return;setBusy(true);setFailed(false);
     try{
       const receipt=await sendBet(m,next.option,next.amount,wallet,config,setMessage);
-      setMessage(receipt.status==='confirmed'?'':receipt.status==='pending'?'Confirmación pendiente. Revisá la firma en Mis apuestas antes de enviar otra.':receipt.status==='expired'?'La transacción expiró sin confirmación.':'La transacción falló en cadena.');
+      setMessage(receipt.status==='confirmed'?'':receipt.status==='pending'?'Confirmation pending. Check the signature in My bets before sending another.':receipt.status==='expired'?'The transaction expired without confirmation.':'The transaction failed on-chain.');
       setFailed(receipt.status==='failed');
     }catch(e){setMessage(walletError(e));setFailed(true);}finally{setBusy(false);await onDone();}
   };
   return <GlowCard className="market-card byte-market" data-market-id={m.id}>
-    <div className="market-heading"><span>@{m.notes?.channel} · Twitch</span><span>Cierre: {new Date(m.closeMs).toLocaleString('es-AR')}</span></div>
+    <div className="market-heading"><span>@{m.notes?.channel} · Twitch</span><span>Cierre: {new Date(m.closeMs).toLocaleString('en-US')}</span></div>
     {!['resolved','invalid'].includes(m.status)&&<h3>{m.title}</h3>}
     <ByteBetting market={m} config={config} wallet={wallet} receipts={receipts()} resolution minimal initial={selection} disabled={disabled||busy} onBet={next=>void bet(next)}/>
     {message&&<Notice tone={failed?'error':'info'}>{message}</Notice>}
@@ -104,21 +104,21 @@ export function StreamerMarket({market:m,config,wallet,disabled,onDone,intention
 
 /** Page shell with the states the viewer can hit while the channel data loads. */
 export function StreamerStates({login,loading,loadError,markets,previews,hasPoints=false,children}:{login:string;loading:boolean;loadError:string;markets:DisplayByteMarket[];previews:TwitchPreview[];hasPoints?:boolean;children?:React.ReactNode}){
-  if(loading)return <div className="streamer-status" role="status"><Loader2 size={18} className="animate-spin"/> Consultando las predicciones de @{login}…</div>;
+  if(loading)return <div className="streamer-status" role="status"><Loader2 size={18} className="animate-spin"/> Loading predictions for @{login}…</div>;
   if(loadError)return <div className="streamer-status" role="alert"><p>No pudimos consultar las predicciones de @{login}.</p><p>{loadError}</p></div>;
   const open=markets.filter(m=>m.status==='open'),closed=markets.filter(m=>m.status!=='open');
-  if(!hasPoints&&!open.length&&!previews.length&&!closed.length)return <div className="streamer-status streamer-empty"><PlotMascot mood="doubt"/><p>@{login} todavía no tiene predicciones abiertas. Cuando abra una, aparecerá acá.</p><SearchLink/></div>;
+  if(!hasPoints&&!open.length&&!previews.length&&!closed.length)return <div className="streamer-status streamer-empty"><PlotMascot mood="doubt"/><p>@{login} has no open predictions yet. When one opens, it will show up here.</p><SearchLink/></div>;
   return <>{children}</>;
 }
 
 /** Minimal connect flow for the public page: Phantom sign-in. */
 export async function connectWallet():Promise<string>{
   const provider=phantom() as ReturnType<typeof phantom>&{isPhantom?:boolean;signMessage?:(message:Uint8Array,display:string)=>Promise<{signature:Uint8Array;publicKey?:{toString():string}}>};
-  if(!provider?.isPhantom||!provider.signMessage)throw new Error('No detectamos una wallet en este navegador. Tocá "Abrir en Phantom" para continuar en su navegador integrado.');
+  if(!provider?.isPhantom||!provider.signMessage)throw new Error('No wallet found in this browser. Tap "Open in Phantom" to continue in its built-in browser.');
   const result=await provider.connect(),address=result.publicKey.toString();
   const challenge=await request<{challengeId:string;message:string}>('/auth/challenge',{address});
   const proof=await provider.signMessage(new TextEncoder().encode(challenge.message),'utf8');
-  if(proof.publicKey&&proof.publicKey.toString()!==address)throw new Error('La wallet cambió durante la firma. Volvé a conectar.');
+  if(proof.publicKey&&proof.publicKey.toString()!==address)throw new Error('The wallet changed during signing. Connect again.');
   const login=await request<{token:string}>('/auth/verify',{challengeId:challenge.challengeId,signature:btoa(String.fromCharCode(...proof.signature))});
   localStorage.setItem('pointsToken',login.token);
   return address;
@@ -155,6 +155,6 @@ export async function restoreWallet():Promise<string>{
 export function WalletButton({wallet,busy,onConnect,onOpenPhantom}:{wallet:string;busy:boolean;onConnect:()=>void;onOpenPhantom?:()=>void}){
   const provider=phantom();
   if(wallet)return <span className="streamer-wallet" title={wallet}><Wallet size={15}/>{short(wallet)}</span>;
-  if(provider?.isPhantom)return <Button variant="outline" disabled={busy} onClick={onConnect}><Wallet size={15}/>Conectar wallet</Button>;
-  return <Button variant="outline" disabled={busy} onClick={onOpenPhantom??(()=>location.assign('https://phantom.com/download'))}><Wallet size={15}/>Abrir en Phantom</Button>;
+  if(provider?.isPhantom)return <Button variant="outline" disabled={busy} onClick={onConnect}><Wallet size={15}/>Connect wallet</Button>;
+  return <Button variant="outline" disabled={busy} onClick={onOpenPhantom??(()=>location.assign('https://phantom.com/download'))}><Wallet size={15}/>Open in Phantom</Button>;
 }

@@ -52,7 +52,7 @@ export class GoogleAuth {
    * login; an existing session links Google to that account without changing accountId. */
   start(token?:string){
     if(!this.configured)throw new Error('El acceso con Google todavía no está configurado');
-    this.prune();if(this.flows.size+this.pending.size>=1000)throw new Error('Demasiadas conexiones pendientes');
+    this.prune();if(this.flows.size+this.pending.size>=1000)throw new Error('Too many pending connections');
     let flow:Flow={cookieHash:'',nonceHash:'',expires:0};
     if(token){const a=this.points.me(token);if(!a.id)throw new Error('Iniciá sesión en Plot antes de vincular Google');flow={accountId:a.id,cookieHash:'',nonceHash:'',expires:0};}
     const state=nonce(),cookie=nonce(),userNonce=nonce();

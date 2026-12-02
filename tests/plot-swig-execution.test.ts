@@ -34,16 +34,16 @@ test('a Swig smart wallet intent is accepted when Swig directly invokes the stor
 });
 test('a Swig execution must invoke the stored instruction exactly once with the same accounts and data',()=>{
   const twice=[{program,accounts:[wallet,system],data,stackHeight:2},{program,accounts:[wallet,system],data,stackHeight:2}];
-  assert.throws(()=>verifyManagedIntent(swigIntent({inner:twice}),proof),/instrucción esperada/);
-  assert.throws(()=>verifyManagedIntent(swigIntent({inner:[{program,accounts:[wallet,system],data:Buffer.from([9]).toString('base64'),stackHeight:2}]}),proof),/argumentos/);
-  assert.throws(()=>verifyManagedIntent(swigIntent({inner:[{program,accounts:[config,system],data,stackHeight:2}]}),proof),/cuentas/);
+  assert.throws(()=>verifyManagedIntent(swigIntent({inner:twice}),proof),/The transaction did not run the expected instruction\./);
+  assert.throws(()=>verifyManagedIntent(swigIntent({inner:[{program,accounts:[wallet,system],data:Buffer.from([9]).toString('base64'),stackHeight:2}]}),proof),/The arguments do not match\./);
+  assert.throws(()=>verifyManagedIntent(swigIntent({inner:[{program,accounts:[config,system],data,stackHeight:2}]}),proof),/accounts/);
 });
 test('an instruction nested below another program inside Swig does not count',()=>{
-  assert.throws(()=>verifyManagedIntent(swigIntent({inner:[{program:system,accounts:[wallet],stackHeight:2},{program,accounts:[wallet,system],data,stackHeight:3}]}),proof),/instrucción esperada/);
+  assert.throws(()=>verifyManagedIntent(swigIntent({inner:[{program:system,accounts:[wallet],stackHeight:2},{program,accounts:[wallet,system],data,stackHeight:3}]}),proof),/The transaction did not run the expected instruction\./);
 });
 test('a transaction that is not a single Swig execution is rejected when the wallet did not sign',()=>{
-  assert.throws(()=>verifyManagedIntent(swigIntent({top:[program],swigIndex:0}),proof),/no firmó/);
-  assert.throws(()=>verifyManagedIntent(swigIntent({top:[SWIG_PROGRAM,program],swigIndex:0}),proof),/no firmó/);
+  assert.throws(()=>verifyManagedIntent(swigIntent({top:[program],swigIndex:0}),proof),/did not sign/);
+  assert.throws(()=>verifyManagedIntent(swigIntent({top:[SWIG_PROGRAM,program],swigIndex:0}),proof),/did not sign/);
 });
 
 const recipient=Keypair.generate().publicKey.toBase58();

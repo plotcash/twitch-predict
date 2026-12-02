@@ -83,7 +83,7 @@ export class Points {
     const receiptId=`plot-publish:${input.channel.id}:${input.requestId}`,fingerprint=JSON.stringify([input.actor.accountId,input.actor.twitchId,input.input]);
     const previous=state.receipts[receiptId];
     if(previous){
-      if(previous.fingerprint!==fingerprint)throw new Error('ID de operación reutilizado con otros datos');
+      if(previous.fingerprint!==fingerprint)throw new Error('Operation ID reused with different data');
       return previous.result as PublishedMarket;
     }
     // When HTTP revalidation ran, its verdict overrides cached evidence: granted=false denies
@@ -91,15 +91,15 @@ export class Points {
     const moderator=revalidatedModerator
       ?revalidatedModerator.granted&&!!input.actor.twitchId&&!!revalidatedModerator.users?.includes(input.actor.twitchId)
       :this.verifiedModeratorOf(state,input.channel,input.actor,()=>this.evidenceClock());
-    if(this.findStreamerChannel(state,input.channel.id)?.id!==input.channel.id)throw new Error('El canal no tiene un perfil de streamer habilitado.');
+    if(this.findStreamerChannel(state,input.channel.id)?.id!==input.channel.id)throw new Error('The channel does not have a streamer profile enabled.');
     const caps=capabilities({accountId:input.actor.accountId,twitchId:input.actor.twitchId},{id:input.channel.id,login:input.channel.login},moderator);
-    if(!caps.create)throw new Error('Solo el dueño del canal o un moderador puede publicar predicciones.');
+    if(!caps.create)throw new Error('Only the channel owner or a moderator can publish predictions.');
     const stamp=now();
     const id=`plot-${createHash('sha256').update(input.channel.id+':'+input.requestId).digest('hex').slice(0,32)}`;
     const prediction=predictionSchema.parse({id,channel:input.channel.login,title:input.input.title,status:'ACTIVE',createdAt:stamp,predictionWindowSeconds:input.input.durationSeconds??120,outcomes:input.input.options.map((title,i)=>({id:String(i+1),title}))});
     const shortId=this.nextShortId(state,input.channel.login);
     const market:Market={key:`plot:${input.channel.login}:${id}`,prediction,phase:'open',demo:false,source:'plot',ownerTwitchId:input.channel.id,creatorTwitchId:input.actor.twitchId,shortId,version:1,createdAt:stamp,updatedAt:stamp,sourceCheckedAt:stamp};
-    if(state.markets[market.key])throw new Error('Ese mercado ya fue publicado con este identificador.');
+    if(state.markets[market.key])throw new Error('That market was already published with this identifier.');
     state.markets[market.key]=market;
     const published:PublishedMarket={kind:'market',id,key:market.key,shortId,text:`${prediction.title} · ${prediction.outcomes.map((o,i)=>`!${i+1} ${o.title}`).join(' · ')} · 100 puntos por apuesta. Abierta 2 minutos.`};
     state.receipts[receiptId]={fingerprint,result:published};
@@ -112,7 +112,7 @@ export class Points {
       const code=Array.from(randomBytes(2)).map(b=>'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'[b%32]).join('');
       if(!used.has(code))return code;
     }
-    throw new Error('No hay códigos disponibles para este canal');
+    throw new Error('No codes available for this channel');
   }
   // Every operation commits one atomic snapshot; failed persistence never updates the live state.
   private transaction<T>(work:(draft:State)=>T):Promise<T> {
@@ -134,7 +134,7 @@ export class Points {
   }
   private account(state:State, token:string) {
     const digest=hash(token);const account=state.accounts[state.sessions[digest]]??Object.values(state.accounts).find(a=>!a.wallet&&a.tokenHash===digest);
-    if(!account) throw new PointsSessionError('Sesión inválida. Volvé a conectar tu cuenta.');return account;
+    if(!account) throw new PointsSessionError('Invalid session. Reconnect your account.');return account;
   }
   /** Moderator evidence comes only from the signed chat event via the adapter, never from HTTP payloads. */
   private verifiedModeratorOf(state:State,channel:MarketChannel,actor:MarketActor,clock:()=>number=Date.now):boolean {
@@ -148,7 +148,7 @@ export class Points {
   }
   /** Syncs the authoritative moderator list for a channel (called by the bot adapter after its Twitch query). */
   async setChannelModerators(channelId:string,userIds:string[]):Promise<{count:number;verifiedAt:string}>{
-    if(!/^\d+$/.test(channelId))throw new Error('Canal inválido');
+    if(!/^\d+$/.test(channelId))throw new Error('Invalid channel');
     return this.transaction(state=>{
       state.channelModerators??={};
       const evidence:ChannelModeratorEvidence={users:userIds.filter(id=>/^\d+$/.test(id)),verifiedAt:new Date(this.evidenceClock()).toISOString()};
@@ -179,9 +179,9 @@ export class Points {
   /** Shared debit used by chat bets and API bets on an open draft; receipts guard replay. */
   private betOnDraft(state:State,account:Account,m:Market,outcomeId:string,amount:number) {
     this.requireViewer(state,account);
-    if(!this.view(state,m).canBet)throw new PlotCommandError('La apuesta está cerrada o falta actualizar Twitch');
-    if(!m.prediction.outcomes.some(o=>o.id===outcomeId))throw new PlotCommandError('Opción inválida');
-    const pool=state.bets.filter(b=>b.marketKey===m.key).reduce((sum,b)=>sum+b.amount,0);if(!Number.isSafeInteger(pool+amount))throw new PlotCommandError('El pozo alcanzó el límite');
+    if(!this.view(state,m).canBet)throw new PlotCommandError('Betting is closed or Twitch needs to refresh');
+    if(!m.prediction.outcomes.some(o=>o.id===outcomeId))throw new PlotCommandError('Invalid option');
+    const pool=state.bets.filter(b=>b.marketKey===m.key).reduce((sum,b)=>sum+b.amount,0);if(!Number.isSafeInteger(pool+amount))throw new PlotCommandError('The pool reached its limit');
     this.ledger(state,account,'bet',-amount,m.key);
     const bet:Bet={id:randomUUID(),accountId:account.id,wallet:account.wallet,marketKey:m.key,outcomeId,amount,payout:0,claimed:false,createdAt:now()};state.bets.push(bet);
   }
@@ -192,7 +192,7 @@ export class Points {
   /** Settle platform and broadcaster shares in the same transaction as winner payouts. */
   private creditFees(state:State,m:Market,fees:PointFees){
     const treasury=state.platformRevenue??=( {balance:0,credits:[]} );
-    if(!Number.isSafeInteger(treasury.balance+fees.platform))throw new Error('El saldo de Plot alcanzó el límite');
+    if(!Number.isSafeInteger(treasury.balance+fees.platform))throw new Error('The Plot balance reached its limit');
     if(fees.platform){treasury.balance+=fees.platform;treasury.credits.push({marketKey:m.key,amount:fees.platform,at:now()});}
     if(!fees.streamer)return;
     const channel=m.prediction.channel.toLowerCase(),registration=state.streamers[channel];
@@ -215,7 +215,7 @@ export class Points {
   }
   /** Twitch-first login: resumes the account already linked to this identity, or creates one exactly once. */
   async loginWithTwitch(identity:TwitchIdentity):Promise<{token:string;account:{id:string;name:string;balance:number};created:boolean}>{
-    if(!/^\d+$/.test(identity.id)||!/^[a-z0-9_]{1,40}$/.test(identity.login))throw new Error('Identidad de Twitch inválida');
+    if(!/^\d+$/.test(identity.id)||!/^[a-z0-9_]{1,40}$/.test(identity.login))throw new Error('Invalid Twitch identity');
     const token=randomBytes(32).toString('hex');
     return this.transaction(state=>{
       const existing=Object.values(state.accounts).find(a=>a.twitch?.id===identity.id);
@@ -227,7 +227,7 @@ export class Points {
   }
   /** Google OIDC: stable subject is `sub`; email never merges or claims accounts. */
   async loginWithGoogle(identity:{id:string;email?:string;displayName:string;linkedAt:string}):Promise<{token:string;account:{id:string;name:string;balance:number};created:boolean}>{
-    if(!/^[0-9A-Za-z_-]{1,128}$/.test(identity.id))throw new Error('Identidad de Google inválida');
+    if(!/^[0-9A-Za-z_-]{1,128}$/.test(identity.id))throw new Error('Invalid Google identity');
     const token=randomBytes(32).toString('hex');
     return this.transaction(state=>{
       const existing=Object.values(state.accounts).find(a=>a.google?.id===identity.id);
@@ -269,12 +269,12 @@ export class Points {
     const bets=state.bets.filter(b=>b.marketKey===m.key);const total=bets.reduce((n,b)=>n+b.amount,0);
     const sourceFresh=m.demo||m.source==='plot'||Date.now()-Date.parse(m.sourceCheckedAt)<SOURCE_MAX_AGE;
     const phase=m.phase==='open'&&closesAt(m.prediction)<=Date.now()?'locked':m.phase;
-    return {...m,...(m.phase==='void'&&m.winnerId?{reason:bets.length?'No hubo apuestas a la opción ganadora. Todas las apuestas fueron reembolsadas.':'La predicción no recibió apuestas.'}:{}),phase,network:'offchain',canBet:phase==='open'&&m.prediction.status==='ACTIVE'&&closesAt(m.prediction)>Date.now()&&sourceFresh,
+    return {...m,...(m.phase==='void'&&m.winnerId?{reason:bets.length?'Nobody bet on the winning option. All bets were refunded.':'The prediction received no bets.'}:{}),phase,network:'offchain',canBet:phase==='open'&&m.prediction.status==='ACTIVE'&&closesAt(m.prediction)>Date.now()&&sourceFresh,
       sourceFresh,totalPoints:total,totalBets:bets.length,participants:new Set(bets.map(b=>b.accountId)).size,
       outcomes:m.prediction.outcomes.map(o=>{const own=bets.filter(b=>b.outcomeId===o.id);const points=own.reduce((n,b)=>n+b.amount,0);return {id:o.id,title:o.title,color:o.color,points,bets:own.length,share:total?points/total*100:0};})};
   }
   markets() { return Object.values(this.state.markets).sort(newestMarketFirst).map(m=>this.view(this.state,m)); }
-  market(key:string) {const m=this.state.markets[key];if(!m)throw new Error('Mercado desconocido');return this.view(this.state,m);}
+  market(key:string) {const m=this.state.markets[key];if(!m)throw new Error('Unknown market');return this.view(this.state,m);}
   channels() {return [...new Set([...this.state.channels,...this.streamerLogins()])];}
   botChannels(){return Object.values(this.state.accounts).filter(a=>a.twitch&&a.botEnabled&&this.managedChannels(this.state,a).length>0).map(a=>a.twitch!.login);}
   /** Plan 2 mount (session 2): resolves the linked Plot account for a verified Twitch id; never trusts chat text. */
@@ -284,12 +284,12 @@ export class Points {
   }
   enabledBotChannels(){return Object.values(this.state.accounts).filter(a=>a.twitch&&a.botEnabled&&a.botEpoch&&this.managedChannels(this.state,a).length>0).map(a=>({id:a.twitch!.id,login:a.twitch!.login,epoch:a.botEpoch!}));}
   botState(token:string){const a=this.account(this.state,token);return {enabled:!!a.twitch&&!!a.botEnabled&&this.managedChannels(this.state,a).length>0,twitch:a.twitch??null};}
-  setBotEnabled(token:string,enabled:boolean,expected?:{accountId:string;twitchId:string}){return this.transaction(state=>{const a=this.account(state,token);if(!a.twitch)throw new Error('Vinculá primero tu cuenta de Twitch');if(enabled&&!this.managedChannels(state,a).length)throw new Error('Tu cuenta necesita el perfil de streamer habilitado');if(expected&&(a.id!==expected.accountId||a.twitch.id!==expected.twitchId))throw new Error('La cuenta cambió durante la conexión');if(enabled&&!a.botEnabled)a.botEpoch=randomUUID();a.botEnabled=enabled;return {enabled,channel:a.twitch.login};});}
+  setBotEnabled(token:string,enabled:boolean,expected?:{accountId:string;twitchId:string}){return this.transaction(state=>{const a=this.account(state,token);if(!a.twitch)throw new Error('Link your Twitch account first');if(enabled&&!this.managedChannels(state,a).length)throw new Error('Your account needs the streamer profile enabled');if(expected&&(a.id!==expected.accountId||a.twitch.id!==expected.twitchId))throw new Error('The account changed while connecting');if(enabled&&!a.botEnabled)a.botEpoch=randomUUID();a.botEnabled=enabled;return {enabled,channel:a.twitch.login};});}
   // LoL POC markets (`lol-…`) are advanced by LolMarkets from OP.GG, never re-read from Twitch.
   pendingSources() {return Object.values(this.state.markets).filter(m=>!m.demo&&m.source!=='plot'&&!m.prediction.id.startsWith('lol-')&&!['resolved','void'].includes(m.phase)).map(m=>({id:m.prediction.id,channel:m.prediction.channel}));}
   async watch(channel:string) {
-    if(!/^[a-zA-Z0-9_]{1,40}$/.test(channel))throw new Error('Canal inválido');
-    return this.transaction(s=>{const name=channel.toLowerCase();if(!s.channels.includes(name)){if(s.channels.length>=30)throw new Error('Máximo 30 canales en esta POC');s.channels.push(name);}return s.channels;});
+    if(!/^[a-zA-Z0-9_]{1,40}$/.test(channel))throw new Error('Invalid channel');
+    return this.transaction(s=>{const name=channel.toLowerCase();if(!s.channels.includes(name)){if(s.channels.length>=30)throw new Error('Up to 30 channels in this POC');s.channels.push(name);}return s.channels;});
   }
   async unwatch(channel:string) {return this.transaction(s=>{s.channels=s.channels.filter(c=>c!==channel.toLowerCase());return s.channels;});}
   /** Only a signed chat event for the linked broadcaster can create or manage Plot markets. Moderators may create; only the owner closes, resolves or cancels. */
@@ -332,11 +332,11 @@ export class Points {
           if(this.view(state,target).phase!=='locked')throw new PlotCommandError('Primero cerrá las apuestas con !plot cerrar.');
           const chosen=target.prediction.outcomes[command.option-1];
           if(!chosen)throw new PlotCommandError('Esa opción no existe en esta predicción.');
-          this.settle(state,target,chosen.id,'Resultado confirmado por el streamer');
+          this.settle(state,target,chosen.id,'Result confirmed by the streamer');
           target.settlement={source:'streamer',wallet:account?.wallet,at:now()};target.prediction.status='RESOLVED';target.prediction.winningOutcomeId=chosen.id;target.prediction.endedAt=now();
           text=`Resultado (${target.shortId}): ${chosen.title}. Revisá tus puntos en Plot.`;
         }else if(command.kind==='cancel'){
-          this.settle(state,target,null,'Cancelada por el streamer: reembolso de apuestas');
+          this.settle(state,target,null,'Canceled by the streamer: bets refunded');
           target.settlement={source:'streamer',wallet:account?.wallet,at:now()};target.prediction.status='CANCELED';target.prediction.winningOutcomeId=null;target.prediction.endedAt=now();
           text=`Predicción ${target.shortId} cancelada: devolvimos tus puntos automáticamente.`;
         }else{
@@ -359,21 +359,21 @@ export class Points {
       let m=state.markets[key];
       if(m) {
         const original=m.prediction;
-        if(m.demo!==demo||original.title!==p.title||original.createdAt!==p.createdAt||original.predictionWindowSeconds!==p.predictionWindowSeconds||original.outcomes.length!==p.outcomes.length||original.outcomes.some((o,i)=>o.id!==p.outcomes[i].id||o.title!==p.outcomes[i].title))throw new Error('La identidad de la predicción cambió');
+        if(m.demo!==demo||original.title!==p.title||original.createdAt!==p.createdAt||original.predictionWindowSeconds!==p.predictionWindowSeconds||original.outcomes.length!==p.outcomes.length||original.outcomes.some((o,i)=>o.id!==p.outcomes[i].id||o.title!==p.outcomes[i].title))throw new Error('The prediction identity changed');
         if(m.settlement?.source==='streamer')return this.view(state,m);
         const rank={ACTIVE:0,LOCKED:1,RESOLVED:2,CANCELED:2};
         if(rank[p.status]<rank[original.status]||(['resolved','void'].includes(m.phase)&&p.status!==original.status))return this.view(state,m);
-        if(original.status==='RESOLVED'&&p.winningOutcomeId!==original.winningOutcomeId)throw new Error('Twitch informó otro ganador para un mercado liquidado');
+        if(original.status==='RESOLVED'&&p.winningOutcomeId!==original.winningOutcomeId)throw new Error('Twitch reported a different winner for a settled market');
       } else {
-        if(p.status!=='ACTIVE'||closesAt(p)<=Date.now()||Date.parse(p.createdAt)>Date.now()+30_000)throw new Error('La predicción no está abierta');
+        if(p.status!=='ACTIVE'||closesAt(p)<=Date.now()||Date.parse(p.createdAt)>Date.now()+30_000)throw new Error('The prediction is not open');
         m={key,prediction:p,ownerTwitchId:state.streamers[p.channel.toLowerCase()]?.twitchId??Object.values(state.accounts).find(a=>a.twitch?.login===p.channel.toLowerCase())?.twitch?.id,phase:'open',demo,version:1,createdAt:now(),updatedAt:now(),sourceCheckedAt:now()};state.markets[key]=m;
       }
       m.prediction=p;m.updatedAt=now();m.sourceCheckedAt=now();
       if(!['resolved','void'].includes(m.phase)) {
-        if(p.status==='CANCELED')this.settle(state,m,null,demo?'Ejemplo cancelado':'Twitch canceló la predicción');
+        if(p.status==='CANCELED')this.settle(state,m,null,demo?'Sample canceled':'Twitch canceled the prediction');
         else if(p.status==='RESOLVED') {
-          if(!p.winningOutcomeId||!p.outcomes.some(o=>o.id===p.winningOutcomeId))throw new Error('Twitch todavía no informó un ganador válido');
-          this.settle(state,m,p.winningOutcomeId,demo?'Resultado simulado del ejemplo':'Resultado confirmado por Twitch');
+          if(!p.winningOutcomeId||!p.outcomes.some(o=>o.id===p.winningOutcomeId))throw new Error('Twitch has not reported a valid winner yet');
+          this.settle(state,m,p.winningOutcomeId,demo?'Simulated sample result':'Result confirmed by Twitch');
         } else m.phase=m.operatorLockedAt||p.status==='LOCKED'||closesAt(p)<=Date.now()?'locked':'open';
       }
       return this.view(state,m);
@@ -385,7 +385,7 @@ export class Points {
     m.winnerId=winner??undefined;m.reason=reason;m.settlement={source:m.demo?'demo':'twitch',at:now()};
     if(!winner||!winningPool) {
       // Automatic refund: credited inside the same transaction, once per position, even for offline accounts.
-      if(winner)m.reason=bets.length?'No hubo apuestas a la opción ganadora. Todas las apuestas fueron reembolsadas.':'La predicción no recibió apuestas.';
+      if(winner)m.reason=bets.length?'Nobody bet on the winning option. All bets were refunded.':'The prediction received no bets.';
       // Terminal refunded phase: winnerId/reason still distinguish an owner resolve with no winning bets from a cancellation.
       m.phase='void';
       const groups=new Map<string,Bet[]>();
@@ -404,14 +404,14 @@ export class Points {
     m.phase='resolved';
   }
   async bet(token:string,key:string,outcomeId:string,amount:number,requestId:string) {
-    if(!Number.isSafeInteger(amount)||amount<=0||amount>1_000_000)throw new Error('Ingresá puntos enteros entre 1 y 1.000.000');
+    if(!Number.isSafeInteger(amount)||amount<=0||amount>1_000_000)throw new Error('Enter whole points between 1 and 1,000,000');
     return this.transaction(state=>{
       const account=this.account(state,token);const id=`${account.id}:${requestId}`;const fingerprint=JSON.stringify(['bet',key,outcomeId,amount]);
-      const previous=state.receipts[id];if(previous){if(previous.fingerprint!==fingerprint)throw new Error('ID de operación reutilizado con otros datos');return previous.result;}
+      const previous=state.receipts[id];if(previous){if(previous.fingerprint!==fingerprint)throw new Error('Operation ID reused with different data');return previous.result;}
       this.requireViewer(state,account);
-      const m=state.markets[key];if(!m||!this.view(state,m).canBet)throw new Error('La apuesta está cerrada o falta actualizar Twitch');
-      if(!m.prediction.outcomes.some(o=>o.id===outcomeId))throw new Error('Opción inválida');
-      const pool=state.bets.filter(b=>b.marketKey===key).reduce((sum,b)=>sum+b.amount,0);if(!Number.isSafeInteger(pool+amount))throw new Error('El pozo alcanzó el límite');
+      const m=state.markets[key];if(!m||!this.view(state,m).canBet)throw new Error('Betting is closed or Twitch needs to refresh');
+      if(!m.prediction.outcomes.some(o=>o.id===outcomeId))throw new Error('Invalid option');
+      const pool=state.bets.filter(b=>b.marketKey===key).reduce((sum,b)=>sum+b.amount,0);if(!Number.isSafeInteger(pool+amount))throw new Error('The pool reached its limit');
       this.ledger(state,account,'bet',-amount,key);
       const bet:Bet={id:randomUUID(),accountId:account.id,wallet:account.wallet,marketKey:key,outcomeId,amount,payout:0,claimed:false,createdAt:now()};state.bets.push(bet);
       const result={betId:bet.id,amount,outcomeId,balance:account.balance};state.receipts[id]={fingerprint,result};return result;
@@ -420,10 +420,10 @@ export class Points {
   async claim(token:string,key:string,requestId:string) {
     return this.transaction(state=>{
       const account=this.account(state,token);const id=`${account.id}:${requestId}`;const fingerprint=JSON.stringify(['claim',key]);
-      const previous=state.receipts[id];if(previous){if(previous.fingerprint!==fingerprint)throw new Error('ID de operación reutilizado con otros datos');return previous.result;}
-      const m=state.markets[key];if(!m||!['resolved','void'].includes(m.phase))throw new Error('El mercado todavía no está resuelto');
+      const previous=state.receipts[id];if(previous){if(previous.fingerprint!==fingerprint)throw new Error('Operation ID reused with different data');return previous.result;}
+      const m=state.markets[key];if(!m||!['resolved','void'].includes(m.phase))throw new Error('The market is not resolved yet');
       const bets=state.bets.filter(b=>b.accountId===account.id&&b.marketKey===key&&!b.claimed);const paid=bets.reduce((n,b)=>n+b.payout,0);
-      if(!paid)throw new Error('No hay puntos pendientes de cobro');
+      if(!paid)throw new Error('No points pending to claim');
       this.ledger(state,account,'claim',paid,key);for(const b of bets){b.claimed=true;b.creditedAt=now();b.creditMethod='claim';}
       const result={paid,balance:account.balance};state.receipts[id]={fingerprint,result};return result;
     });
@@ -434,12 +434,12 @@ export class Points {
       const account=Object.values(state.accounts).find(a=>a.twitch?.id===twitchId);
       if(!account)throw new PlotCommandError('Vinculá tu cuenta de Twitch con Plot para apostar desde el chat.');
       const id=`${account.id}:${requestId}`,fingerprint=JSON.stringify(['chatBet',key,outcomeId]);
-      const previous=state.receipts[id];if(previous){if(previous.fingerprint!==fingerprint)throw new PlotCommandError('ID de operación reutilizado con otros datos');return previous.result as {betId:string;amount:number;outcomeId:string;balance:number};}
+      const previous=state.receipts[id];if(previous){if(previous.fingerprint!==fingerprint)throw new PlotCommandError('Operation ID reused with different data');return previous.result as {betId:string;amount:number;outcomeId:string;balance:number};}
       this.requireViewer(state,account);
-      const m=state.markets[key];if(!m||!this.view(state,m).canBet)throw new PlotCommandError('La apuesta está cerrada o falta actualizar Twitch');
-      if(!m.prediction.outcomes.some(o=>o.id===outcomeId))throw new PlotCommandError('Opción inválida');
+      const m=state.markets[key];if(!m||!this.view(state,m).canBet)throw new PlotCommandError('Betting is closed or Twitch needs to refresh');
+      if(!m.prediction.outcomes.some(o=>o.id===outcomeId))throw new PlotCommandError('Invalid option');
       const amount=CHAT_BET_POINTS;
-      const pool=state.bets.filter(b=>b.marketKey===key).reduce((sum,b)=>sum+b.amount,0);if(!Number.isSafeInteger(pool+amount))throw new PlotCommandError('El pozo alcanzó el límite');
+      const pool=state.bets.filter(b=>b.marketKey===key).reduce((sum,b)=>sum+b.amount,0);if(!Number.isSafeInteger(pool+amount))throw new PlotCommandError('The pool reached its limit');
       this.ledger(state,account,'bet',-amount,key);
       const bet:Bet={id:randomUUID(),accountId:account.id,wallet:account.wallet,marketKey:key,outcomeId,amount,payout:0,claimed:false,createdAt:now()};state.bets.push(bet);
       const result={betId:bet.id,amount,outcomeId,balance:account.balance};state.receipts[id]={fingerprint,result};return result;
@@ -451,29 +451,29 @@ export class Points {
   }
   fundingOrder(token:string,id:string) {
     const order=this.fundingOrders(token).find(o=>o.id===id);
-    if(!order)throw new Error('Operación inexistente');return order;
+    if(!order)throw new Error('Unknown operation');return order;
   }
   async fundingQuote(token:string,order:Omit<FundingOrder,'accountId'>) {
     return this.transaction(state=>{
       const account=this.account(state,token);
-      if(!account.wallet||account.wallet!==order.wallet)throw new Error('Volvé a conectar tu wallet');
-      if(state.fundingNetwork&&state.fundingNetwork!==order.network)throw new Error('Este saldo pertenece a otra red. Usá almacenamiento separado por red.');
+      if(!account.wallet||account.wallet!==order.wallet)throw new Error('Reconnect your wallet');
+      if(state.fundingNetwork&&state.fundingNetwork!==order.network)throw new Error('This balance belongs to another network. Use separate storage per network.');
       state.fundingNetwork??=order.network;
       state.funding??={};
       if(state.funding[order.id])return state.funding[order.id];
-      if(Object.values(state.funding).filter(o=>o.accountId===account.id&&o.status==='quoted'&&Date.parse(o.expiresAt)>Date.now()).length>=10)throw new Error('Ya tenés cotizaciones pendientes');
+      if(Object.values(state.funding).filter(o=>o.accountId===account.id&&o.status==='quoted'&&Date.parse(o.expiresAt)>Date.now()).length>=10)throw new Error('You already have pending quotes');
       return state.funding[order.id]={...order,accountId:account.id};
     });
   }
   async fundingSubmit(token:string,id:string,signature:string,signedTransaction:string) {
     return this.transaction(state=>{
       const account=this.account(state,token),order=state.funding?.[id];
-      if(!order||order.accountId!==account.id)throw new Error('Operación inexistente');
+      if(!order||order.accountId!==account.id)throw new Error('Unknown operation');
       if(order.status!=='quoted'){
-        if(order.signature!==signature)throw new Error('La operación ya tiene otra firma');return order;
+        if(order.signature!==signature)throw new Error('The operation already has another signature');return order;
       }
-      if(Date.parse(order.expiresAt)<=Date.now())throw new Error('La cotización venció. Pedí una nueva.');
-      if(Object.values(state.funding??{}).some(o=>o.id!==id&&o.signature===signature))throw new Error('Transferencia ya utilizada');
+      if(Date.parse(order.expiresAt)<=Date.now())throw new Error('The quote expired. Request a new one.');
+      if(Object.values(state.funding??{}).some(o=>o.id!==id&&o.signature===signature))throw new Error('Transfer already used');
       if(order.direction==='withdraw')this.ledger(state,account,'withdraw',-order.points);
       order.signature=signature;order.signedTransaction=signedTransaction;order.status='pending';return order;
     });
@@ -481,7 +481,7 @@ export class Points {
   async fundingFinish(token:string,id:string,status:'confirmed'|'failed'|'expired') {
     return this.transaction(state=>{
       const account=this.account(state,token),order=state.funding?.[id];
-      if(!order||order.accountId!==account.id)throw new Error('Operación inexistente');
+      if(!order||order.accountId!==account.id)throw new Error('Unknown operation');
       if(order.status!=='pending')return order;
       if(status==='confirmed'&&order.direction==='deposit')this.ledger(state,account,'deposit',order.points);
       if(status!=='confirmed'&&order.direction==='withdraw')this.ledger(state,account,'withdraw-refund',order.points);
@@ -490,24 +490,24 @@ export class Points {
   }
   // Provisioned only by the local bridge operator; a login cannot claim a Twitch channel.
   async assignStreamer(channel:string,wallet:string){
-    if(!/^[a-zA-Z0-9_]{1,40}$/.test(channel))throw new Error('Canal inválido');
-    if(channel.toLowerCase()!=='demo_streamer')throw new Error('Conectá la cuenta de Twitch para administrar un canal real');
+    if(!/^[a-zA-Z0-9_]{1,40}$/.test(channel))throw new Error('Invalid channel');
+    if(channel.toLowerCase()!=='demo_streamer')throw new Error('Connect your Twitch account to manage a real channel');
     return this.transaction(state=>{
-      if(!Object.values(state.accounts).some(a=>a.wallet===wallet))throw new Error('La wallet debe iniciar sesión primero');
+      if(!Object.values(state.accounts).some(a=>a.wallet===wallet))throw new Error('The wallet must sign in first');
       const name=channel.toLowerCase();const previous=state.streamers[name];
-      if(previous&&previous.wallet!==wallet)throw new Error('El canal ya tiene una wallet de streamer asignada');
+      if(previous&&previous.wallet!==wallet)throw new Error('The channel already has a streamer wallet assigned');
       const registration=state.streamers[name]??=( {channel:name,wallet,assignedAt:now()} );this.collectStreamerFees(state,Object.values(state.accounts).find(a=>a.wallet===wallet)!);return registration;
     });
   }
   async linkTwitch(token:string,identity:TwitchIdentity){
-    if(!/^\d+$/.test(identity.id)||!/^[a-z0-9_]{1,40}$/.test(identity.login))throw new Error('Identidad de Twitch inválida');
+    if(!/^\d+$/.test(identity.id)||!/^[a-z0-9_]{1,40}$/.test(identity.login))throw new Error('Invalid Twitch identity');
     return this.transaction(state=>{
       const a=this.account(state,token);
-      if(a.twitch&&a.twitch.id!==identity.id)throw new Error('Esta cuenta ya tiene otra cuenta de Twitch conectada. Desconectala primero.');
+      if(a.twitch&&a.twitch.id!==identity.id)throw new Error('This account already has another Twitch account connected. Disconnect it first.');
       const previousOwner=Object.values(state.accounts).find(other=>other.id!==a.id&&other.twitch?.id===identity.id);
-      if(previousOwner)throw new Error('Esta cuenta de Twitch ya está vinculada a otra cuenta de Plot');
+      if(previousOwner)throw new Error('This Twitch account is already linked to another Plot account');
       const owner=state.streamers[identity.login];
-      if(owner?.twitchId&&owner.wallet&&owner.wallet!==a.wallet)throw new Error('El canal ya está vinculado a otra wallet');
+      if(owner?.twitchId&&owner.wallet&&owner.wallet!==a.wallet)throw new Error('The channel is already linked to another wallet');
       for(const [name,s] of Object.entries(state.streamers))if(s.twitchId===identity.id&&s.wallet!==a.wallet)delete state.streamers[name];
       a.twitch={...identity};
       this.grantStartingPoints(state,a);this.collectStreamerFees(state,a);
@@ -519,25 +519,25 @@ export class Points {
   }
   /** Linking Google keeps the accountId and balance; a Google identity owned by another account is a conflict, never a merge. */
   async linkGoogle(token:string,identity:{id:string;email?:string;displayName:string;linkedAt:string}){
-    if(!/^[0-9A-Za-z_-]{1,128}$/.test(identity.id))throw new Error('Identidad de Google inválida');
+    if(!/^[0-9A-Za-z_-]{1,128}$/.test(identity.id))throw new Error('Invalid Google identity');
     return this.transaction(state=>{
       const a=this.account(state,token);
-      if(a.google&&a.google.id!==identity.id)throw new Error('Esta cuenta ya tiene otra cuenta de Google conectada. Desconectala primero.');
+      if(a.google&&a.google.id!==identity.id)throw new Error('This account already has another Google account connected. Disconnect it first.');
       const previousOwner=Object.values(state.accounts).find(other=>other.id!==a.id&&other.google?.id===identity.id);
-      if(previousOwner)throw new Error('Esta cuenta de Google ya está vinculada a otra cuenta de Plot');
+      if(previousOwner)throw new Error('This Google account is already linked to another Plot account');
       a.google={...identity};
       return {google:a.google};
     });
   }
   async unlinkGoogle(token:string){
-    return this.transaction(state=>{const a=this.account(state,token);if(!a.twitch&&!a.wallet)throw new Error('No podés desconectar tu único método de acceso');delete a.google;return {ok:true};});
+    return this.transaction(state=>{const a=this.account(state,token);if(!a.twitch&&!a.wallet)throw new Error('You cannot disconnect your only sign-in method');delete a.google;return {ok:true};});
   }
   /** Read-only JSON snapshot for auditors and repair tools; callers must never mutate it. */
   exportStateJson():string {return JSON.stringify(this.state);}
   private streamer(state:State,token:string,key?:string){
     const a=this.account(state,token);// Real channels require the linked Twitch identity; the demo channel stays with its assigned wallet.
     const channels=this.managedChannels(state,a);
-    if(key&&!channels.includes(state.markets[key]?.prediction.channel.toLowerCase()))throw new Error('No tenés permisos sobre este mercado');
+    if(key&&!channels.includes(state.markets[key]?.prediction.channel.toLowerCase()))throw new Error('You do not have permission for this market');
     return {account:a,channels};
   }
   private roster(state:State,m:Market){
@@ -551,30 +551,30 @@ export class Points {
   }
   previewSettlement(token:string,key:string,winnerId:string|null){
     this.streamer(this.state,token,key);const state=structuredClone(this.state),m=state.markets[key];
-    if(['resolved','void'].includes(m.phase))throw new Error('El mercado ya está resuelto');
-    if(winnerId!==null&&!m.prediction.outcomes.some(o=>o.id===winnerId))throw new Error('Opción inválida');
-    if(this.view(state,m).phase!=='locked')throw new Error('Cerrá las apuestas antes de resolver');
+    if(['resolved','void'].includes(m.phase))throw new Error('The market is already resolved');
+    if(winnerId!==null&&!m.prediction.outcomes.some(o=>o.id===winnerId))throw new Error('Invalid option');
+    if(this.view(state,m).phase!=='locked')throw new Error('Close bets before resolving');
     this.settle(state,m,winnerId,'Vista previa');return {phase:m.phase,reason:m.reason,pool:this.view(state,m).totalPoints,fees:m.fees,bets:this.roster(state,m)};
   }
   async streamerAction(token:string,input:StreamerAction){
     return this.transaction(state=>{
       const {account}=this.streamer(state,token,input.key);const m=state.markets[input.key];
       const receiptId=`${account.id}:${input.requestId}`,fingerprint=JSON.stringify(['streamer',input.key,input.action,input.winnerId]);
-      const previous=state.receipts[receiptId];if(previous){if(previous.fingerprint!==fingerprint)throw new Error('ID de operación reutilizado con otros datos');return previous.result as {paid:number;accounts:number};}
+      const previous=state.receipts[receiptId];if(previous){if(previous.fingerprint!==fingerprint)throw new Error('Operation ID reused with different data');return previous.result as {paid:number;accounts:number};}
       let paid=0,accounts=0;
       if(input.action==='distribute'){
-        if(!['resolved','void'].includes(m.phase))throw new Error('Resolvé el mercado antes de repartir');
+        if(!['resolved','void'].includes(m.phase))throw new Error('Resolve the market before distributing');
         const groups=new Map<string,Bet[]>();
         for(const b of state.bets.filter(b=>b.marketKey===m.key&&!b.claimed&&b.payout>0))groups.set(b.accountId,[...(groups.get(b.accountId)??[]),b]);
         for(const [accountId,bets] of groups){const amount=bets.reduce((n,b)=>n+b.payout,0);this.ledger(state,state.accounts[accountId],'distribution',amount,m.key);paid+=amount;accounts++;for(const b of bets){b.claimed=true;b.creditedAt=now();b.creditMethod='distribution';}}
         if(m.settlement){m.settlement.distributedAt??=now();m.settlement.distributedBy??=account.wallet;}
       }else{
-        if(['resolved','void'].includes(m.phase))throw new Error('El mercado ya está resuelto');
+        if(['resolved','void'].includes(m.phase))throw new Error('The market is already resolved');
         if(input.action==='lock'){m.phase='locked';m.operatorLockedAt??=now();m.operatorLockedBy??=account.wallet;}
         else{
-          if(this.view(state,m).phase!=='locked')throw new Error('Cerrá las apuestas antes de resolver');
-          if(input.action==='resolve'&&(!input.winnerId||!m.prediction.outcomes.some(o=>o.id===input.winnerId)))throw new Error('Opción inválida');
-          this.settle(state,m,input.action==='cancel'?null:input.winnerId!,input.action==='cancel'?'Cancelada por el streamer: reembolso de apuestas':'Resultado confirmado por el streamer');
+          if(this.view(state,m).phase!=='locked')throw new Error('Close bets before resolving');
+          if(input.action==='resolve'&&(!input.winnerId||!m.prediction.outcomes.some(o=>o.id===input.winnerId)))throw new Error('Invalid option');
+          this.settle(state,m,input.action==='cancel'?null:input.winnerId!,input.action==='cancel'?'Canceled by the streamer: bets refunded':'Result confirmed by the streamer');
           m.settlement={source:'streamer',wallet:account.wallet,at:now()};
         }
       }
@@ -582,8 +582,8 @@ export class Points {
     });
   }
   async demoResolve(key:string,winnerId:string|null) {
-    const m=this.state.markets[key];if(!m?.demo||['resolved','void'].includes(m.phase))throw new Error('Solo se pueden resolver manualmente los ejemplos abiertos');
-    if(winnerId!==null&&!m.prediction.outcomes.some(o=>o.id===winnerId))throw new Error('Opción inválida');
+    const m=this.state.markets[key];if(!m?.demo||['resolved','void'].includes(m.phase))throw new Error('Only open samples can be resolved manually');
+    if(winnerId!==null&&!m.prediction.outcomes.some(o=>o.id===winnerId))throw new Error('Invalid option');
     return this.accept({...m.prediction,status:winnerId?'RESOLVED':'CANCELED',winningOutcomeId:winnerId,endedAt:now()},true);
   }
 }

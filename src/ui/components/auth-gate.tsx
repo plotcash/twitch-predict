@@ -11,7 +11,7 @@ const phantomWallet=()=>(window as unknown as {phantom?:{solana?:Provider}}).pha
 async function request<T>(path:string,body?:unknown):Promise<T>{
  const token=localStorage.getItem('pointsToken');
  const response=await fetch(path,{method:body===undefined?'GET':'POST',headers:{...(body===undefined?{}:{'Content-Type':'application/json'}),...(token?{Authorization:`Bearer ${token}`}:{})},body:body===undefined?undefined:JSON.stringify(body),signal:AbortSignal.timeout(15000)});
- const data=await response.json();if(!response.ok)throw Object.assign(new Error(data.error||'No se pudo completar el acceso'),{status:response.status});return data;
+ const data=await response.json();if(!response.ok)throw Object.assign(new Error(data.error||'Could not complete sign-in'),{status:response.status});return data;
 }
 /**
  * Start a provider connection for an account that is already signed in. The profile rows and
@@ -23,11 +23,11 @@ export async function connectProvider(provider:'twitch'|'google'|'phantom',optio
   const result=await request<{url:string}>(`/api/${provider}/start`,options.streamerOnboarding?{streamerOnboarding:true}:{});
   return result.url;
  }
- const wallet=phantomWallet();if(!wallet?.isPhantom)throw new Error('Instalá Phantom en este navegador y volvé a esta página.');
+ const wallet=phantomWallet();if(!wallet?.isPhantom)throw new Error('Install Phantom in this browser and come back to this page.');
  const {publicKey}=await wallet.connect();const address=publicKey.toString();
  const challenge=await request<{challengeId:string;message:string}>('/api/auth/challenge',{address});
  const signed=await wallet.signMessage(new TextEncoder().encode(challenge.message),'utf8');
- if(signed.publicKey&&signed.publicKey.toString()!==address)throw new Error('Cambiaste de wallet durante el acceso. Volvé a conectar.');
+ if(signed.publicKey&&signed.publicKey.toString()!==address)throw new Error('You switched wallets while signing in. Connect again.');
  const signature=btoa(String.fromCharCode(...new Uint8Array(signed.signature)));
  const result=await request<Login>('/api/auth/verify',{challengeId:challenge.challengeId,signature});
  const previous=localStorage.getItem('pointsToken');if(previous&&previous!==result.token)localStorage.setItem('previousPointsToken',previous);
@@ -53,16 +53,16 @@ export function AuthGate({onSignedIn}:{onSignedIn:()=>Promise<void>|void}){
  const connect=async()=>{
   setError('');
   try{
-   const wallet=phantomWallet();if(!wallet?.isPhantom){setInstalled(false);setMissingPhantom(true);throw new Error('Instalá Phantom en este navegador y volvé a esta página.');}
+   const wallet=phantomWallet();if(!wallet?.isPhantom){setInstalled(false);setMissingPhantom(true);throw new Error('Install Phantom in this browser and come back to this page.');}
    setPhase('connecting');const {publicKey}=await wallet.connect();const address=publicKey.toString();
    const challenge=await request<{challengeId:string;message:string}>('/api/auth/challenge',{address});
    setPhase('signing');const signed=await wallet.signMessage(new TextEncoder().encode(challenge.message),'utf8');
-   if(signed.publicKey&&signed.publicKey.toString()!==address)throw new Error('Cambiaste de wallet durante el acceso. Volvé a conectar.');
+   if(signed.publicKey&&signed.publicKey.toString()!==address)throw new Error('You switched wallets while signing in. Connect again.');
    const signature=btoa(String.fromCharCode(...new Uint8Array(signed.signature)));
    const result=await request<Login>('/api/auth/verify',{challengeId:challenge.challengeId,signature});
    const previous=localStorage.getItem('pointsToken');if(previous&&previous!==result.token)localStorage.setItem('previousPointsToken',previous);
    localStorage.setItem('pointsToken',result.token);localStorage.setItem('plotLoginMethod','phantom');await finish();
-  }catch(problem){const failure=problem as Error&{code?:number};setError(failure.code===4001?'Cancelaste la conexión o la firma. Podés volver a intentar.':failure.message);setPhase('ready');}
+  }catch(problem){const failure=problem as Error&{code?:number};setError(failure.code===4001?'You canceled the connection or signature. You can try again.':failure.message);setPhase('ready');}
  };
  // Deep links from the profile land straight on the provider, so a connect row is one click.
  const deepLinkStarted=useRef(false);
@@ -81,7 +81,7 @@ export function AuthGate({onSignedIn}:{onSignedIn:()=>Promise<void>|void}){
   <PlotMascot/>
   <h2>Your account, also<br/>on stream.</h2>
   <p>Access your points and bets from chat and the dashboard.</p>
-  <div className="auth-social" role="group" aria-label="Formas de entrar">
+  <div className="auth-social" role="group" aria-label="Ways to sign in">
    {/* Mobile browsers have no injected wallet: hand off to the Phantom app and return via deep link. */}
    <button type="button" disabled={busy} onClick={()=>{if(!installed&&!phantomWallet()?.isPhantom&&mobileBrowser()){startPhantomMobile(null);return;}void connect();}}>{busy?'Connecting…':'Continue with Phantom'}</button>
    {!installed&&missingPhantom&&<PhantomHandoff className="auth-phantom" allowMobile={false} showIcon/>}

@@ -19,5 +19,5 @@ test('rejects changed wager, wallet, blockhash, extra transfer, invalid signatur
   (tx:Transaction)=>{tx.add(SystemProgram.transfer({fromPubkey:wallet.publicKey,toPubkey:market,lamports:1}));},
   (tx:Transaction)=>{tx.add(ComputeBudgetProgram.setComputeUnitPrice({microLamports:1000000000}));},
  ]){const expected=build(),signed=Transaction.from(expected.serialize({requireAllSignatures:false,verifySignatures:false}));mutate(signed);signed.sign(wallet);assert.throws(()=>validateSignedBet(expected,signed));}
- const expected=build();assert.throws(()=>validateSignedBet(expected,expected),/firma/);
+ const expected=build();assert.throws(()=>validateSignedBet(expected,expected),/signature/);
 });

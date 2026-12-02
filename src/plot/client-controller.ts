@@ -127,7 +127,7 @@ export class PlotClientController {
  }
 
  async login(adapter:PlotUnifiedWallet):Promise<PlotControllerSnapshot> {
-  if(!this.options.base)throw new Error('Configurá primero el servidor en Conexión.');
+  if(!this.options.base)throw new Error('Configure the server under Connection first.');
   const session=new PlotSessionClient(this.options.base,adapter,this.options.sessionStore,(url,init)=>this.fetcher(url,init));
   const {wallet}=await session.login();
   const transport=plotTransport(this.options.base,()=>session.token(wallet),(url,init)=>this.fetcher(url,init));
@@ -140,23 +140,24 @@ export class PlotClientController {
   return this.refresh();
  }
 
- async loginWithSession(input:{wallet:string;token:string;client?:ManagedWalletClient}):Promise<PlotControllerSnapshot> {
-  if(!this.options.base)throw new Error('Configurá primero el servidor en Conexión.');
-  if(!/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(input.wallet)||!/^[a-f0-9]{64}$/.test(input.token))throw new Error('La sesión de la wallet gestionada no es válida.');
+ async loginWithSession(input:{wallet:string;token:string;client?:ManagedWalletClient;refresh?:boolean}):Promise<PlotControllerSnapshot> {
+  if(!this.options.base)throw new Error('Configure the server under Connection first.');
+  if(!/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(input.wallet)||!/^[a-f0-9]{64}$/.test(input.token))throw new Error('The managed wallet session is invalid.');
   const {wallet,token,client}=input;
   const adapter={
    connect:async()=>({publicKey:new PublicKey(wallet)}),
    signMessage:async()=>{throw new Error('La wallet gestionada no firma mensajes.');},
-   signTransaction:async()=>{throw new Error('La wallet gestionada no firma transacciones; usá sus acciones.');},
+   signTransaction:async()=>{throw new Error('The managed wallet does not sign transactions; use its actions.');},
   } as unknown as PlotUnifiedWallet;
   const transport=plotTransport(this.options.base,()=>Promise.resolve(token),(url,init)=>this.fetcher(url,init));
   const scope=encodeScope(this.options.base,wallet);
   this.readOnly=!client;
-  const solPurchase=client?new ManagedPurchaseClient(this.options.stateStore,transport,scope,wallet,client):new SolPurchaseClient(this.options.stateStore,transport,scope,wallet,adapter,{send:async():Promise<string>=>{throw new Error('Sesión sin firma.');},expiredAbsent:async():Promise<boolean>=>{throw new Error('Sesión sin firma.');}});
+  const solPurchase=client?new ManagedPurchaseClient(this.options.stateStore,transport,scope,wallet,client):new SolPurchaseClient(this.options.stateStore,transport,scope,wallet,adapter,{send:async():Promise<string>=>{throw new Error('Session has no signer.');},expiredAbsent:async():Promise<boolean>=>{throw new Error('Session has no signer.');}});
   const usdcPurchase=client?new ManagedPurchaseClient(this.options.stateStore,transport,scope,wallet,client,'USDC','4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU'):null;
   const pendingUsdc=await usdcPurchase?.state();
   const purchase=pendingUsdc&&!['finalized','expired_absent'].includes(pendingUsdc.stage)?usdcPurchase!:solPurchase;
-  this.active={wallet,adapter,account:new PlotAccountClient(transport,wallet),intents:client?new ManagedIntentClient(this.options.stateStore,transport,scope,wallet,client,(ix,request)=>validateManagedInstruction(ix,request,this.options.signingPolicy())):new PlotIntentController(this.options.stateStore,new PlotHttpIntentApi(transport),{sign:async():Promise<string>=>{throw new Error('Sesión sin firma.');}},scope),solPurchase,usdcPurchase,purchase};
+  this.active={wallet,adapter,account:new PlotAccountClient(transport,wallet),intents:client?new ManagedIntentClient(this.options.stateStore,transport,scope,wallet,client,(ix,request)=>validateManagedInstruction(ix,request,this.options.signingPolicy())):new PlotIntentController(this.options.stateStore,new PlotHttpIntentApi(transport),{sign:async():Promise<string>=>{throw new Error('Session has no signer.');}},scope),solPurchase,usdcPurchase,purchase};
+  if(input.refresh===false)return this.snapshot();
   // The session is already valid; a failing read must not undo the login.
   try{return await this.refresh();}catch{return this.snapshot();}
  }
@@ -185,6 +186,7 @@ export class PlotClientController {
     .then(async r=>r.ok?parsePackages(await r.json()):this.packagesCache)
     .catch(()=>this.packagesCache),
   ]);
+  if(this.active!==current)return this.snapshot();
   this.accountCache=account;
   this.marketsCache=markets;
   this.intentCache=intent;
@@ -194,19 +196,19 @@ export class PlotClientController {
  }
 
  private requireActive():ActiveSession {
-  if(!this.active)throw new Error('Iniciá sesión con tu wallet primero.');
+  if(!this.active)throw new Error('Sign in with your wallet first.');
   return this.active;
  }
 
  async startPurchase(rawPack:PlotPackageId,currency:'SOL'|'USDC'='SOL'):Promise<PlotControllerSnapshot> {
   const pack=validatePackageId(rawPack);
-  if(currency!=='SOL'&&currency!=='USDC')throw new Error('Moneda inválida.');
+  if(currency!=='SOL'&&currency!=='USDC')throw new Error('Invalid currency.');
   const current=this.requireActive();
   const target=currency==='USDC'?current.usdcPurchase:current.solPurchase;
-  if(!target)throw new Error('USDC no está disponible para esta sesión.');
+  if(!target)throw new Error('USDC is not available for this session.');
   const other=currency==='USDC'?current.solPurchase:current.usdcPurchase;
   const otherOrder=other?await other.state():null;
-  if(otherOrder&&!['finalized','expired_absent'].includes(otherOrder.stage))throw new Error('Hay una compra pendiente en la otra moneda.');
+  if(otherOrder&&!['finalized','expired_absent'].includes(otherOrder.stage))throw new Error('A purchase is pending in the other currency.');
   current.purchase=target;
   await target.start(this.options.randomId(),pack);
   await target.quote();
@@ -253,12 +255,12 @@ export class PlotClientController {
   this.options.signingPolicy();
   const current=this.requireActive();
   const market=this.marketsCache.find(m=>m.id===input.marketId);
-  if(!market||!this.accountCache||!predictionAvailable(this.accountCache,market))throw new Error('Mercado aún no confirmado.');
+  if(!market||!this.accountCache||!predictionAvailable(this.accountCache,market))throw new Error('Market not confirmed yet.');
   const option=market.options.find(o=>o.id===input.optionId);
-  if(!option||option.optionIndex===null)throw new Error('Elegí una opción confirmada.');
+  if(!option||option.optionIndex===null)throw new Error('Pick a confirmed option.');
   const position=this.accountCache.positions.find(p=>p.marketId===market.id);
-  if(position&&position.optionId!==option.id)throw new Error('Ya elegiste otra opción en este mercado.');
-  if(!accountFinalized(this.accountCache)||BigInt(input.amount)>BigInt(this.accountCache.balance))throw new Error('Monto inválido o saldo PLOT insuficiente.');
+  if(position&&position.optionId!==option.id)throw new Error('You already picked another option in this market.');
+  if(!accountFinalized(this.accountCache)||BigInt(input.amount)>BigInt(this.accountCache.balance))throw new Error('Invalid amount or insufficient PLOT balance.');
   await current.intents.start(this.options.randomId(),{
    wallet:current.wallet,
    operation:'place_prediction',
@@ -277,7 +279,7 @@ export class PlotClientController {
   this.options.signingPolicy();
   const current=this.requireActive();
   const market=this.marketsCache.find(m=>m.id===input.marketId);
-  if(!market||!this.accountCache||!claimAvailable(this.accountCache,market))throw new Error('No hay cobro confirmado disponible.');
+  if(!market||!this.accountCache||!claimAvailable(this.accountCache,market))throw new Error('No confirmed claim available.');
   await current.intents.start(this.options.randomId(),{
    wallet:current.wallet,
    operation:'claim',

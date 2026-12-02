@@ -10,9 +10,9 @@ type SessionResponse={token?:unknown;account?:{wallet?:unknown}};
 export async function crossmintPlotSession(jwt:string,address:string,request:typeof fetch=fetch):Promise<{token:string;wallet:string}>{
   const response=await request('/api/auth/crossmint/session',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({jwt}),signal:AbortSignal.timeout(20_000)});
   const body=await response.json().catch(()=>({})) as SessionResponse&{error?:unknown};
-  if(!response.ok)throw new Error(typeof body.error==='string'?body.error:'No se pudo iniciar sesión.');
-  if(typeof body.token!=='string'||!/^[a-f0-9]{64}$/.test(body.token)||typeof body.account?.wallet!=='string')throw new Error('El servidor devolvió una sesión inválida.');
-  if(body.account.wallet!==address)throw new Error('La wallet de tu cuenta no coincide con la de este navegador. Volvé a entrar.');
+  if(!response.ok)throw new Error(typeof body.error==='string'?body.error:'Could not sign in.');
+  if(typeof body.token!=='string'||!/^[a-f0-9]{64}$/.test(body.token)||typeof body.account?.wallet!=='string')throw new Error('The server returned an invalid session.');
+  if(body.account.wallet!==address)throw new Error('Your account wallet does not match the one in this browser. Sign in again.');
   return {token:body.token,wallet:body.account.wallet};
 }
 
@@ -27,7 +27,7 @@ export function ManagedLoginButton({onSession,busy=false}:{onSession:(session:Ma
     if(!wanted||managed.status!=='ready'||!managed.jwt||!managed.address||!managed.client||done.current===managed.address)return;
     done.current=managed.address;setWorking(true);setError('');
     const {jwt,address,client}=managed;
-    void crossmintPlotSession(jwt,address).then(session=>onSession({...session,client})).catch(problem=>{done.current='';setError(problem instanceof Error?problem.message:'No se pudo iniciar sesión.');}).finally(()=>setWorking(false));
+    void crossmintPlotSession(jwt,address).then(session=>onSession({...session,client})).catch(problem=>{done.current='';setError(problem instanceof Error?problem.message:'Could not sign in.');}).finally(()=>setWorking(false));
   },[wanted,managed.status,managed.jwt,managed.address,managed.client]);
   if(!managed.enabled)return managed.status==='loading'?null:<p role="status">Google and email sign-in is not available right now.</p>;
   const pending=working||['logging-in','creating-wallet'].includes(managed.status)&&wanted;

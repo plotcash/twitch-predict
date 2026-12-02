@@ -32,16 +32,16 @@ function signed(body:unknown,id:string=randomUUID(),now=Date.now()){
 }
 test('durable OAuth binds each channel grant to its wallet, browser and linked identity',options,()=>fixture(async({bot,points,token,setIdentity})=>{
  await authorizeBot(bot);assert.equal((await bot.status()).available,true);
- const flow=await bot.start('channel',token);assert.equal(new URL(flow.url).searchParams.get('scope'),'channel:bot moderation:read');await assert.rejects(bot.callback(stateOf(flow.url),'wrong','code'),/navegador/);
+ const flow=await bot.start('channel',token);assert.equal(new URL(flow.url).searchParams.get('scope'),'channel:bot moderation:read');await assert.rejects(bot.callback(stateOf(flow.url),'wrong','code'),/browser/);
  setIdentity('123','streamer',['channel:bot','moderation:read']);const result=await bot.callback(stateOf(flow.url),flow.cookie,'code');assert.equal(result.kind,'channel');if(result.kind!=='channel')throw new Error();
- const other=await points.walletLogin('wallet-b');await assert.rejects(bot.complete(other.token,result.ticket!,flow.cookie),/cuenta cambió/);
+ const other=await points.walletLogin('wallet-b');await assert.rejects(bot.complete(other.token,result.ticket!,flow.cookie),/account changed/);
  await bot.complete(token,result.ticket!,flow.cookie);await points.load();assert.deepEqual(points.botChannels(),['streamer']);await assert.rejects(bot.complete(token,result.ticket!,flow.cookie));
  await points.unlinkTwitch(token);assert.equal((await bot.status(token)).enabled,false);
 }));
 test('rejects wrong bot account, missing scopes, callback replay and wrong broadcaster',options,()=>fixture(async({bot,token,setIdentity})=>{
  const wrong=await bot.start('account');setIdentity('99','personal',['user:read:chat','user:write:chat','user:bot']);await assert.rejects(bot.callback(stateOf(wrong.url),wrong.cookie,'code'),/plotfun/);assert.equal((await bot.status()).available,false);
- const missing=await bot.start('account');setIdentity('42','plotfun',[]);await assert.rejects(bot.callback(stateOf(missing.url),missing.cookie,'code'),/permisos/);await assert.rejects(bot.callback(stateOf(missing.url),missing.cookie,'code'),/venció/);
- const channel=await bot.start('channel',token);setIdentity('999','other',['channel:bot','moderation:read']);await assert.rejects(bot.callback(stateOf(channel.url),channel.cookie,'code'),/mismo canal/);
+ const missing=await bot.start('account');setIdentity('42','plotfun',[]);await assert.rejects(bot.callback(stateOf(missing.url),missing.cookie,'code'),/permissions/);await assert.rejects(bot.callback(stateOf(missing.url),missing.cookie,'code'),/expired/);
+ const channel=await bot.start('channel',token);setIdentity('999','other',['channel:bot','moderation:read']);await assert.rejects(bot.callback(stateOf(channel.url),channel.cookie,'code'),/Authorize the same channel you linked to your account/);
 }));
 test('signed chat events enqueue durable replies once; worker subscribes, greets, announces and stops after disable',options,()=>fixture(async({bot,token,sent,setIdentity,subscriptions,clock})=>{
  await authorizeBot(bot);const flow=await bot.start('channel',token);setIdentity('123','streamer',['channel:bot','moderation:read']);const done=await bot.callback(stateOf(flow.url),flow.cookie,'code');if(done.kind!=='channel')throw new Error();await bot.complete(token,done.ticket!,flow.cookie);
@@ -97,7 +97,7 @@ test('PostgreSQL viewer command routing persists a single proposal and always qu
  const viewer=await points.createAccount();await points.linkTwitch(viewer.token,{id:'555',login:'proposal_viewer',displayName:'Viewer',linkedAt:new Date().toISOString()});
  const proposals=new ProposalService(points);
  bot.mountProposals({accountForTwitch:async id=>{await points.load();return points.accountForTwitch(id);},submit:async args=>{
-  const proposal=await proposals.submit(args);return {...proposal,text:`Propuesta ${proposal.shortId} enviada al streamer; pendiente de aprobación.`};
+  const proposal=await proposals.submit(args);return {...proposal,text:`Proposal ${proposal.shortId} sent to the streamer; awaiting approval.`};
  }});
  const send=async(text:string,id:string)=>{const e=signed({subscription:{type:'channel.chat.message',condition:{user_id:'42'}},event:{broadcaster_user_id:'123',chatter_user_id:'555',message:{text}}},id,clock.now);return bot.webhook(e.headers,e.raw);};
  await send('!plot ayuda','viewer-help');
@@ -107,6 +107,6 @@ test('PostgreSQL viewer command routing persists a single proposal and always qu
  const restored=new Points('',docs);await restored.load();assert.equal(restored.markets().length,0);
  const runtime=await docs.read('twitch-bot-runtime',()=>({outbox:{} as Record<string,{text:string}>}));
  assert.match(runtime.outbox['command:viewer-help'].text,/Crear o proponer/);
- assert.match(runtime.outbox['command:viewer-create'].text,/pendiente de aprobación/);
+ assert.match(runtime.outbox['command:viewer-create'].text,/awaiting approval/);
  assert.match(runtime.outbox['command:viewer-denied'].text,/No tenés permisos/);
 }));

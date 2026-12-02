@@ -27,12 +27,13 @@ test('on-chain bet recovers a lost registration response without signing twice',
  });
  await page.goto(`/plot-test-harness?wallet=${wallet.toBase58()}`);
  await page.getByRole('button',{name:/Sí/}).click();await page.getByLabel('PLOT to bet').fill('100');await page.getByRole('button',{name:'Confirm bet'}).click();
- await expect(page.getByRole('button',{name:'Check transaction'})).toBeVisible();await page.getByRole('button',{name:'Check transaction'}).click();
+ await expect(page.getByRole('status').filter({hasText:'Confirming your last transaction…'})).toBeVisible();await expect(page.getByRole('button',{name:'Check transaction'})).toHaveCount(0);
+ await expect(page.getByText('Confirming your last transaction…')).toHaveCount(0,{timeout:15000});
  await expect(page.getByRole('button',{name:'My bets'})).toBeVisible();await page.getByRole('button',{name:'My bets'}).click();
  await expect(page.getByText('100 PLOT',{exact:true})).toBeVisible();expect(submits).toBe(2);expect(await page.evaluate(()=>(window as unknown as {plotTestCalls:number}).plotTestCalls)).toBe(1);
- resolved=true;await expect(page.getByText('Total payout (incluye apuesta)')).toBeVisible({timeout:15000});
- await expect(page.getByLabel('Net +90 PLOT')).toBeVisible();await page.getByRole('button',{name:'Preparar cobro'}).click();
- await expect(page.getByRole('button',{name:'Cobrado'})).toBeDisabled();expect(submits).toBe(3);expect(await page.evaluate(()=>(window as unknown as {plotTestCalls:number}).plotTestCalls)).toBe(2);
+ resolved=true;await expect(page.getByText('Total payout (includes stake)')).toBeVisible({timeout:15000});
+ await expect(page.getByLabel('Net +90 PLOT')).toBeVisible();await page.getByRole('button',{name:'Prepare claim'}).click();
+ await expect(page.getByRole('button',{name:'Claimed'})).toBeDisabled();expect(submits).toBe(3);expect(await page.evaluate(()=>(window as unknown as {plotTestCalls:number}).plotTestCalls)).toBe(2);
 });
 
 test('a restored managed wallet does not hijack a Phantom session',async({page})=>{
@@ -40,9 +41,59 @@ test('a restored managed wallet does not hijack a Phantom session',async({page})
  const wallet=Keypair.generate().publicKey.toBase58(),other=Keypair.generate().publicKey.toBase58();let calls=0;
  await page.route('**/plot-test-harness.js',route=>route.fulfill({contentType:'application/javascript',body:bundle.outputFiles[0].text}));
  await page.route('**/plot-test-harness?*',route=>route.fulfill({contentType:'text/html',body:'<div id="root"></div><script type="module" src="/plot-test-harness.js"></script>'}));
- await page.route('**/api/plot/v1/**',async route=>{calls++;await route.fulfill({json:{markets:[],packages:[]}});});
+ await page.route('**/api/plot/v1/**',async route=>{if(new URL(route.request().url()).pathname.endsWith('/account'))calls++;await route.fulfill({json:{markets:[],packages:[]}});});
  await page.goto(`/plot-test-harness?wallet=${wallet}&managedWallet=${other}&method=phantom`);
  await expect(page.getByRole('button',{name:'Connect Phantom to bet'})).toBeVisible();
  await expect(page.getByText(/no coincide|does not match/i)).toHaveCount(0);
  expect(calls).toBe(0);
+});
+
+test('managed sign-in loads the account once and never asks for Phantom',async({page})=>{
+ const bundle=await build({entryPoints:['tests/fixtures/plot-market-harness.tsx'],bundle:true,platform:'browser',format:'esm',write:false,alias:{crypto:'./src/ui/shims/node-crypto.ts'},define:{'process.env.NODE_ENV':'"production"'}});
+ const wallet=Keypair.generate().publicKey.toBase58(),identity='b'.repeat(64);let marketReads=0,accountReads=0;
+ await page.route('**/plot-test-harness.js',route=>route.fulfill({contentType:'application/javascript',body:bundle.outputFiles[0].text}));
+ await page.route('**/plot-test-harness?*',route=>route.fulfill({contentType:'text/html',body:'<div id="root"></div><script type="module" src="/plot-test-harness.js"></script>'}));
+ await page.route('**/api/plot/v1/**',async route=>{
+  const path=new URL(route.request().url()).pathname;let body:unknown={};
+  if(path.endsWith('/markets')){marketReads++;body={markets:[{id:'channel:round',broadcasterId:'channel',broadcasterLogin:'fixture',broadcasterName:'Fixture',predictionId:'round',marketIdentity:identity,title:'Public market loads',options:[{id:'yes',label:'Yes',optionIndex:0,stake:'0'},{id:'no',label:'No',optionIndex:1,stake:'0'}],twitchStatus:'open',chainStatus:'open',winnerId:null,treasuryBps:200,streamerBps:200,streamerFee:null,treasuryFee:null,closesAt:'2100-01-01T00:00:00Z',timeoutAt:'2100-01-02T00:00:00Z'}]};}
+  if(path.endsWith('/packages'))body={packages:[]};
+  if(path.endsWith('/account')){accountReads++;body={wallet,balance:'1000',readStatus:'finalized',positions:[]};}
+  await route.fulfill({json:body});
+ });
+ await page.goto(`/plot-test-harness?wallet=${wallet}`);
+ await expect(page.getByText('Public market loads')).toBeVisible();
+ await expect(page.getByRole('button',{name:'Connect Phantom to bet'})).toHaveCount(0);
+ expect(marketReads).toBe(2);
+ expect(accountReads).toBe(1);
+});
+
+
+test('markets render while a slow account read and provider updates are pending',async({page})=>{
+ const bundle=await build({entryPoints:['tests/fixtures/plot-market-harness.tsx'],bundle:true,platform:'browser',format:'esm',write:false,alias:{crypto:'./src/ui/shims/node-crypto.ts'},define:{'process.env.NODE_ENV':'"production"'}});
+ const wallet=Keypair.generate().publicKey.toBase58();let accountReads=0;
+ let releaseAccount!:()=>void;
+ const accountReady=new Promise<void>(resolve=>{releaseAccount=resolve;});
+ await page.route('**/plot-test-harness.js',route=>route.fulfill({contentType:'application/javascript',body:bundle.outputFiles[0].text}));
+ await page.route('**/plot-test-harness?*',route=>route.fulfill({contentType:'text/html',body:'<div id="root"></div><script type="module" src="/plot-test-harness.js"></script>'}));
+ await page.route('**/api/plot/v1/**',async route=>{
+  const path=new URL(route.request().url()).pathname;
+  if(path.endsWith('/account')){
+   accountReads++;await accountReady;
+   await route.fulfill({json:{wallet,balance:'1000',readStatus:'finalized',positions:[]}});return;
+  }
+  await route.fulfill({json:path.endsWith('/markets')?{markets:[{id:'channel:slow',broadcasterId:'channel',predictionId:'slow',marketIdentity:'c'.repeat(64),title:'Visible while balance loads',options:[{id:'yes',label:'Yes',optionIndex:0,stake:'0'},{id:'no',label:'No',optionIndex:1,stake:'0'}],twitchStatus:'open',chainStatus:'open',winnerId:null,treasuryBps:200,streamerBps:200,streamerFee:null,treasuryFee:null,closesAt:'2100-01-01T00:00:00Z',timeoutAt:'2100-01-02T00:00:00Z'}]}:{packages:[]}});
+ });
+ await page.clock.install();
+ await page.goto(`/plot-test-harness?wallet=${wallet}`);
+ try{
+  await expect(page.getByText('Visible while balance loads')).toBeVisible();
+  await expect(page.getByText('Connecting your Plot wallet…')).toHaveCount(0);
+  await expect.poll(()=>accountReads).toBe(1);
+  await page.evaluate(()=>window.dispatchEvent(new Event('plot-test-wallet-update')));
+  await page.clock.fastForward(40000);
+  expect(accountReads).toBe(1);
+  await expect(page.getByRole('button',{name:/Yes/})).toBeDisabled();
+  releaseAccount();
+  await expect(page.getByRole('button',{name:/Yes/})).toBeEnabled();
+ }finally{releaseAccount();}
 });

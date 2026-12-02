@@ -21,7 +21,7 @@ export async function usdcBalanceUnits(connection:Pick<Connection,'getParsedToke
   return value.reduce((sum,account)=>{const raw=(account.account.data as {parsed?:{info?:{tokenAmount?:{amount?:string}}}}).parsed?.info?.tokenAmount?.amount;return sum+(raw&&/^[0-9]+$/.test(raw)?BigInt(raw):0n);},0n);
 }
 
-export class EnoughUsdcError extends Error{constructor(){super('Ya tenés USDC suficiente para este paquete.');this.name='EnoughUsdcError';}}
+export class EnoughUsdcError extends Error{constructor(){super('You already have enough USDC for this package.');this.name='EnoughUsdcError';}}
 
 /**
  * Creates a Crossmint card on-ramp order that delivers devnet USDC to the account's own wallet:
@@ -36,7 +36,7 @@ export async function createOnrampOrder(config:CrossmintConfig,input:{wallet:str
   new PublicKey(input.wallet);
   if(!(input.package in PLOT_PACKAGES))throw new Error('Paquete desconocido.');
   const units=topUpUnits(input.package,input.balanceUnits);if(units===null)throw new EnoughUsdcError();
-  if(typeof input.receiptEmail!=='string'||!/^[^\s@]{1,64}@[^\s@]{1,190}\.[^\s@]{2,}$/.test(input.receiptEmail))throw new Error('Email inválido para el recibo.');
+  if(typeof input.receiptEmail!=='string'||!/^[^\s@]{1,64}@[^\s@]{1,190}\.[^\s@]{2,}$/.test(input.receiptEmail))throw new Error('Invalid email for the receipt.');
   const response=await request(`${crossmintBaseUrl(config.environment)}/api/2022-06-09/orders`,{
     method:'POST',
     headers:{'Content-Type':'application/json','X-API-KEY':config.serverApiKey},
@@ -48,9 +48,9 @@ export async function createOnrampOrder(config:CrossmintConfig,input:{wallet:str
     signal:AbortSignal.timeout(15_000),
   });
   const body=await response.json().catch(()=>null) as {order?:{orderId?:unknown;quote?:{totalPrice?:{amount?:unknown;currency?:unknown}}};clientSecret?:unknown;message?:unknown}|null;
-  if(!response.ok)throw new Error(typeof body?.message==='string'?`Crossmint rechazó la orden: ${body.message}`:'No se pudo crear la orden de carga.');
+  if(!response.ok)throw new Error(typeof body?.message==='string'?`Crossmint rejected the order: ${body.message}`:'Could not create the top-up order.');
   const orderId=body?.order?.orderId,clientSecret=body?.clientSecret;
-  if(typeof orderId!=='string'||!orderId||typeof clientSecret!=='string'||!clientSecret)throw new Error('Crossmint devolvió una orden inválida.');
+  if(typeof orderId!=='string'||!orderId||typeof clientSecret!=='string'||!clientSecret)throw new Error('Crossmint returned an invalid order.');
   const total=body?.order?.quote?.totalPrice;
   const amountUsd=total?.currency==='usd'&&typeof total.amount==='string'&&/^[0-9]+(\.[0-9]+)?$/.test(total.amount)?Number(total.amount).toFixed(2):(Number(units)/1_000_000).toFixed(2);
   return {orderId,clientSecret,amountUsd,amountUsdc:decimal(units)};

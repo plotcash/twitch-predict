@@ -10,16 +10,16 @@ function action(p:Points,token:string,key:string,kind:StreamerAction['action'],w
 test('streamer authorization, wallet snapshots, preview, locking and immutable result survive restart',()=>fixture(async(p,dir)=>{
   const owner=await p.walletLogin('owner'),a=await p.walletLogin('wallet-a'),b=await p.walletLogin('wallet-b');
   const source=demoPrediction(),m=await p.accept(source);
-  await p.assignStreamer(source.channel,'owner');await assert.rejects(p.assignStreamer(source.channel,'wallet-a'),/asignada/);
-  await assert.rejects(action(p,a.token,m.key,'lock'),/permisos/);assert.equal(p.streamerConsole(a.token).markets.length,0);
+  await p.assignStreamer(source.channel,'owner');await assert.rejects(p.assignStreamer(source.channel,'wallet-a'),/The channel already has a streamer wallet assigned/);
+  await assert.rejects(action(p,a.token,m.key,'lock'),/permission/);assert.equal(p.streamerConsole(a.token).markets.length,0);
   await p.bet(a.token,m.key,'victory',1,randomUUID());await p.bet(a.token,m.key,'victory',2,randomUUID());await p.bet(b.token,m.key,'defeat',7,randomUUID());
   assert.equal(p.streamerConsole(owner.token).markets[0].bets[0].wallet,'wallet-a');
-  assert.throws(()=>p.previewSettlement(owner.token,m.key,'victory'),/Cerrá/);await assert.rejects(action(p,owner.token,m.key,'resolve','victory'),/Cerrá/);
+  assert.throws(()=>p.previewSettlement(owner.token,m.key,'victory'),/Close bets/);await assert.rejects(action(p,owner.token,m.key,'resolve','victory'),/Close bets/);
   await action(p,owner.token,m.key,'lock');await p.accept(source);assert.equal(p.market(m.key).canBet,false);
-  await assert.rejects(p.bet(a.token,m.key,'victory',5,randomUUID()),/cerrada/);
+  await assert.rejects(p.bet(a.token,m.key,'victory',5,randomUUID()),/closed/);
   const preview=p.previewSettlement(owner.token,m.key,'victory');assert.equal(preview.bets.reduce((n,b)=>n+b.payout,0),10);assert.equal(p.me(a.token).claimable,0);
   await action(p,owner.token,m.key,'resolve','victory');await p.accept({...source,status:'RESOLVED',winningOutcomeId:'defeat'});assert.equal(p.market(m.key).winnerId,'victory');
-  await assert.rejects(action(p,owner.token,m.key,'resolve','defeat'),/resuelto/);
+  await assert.rejects(action(p,owner.token,m.key,'resolve','defeat'),/resolved/);
   const loaded=new Points(dir);await loaded.load();assert.equal(loaded.market(m.key).settlement?.wallet,'owner');assert.equal(loaded.me(a.token).claimable,10);assert.equal(loaded.streamerConsole(owner.token).markets[0].bets.length,3);
 }));
 test('batch distribution and consumer claims race safely, credit offline wallets once and conserve pool',()=>fixture(async(p,dir)=>{
@@ -31,7 +31,7 @@ test('batch distribution and consumer claims race safely, credit offline wallets
   await Promise.allSettled([p.claim(a.token,m.key,randomUUID()),p.streamerAction(owner.token,request),p.streamerAction(owner.token,request)]);
   assert.equal(p.me(a.token).balance,10140);assert.equal(p.me(b.token).balance,10420);assert.equal(p.me(c.token).balance,9400);
   assert.equal(p.streamerConsole(owner.token).markets[0].pending,0);assert.equal(p.streamerConsole(owner.token).markets[0].credited,960);
-  await assert.rejects(p.claim(b.token,m.key,randomUUID()),/pendientes/);assert.equal((await action(p,owner.token,m.key,'distribute')).paid,0);
+  await assert.rejects(p.claim(b.token,m.key,randomUUID()),/pending/);assert.equal((await action(p,owner.token,m.key,'distribute')).paid,0);
   const loaded=new Points(dir);await loaded.load();await loaded.streamerAction(owner.token,request);assert.equal(loaded.me(b.token).balance,10420);assert.equal(loaded.me(b.token).ledger.filter(l=>l.kind==='distribution').length,1);
   assert.equal([a,b,c].reduce((n,x)=>n+loaded.me(x.token).balance,0),29960);
 }));
@@ -49,7 +49,7 @@ test('cancel and no winning bets refund every wallet and repeated distributions 
 test('Twitch automatic resolution is visible to streamer and can be distributed without changing winner',()=>fixture(async p=>{
   const owner=await p.walletLogin('owner'),a=await p.walletLogin('a');const source=demoPrediction();await p.assignStreamer(source.channel,'owner');const m=await p.accept(source);
   await p.bet(a.token,m.key,'victory',300,randomUUID());await p.accept({...source,status:'RESOLVED',winningOutcomeId:'victory'});
-  assert.equal(p.market(m.key).settlement?.source,'twitch');await assert.rejects(action(p,owner.token,m.key,'cancel'),/resuelto/);await action(p,owner.token,m.key,'distribute');assert.equal(p.me(a.token).balance,9988);
+  assert.equal(p.market(m.key).settlement?.source,'twitch');await assert.rejects(action(p,owner.token,m.key,'cancel'),/resolved/);await action(p,owner.token,m.key,'distribute');assert.equal(p.me(a.token).balance,9988);
 }));
 test('failed batch persistence credits nobody and successful retry credits exactly once',()=>fixture(async(p,dir)=>{
   const owner=await p.walletLogin('owner'),a=await p.walletLogin('a');const source=demoPrediction();await p.assignStreamer(source.channel,'owner');const m=await p.accept(source,true);await p.bet(a.token,m.key,'victory',500,randomUUID());await p.demoResolve(m.key,'victory');

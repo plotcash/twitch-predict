@@ -69,7 +69,7 @@ export function isDecimalU64(value:unknown,allowZero=true):value is string {
 
 export function formatPlot(amount:string):string {
  if(!isDecimalU64(amount,true))return amount;
- return new Intl.NumberFormat('es-AR').format(BigInt(amount));
+ return new Intl.NumberFormat('en-US').format(BigInt(amount));
 }
 
 export function formatSol(lamports:string):string {
@@ -82,25 +82,25 @@ export function shortWallet(wallet:string):string {
 }
 
 export function validateWalletId(value:unknown):string {
- if(typeof value!=='string'||!value||value.length>64||!/^[a-zA-Z0-9:_-]+$/.test(value))throw new Error('Identificador de wallet inválido.');
+ if(typeof value!=='string'||!value||value.length>64||!/^[a-zA-Z0-9:_-]+$/.test(value))throw new Error('Invalid wallet identifier.');
  return value;
 }
 
 export function validatePackageId(value:unknown):PlotPackageId {
- if(value!=='small'&&value!=='medium')throw new Error('Paquete PLOT inválido.');
+ if(value!=='small'&&value!=='medium')throw new Error('Invalid PLOT package.');
  return value;
 }
 
 export function validatePredictionArgs(value:unknown):PlotPredictionInput {
- if(!value||typeof value!=='object'||Array.isArray(value))throw new Error('Solicitud de predicción inválida.');
+ if(!value||typeof value!=='object'||Array.isArray(value))throw new Error('Invalid prediction request.');
  const record=value as Record<string,unknown>;
- if(typeof record.marketId!=='string'||!record.marketId||record.marketId.length>260||typeof record.optionId!=='string'||!record.optionId||record.optionId.length>128||!isDecimalU64(record.amount,false))throw new Error('Datos de predicción inválidos.');
+ if(typeof record.marketId!=='string'||!record.marketId||record.marketId.length>260||typeof record.optionId!=='string'||!record.optionId||record.optionId.length>128||!isDecimalU64(record.amount,false))throw new Error('Invalid prediction data.');
  return {marketId:record.marketId,optionId:record.optionId,amount:record.amount};
 }
 
 export function validateClaimArgs(value:unknown):PlotClaimInput {
- if(!value||typeof value!=='object'||Array.isArray(value))throw new Error('Solicitud de cobro inválida.');
+ if(!value||typeof value!=='object'||Array.isArray(value))throw new Error('Invalid claim request.');
  const record=value as Record<string,unknown>;
- if(typeof record.marketId!=='string'||!record.marketId||record.marketId.length>260)throw new Error('Mercado de cobro inválido.');
+ if(typeof record.marketId!=='string'||!record.marketId||record.marketId.length>260)throw new Error('Invalid claim market.');
  return {marketId:record.marketId};
 }

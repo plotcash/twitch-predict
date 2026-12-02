@@ -1,4 +1,5 @@
 import {useEffect,useMemo,useRef,useState} from 'react';
+import type {PlotAccount} from '../plot/plot-account-client.js';
 import {PublicKey} from '@solana/web3.js';
 import {Search} from 'lucide-react';
 import {PlotBrowserWallet,plotBrowserWallets} from '../plot/browser-wallet.js';
@@ -13,14 +14,15 @@ import {Button} from './components/button.js';
 import {plotEstimate} from '../plot/plot-estimate.js';
 import {plotChannelMatches} from '../plot/plot-read-client.js';
 import {formatPlot} from '../plot/ui-bridge.js';
+import {prefetchingFetch} from './lib/markets-prefetch.js';
 
 const store={getItem:async(k:string)=>localStorage.getItem(k),setItem:async(k:string,v:string)=>localStorage.setItem(k,v),deleteItem:async(k:string)=>localStorage.removeItem(k)};
 const signingPolicy=()=>({program:new PublicKey('6sj6Mq8obPN8yBbsU2fd68aNoVpjjXF8UPhsT3QQxr3C'),mint:new PublicKey('BTvdvF5UUeL7Et8VDH9WfaWfrAcAVSoKkD6rfZNPpVQE')});
 
-export function PlotMarketExperience({wallet,canBet,managed}:{wallet:string;canBet:boolean;managed:{ready:boolean;wallet?:string;client:ManagedWalletClient|null}}){
+export function PlotMarketExperience({wallet,canBet,managed,onAccount}:{wallet:string;canBet:boolean;managed:{ready:boolean;wallet?:string;client:ManagedWalletClient|null};onAccount?:(account:PlotAccount|null)=>void}){
  const {ready,client:managedClient}=managed;
  const managedWallet=managed.wallet;
- const controller=useMemo(()=>new PlotClientController({base:location.origin,sessionStore:store,stateStore:store,signingPolicy,randomId:()=>crypto.randomUUID()}),[]);
+ const controller=useMemo(()=>new PlotClientController({base:location.origin,sessionStore:store,stateStore:store,signingPolicy,randomId:()=>crypto.randomUUID(),fetchImpl:prefetchingFetch}),[]);
  const [snapshot,setSnapshot]=useState<PlotControllerSnapshot>(()=>controller.snapshot());
  const [error,setError]=useState(''),[busy,setBusy]=useState(false),[query,setQuery]=useState(''),[tab,setTab]=useState<'active'|'own'>('active');
  const [selection,setSelection]=useState<{marketId:string;optionId:string}|null>(null),[amount,setAmount]=useState('');
@@ -29,15 +31,42 @@ export function PlotMarketExperience({wallet,canBet,managed}:{wallet:string;canB
  const refresh=async()=>{const result=await controller.refresh();setSnapshot(result);};
  useEffect(()=>{let active=true;if(localStorage.getItem('plotLoginMethod')!=='crossmint'||!ready||!managedClient||!managedWallet||managedWallet!==wallet||connected.current===wallet)return;
   connected.current=wallet;const token=localStorage.getItem('pointsToken');if(!token){connected.current='';return;}
-  void controller.loginWithSession({wallet,token,client:managedClient}).then(async()=>{if(active)await refresh();}).catch(e=>{connected.current='';if(active)setError(e instanceof Error?e.message:'No se pudieron consultar los mercados.');});
-  return()=>{active=false;};
+  void controller.loginWithSession({wallet,token,client:managedClient,refresh:false}).then(result=>{
+   if(active){setSnapshot(result);setError('');}
+  }).catch(e=>{connected.current='';if(active)setError(e instanceof Error?e.message:'Could not load markets.');});
+  return()=>{active=false;if(controller.snapshot().wallet!==wallet)connected.current='';};
  },[ready,managedWallet,wallet,controller,managedClient]);
- useEffect(()=>{if(!snapshot.wallet)return;const timer=setInterval(()=>{void refresh().catch(e=>setError(e instanceof Error?e.message:'No se pudieron consultar los mercados.')); },10000);return()=>clearInterval(timer);},[snapshot.wallet]);
- const run=async(work:()=>Promise<unknown>)=>{if(busy)return;setBusy(true);setError('');try{await work();await refresh();}catch(e){setError(e instanceof Error?e.message:'No se pudo completar la operación.');await refresh().catch(()=>{});}finally{setBusy(false);}};
- const connectPhantom=async()=>{if(busy)return;setBusy(true);setError('');try{const found=plotBrowserWallets().find(w=>w.name.toLowerCase().includes('phantom'));if(!found)throw new Error('Abrí Phantom y activá Solana Devnet.');const adapter=new PlotBrowserWallet(found);const account=await adapter.connect();if(account.publicKey.toBase58()!==wallet)throw new Error('Conectá la misma wallet con la que ingresaste.');const next=await controller.login(adapter);localStorage.setItem('plotLoginMethod','phantom');connected.current=wallet;setSnapshot(next);}catch(e){setError(e instanceof Error?e.message:'No se pudo conectar Phantom.');}finally{setBusy(false);}};
+ useEffect(()=>{
+  let active=true,timer:ReturnType<typeof setTimeout>;
+  const load=async()=>{
+   try{const result=await controller.loadPublic();if(active)setSnapshot(result);}
+   catch(e){if(active)setError(e instanceof Error?e.message:'Could not load markets.');}
+   finally{if(active)timer=setTimeout(()=>void load(),10000);}
+  };
+  void load();
+  return()=>{active=false;clearTimeout(timer);};
+ },[controller]);
+ useEffect(()=>{
+  if(!snapshot.wallet)return;
+  let active=true,timer:ReturnType<typeof setTimeout>;
+  const load=async()=>{
+   try{
+    let result=await controller.refresh();
+    if(result.intent&&['submitting','submitted'].includes(result.intent.stage))result=await controller.reconcileIntent().catch(()=>result);
+    if(active)setSnapshot(result);
+   }catch(e){if(active)setError(e instanceof Error?e.message:'Could not load your PLOT account.');}
+   finally{if(active)timer=setTimeout(()=>void load(),10000);}
+  };
+  void load();
+  return()=>{active=false;clearTimeout(timer);};
+ },[controller,snapshot.wallet]);
+ useEffect(()=>{onAccount?.(snapshot.account);},[onAccount,snapshot.account]);
+ const run=async(work:()=>Promise<unknown>)=>{if(busy)return;setBusy(true);setError('');try{await work();await refresh();}catch(e){setError(e instanceof Error?e.message:'Could not complete the operation.');await refresh().catch(()=>{});}finally{setBusy(false);}};
+ const connectPhantom=async()=>{if(busy)return;setBusy(true);setError('');try{const found=plotBrowserWallets().find(w=>w.name.toLowerCase().includes('phantom'));if(!found)throw new Error('Open Phantom and switch to Solana Devnet.');const adapter=new PlotBrowserWallet(found);const account=await adapter.connect();if(account.publicKey.toBase58()!==wallet)throw new Error('Connect the same wallet you signed in with.');const next=await controller.login(adapter);localStorage.setItem('plotLoginMethod','phantom');connected.current=wallet;setSnapshot(next);}catch(e){setError(e instanceof Error?e.message:'Could not connect Phantom.');}finally{setBusy(false);}};
  // A Google/email session never falls back to Phantom copy, even while the controller reconnects.
  const managedSession=!!wallet&&localStorage.getItem('plotLoginMethod')==='crossmint';
- const pending=snapshot.intent&&!['confirmed','failed','expired_absent'].includes(snapshot.intent.stage);
+ // Only a signed operation blocks new bets; it is confirmed in the background, never by the user.
+ const pending=!!snapshot.intent&&['submitting','submitted'].includes(snapshot.intent.stage);
  const execute=()=>{if(!selection)return;void run(async()=>{try{await controller.preparePrediction({marketId:selection.marketId,optionId:selection.optionId,amount});await controller.signAndSubmitIntent();await controller.reconcileIntent();setAmount('');}finally{setSelection(null);}});};
  const claim=(marketId:string)=>void run(async()=>{await controller.prepareClaim({marketId});await controller.signAndSubmitIntent();await controller.reconcileIntent();});
  const markets=snapshot.markets.filter(m=>!query||plotChannelMatches(m,query)||(m.title??'').toLowerCase().includes(query.toLowerCase()));
@@ -49,7 +78,7 @@ export function PlotMarketExperience({wallet,canBet,managed}:{wallet:string;canB
   {!snapshot.wallet&&!managedSession&&<p role="status">Connect Phantom to trade, or sign in with Google or email.</p>}
   {!snapshot.wallet&&managedSession&&!error&&<p role="status">Connecting your Plot wallet…</p>}
   {error&&<div className="phone-error" role="alert">{error}<button type="button" onClick={()=>void run(refresh)}>Retry</button></div>}
-  {pending&&snapshot.intent&&<Glass className="phone-position"><p role="status">Hay una operación pendiente de confirmación.</p><Button type="button" disabled={busy} onClick={()=>void run(async()=>{if(snapshot.intent?.stage==='preparing')await controller.resumeIntent();else if(snapshot.intent?.stage==='prepared')await controller.signAndSubmitIntent();else await controller.reconcileIntent();})}>Check transaction</Button></Glass>}
+  {pending&&<p className="phone-feedback" role="status">Confirming your last transaction…</p>}
   {tab==='active'?<div className="phone-feed">{liveMarkets.map(m=><PlotMarketCard key={m.id} market={m} enabled={canBet&&!busy&&!pending&&predictionAvailable(snapshot.account,m)} chosenOutcome={snapshot.account?.positions.find(p=>p.marketId===m.id)?.optionId} chosenStake={snapshot.account?.positions.find(p=>p.marketId===m.id)?.stake} onChoose={optionId=>{setSelection({marketId:m.id,optionId});setAmount('');}}/>)}{snapshot.wallet&&!liveMarkets.length&&!error&&<p className="phone-empty">No markets available.</p>}</div>:<div className="phone-bets">{snapshot.account?.positions.map(position=>{const market=snapshot.markets.find(m=>m.id===position.marketId);return market?<PlotResolutionCard key={position.marketId} market={market} account={snapshot.account} position={position} busy={busy} pending={!!pending} onClaim={()=>claim(position.marketId)}/>:null;})}{!snapshot.account?.positions.length&&<p className="phone-empty">No bets yet.</p>}</div>}
   {selection&&(()=>{const market=snapshot.markets.find(m=>m.id===selection.marketId);const optionIndex=market?.options.findIndex(o=>o.id===selection.optionId)??-1;const label=market?.options[optionIndex]?.label??selection.optionId;const balance=accountFinalized(snapshot.account)?BigInt(snapshot.account.balance):null;const value=/^\d+$/.test(amount)?BigInt(amount):0n;const overBalance=balance!==null&&value>balance;const tone=optionIndex<0?'neutral':optionIndex===0?'positive':'negative';const position=snapshot.account?.positions.find(p=>p.marketId===selection.marketId&&p.optionId===selection.optionId);const existing=position?BigInt(position.stake):0n;const estimate=market&&value>0n&&!overBalance?plotEstimate(market,selection.optionId,value.toString(),existing.toString()):null;const feePct=market&&market.treasuryBps!==null&&market.streamerBps!==null?(market.treasuryBps+market.streamerBps)/100:null;
    return <dialog ref={dialog} aria-label="Confirm bet" className="phone-bet-sheet" data-choice-tone={tone} onCancel={e=>{e.preventDefault();if(!busy)setSelection(null);}}><form onSubmit={e=>{e.preventDefault();execute();}}>
@@ -67,10 +96,10 @@ export function PlotMarketExperience({wallet,canBet,managed}:{wallet:string;canB
     {overBalance&&<p role="alert">Exceeds your balance of {balance!.toString()} PLOT.</p>}
     <Button type="submit" className="phone-confirm" tone={tone} disabled={busy||!!pending||!accountFinalized(snapshot.account)||value<1n||overBalance}><span>Confirm bet</span>{value>0n&&!overBalance&&<span>{value.toString()} PLOT</span>}</Button>
    </form></dialog>;})()}
-  {snapshot.account?.positions.some(p=>{const m=snapshot.markets.find(x=>x.id===p.marketId);return m&&claimAvailable(snapshot.account,m);})&&tab==='active'&&<p role="status">Tenés cobros disponibles en My bets.</p>}
+  {snapshot.account?.positions.some(p=>{const m=snapshot.markets.find(x=>x.id===p.marketId);return m&&claimAvailable(snapshot.account,m);})&&tab==='active'&&<p role="status">You have payouts to claim in My bets.</p>}
  </>;
 }
-export function PlotMarketPanel({wallet,canBet}:{wallet:string;canBet:boolean}){
+export function PlotMarketPanel({wallet,canBet,onAccount}:{wallet:string;canBet:boolean;onAccount?:(account:PlotAccount|null)=>void}){
  const managed=useManagedWallet();
- return <PlotMarketExperience wallet={wallet} canBet={canBet} managed={{ready:managed.status==='ready',wallet:managed.address,client:managed.client}}/>;
+ return <PlotMarketExperience key={wallet} wallet={wallet} canBet={canBet} onAccount={onAccount} managed={{ready:managed.status==='ready',wallet:managed.address,client:managed.client}}/>;
 }

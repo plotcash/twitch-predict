@@ -33,9 +33,9 @@ test('link/unlink preserves the accountId; conflicts never merge or steal identi
  assert.equal(p.me(first.token).id,firstId);
  // A different Plot account cannot claim an identity owned by someone else.
  const other=await p.createAccount();
- await assert.rejects(p.linkTwitch(other.token,identity('777','shared_login')),/otra cuenta de Plot/);
+ await assert.rejects(p.linkTwitch(other.token,identity('777','shared_login')),/another Plot account/);
  // Changing the Twitch identity on the same account requires unlinking first.
- await assert.rejects(p.linkTwitch(first.token,identity('888','other_login')),/otra cuenta de Twitch/);
+ await assert.rejects(p.linkTwitch(first.token,identity('888','other_login')),/This account already has another Twitch account connected\. Disconnect it first\./);
 }));
 
 test('re-linking a removed Twitch identity does not resurrect streamer registration',()=>fixture(async p=>{

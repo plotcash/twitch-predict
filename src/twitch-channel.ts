@@ -9,7 +9,7 @@ export function twitchChannel(input: string): string {
       url.password ||
       url.port
     )
-      throw new Error("Pegá el enlace de un canal de Twitch.");
+      throw new Error("Paste a Twitch channel link.");
     channel = url.pathname.replace(/^\//, "").replace(/\/$/, "");
   }
   channel = channel.replace(/^@/, "").toLowerCase();
@@ -19,6 +19,6 @@ export function twitchChannel(input: string): string {
       channel,
     )
   )
-    throw new Error("Ingresá el nombre del streamer o su enlace de Twitch.");
+    throw new Error("Enter the streamer name or their Twitch link.");
   return channel;
 }

@@ -47,6 +47,9 @@ class MarketNotInitializedError extends Error {}
 export interface PlotSolanaTransport { account(address:PublicKey):Promise<AccountInfo<Buffer>|null>; send(instruction:TransactionInstruction,authority:'payment'|'resolver'):Promise<string>; sendMany?(instructions:TransactionInstruction[],authority:'payment'|'resolver'):Promise<string> }
 export class SolanaPlotAdapter implements PlotChain,ReconciledPlotMarketChain {
  constructor(private transport:PlotSolanaTransport,private config:{program:PublicKey;mint:PublicKey;paymentAuthority:PublicKey;resolver:PublicKey;binding:(broadcaster:string,prediction:string)=>Promise<MarketBinding>}){}
+ private configVerifiedAt=0;
+ /** Read-only views reuse a verified config for a minute; writes and payments always re-check it. */
+ private async assertConfigForRead(){if(Date.now()-this.configVerifiedAt<60_000)return;await this.assertConfig();this.configVerifiedAt=Date.now();}
  private async assertConfig(){
   const data=checkedAccount(await this.transport.account(plotAddresses(this.config.program).config),this.config.program,'Config',174);
   if(!data||data[8]!==1||!data.subarray(41,73).equals(this.config.mint.toBuffer())||!data.subarray(73,105).equals(this.config.paymentAuthority.toBuffer())||!data.subarray(105,137).equals(this.config.resolver.toBuffer()))throw new Error('Plot config mismatch');
@@ -64,8 +67,8 @@ export class SolanaPlotAdapter implements PlotChain,ReconciledPlotMarketChain {
   await this.assertConfig();if(!this.transport.sendMany)throw new Error('Atomic ATA and credit transport required');
   const owner=new PublicKey(input.wallet);return this.transport.sendMany([createToken2022AtaInstruction(this.config.paymentAuthority,owner,this.config.mint),creditInstruction({program:this.config.program,authority:this.config.paymentAuthority,mint:this.config.mint,owner,...input})],'payment');
  }
- private async market(broadcaster:string,prediction:string){
-  await this.assertConfig();
+ private async market(broadcaster:string,prediction:string,readOnly=false){
+  if(readOnly)await this.assertConfigForRead();else await this.assertConfig();
   const binding=await this.config.binding(broadcaster,prediction),a=plotAddresses(this.config.program),data=checkedAccount(await this.transport.account(a.market(binding.identity)),this.config.program,'Market',449);
   if(binding.identity!==twitchMarketHash(broadcaster,prediction))throw new Error('Market identity mapping mismatch');
   if(!data)throw new MarketNotInitializedError('Market not initialized');
@@ -92,10 +95,10 @@ export class SolanaPlotAdapter implements PlotChain,ReconciledPlotMarketChain {
   const m=await this.market(broadcaster,prediction),phase=(['open','locked','resolved','canceled'] as const)[m.state];
   const hashValue=m.data.subarray(105+m.winner*32,137+m.winner*32).toString('hex');
   const winner=Object.entries(m.binding.optionHashes).find(([,value])=>value===hashValue)?.[0];
-  if(phase==='resolved'&&!winner)throw new Error('Winner mapping missing');return {phase,...(phase==='resolved'?{winner}: {})};
+  if(phase==='resolved'&&!winner)throw new Error('Winner mapping missing');return {phase,pool:m.data.readBigUInt64LE(362),...(phase==='resolved'?{winner}: {})};
  }
  async marketView(broadcaster:string,prediction:string){
-  const m=await this.market(broadcaster,prediction),phase=(['open','locked','resolved','canceled'] as const)[m.state],options:{id:string;optionIndex:number;stake:string}[]=[];
+  const m=await this.market(broadcaster,prediction,true),phase=(['open','locked','resolved','canceled'] as const)[m.state],options:{id:string;optionIndex:number;stake:string}[]=[];
   for(let i=0;i<m.count;i++){
    const optionHash=m.data.subarray(105+i*32,137+i*32).toString('hex');
    const matches=Object.entries(m.binding.optionHashes).filter(([,value])=>value===optionHash);

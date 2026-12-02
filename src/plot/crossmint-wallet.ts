@@ -25,10 +25,10 @@ export const MINT_DECIMALS:Record<string,number>={[USDC_DEVNET]:6};
 
 /** Statuses in which Crossmint never put the transaction on chain (or it moved no funds). */
 const UNSENT=new Set(['awaiting-approval','cancelled','failed']);
-const unsentMessage=(error:unknown)=>error instanceof Error&&error.name==='AuthRejectedError'?'Cancelaste la confirmación. No se envió nada; podés reintentar.':'No se completó la confirmación. No se envió nada; podés reintentar.';
+const unsentMessage=(error:unknown)=>error instanceof Error&&error.name==='AuthRejectedError'?'You canceled the confirmation. Nothing was sent; you can try again.':'The confirmation did not finish. Nothing was sent; you can try again.';
 
 const ata=(owner:PublicKey,mint:PublicKey)=>PublicKey.findProgramAddressSync([owner.toBuffer(),TOKEN_PROGRAM.toBuffer(),mint.toBuffer()],ATA_PROGRAM)[0];
-const units=(value:string)=>{if(!/^[1-9][0-9]{0,19}$/.test(value))throw new Error('Monto inválido.');const amount=BigInt(value);if(amount>0xffffffffffffffffn)throw new Error('Monto inválido.');return amount;};
+const units=(value:string)=>{if(!/^[1-9][0-9]{0,19}$/.test(value))throw new Error('Invalid amount.');const amount=BigInt(value);if(amount>0xffffffffffffffffn)throw new Error('Invalid amount.');return amount;};
 const u64=(value:bigint)=>{const bytes=Buffer.alloc(8);bytes.writeBigUInt64LE(value);return bytes;};
 
 function toInstruction(instruction:ManagedInstruction){
@@ -69,8 +69,8 @@ export function crossmintWallet(wallet:CrossmintSolanaWallet,options:{blockhash:
     const prepared=await wallet.sendTransaction({serializedTransaction:bs58.encode(new VersionedTransaction(message).serialize()),options:{prepareOnly:true}})
       .catch((error:unknown)=>{
         // Crossmint reports a previous, expired operation of this wallet here; a new attempt is safe.
-        if(error instanceof Error&&/expired/i.test(error.message))throw new NotSubmittedError('Una operación anterior de tu wallet venció. No se envió nada: tocá Retry payment.');
-        throw new NotSubmittedError(error instanceof Error&&error.message?`No se pudo preparar la operación: ${error.message}`:'No se pudo preparar la operación.');
+        if(error instanceof Error&&/expired/i.test(error.message))throw new NotSubmittedError('A previous wallet operation expired. Nothing was sent: tap Retry payment.');
+        throw new NotSubmittedError(error instanceof Error&&error.message?`Could not prepare the operation: ${error.message}`:'Could not prepare the operation.');
       });
     await onPrepared?.(prepared.transactionId);
     try{
@@ -89,7 +89,7 @@ export function crossmintWallet(wallet:CrossmintSolanaWallet,options:{blockhash:
     executeInstructions:(instructions,{onPrepared}={idempotencyKey:''})=>send(instructions.map(toInstruction),onPrepared),
     pay:({destination,amount,mint,memo:text},hooks)=>{
       const to=new PublicKey(destination),value=units(amount);
-      if(to.equals(owner))throw new Error('La tesorería no puede ser tu wallet.');
+      if(to.equals(owner))throw new Error('The treasury cannot be your wallet.');
       const transfer=mint?splPaymentInstructions(owner,to,new PublicKey(mint),value):[SystemProgram.transfer({fromPubkey:owner,toPubkey:to,lamports:value})];
       return send(text?[...transfer,memo(text)]:transfer,hooks?.onPrepared);
     },

@@ -61,7 +61,7 @@ export async function sendBet(
   },
 ) {
   const provider = execution?.provider ?? phantom();
-  if (!provider?.isPhantom) throw new Error("Instalá Phantom para apostar.");
+  if (!provider?.isPhantom) throw new Error("Install Phantom to bet.");
   return executeBet(
     market,
     option,

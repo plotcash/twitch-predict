@@ -169,7 +169,7 @@ test('a viewer bets on the market, the game ends, and the winner is paid in poin
     live = { inGame: true, fetchedAt: new Date(now), game: { id: 'G1', startedAt: new Date(now - 5_000), gameType: 'SOLORANKED', map: 'SUMMONERS_RIFT', participants: [] } };
     await lol.tick();
     assert.equal(points.market(market.key).phase, 'locked');
-    await assert.rejects(points.bet(viewer.token, market.key, 'win', 10, randomUUID()), /cerrada/);
+    await assert.rejects(points.bet(viewer.token, market.key, 'win', 10, randomUUID()), /Betting is closed/);
 
     now += 18 * 60_000;
     live = { inGame: false, fetchedAt: new Date(now) };

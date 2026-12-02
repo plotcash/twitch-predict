@@ -19,7 +19,7 @@ test('a viewer links Twitch without a wallet; a wallet account keeps claiming th
   assert.equal(p.me(viewer.token).twitch?.id,'777');
   // A second Plot account cannot steal the same Twitch identity.
   const other=await p.createAccount();
-  await assert.rejects(p.linkTwitch(other.token,identity('777','viewer_one')),/(otra cuenta de Plot|otra wallet)/);
+  await assert.rejects(p.linkTwitch(other.token,identity('777','viewer_one')),/(another Plot account|another wallet)/);
   // Wallet-backed accounts keep the streamer path: channel claimed into the watch list.
   const streamer=await p.walletLogin(`wallet-${randomUUID()}`);
   const walletAccount=p.me(streamer.token);assert.ok(walletAccount.wallet);
@@ -45,5 +45,5 @@ test('chat bets debit the internal balance once per prediction and option',()=>f
   await assert.rejects(p.chatBet('999',m.key,'victory',`chat:999:${m.key}:victory`),/Vinculá tu cuenta de Twitch/);
   // Closed markets refuse chat bets.
   await p.demoResolve(m.key,'victory');
-  await assert.rejects(p.chatBet('777',m.key,'victory',`chat:777:${m.key}:victory2`),/cerrada/);
+  await assert.rejects(p.chatBet('777',m.key,'victory',`chat:777:${m.key}:victory2`),/closed/);
 }));

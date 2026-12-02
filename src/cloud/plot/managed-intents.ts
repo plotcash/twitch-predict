@@ -36,20 +36,20 @@ function canonical(value:unknown):string{
  * Keypair wallets sign it top-level; Swig smart wallets (Crossmint) run it by CPI, see swig-execution.
  */
 export function verifyManagedIntent(tx:VersionedTransactionResponse|null,expected:ManagedIntentProof):void{
-  if(!tx||!tx.meta||tx.meta.err||tx.blockTime==null)throw new Error('La transacción no está confirmada.');
+  if(!tx||!tx.meta||tx.meta.err||tx.blockTime==null)throw new Error('The transaction is not confirmed.');
   const at=tx.blockTime*1000;
-  if(at>expected.expiresAt||at<expected.createdAt-1000)throw new Error('La transacción quedó fuera de la vigencia.');
-  const execution=compiledExecution(tx,expected.wallet,'La wallet no firmó la transacción.');
+  if(at>expected.expiresAt||at<expected.createdAt-1000)throw new Error('The transaction is outside its validity window.');
+  const execution=compiledExecution(tx,expected.wallet,'The wallet did not sign the transaction.');
   const matches=execution.instructions.filter(instruction=>instruction.programId===expected.programId);
-  if(matches.length!==1)throw new Error('La transacción no ejecutó la instrucción esperada.');
+  if(matches.length!==1)throw new Error('The transaction did not run the expected instruction.');
   const [instruction]=matches;
-  if(instruction.data.toString('base64')!==expected.data)throw new Error('Los argumentos no coinciden.');
-  if(instruction.accounts.length!==expected.accounts.length)throw new Error('Las cuentas no coinciden.');
+  if(instruction.data.toString('base64')!==expected.data)throw new Error('The arguments do not match.');
+  if(instruction.accounts.length!==expected.accounts.length)throw new Error('The accounts do not match.');
   for(let index=0;index<instruction.accounts.length;index++){
     const key=instruction.accounts[index],want=expected.accounts[index];
-    if(key!==want.pubkey)throw new Error('Las cuentas no coinciden.');
+    if(key!==want.pubkey)throw new Error('The accounts do not match.');
     // CPI carries no signer flags; the program itself rejects an unsigned owner (see swig-execution).
-    if(!execution.swig&&execution.isSigner(key)!==want.isSigner)throw new Error('Las cuentas no coinciden.');
+    if(!execution.swig&&execution.isSigner(key)!==want.isSigner)throw new Error('The accounts do not match.');
   }
 }
 

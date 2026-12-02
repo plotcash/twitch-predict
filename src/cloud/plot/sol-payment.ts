@@ -94,7 +94,7 @@ export class SolPaymentProvider implements PaymentProvider {
    return await this.connection.sendRawTransaction(rawBytes,{skipPreflight:false,maxRetries:3});
   }catch(error){
    if(error instanceof SendTransactionError&&error.message.startsWith('Simulation failed.')&&Array.isArray(error.logs)){
-    throw new SolPreflightRejectedError('El RPC rechazó la simulación; no se envió el pago.');
+    throw new SolPreflightRejectedError('The RPC rejected the simulation; the payment was not sent.');
    }
    throw error;
   }

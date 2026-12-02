@@ -125,7 +125,7 @@ export function cloudApp(documents:Documents,env:NodeJS.ProcessEnv=process.env,p
  app.use(async(req,res,next)=>{
   if(serveWeb&&!req.path.startsWith('/api')&&!req.path.startsWith('/auth/')){next();return;}
   try{
-   if(!await documents.allowRequest('public',1200)){res.set('Retry-After','60').status(429).json({error:'Demasiadas consultas'});return;}
+   if(!await documents.allowRequest('public',1200)){res.set('Retry-After','60').status(429).json({error:'Too many requests. Try again in a minute.'});return;}
    if(req.path.startsWith('/api/auth/')&&!await documents.allowRequest('auth',120)){res.set('Retry-After','60').status(429).json({error:'Demasiados accesos pendientes'});return;}
    const points=new Points('',documents);await points.load();
    const byte=new ByteService('',env.BYTE_API_KEY??'',env.BYTE_BASE_URL||undefined,fetch,documents);await byte.load();
@@ -194,12 +194,12 @@ export function cloudApp(documents:Documents,env:NodeJS.ProcessEnv=process.env,p
  app.get('/api/twitch/bot/status',route(async(req,res)=>res.json(await bot.status(bearer(req)||undefined))));
  app.post('/api/twitch/bot/start',route(async(req,res)=>{
   if(!isTrustedOriginHeader(req))throw new Error('Open the app to add the bot');
-  if(!await documents.allowRequest('bot-auth',60)){res.status(429).json({error:'Demasiadas conexiones pendientes'});return;}
+  if(!await documents.allowRequest('bot-auth',60)){res.status(429).json({error:'Too many pending connections'});return;}
   const result=await bot.start('channel',bearer(req));res.cookie(botCookieName,result.cookie,cookieOptions).json({url:result.url});
  }));
  app.post('/api/twitch/bot/account/start',route(async(req,res)=>{
   if(!isTrustedOriginHeader(req))throw new Error('Open the app to authorize plotfun');
-  if(!await documents.allowRequest('bot-auth',60)){res.status(429).json({error:'Demasiadas conexiones pendientes'});return;}
+  if(!await documents.allowRequest('bot-auth',60)){res.status(429).json({error:'Too many pending connections'});return;}
   const result=await bot.start('account');res.cookie(botCookieName,result.cookie,cookieOptions).json({url:result.url});
  }));
  app.get('/auth/twitch/bot/callback',async(req,res)=>{

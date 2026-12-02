@@ -71,6 +71,21 @@ test('worker locks before resolving and cancels on timeout with Twitch offline',
  }finally{await d.pool.query('DELETE FROM plot_private.plot_chain_commands WHERE namespace=$1',[d.namespace]);await d.pool.query('DELETE FROM plot_private.plot_twitch_events WHERE namespace=$1',[d.namespace]);await d.pool.query('DELETE FROM plot_private.plot_twitch_markets WHERE namespace=$1',[d.namespace]);await d.close();}
 });
 
+test('worker cancels a market that closed without bets instead of waiting for the timeout', {skip:!url},async()=>{
+ const {reconcileTwitchMarkets}=await import('../src/cloud/plot/twitch.js');
+ const d=new Documents(url!,`plot_test_${randomUUID()}`);await d.migrate();try{
+  const p=new TwitchProjection(d.pool,d.namespace);
+  await p.register({wallet:'w',twitch:{id:'b'}},{broadcaster:'b',prediction:'empty',outcomes:['yes','no'],closesAt:'2020-01-01T00:00:00Z',timeoutAt:'2099-01-01T00:00:00Z'});
+  await p.register({wallet:'w',twitch:{id:'b'}},{broadcaster:'b',prediction:'staked',outcomes:['yes','no'],closesAt:'2020-01-01T00:00:00Z',timeoutAt:'2099-01-01T00:00:00Z'});
+  const phases:Record<string,'open'|'locked'|'resolved'|'canceled'>={empty:'locked',staked:'locked'},actions:string[]=[];
+  const chain={async read(_b:string,prediction:string){return {phase:phases[prediction],pool:prediction==='empty'?0n:100n};},async lock(){},async resolve(){},async cancel(_b:string,prediction:string){actions.push(prediction);phases[prediction]='canceled';}};
+  await reconcileTwitchMarkets(d.pool,d.namespace,chain);assert.deepEqual(actions,['empty']); // A staked market still waits for its result.
+  await reconcileTwitchMarkets(d.pool,d.namespace,chain);
+  const {rows}=await d.pool.query('SELECT prediction,phase FROM plot_private.plot_twitch_markets WHERE namespace=$1 ORDER BY prediction',[d.namespace]);
+  assert.deepEqual(rows,[{prediction:'empty',phase:'canceled'},{prediction:'staked',phase:'open'}]);
+ }finally{await d.pool.query('DELETE FROM plot_private.plot_chain_commands WHERE namespace=$1',[d.namespace]);await d.pool.query('DELETE FROM plot_private.plot_twitch_markets WHERE namespace=$1',[d.namespace]);await d.close();}
+});
+
 test('signed EventSub HTTP and nullable mobile market DTO', {skip:!url||!process.env.PORTLESS_URL},async()=>{
  const {cloudApp}=await import('../src/cloud/app.js');const {createHmac}=await import('node:crypto');
  const d=new Documents(url!,`plot_test_${randomUUID()}`);await d.migrate();const projection=new TwitchProjection(d.pool,d.namespace);

@@ -64,7 +64,7 @@ export function placeBetInstruction(
     amount < 100_000n ||
     amount > 0xffffffffffffffffn
   )
-    throw new Error("Apuesta inválida");
+    throw new Error("Invalid bet");
   const [vault] = PublicKey.findProgramAddressSync(
     [Buffer.from("vault"), marketKey.toBuffer()],
     programId,
@@ -173,7 +173,7 @@ export async function executeBet(
     )
   )
     throw new Error(
-      "Hay una transacción pendiente para este mercado. Revisala en Mis apuestas antes de enviar otra.",
+      "A transaction is pending for this market. Check it in My bets before sending another.",
     );
   const amount = solToLamports(amountInput);
   if (
@@ -181,33 +181,33 @@ export async function executeBet(
     config.sol.cluster !== "devnet" ||
     config.sol.programId !== BYTE_PROGRAM
   )
-    throw new Error("La configuración de devnet no está habilitada.");
+    throw new Error("The devnet configuration is not enabled.");
   if (
     market.currency !== "sol" ||
     !market.bettable ||
     market.status !== "open" ||
     Date.now() >= market.closeMs
   )
-    throw new Error("Este mercado no acepta apuestas en SOL.");
+    throw new Error("This market does not accept SOL bets.");
   if (
     option < 0 ||
     option >= market.options.length ||
     amount > BigInt(config.sol.maxBet) ||
     BigInt(market.total) + amount > BigInt(config.sol.maxPool)
   )
-    throw new Error("La apuesta supera los límites del mercado.");
+    throw new Error("The bet exceeds the market limits.");
   const rpc = rpcConnection(store.base);
-  onProgress("Verificando devnet y saldo…");
+  onProgress("Checking devnet and balance…");
   if ((await rpc.getGenesisHash()) !== DEVNET_GENESIS)
-    throw new Error("La conexión no corresponde a devnet.");
+    throw new Error("The connection is not on devnet.");
   const connected = await wallet.connect();
   if (connected.publicKey.toString() !== walletAddress)
-    throw new Error("La wallet cambió. Volvé a conectar antes de apostar.");
+    throw new Error("The wallet changed. Reconnect before betting.");
   const bettor = new PublicKey(walletAddress);
   const balance = await rpc.getBalance(bettor);
   if (BigInt(balance) <= amount)
     throw new Error(
-      "Necesitás SOL devnet para la apuesta, la cuenta y las comisiones.",
+      "You need devnet SOL for the bet, the account and fees.",
     );
   // Re-read the authoritative close/status after network waits, before requesting a signature.
   const response = await fetch(
@@ -215,7 +215,7 @@ export async function executeBet(
     { signal: AbortSignal.timeout(25000) },
   );
   if (!response.ok)
-    throw new Error("No se pudo verificar el estado actual del mercado.");
+    throw new Error("Could not verify the current market state.");
   const current = (await response.json()).market as DisplayByteMarket;
   if (
     !current.bettable ||
@@ -223,7 +223,7 @@ export async function executeBet(
     current.chain.market !== market.chain.market ||
     Date.now() >= current.closeMs
   )
-    throw new Error("El mercado cerró o cambió. Actualizá la lista.");
+    throw new Error("The market closed or changed. Refresh the list.");
   const nonce = new DataView(
     crypto.getRandomValues(new Uint8Array(8)).buffer,
   ).getBigUint64(0, true);
@@ -237,13 +237,13 @@ export async function executeBet(
       nonce,
     ),
   );
-  onProgress("Confirmá la apuesta en tu wallet (SOL devnet)…");
+  onProgress("Confirm the bet in your wallet (SOL devnet)…");
   const expected = Transaction.from(
     tx.serialize({ requireAllSignatures: false, verifySignatures: false }),
   );
   const signed = validateSignedBet(expected, await wallet.signTransaction(tx));
   if (wallet.publicKey && wallet.publicKey.toString() !== walletAddress)
-    throw new Error("La wallet cambió durante la firma.");
+    throw new Error("The wallet changed during signing.");
   const receipt: BetReceipt = {
     signature: getBase58Decoder().decode(signed.signature!),
     marketId: market.id,
@@ -258,16 +258,16 @@ export async function executeBet(
   // Save the deterministic signature BEFORE broadcast. A timeout must not invite a duplicate bet.
   await store.save(receipt);
   await onReceipt?.(receipt);
-  onProgress("Enviando y esperando confirmación en Solana…");
+  onProgress("Sending and waiting for Solana confirmation…");
   try {
     const signature = await rpc.sendRawTransaction(signed.serialize(), {
       skipPreflight: false,
       maxRetries: 2,
     });
     if (signature !== receipt.signature)
-      throw new Error("Firma inesperada del RPC");
+      throw new Error("Unexpected RPC signature");
   } catch {
-    onProgress("El envío no se pudo confirmar. Revisando la firma guardada…");
+    onProgress("The transfer could not be confirmed. Checking the saved signature…");
   }
   for (let attempt = 0; attempt < 12; attempt++) {
     try {

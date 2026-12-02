@@ -38,7 +38,8 @@ export class TwitchProjection {
  }
 }
 
-export type ChainMarketState={phase:'open'|'locked'|'resolved'|'canceled';winner?:string};
+/** `pool` is the total on-chain stake in base units when the adapter can read it. */
+export type ChainMarketState={phase:'open'|'locked'|'resolved'|'canceled';winner?:string;pool?:bigint};
 export interface ReconciledPlotMarketChain extends PlotMarketChain { read(broadcaster:string,prediction:string):Promise<ChainMarketState>;exists?(broadcaster:string,prediction:string):Promise<boolean>;create?(input:{broadcaster:string;prediction:string;outcomes:string[];close:number;timeout:number;wallet:string}):Promise<string> }
 /** A cycle only submits the next operation after observing chain state; adapters reconcile ambiguous submissions. */
 export async function reconcileTwitchMarkets(pool:Pool,namespace:string,chain:ReconciledPlotMarketChain,now=Date.now()){
@@ -52,9 +53,15 @@ export async function reconcileTwitchMarkets(pool:Pool,namespace:string,chain:Re
    continue;
   }
   const state=await chain.read(m.broadcaster,m.prediction);
-  if(state.phase==='resolved'||state.phase==='canceled')continue;
+  if(state.phase==='resolved'||state.phase==='canceled'){
+   // Keep the projection in step when the chain ended the market on its own (no bets, timeout).
+   if(state.phase==='canceled'&&(m.phase==='open'||m.phase==='locked'))await pool.query(`UPDATE plot_private.plot_twitch_markets SET phase='canceled',source='chain' WHERE namespace=$1 AND broadcaster=$2 AND prediction=$3 AND phase IN ('open','locked')`,[namespace,m.broadcaster,m.prediction]);
+   continue;
+  }
   let operation:'lock'|'cancel'|'resolve'|null=null,decision='';
-  if(now>=new Date(m.timeout_at).getTime()||m.phase==='canceled'){operation='cancel';decision='cancel';}
+  // A market that closed without a single bet has nothing to resolve: cancel it at close instead of waiting for the timeout.
+  const closedEmpty=state.pool===0n&&now>=new Date(m.closes_at).getTime();
+  if(closedEmpty||now>=new Date(m.timeout_at).getTime()||m.phase==='canceled'){operation='cancel';decision='cancel';}
   else if(state.phase==='open'&&(m.phase==='locked'||m.phase==='resolved'||now>=new Date(m.closes_at).getTime())){operation='lock';decision='lock';}
   else if(state.phase==='locked'&&m.phase==='resolved'&&now>=new Date(m.closes_at).getTime()){operation='resolve';decision=m.winner;}
   if(!operation)continue;

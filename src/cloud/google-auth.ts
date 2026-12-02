@@ -14,7 +14,7 @@ export class CloudGoogleAuth {
  async callback(state:string,cookie:string,code:string|undefined,denied=false){
   // Errors after consumption must not roll back consumption (denial/code validation happens after commit).
   const flow=await this.update(auth=>auth.consumeFlow(state,cookie));
-  if(denied||!code||code.length>2048)throw new Error('Conexión con Google cancelada o inválida');
+  if(denied||!code||code.length>2048)throw new Error('Google connection canceled or invalid');
   const auth=this.instance({flows:{},pending:{}}),ticket=await auth.exchange(flow,code);
   const pending=auth.exportState().pending[ticket];
   await this.documents.update('google-auth',():State=>({flows:{},pending:{}}),state=>{state.pending[ticket]=pending;});return ticket;

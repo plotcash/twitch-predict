@@ -63,14 +63,14 @@ test('a managed intent matches the stored instruction on-chain',()=>{
   verifyManagedIntent(intentTransaction(),proof);
 });
 test('a managed intent with different arguments or accounts is rejected',()=>{
-  assert.throws(()=>verifyManagedIntent(intentTransaction(Buffer.from([9,9,9,9]).toString('base64')),proof),/argumentos/i);
-  assert.throws(()=>verifyManagedIntent(intentTransaction(instruction.data,[0]),proof),/cuentas/i);
+  assert.throws(()=>verifyManagedIntent(intentTransaction(Buffer.from([9,9,9,9]).toString('base64')),proof),/The arguments do not match\./);
+  assert.throws(()=>verifyManagedIntent(intentTransaction(instruction.data,[0]),proof),/accounts/i);
 });
 test('a managed intent must be signed by the wallet',()=>{
-  assert.throws(()=>verifyManagedIntent(intentTransaction(instruction.data,[0,1],1000,1),proof),/no firmó/i);
+  assert.throws(()=>verifyManagedIntent(intentTransaction(instruction.data,[0,1],1000,1),proof),/did not sign/i);
 });
 test('a managed intent outside its window is rejected',()=>{
-  assert.throws(()=>verifyManagedIntent(intentTransaction(instruction.data,[0,1],2_000_000),proof),/vigencia/i);
+  assert.throws(()=>verifyManagedIntent(intentTransaction(instruction.data,[0,1],2_000_000),proof),/The transaction is outside its validity window\./);
 });
 
 test('an uncertain managed-wallet payment cannot be sent twice',async()=>{
@@ -82,7 +82,7 @@ test('an uncertain managed-wallet payment cannot be sent twice',async()=>{
  const purchase=new ManagedPurchaseClient(store,api as never,'test',wallet,managed(client));
  await purchase.start('request-1','small');await purchase.quote();
  await assert.rejects(purchase.pay(),/connection lost/);
- await assert.rejects(purchase.pay(),/Prepará la compra/);
+ await assert.rejects(purchase.pay(),/Prepare the purchase first\./);
  assert.equal(sends,1);assert.equal((await purchase.state())?.stage,'submitted');
 });
 
@@ -125,8 +125,8 @@ test('managed intent never re-signs after an uncertain provider call',async()=>{
  const client={solana:{callProgram:async()=>{calls++;throw new Error('response lost');}},sendPayment:async()=>({})};
  const intent=new ManagedIntentClient(store,api as never,'test',wallet,managed(client),()=>{});
  await intent.start('key',{wallet,operation:'claim',parameters:{marketIdentity:'a'.repeat(64)}});
- await assert.rejects(intent.signAndSubmit(),/response lost/);await assert.rejects(intent.signAndSubmit(),/no preparada/);
- assert.equal((await intent.reconcile()).stage,'submitting');await assert.rejects(intent.signAndSubmit(),/no preparada/);assert.equal(calls,1);
+ await assert.rejects(intent.signAndSubmit(),/response lost/);await assert.rejects(intent.signAndSubmit(),/Intent not prepared\./);
+ assert.equal((await intent.reconcile()).stage,'submitting');await assert.rejects(intent.signAndSubmit(),/Intent not prepared\./);assert.equal(calls,1);
 });
 
 test('managed intent validates legacy Solana messages whose instruction data is base58',async()=>{
@@ -135,7 +135,7 @@ test('managed intent validates legacy Solana messages whose instruction data is 
  tx.transaction.message.instructions[0].data=bs58.encode(Buffer.from(instruction.data,'base64'));
  verifyManagedIntent(tx as unknown as VersionedTransactionResponse,proof);
  tx.transaction.message.instructions[0].data=bs58.encode(Buffer.from([9,9]));
- assert.throws(()=>verifyManagedIntent(tx as unknown as VersionedTransactionResponse,proof),/argumentos/i);
+ assert.throws(()=>verifyManagedIntent(tx as unknown as VersionedTransactionResponse,proof),/The arguments do not match\./);
 });
 
 test('managed intent schema is installed transactionally in the sponsor pool',async()=>{

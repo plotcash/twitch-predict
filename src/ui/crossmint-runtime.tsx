@@ -12,7 +12,7 @@ import {ManagedWalletContext,type ManagedWalletState} from './managed-wallet-con
 async function blockhash(){
   const response=await fetch('/api/managed-wallet/blockhash',{headers:{accept:'application/json'}});
   const body=await response.json().catch(()=>null) as {blockhash?:unknown}|null;
-  if(!response.ok||typeof body?.blockhash!=='string')throw new Error('No se pudo preparar la transacción. Reintentá.');
+  if(!response.ok||typeof body?.blockhash!=='string')throw new Error('Could not prepare the transaction. Try again.');
   return body.blockhash;
 }
 
@@ -28,7 +28,7 @@ function Bridge({children}:{children:ReactNode}){
   const status:ManagedWalletState['status']=auth.status==='initializing'?'loading':auth.status==='in-progress'?'logging-in':auth.status!=='logged-in'?'logged-out':walletStatus==='error'?'error':client?'ready':'creating-wallet';
   const value=useMemo<ManagedWalletState>(()=>({
     enabled:true,status,address:solana?.address,email:auth.user?.email,jwt:auth.jwt,client,
-    error:walletStatus==='error'?(error?.message??'No se pudo cargar tu wallet.'):undefined,
+    error:walletStatus==='error'?(error?.message??'Could not load your wallet.'):undefined,
     login:()=>auth.login(),logout:()=>auth.logout(),
     checkout:order=><CrossmintEmbeddedCheckout orderId={order.orderId} clientSecret={order.clientSecret} payment={{crypto:{enabled:false},fiat:{enabled:true,allowedMethods:{card:true,applePay:true,googlePay:true}}}}/>,
   }),[status,solana,auth,client,walletStatus,error]);

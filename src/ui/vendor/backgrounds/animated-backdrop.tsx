@@ -4,10 +4,10 @@
 // A subtle CSS blur is applied only to the decorative background layer.
 import {useId,type CSSProperties} from 'react';
 export const backdropOptions=[
- {id:'beams',name:'Ember Beams',description:'Haces ámbar lentos sobre negro. Sigue los reflejos de los botones.',source:'https://21st.dev/@kokonutd/components/beams-background'},
- {id:'silk',name:'Ember Silk',description:'Pocas líneas naranjas, curvas y fluidas, como un reflejo sobre vidrio.',source:'https://21st.dev/@bundui/components/floating-paths'},
- {id:'sparks',name:'Ember P&L',description:'Números positivos verdes y negativos rojos que flotan por los laterales.',source:'https://21st.dev/@dillionverma/components/particles'},
- {id:'rim',name:'Ember Rim',description:'Reflejos finos en los bordes. La opción más discreta.',source:'https://21st.dev/@kevingirelli/components/animated-border'},
+ {id:'beams',name:'Ember Beams',description:'Slow amber beams on black. Follows the button highlights.',source:'https://21st.dev/@kokonutd/components/beams-background'},
+ {id:'silk',name:'Ember Silk',description:'A few curved, fluid orange lines, like a reflection on glass.',source:'https://21st.dev/@bundui/components/floating-paths'},
+ {id:'sparks',name:'Ember P&L',description:'Green positive and red negative numbers floating along the sides.',source:'https://21st.dev/@dillionverma/components/particles'},
+ {id:'rim',name:'Ember Rim',description:'Thin edge highlights. The most subtle option.',source:'https://21st.dev/@kevingirelli/components/animated-border'},
 ] as const;
 export type Backdrop=typeof backdropOptions[number]['id'];
 export const isBackdrop=(value:string|null):value is Backdrop=>backdropOptions.some(option=>option.id===value);

@@ -4,9 +4,9 @@ import {DefinitivePreflightError,type SolPurchaseBroadcast} from './sol-purchase
 const genesis='EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG';
 /** Never send a signed payment until the RPC proves it is Devnet. */
 export function devnetBroadcaster(url=clusterApiUrl('devnet')):SolPurchaseBroadcast {
- const parsed=new URL(url);if(parsed.protocol!=='https:')throw new Error('El RPC de Devnet debe usar HTTPS.');
+ const parsed=new URL(url);if(parsed.protocol!=='https:')throw new Error('The Devnet RPC must use HTTPS.');
  const connection=new Connection(url,'confirmed');
- return {async send(bytes){if(await connection.getGenesisHash()!==genesis)throw new Error('El RPC no corresponde a Devnet.');try{return await connection.sendRawTransaction(bytes,{skipPreflight:false,maxRetries:3});}catch(error){if(error instanceof SendTransactionError&&error.message.startsWith('Simulation failed.')&&Array.isArray(error.logs))throw new DefinitivePreflightError('El RPC rechazó la simulación; no se envió el pago.');throw error;}},async expiredAbsent(signature,blockhash){if(await connection.getGenesisHash()!==genesis)throw new Error('El RPC no corresponde a Devnet.');const valid=await connection.isBlockhashValid(blockhash,{commitment:'finalized'});if(valid.value)return false;const status=await connection.getSignatureStatuses([signature],{searchTransactionHistory:true});return status.value[0]===null;}};
+ return {async send(bytes){if(await connection.getGenesisHash()!==genesis)throw new Error('El RPC no corresponde a Devnet.');try{return await connection.sendRawTransaction(bytes,{skipPreflight:false,maxRetries:3});}catch(error){if(error instanceof SendTransactionError&&error.message.startsWith('Simulation failed.')&&Array.isArray(error.logs))throw new DefinitivePreflightError('The RPC rejected the simulation; the payment was not sent.');throw error;}},async expiredAbsent(signature,blockhash){if(await connection.getGenesisHash()!==genesis)throw new Error('El RPC no corresponde a Devnet.');const valid=await connection.isBlockhashValid(blockhash,{commitment:'finalized'});if(valid.value)return false;const status=await connection.getSignatureStatuses([signature],{searchTransactionHistory:true});return status.value[0]===null;}};
 }
 
 /** Relays order-verified signed SOL payments via same-origin backend RPC without browser CORS failures. */
@@ -25,10 +25,10 @@ export function apiSolBroadcaster(
    });
    const data=await res.json().catch(()=>({})) as {signature?:string;code?:string;error?:string};
    if(res.status===422&&data.code==='preflight_rejected'){
-    throw new DefinitivePreflightError(data.error??'El RPC rechazó la simulación; no se envió el pago.');
+    throw new DefinitivePreflightError(data.error??'The RPC rejected the simulation; the payment was not sent.');
    }
    if(!res.ok||typeof data.signature!=='string'||!data.signature){
-    throw new Error(data.error??'No se pudo enviar el pago a Solana Devnet.');
+    throw new Error(data.error??'Could not send the payment to Solana Devnet.');
    }
    return data.signature;
   },
@@ -41,7 +41,7 @@ export function apiSolBroadcaster(
    });
    const data=await res.json().catch(()=>({})) as {expiredAbsent?:boolean;error?:string};
    if(!res.ok||typeof data.expiredAbsent!=='boolean'){
-    throw new Error(data.error??'No se pudo verificar el vencimiento del pago.');
+    throw new Error(data.error??'Could not verify the payment expiry.');
    }
    return data.expiredAbsent;
   },

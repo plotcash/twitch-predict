@@ -211,7 +211,7 @@ test('channel start requests moderation:read and a missing scope fails explicitl
    return Response.json({});
   }) as unknown as typeof fetch;
   const strictBot=new CloudTwitchBot(store,{clientId:'fixture',clientSecret:'fixture-secret',origin:'https://plot.example'},scopedApi,Date.now,p);
-  await assert.rejects(strictBot.callback(state,started.cookie,'cb-code'),/permisos/);
+  await assert.rejects(strictBot.callback(state,started.cookie,'cb-code'),/permissions/);
   // No moderator evidence and no mounted proposal adapter: surface a server failure.
   const outboxBot=new CloudTwitchBot(store,{clientId:'fixture',clientSecret:'fixture-secret',origin:'https://plot.example'},api,Date.now,p);
   const send=async(text:string,actor:string,id:string=uuid2())=>{

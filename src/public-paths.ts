@@ -19,15 +19,15 @@ export function publicChannelPath(
 /** Absolute public HTTPS URL for a streamer page; never encodes sessions. */
 export function publicChannelUrl(origin: string, platform: string, login: string): string {
   const channel = publicChannelPath(platform, login);
-  if (!channel) throw new Error("Canal o plataforma no soportada.");
+  if (!channel) throw new Error("Unsupported channel or platform.");
   let base: URL;
   try {
     base = new URL(origin);
   } catch {
-    throw new Error("Usá el origen HTTPS público de Plot.");
+    throw new Error("Use the public Plot HTTPS origin.");
   }
   if (base.protocol !== "https:" || base.pathname !== "/" || base.search || base.hash)
-    throw new Error("Usá el origen HTTPS público de Plot.");
+    throw new Error("Use the public Plot HTTPS origin.");
   return `${base.origin}${channel.path}`;
 }
 

@@ -64,7 +64,7 @@ test('modified or unsigned purchases and foreign accounts cannot send or credit 
     const altered=Transaction.from(Buffer.from(order.transaction,'base64'));altered.instructions.find(ix=>ix.programId.equals(SystemProgram.programId))!.data[4]^=1;altered.sign(s.wallet);
     await assert.rejects(s.funding.submit(s.token,order.id,altered.serialize().toString('base64')),/no coincide/);
     await assert.rejects(s.funding.submit(s.token,order.id,order.transaction),/firma.*no es válida/);
-    const other=await s.points.walletLogin(Keypair.generate().publicKey.toBase58());assert.throws(()=>s.funding.submit(other.token,order.id),/inexistente/);
+    const other=await s.points.walletLogin(Keypair.generate().publicKey.toBase58());assert.throws(()=>s.funding.submit(other.token,order.id),/Unknown operation/);
     assert.equal(s.chain.broadcasts,0);assert.equal(s.points.me(s.token).balance,10000);
   }finally{await rm(s.dir,{recursive:true,force:true});}
 });
@@ -115,8 +115,8 @@ test('mainnet selects Circle mainnet USDC, verifies genesis, and cannot withdraw
     const quote=await mainnet.quote(s.token,'deposit','USDC','1');
     const tx=Transaction.from(Buffer.from(quote.transaction,'base64'));assert(tx.instructions.find(ix=>ix.programId.equals(TOKEN_PROGRAM))!.keys.some(k=>k.pubkey.toBase58()===USDC_MAINNET));
     s.chain.genesis=DEVNET_GENESIS;
-    await assert.rejects(s.funding.quote(s.token,'withdraw','USDC','1000'),/otra red/);
-    assert.throws(()=>s.funding.submit(s.token,quote.id),/otra red/);
+    await assert.rejects(s.funding.quote(s.token,'withdraw','USDC','1000'),/another network/);
+    assert.throws(()=>s.funding.submit(s.token,quote.id),/another network/);
     assert.equal(s.chain.broadcasts,0);
   }finally{await rm(s.dir,{recursive:true,force:true});}
 });

@@ -48,7 +48,7 @@ test('chat seeds evidence, Twitch revokes, TTL passes: HTTP publication without 
  // Advance the clock beyond the evidence TTL: the dated evidence is expired → denied.
  const marketCount=p.markets().length;
  p.evidenceClock=()=>Date.now()+MODERATOR_EVIDENCE_TTL_MS+1000;
- await assert.rejects(p.proposalTransaction(draft=>draft.publishMarket({actor,channel,input:pre,requestId:randomUUID()})),/dueño del canal/);
+ await assert.rejects(p.proposalTransaction(draft=>draft.publishMarket({actor,channel,input:pre,requestId:randomUUID()})),/channel owner/);
  assert.equal(p.markets().length,marketCount);
  // The owner path never depends on moderator evidence.
  const ownerActor=actorOf(p,owner);
@@ -65,7 +65,7 @@ test('open form revocation: publication accepted inside TTL but denied after exp
  assert.equal(published.kind,'market');
  // A later confirmation with expired evidence (no chat refresh) is denied.
  p.evidenceClock=()=>Date.now()+MODERATOR_EVIDENCE_TTL_MS+1000;
- await assert.rejects(p.proposalTransaction(draft=>draft.publishMarket({actor,channel,input:{title:'Tarde',options:['Sí','No']},requestId:randomUUID()})),/dueño del canal/);
+ await assert.rejects(p.proposalTransaction(draft=>draft.publishMarket({actor,channel,input:{title:'Tarde',options:['Sí','No']},requestId:randomUUID()})),/channel owner/);
 }));
 
 test('fresh authoritative revalidation restores the moderator for HTTP publication; outage denies',()=>fixture(async({p,mod,send})=>{
@@ -74,7 +74,7 @@ test('fresh authoritative revalidation restores the moderator for HTTP publicati
  const input={title:'Revalidado',options:['Sí','No']};
  p.evidenceClock=()=>Date.now()+MODERATOR_EVIDENCE_TTL_MS+1000;
  // Without a revalidator the expired evidence denies…
- await assert.rejects(p.proposalTransaction(draft=>draft.publishMarket({actor,channel,input,requestId:randomUUID()})),/dueño del canal/);
+ await assert.rejects(p.proposalTransaction(draft=>draft.publishMarket({actor,channel,input,requestId:randomUUID()})),/channel owner/);
  // …but a fresh authoritative query inside the transaction window restores the right.
  p.moderatorRevalidator=async()=>['456'];
  const published=await p.proposalTransactionWithRevalidation(draft=>draft.publishMarket({actor,channel,input,requestId:randomUUID()}),channel);
@@ -82,7 +82,7 @@ test('fresh authoritative revalidation restores the moderator for HTTP publicati
  // Outage (revalidator returns null): deny rather than trust — advance past the refreshed evidence.
  p.evidenceClock=()=>Date.now()+2*MODERATOR_EVIDENCE_TTL_MS+3000;
  p.moderatorRevalidator=async()=>null;
- await assert.rejects(p.proposalTransactionWithRevalidation(draft=>draft.publishMarket({actor,channel,input:{title:'Outage',options:['Sí','No']},requestId:randomUUID()}),channel),/dueño del canal/);
+ await assert.rejects(p.proposalTransactionWithRevalidation(draft=>draft.publishMarket({actor,channel,input:{title:'Outage',options:['Sí','No']},requestId:randomUUID()}),channel),/channel owner/);
  p.moderatorRevalidator=null;
 }));
 
@@ -94,7 +94,7 @@ test('owner publication is independent of moderator evidence at any evidence age
  assert.equal(published.kind,'market');
  // Plain viewers never gain create rights, fresh or stale.
  const viewerActor=actorOf(p,viewer);
- await assert.rejects(p.proposalTransaction(draft=>draft.publishMarket({actor:viewerActor,channel,input:{title:'Viewer',options:['Sí','No']},requestId:randomUUID()})),/dueño del canal/);
+ await assert.rejects(p.proposalTransaction(draft=>draft.publishMarket({actor:viewerActor,channel,input:{title:'Viewer',options:['Sí','No']},requestId:randomUUID()})),/channel owner/);
 }));
 import {test as t3} from 'node:test';
 // Coordinator walkthrough: outage BEFORE the evidence TTL must deny moderator publication even
@@ -132,7 +132,7 @@ t3('outage inside TTL denies moderator publish; query does not block concurrent 
   p.moderatorRevalidator=(channel)=>bot.freshModerators(channel.id,channel.login);
   // Twitch outage BEFORE the TTL: moderator publication must be denied, not served from cache.
   twitchDown=true;
-  const slow=assert.rejects(p.proposalTransactionWithRevalidation(draft=>draft.publishMarket({actor,channel:{id:'123',login:'owner'},input,requestId:randomUUID()}),{id:'123',login:'owner'}),/dueño del canal/);
+  const slow=assert.rejects(p.proposalTransactionWithRevalidation(draft=>draft.publishMarket({actor,channel:{id:'123',login:'owner'},input,requestId:randomUUID()}),{id:'123',login:'owner'}),/channel owner/);
   // While the slow Twitch query is in flight, the Points queue must stay free for bets/refunds.
   const refundable=await p.markets();
   const demo=refundable[0];
@@ -168,7 +168,7 @@ t3('revoked during an open form: confirmation before TTL still denies on fresh r
   p.moderatorRevalidator=(channel)=>bot.freshModerators(channel.id,channel.login);
   // The form was opened while evidence was fresh; Twitch revokes before confirmation (still inside TTL).
   revoked=true;
-  await assert.rejects(p.proposalTransactionWithRevalidation(draft=>draft.publishMarket({actor,channel:{id:'123',login:'owner'},input:{title:'Tardío',options:['Sí','No']},requestId:randomUUID()}),{id:'123',login:'owner'}),/dueño del canal/);
+  await assert.rejects(p.proposalTransactionWithRevalidation(draft=>draft.publishMarket({actor,channel:{id:'123',login:'owner'},input:{title:'Tardío',options:['Sí','No']},requestId:randomUUID()}),{id:'123',login:'owner'}),/channel owner/);
   assert.equal(p.markets().length,1);
   // The owner confirms the same form independently of moderator evidence.
   const ownerActor=actorOf(p,owner.token);

@@ -1,7 +1,7 @@
 /** Wrap public same-origin destinations only; no wallet/session tokens belong in these URLs. */
 export function phantomBrowseUrl(target:string):string{
   const url=new URL(target,location.origin);
-  if(url.origin!==location.origin||!['https:','http:'].includes(url.protocol))throw new Error('Destino de wallet inválido.');
+  if(url.origin!==location.origin||!['https:','http:'].includes(url.protocol))throw new Error('Invalid wallet destination.');
   return `https://phantom.com/ul/browse/${encodeURIComponent(url.href)}?ref=${encodeURIComponent(location.origin)}`;
 }
 export function mobileBrowser(){return /android|iphone|ipad|ipod|mobile/i.test(navigator.userAgent);}

@@ -19,7 +19,7 @@ export const byteConfigSchema=z.object({enabled:z.boolean(),sol:z.object({
 })});
 export const createByteMarketSchema=z.object({
   title:z.string().trim().min(3).max(140),
-  options:z.array(z.string().trim().min(1).max(40)).min(2).max(6).refine(a=>new Set(a.map(s=>s.toLowerCase())).size===a.length,'Las opciones deben ser distintas'),
+  options:z.array(z.string().trim().min(1).max(40)).min(2).max(6).refine(a=>new Set(a.map(s=>s.toLowerCase())).size===a.length,'Options must be different'),
   windowSecs:z.number().int().min(60).max(604800),currency:z.literal('sol'),wallet:address.optional(),
   channel:z.string().trim().regex(/^[a-zA-Z0-9_]{1,40}$/).transform(s=>s.toLowerCase()),
   rules:z.string().trim().min(10).max(2000),requestId:z.string().uuid(),
@@ -32,9 +32,9 @@ export type DisplayByteMarket=ByteMarket&{notes?:MarketNotes};
 
 // Parse decimal SOL without floating point multiplication or silent rounding.
 export function solToLamports(input:string):bigint {
-  if(!/^(0|[1-9]\d*)(\.\d{1,9})?$/.test(input))throw new Error('Ingresá SOL con hasta 9 decimales.');
+  if(!/^(0|[1-9]\d*)(\.\d{1,9})?$/.test(input))throw new Error('Enter SOL with up to 9 decimals.');
   const [whole,fraction='']=input.split('.');
   const result=BigInt(whole)*1_000_000_000n+BigInt(fraction.padEnd(9,'0'));
-  if(result<100_000n||result>BigInt(Number.MAX_SAFE_INTEGER))throw new Error('La apuesta mínima es 0,0001 SOL.');
+  if(result<100_000n||result>BigInt(Number.MAX_SAFE_INTEGER))throw new Error('The minimum bet is 0.0001 SOL.');
   return result;
 }

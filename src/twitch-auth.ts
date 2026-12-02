@@ -21,7 +21,7 @@ export class TwitchAuth {
   /** Login (no token) creates the session at complete time; linking keeps the existing account. */
   start(token?:string){
     if(!this.configured)throw new Error('Falta configurar la app de Twitch en el servidor');
-    this.prune();if(this.flows.size+this.pending.size>=1000)throw new Error('Demasiadas conexiones pendientes');
+    this.prune();if(this.flows.size+this.pending.size>=1000)throw new Error('Too many pending connections');
     let flow:Flow={cookieHash:'',expires:0};
     if(token){const a=this.points.me(token);if(!a.id)throw new Error('Iniciá sesión en Plot antes de vincular Twitch');flow={accountId:a.id,wallet:a.wallet??undefined,cookieHash:'',expires:0};}
     const state=nonce(),cookie=nonce();this.flows.set(state,{...flow,cookieHash:hash(cookie),expires:this.clock()+10*60_000});

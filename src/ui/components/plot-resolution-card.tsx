@@ -9,7 +9,7 @@ type PlotPosition=PlotAccount['positions'][number];
 
 function formatSignedPlot(value:bigint):string {
  const abs=value<0n?-value:value;
- const formatted=new Intl.NumberFormat('es-AR').format(abs);
+ const formatted=new Intl.NumberFormat('en-US').format(abs);
  return value>0n?`+${formatted}`:value<0n?`-${formatted}`:formatted;
 }
 
@@ -60,34 +60,34 @@ export function PlotResolutionCard({
  const personalHeading=payout===null
   ?'Confirming settlement on-chain'
   :canceled
-   ?'Bet reembolsada · Sin ganancia ni pérdida'
+   ?'Bet refunded · No gain or loss'
    :net!>0n
     ?'Net profit personal'
     :net!<0n
      ?'Net loss personal'
-     :'Sin ganancia ni pérdida';
+     :'No gain or loss';
  const personalTone=payout!==null&&!canceled?(net!>0n?'positive':net!<0n?'negative':'neutral'):'neutral';
 
- return <article className={`plot-resolution count${onDetail?' resolution-clickable':''}`} data-state={state} aria-label={`Resolución de ${title}`}>
+ return <article className={`plot-resolution count${onDetail?' resolution-clickable':''}`} data-state={state} aria-label={`Resolution of ${title}`}>
   <div className="resolution-content">
    <div className="resolution-meta">
     <span>@{plotChannelLabel(market)}</span>
-    <span><ShieldCheck size={13} aria-hidden="true"/>{canceled?'Cancelada · Reembolso':'Resuelta en Devnet'}</span>
+    <span><ShieldCheck size={13} aria-hidden="true"/>{canceled?'Canceled · Refund':'Resolved on Devnet'}</span>
    </div>
    <h3>{onDetail?<a className="resolution-market-link" href={`?market=${encodeURIComponent(market.id)}`} onClick={event=>{if(!event.metaKey&&!event.ctrlKey&&!event.shiftKey&&!event.altKey&&event.button===0){event.preventDefault();onDetail();}}}>{title}</a>:title}</h3>
-   <div className="resolution-outcomes" aria-label="Resultado del mercado">
+   <div className="resolution-outcomes" aria-label="Market result">
     {market.options.map(option=>{
      const label=option.label??option.id;
      const isWin=!canceled&&((market.winnerId&&option.id===market.winnerId)||(!market.winnerId&&hit&&option.id===position.optionId));
      const cls=canceled?'neutral':isWin?'winner':'loser';
      return <div className={`resolution-outcome ${cls}`} key={option.id}>
       <span>{canceled?<Minus size={15} aria-hidden="true"/>:isWin?<Check size={15} aria-hidden="true"/>:<X size={15} aria-hidden="true"/>}<strong>{label}</strong></span>
-      <span>{canceled?'Anulada':isWin?'Ganó':'Perdió'}</span>
+      <span>{canceled?'Voided':isWin?'Won':'Lost'}</span>
      </div>;
     })}
    </div>
-   {winner&&!canceled&&<p className="resolution-result" style={{marginTop:10}}>Resultado oficial: ganó <strong>{winner.label??winner.id}</strong>{losers?` · lost ${losers}`:''}</p>}
-   <section className={`resolution-personal ${personalTone}`} aria-label="Tu resultado personal">
+   {winner&&!canceled&&<p className="resolution-result" style={{marginTop:10}}>Official result: <strong>{winner.label??winner.id}</strong>{losers?` · lost ${losers}`:''}</p>}
+   <section className={`resolution-personal ${personalTone}`} aria-label="Your result">
     <div className="resolution-label"><PersonalIcon size={17} aria-hidden="true"/><span>{personalHeading}</span></div>
     {payout!==null&&net!==null?(
      <p className="resolution-net" aria-label={`Net ${formatSignedPlot(net)} PLOT`}>
@@ -100,13 +100,13 @@ export function PlotResolutionCard({
    </section>
    <dl className="resolution-receipt" style={{display:'grid',gridTemplateColumns:'1fr auto',gap:'8px 16px'}}>
     <dt>Your choice</dt><dd>{chosenLabel}</dd>
-    <dt>Tu apuesta</dt><dd>{formatPlot(position.stake)} PLOT</dd>
-    <dt>{canceled?'Total payout (reembolso)':'Total payout (incluye apuesta)'}</dt>
-    <dd>{payout===null?'Confirmando':`${formatPlot(payout.toString())} PLOT`}</dd>
+    <dt>Your bet</dt><dd>{formatPlot(position.stake)} PLOT</dd>
+    <dt>{canceled?'Total payout (refund)':'Total payout (includes stake)'}</dt>
+    <dd>{payout===null?'Confirming':`${formatPlot(payout.toString())} PLOT`}</dd>
     <dt>Net</dt>
-    <dd>{net===null?'Confirmando':`${formatSignedPlot(net)} PLOT`}</dd>
+    <dd>{net===null?'Confirming':`${formatSignedPlot(net)} PLOT`}</dd>
     <dt>Streamer / treasury fee</dt>
-    <dd>{market.streamerFee===null||market.treasuryFee===null?'Confirmando':`${formatPlot(market.streamerFee)} PLOT / ${formatPlot(market.treasuryFee)} PLOT`}</dd>
+    <dd>{market.streamerFee===null||market.treasuryFee===null?'Confirming':`${formatPlot(market.streamerFee)} PLOT / ${formatPlot(market.treasuryFee)} PLOT`}</dd>
    </dl>
    <p className="resolution-caption" style={{marginTop:10}}>
     Your choice: {chosenLabel} · Bet: {position.stake} PLOT · {payout===null||net===null?'Payout and net: confirming':`Total payout: ${payout.toString()} PLOT · Net: ${(payout-stake).toString()} PLOT`}
@@ -117,7 +117,7 @@ export function PlotResolutionCard({
     disabled={!canClaim}
     onClick={onClaim}
    >
-    {position.claimed?'Cobrado':payout===0n?'Sin cobro disponible':'Preparar cobro'}
+    {position.claimed?'Claimed':payout===0n?'Nothing to claim':'Prepare claim'}
    </Button>
   </div>
  </article>;

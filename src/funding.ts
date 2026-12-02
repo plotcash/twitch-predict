@@ -96,7 +96,7 @@ export class Funding {
   submit(token:string,id:string,signed?:string){
     // Authentication precedes deduplication; a second account cannot join another user's request.
     const order=this.points.fundingOrder(token,id);
-    if(order.network!==this.network)throw new Error('La operación pertenece a otra red');
+    if(order.network!==this.network)throw new Error('The operation belongs to another network');
     const key=`${order.accountId}:${id}`;
     const running=this.operations.get(key);if(running)return running;
     const operation=this.execute(token,order,signed).finally(()=>this.operations.delete(key));this.operations.set(key,operation);return operation;

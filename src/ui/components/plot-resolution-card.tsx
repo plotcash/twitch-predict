@@ -2,20 +2,17 @@ import {Check,Minus,RotateCcw,ShieldCheck,Trophy,X} from 'lucide-react';
 import type {PlotAccount} from '../../plot/plot-account-client.js';
 import {plotChannelLabel,type PlotReadMarket} from '../../plot/plot-read-client.js';
 import {accountFinalized,claimAvailable} from '../../plot/plot-action-guards.js';
-import {formatPlot} from '../../plot/ui-bridge.js';
+import {formatAssetAmount,plotAsset} from '../../markets/amount.js';
+import type {Asset} from '../../markets/provider.js';
 import {Button} from './button.js';
 
 type PlotPosition=PlotAccount['positions'][number];
 
-function formatSignedPlot(value:bigint):string {
- const abs=value<0n?-value:value;
- const formatted=new Intl.NumberFormat('en-US').format(abs);
- return value>0n?`+${formatted}`:value<0n?`-${formatted}`:formatted;
-}
-
 /** Settled or active personal receipt for u64 PLOT positions without Number precision loss. */
 export function PlotResolutionCard({
  market,
+ asset=plotAsset,
+ network='devnet',
  account,
  position,
  busy,
@@ -24,6 +21,8 @@ export function PlotResolutionCard({
  onClaim,
 }:{
  market:PlotReadMarket;
+ asset?:Asset;
+ network?:string;
  account:PlotAccount|null;
  position:PlotPosition;
  busy:boolean;
@@ -31,6 +30,8 @@ export function PlotResolutionCard({
  onDetail?:()=>void;
  onClaim:()=>void;
 }){
+ const format=(value:bigint|string)=>formatAssetAmount(value,asset);
+ const signed=(value:bigint)=>(value>0n?'+':'')+format(value);
  const confirmed=accountFinalized(account)&&market.chainStatus===position.chainStatus;
  const canceled=market.chainStatus==='canceled';
  const resolved=market.chainStatus==='resolved';
@@ -49,7 +50,7 @@ export function PlotResolutionCard({
   return <div className="phone-position-receipt">
    <dl className="phone-receipt">
     <div><dt>Your choice</dt><dd>{chosenLabel}</dd></div>
-    <div><dt>Bet</dt><dd>{formatPlot(position.stake)} PLOT</dd></div>
+    <div><dt>Bet</dt><dd>{format(position.stake)} {asset.symbol}</dd></div>
     <div><dt>Status</dt><dd>{market.chainStatus==='open'?'Open · awaiting close':'Awaiting resolution'}</dd></div>
    </dl>
   </div>;
@@ -72,7 +73,7 @@ export function PlotResolutionCard({
   <div className="resolution-content">
    <div className="resolution-meta">
     <span>@{plotChannelLabel(market)}</span>
-    <span><ShieldCheck size={13} aria-hidden="true"/>{canceled?'Canceled · Refund':'Resolved on Devnet'}</span>
+    <span><ShieldCheck size={13} aria-hidden="true"/>{canceled?'Canceled · Refund':network==='devnet'?'Resolved on Devnet':'Resolved'}</span>
    </div>
    <h3>{onDetail?<a className="resolution-market-link" href={`?market=${encodeURIComponent(market.id)}`} onClick={event=>{if(!event.metaKey&&!event.ctrlKey&&!event.shiftKey&&!event.altKey&&event.button===0){event.preventDefault();onDetail();}}}>{title}</a>:title}</h3>
    <div className="resolution-outcomes" aria-label="Market result">
@@ -90,9 +91,9 @@ export function PlotResolutionCard({
    <section className={`resolution-personal ${personalTone}`} aria-label="Your result">
     <div className="resolution-label"><PersonalIcon size={17} aria-hidden="true"/><span>{personalHeading}</span></div>
     {payout!==null&&net!==null?(
-     <p className="resolution-net" aria-label={`Net ${formatSignedPlot(net)} PLOT`}>
-      <span className="resolution-net-value">{formatSignedPlot(net)}</span>{' '}
-      <span className="resolution-net-unit">PLOT</span>
+     <p className="resolution-net" aria-label={`Net ${signed(net)} ${asset.symbol}`}>
+      <span className="resolution-net-value">{signed(net)}</span>{' '}
+      <span className="resolution-net-unit">{asset.symbol}</span>
      </p>
     ):(
      <p className="resolution-caption">Payout and net: confirming lectura finalizada.</p>
@@ -100,16 +101,16 @@ export function PlotResolutionCard({
    </section>
    <dl className="resolution-receipt" style={{display:'grid',gridTemplateColumns:'1fr auto',gap:'8px 16px'}}>
     <dt>Your choice</dt><dd>{chosenLabel}</dd>
-    <dt>Your bet</dt><dd>{formatPlot(position.stake)} PLOT</dd>
+    <dt>Your bet</dt><dd>{format(position.stake)} {asset.symbol}</dd>
     <dt>{canceled?'Total payout (refund)':'Total payout (includes stake)'}</dt>
-    <dd>{payout===null?'Confirming':`${formatPlot(payout.toString())} PLOT`}</dd>
+    <dd>{payout===null?'Confirming':`${format(payout.toString())} ${asset.symbol}`}</dd>
     <dt>Net</dt>
-    <dd>{net===null?'Confirming':`${formatSignedPlot(net)} PLOT`}</dd>
+    <dd>{net===null?'Confirming':`${signed(net)} ${asset.symbol}`}</dd>
     <dt>Streamer / treasury fee</dt>
-    <dd>{market.streamerFee===null||market.treasuryFee===null?'Confirming':`${formatPlot(market.streamerFee)} PLOT / ${formatPlot(market.treasuryFee)} PLOT`}</dd>
+    <dd>{market.streamerFee===null||market.treasuryFee===null?'Confirming':`${format(market.streamerFee)} ${asset.symbol} / ${format(market.treasuryFee)} ${asset.symbol}`}</dd>
    </dl>
    <p className="resolution-caption" style={{marginTop:10}}>
-    Your choice: {chosenLabel} · Bet: {position.stake} PLOT · {payout===null||net===null?'Payout and net: confirming':`Total payout: ${payout.toString()} PLOT · Net: ${(payout-stake).toString()} PLOT`}
+    Your choice: {chosenLabel} · Bet: {format(position.stake)} {asset.symbol} · {payout===null||net===null?'Payout and net: confirming':`Total payout: ${format(payout)} ${asset.symbol} · Net: ${signed(payout-stake)} ${asset.symbol}`}
    </p>
    <Button
     type="button"

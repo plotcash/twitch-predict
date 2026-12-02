@@ -41,6 +41,8 @@ export function providerRouter(provider:MarketProvider,database:Database,account
   router.post(`${prefix}/:id/reconcile`,invoke('intent.reconcile',{managed}));
   router.post(`${prefix}/:id/recover`,invoke('intent.recover',{managed}));
  }
+ router.post('/purchases',invoke('purchase.start'));
+ router.get('/purchases/:id',invoke('purchase.get'));
  router.post('/actions',invoke('action.prepare'));
  router.post('/actions/:id/submit',invoke('action.submit'));
  router.get('/actions/:id',invoke('action.get'));

@@ -1,13 +1,15 @@
 import {type ReactNode,useState} from 'react';
 import {Check} from 'lucide-react';
 import {plotChannelLabel,type PlotReadMarket} from '../../plot/plot-read-client.js';
-import {formatPlot} from '../../plot/ui-bridge.js';
+import {formatAssetAmount,plotAsset} from '../../markets/amount.js';
+import type {Asset} from '../../markets/provider.js';
 import {Button} from './button.js';
 import {PhoneGlass as Glass} from './phone-glass.js';
 
 /** PLOT values remain decimal strings so u64 balances are never rounded by JS. */
 export function PlotMarketCard({
  market,
+ asset=plotAsset,
  selected,
  chosenOutcome,
  chosenStake,
@@ -17,6 +19,7 @@ export function PlotMarketCard({
  children,
 }:{
  market:PlotReadMarket;
+ asset?:Asset;
  selected?:string;
  chosenOutcome?:string;
  chosenStake?:string;
@@ -52,10 +55,10 @@ export function PlotMarketCard({
   </div>
   <h2>{onDetail?<a className="phone-card-link" href={`?market=${encodeURIComponent(market.id)}`} aria-label={`View details: ${title}`} onClick={event=>{if(!event.metaKey&&!event.ctrlKey&&!event.shiftKey&&!event.altKey&&event.button===0){event.preventDefault();onDetail();}}}>{title}</a>:title}</h2>
   <div className="phone-market-meta">
-   <span>{total===null?'Confirming':new Intl.NumberFormat('en-US').format(total)} <small>PLOT at stake</small></span>
+   <span>{total===null?'Confirming':formatAssetAmount(total,asset)} <small>{asset.symbol} at stake</small></span>
    {market.streamerBps!==null&&market.treasuryBps!==null&&<span>Fee {((market.streamerBps+market.treasuryBps)/100).toFixed(0)}%</span>}
   </div>
-  <div className="phone-pool-split" role="img" aria-label={total&&total>0n?`PLOT distribution: ${market.options.map((o,i)=>`${o.label??o.id} ${sharePercent(stakes[i])}`).join(', ')}`:`No bets: ${market.options.map(o=>o.label??o.id).join(' / ')}`} data-empty={total===null||total===0n?'true':undefined}>
+  <div className="phone-pool-split" role="img" aria-label={total&&total>0n?`${asset.symbol} distribution: ${market.options.map((o,i)=>`${o.label??o.id} ${sharePercent(stakes[i])}`).join(', ')}`:`No bets: ${market.options.map(o=>o.label??o.id).join(' / ')}`} data-empty={total===null||total===0n?'true':undefined}>
    {market.options.map((option,index)=><span key={option.id} className={`phone-pool-share ${index===0?'phone-pool-first':'phone-pool-second'}`} style={{width:barWidth(stakes[index])}}/>)}
   </div>
   {market.chainStatus==='canceled'&&<p className="phone-result phone-result-refund">Market canceled · Bets refunded</p>}
@@ -83,7 +86,7 @@ export function PlotMarketCard({
      <span className="phone-outcome-name">
       {label}
       {market.winnerId===option.id&&market.chainStatus==='resolved'&&<Check size={14} aria-hidden="true" style={{display:'inline',marginInlineStart:6}}/>}
-      {isChosen&&chosenStake&&BigInt(chosenStake)>0n&&<small className="phone-outcome-stake">apostaste {formatPlot(chosenStake)} PLOT</small>}
+      {isChosen&&chosenStake&&BigInt(chosenStake)>0n&&<small className="phone-outcome-stake">apostaste {formatAssetAmount(chosenStake,asset)} {asset.symbol}</small>}
      </span>
      <span className="phone-percentage">{sharePercent(stakes[index])}</span>
     </Button>;

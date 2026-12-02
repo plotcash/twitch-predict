@@ -3,7 +3,7 @@ import type {MarketProvider} from '../../src/markets/provider.js';
 export function fixtureProvider(overrides:Partial<MarketProvider>={}):MarketProvider{
  return {
   config:{id:'fixture-service',network:'test',asset:{id:'credits',symbol:'TEST',decimals:0},execution:'server'},
-  packages:()=>({packages:[],solEnabled:false,usdcEnabled:false}),
+  packages:()=>({offers:[],packages:[],solEnabled:false,usdcEnabled:false}),
   account:async wallet=>({wallet,balance:'600',positions:[],readStatus:'finalized'}),
   marketView:async()=>{throw new Error('No settled market');},marketIdentity:(b,p)=>`${b}/${p}`,
   lifecycle:{read:async()=>({phase:'open' as const}),lock:async()=>{},resolve:async()=>{},cancel:async()=>{}},

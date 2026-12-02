@@ -19,7 +19,7 @@ test('purchase binds the selected package to USDC and confirms mint finality on 
   await route.fulfill({json});
  });
  await page.goto(`/plot-purchase-harness?wallet=${wallet}`);
- await page.getByRole('radio',{name:/3\.000 PLOT/}).check();
+ await page.getByRole('radio',{name:/3,000 PLOT/}).check();
  await page.getByRole('button',{name:'Buy 3000 PLOT · 3 USDC'}).click();
  // Not final on the first check: the app keeps confirming by itself, with no button to press.
  await expect(page.getByText('Confirming your PLOT on Solana')).toBeVisible();
@@ -40,9 +40,9 @@ test('a changed USDC quote cannot trigger a payment',async({page})=>{
   const json=path.endsWith('/packages')?{network:'devnet',usdcEnabled:true,packages:Object.entries(PLOT_PACKAGES).map(([id,p])=>({id,...p}))}:path.endsWith('/orders')?{id:'a'.repeat(64),wallet,amount:'1000'}:{recipient,units:'1000001',expiresAt:new Date(Date.now()+60000).toISOString()};
   await route.fulfill({json});
  });
- await page.goto(`/plot-purchase-harness?wallet=${wallet}`);await page.getByRole('radio',{name:/1\.000 PLOT/}).check();
+ await page.goto(`/plot-purchase-harness?wallet=${wallet}`);await page.getByRole('radio',{name:/1,000 PLOT/}).check();
  await page.getByRole('button',{name:'Buy 1000 PLOT · 1 USDC'}).click();
- await expect(page.getByRole('alert')).toContainText('El precio recibido no coincide');
+ await expect(page.getByRole('alert')).toContainText('The received price does not match');
  expect(await page.evaluate(()=>(window as unknown as {plotPayments:unknown[]}).plotPayments)).toEqual([]);
  await expect(page.getByRole('button',{name:'Cancel unsigned purchase'})).toBeVisible();
 });
@@ -65,7 +65,7 @@ test('a short wallet is sent to the Crossmint card checkout and the same purchas
  await page.goto(`/plot-purchase-harness?wallet=${wallet}`);
  // There is no separate top-up button: Buy is the only action.
  await expect(page.getByRole('button',{name:/Add .*USDC/})).toHaveCount(0);
- await page.getByRole('radio',{name:/5\.000 PLOT/}).check();
+ await page.getByRole('radio',{name:/5,000 PLOT/}).check();
  await page.getByRole('button',{name:'Buy 5000 PLOT · 5 USDC'}).click();
  const sheet=page.getByRole('dialog',{name:'Pay by card'});
  await expect(sheet).toBeVisible();await expect(sheet.getByRole('heading',{name:'Pay 5.15 USD by card'})).toBeVisible();
@@ -91,7 +91,7 @@ test('closing the card sheet keeps waiting and lets the viewer reopen it or stop
  await page.route('**/api/onramp/orders',route=>route.fulfill({json:{orderId:'order-2',clientSecret:'secret',amountUsd:'1.15',amountUsdc:'1'}}));
  await page.route('**/api/plot/v1/packages',route=>route.fulfill({json:{network:'devnet',usdcEnabled:true,packages:Object.entries(PLOT_PACKAGES).map(([id,p])=>({id,...p}))}}));
  await page.goto(`/plot-purchase-harness?wallet=${wallet}`);
- await page.getByRole('radio',{name:/1\.000 PLOT/}).check();
+ await page.getByRole('radio',{name:/1,000 PLOT/}).check();
  await page.getByRole('button',{name:'Buy 1000 PLOT · 1 USDC'}).click();
  const sheet=page.getByRole('dialog',{name:'Pay by card'});await expect(sheet).toBeVisible();
  await sheet.getByRole('button',{name:'Close'}).click();await expect(sheet).toBeHidden();
@@ -123,7 +123,7 @@ test('a reload in the middle of the card payment still finishes the chosen packa
  const wallet=Keypair.generate().publicKey.toBase58(),state={balance:'0',orders:0};
  await page.setViewportSize({width:360,height:740});await shortWallet(page,wallet,state);
  await page.goto(`/plot-purchase-harness?wallet=${wallet}`);
- await page.getByRole('radio',{name:/3\.000 PLOT/}).check();
+ await page.getByRole('radio',{name:/3,000 PLOT/}).check();
  await page.getByRole('button',{name:'Buy 3000 PLOT · 3 USDC'}).click();
  await expect(page.getByRole('dialog',{name:'Pay by card'})).toBeVisible();
  // The viewer reloads (or comes back later) while Crossmint settles the card payment.
@@ -141,7 +141,7 @@ test('when the automatic continuation is rejected without sending, it retries on
  const wallet=Keypair.generate().publicKey.toBase58(),state={balance:'0',orders:0};
  await shortWallet(page,wallet,state);
  await page.goto(`/plot-purchase-harness?wallet=${wallet}&rejectFirst=1`);
- await page.getByRole('radio',{name:/3\.000 PLOT/}).check();
+ await page.getByRole('radio',{name:/3,000 PLOT/}).check();
  await page.getByRole('button',{name:'Buy 3000 PLOT · 3 USDC'}).click();
  await expect(page.getByRole('dialog',{name:'Pay by card'})).toBeVisible();
  state.balance='3000000';

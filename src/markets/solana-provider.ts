@@ -1,3 +1,5 @@
+import {decimalAmount} from './amount.js';
+import {formatSol} from '../plot/ui-bridge.js';
 import {createHash} from 'node:crypto';
 import {z} from 'zod';
 import type {Pool} from 'pg';
@@ -33,7 +35,20 @@ export async function createSolanaProvider(database:Database,env:NodeJS.ProcessE
 export function solanaProviderFromRuntime(database:Database,env:NodeJS.ProcessEnv,runtime:Awaited<ReturnType<typeof createPlotRuntimeFromEnv>>):MarketProvider{
  const accounts=new Accounts(database),crossmint=crossmintConfig(env);
  const {dependencies,chain,sponsorPool}=runtime;
- const offers=()=>{const sol=dependencies.sol?.packages()??[],usdc=dependencies.usdc?.packages()??[];return {network:'devnet',solEnabled:!!dependencies.sol,usdcEnabled:!!dependencies.usdc,asset:{id:runtime.mint.toBase58(),symbol:'PLOT',decimals:0},packages:Object.entries(PLOT_PACKAGES).map(([id,pack])=>({id,plot:pack.plot,lamports:sol.find(offer=>offer.plot===pack.plot)?.lamports??null,usdc:usdc.find(offer=>offer.plot===pack.plot)?.units??null}))};};
+ const offers=()=>{
+  const sol=dependencies.sol?.packages()??[],usdc=dependencies.usdc?.packages()??[];
+  const packages=Object.entries(PLOT_PACKAGES).map(([id,pack])=>({
+   id,plot:pack.plot,
+   lamports:sol.find(offer=>offer.plot===pack.plot)?.lamports??null,
+   usdc:usdc.find(offer=>offer.plot===pack.plot)?.units??null,
+  }));
+  return {network:'devnet',solEnabled:!!dependencies.sol,usdcEnabled:!!dependencies.usdc,packages,
+   offers:packages.map(pack=>({id:pack.id,amount:pack.plot,methods:[
+    ...(pack.lamports?[{id:'sol',label:'SOL · Phantom',price:formatSol(pack.lamports)}]:[]),
+    ...(pack.usdc?[{id:'usdc',label:'USDC · Google or email',price:decimalAmount(pack.usdc,6)+' USDC'}]:[]),
+   ]})),
+  };
+ };
  const requireWallet=async(actor:MarketActor)=>{if(!actor.wallet||!await accounts.ownsWallet(actor.id,actor.wallet))throw new ProviderError('Wallet no longer linked',403);return actor.wallet;};
  const invoke=async(action:ProviderAction,actor:MarketActor,input:ProviderInput):Promise<unknown>=>{
   const wallet=await requireWallet(actor),body=input.body;

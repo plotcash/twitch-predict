@@ -22,5 +22,5 @@ export class ServiceIntentClient {
 export async function providerConfig(base:string,fetcher:typeof fetch):Promise<ProviderConfig>{
  const response=await fetcher(`${base}/api/plot/v1/config`);if(!response.ok)throw new Error('Provider configuration unavailable');
  const value=await response.json() as ProviderConfig;
- if(!value||!['solana','server','handoff'].includes(value.execution)||!value.asset?.symbol||!Number.isInteger(value.asset.decimals))throw new Error('Invalid provider configuration');return value;
+ if(!value||!['solana','server','handoff'].includes(value.execution)||!value.asset?.symbol||!Number.isInteger(value.asset.decimals)||value.asset.decimals<0||value.asset.decimals>18)throw new Error('Invalid provider configuration');return value;
 }

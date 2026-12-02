@@ -84,11 +84,18 @@ fall back to DATABASE_URL or production/staging credentials. Run `npm run check`
 `INSTABOX_HEADLESS=1 npm run test:e2e` with that variable. Live chain tests remain
 explicit opt-ins; fixture tests do not send transactions.
 
-## Implementation status (draft)
+## Purchase catalog and asset amounts
 
-The SQL repositories, runtime provider boundary, worker, wallet-based recovery and
-legacy removal are implemented. Current main has been merged; the shared market
-cache remains. The full Playwright suite is still being repaired and must pass before
-this change is ready. Purchase UI and asset formatting still contain PLOT/Solana
-assumptions; complete that client boundary and add an alternative-provider UI exercise
-before claiming adapter-plus-configuration replacement. Do not deploy this draft.
+The mobile app reads the asset symbol and decimal scale from `/api/plot/v1/config`.
+It converts displayed bet amounts to integer base units before submission. External
+providers publish `offers` with an id, an amount in base units, and payment methods
+with an id, label, and display price. Solana publishes the same catalog and retains
+its existing quote and signature checks.
+
+External providers handle `purchase.start` with the selected offer, method and
+idempotency key, then return an execution id and status. The UI saves the key before
+sending the request. `purchase.get` returns the current status for the authenticated
+wallet and execution id. Providers must validate the offer and method server-side,
+bind the idempotency key to the original terms, and report confirmation only after
+the credit is applied. A hosted checkout uses an HTTPS URL on a configured handoff
+origin. The payment button and status check work across reloads.

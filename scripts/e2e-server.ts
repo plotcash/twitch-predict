@@ -13,7 +13,7 @@ const preload='../tests/fixtures/twitch-preload.mjs';await import(preload);
 const database=new Database(url,`e2e-${randomUUID()}`,{env:{}});await database.migrate();
 await writeFile('.e2e-fixtures/namespace',database.namespace);
 const env={DATABASE_URL:url,AUTH_ORIGIN:'http://twitch-predict.localhost:1358',PLOT_E2E_LOCAL_ORIGIN:'true',PLOT_TEST_NETWORK:'localnet',PLOT_SERVE_WEB:'true',PLOT_WEB_ROOT:'dist/web',TWITCH_CLIENT_ID:'e2e-client',TWITCH_CLIENT_SECRET:'e2e-only-secret'};
-const provider=fixtureProvider({config:{id:'solana-devnet',network:'devnet',asset:{id:'BTvdvF5UUeL7Et8VDH9WfaWfrAcAVSoKkD6rfZNPpVQE',symbol:'PLOT',decimals:0},execution:'solana',program:'6sj6Mq8obPN8yBbsU2fd68aNoVpjjXF8UPhsT3QQxr3C',mint:'BTvdvF5UUeL7Et8VDH9WfaWfrAcAVSoKkD6rfZNPpVQE'},account:async wallet=>({wallet,balance:'0',positions:[],readStatus:'finalized'})});
+const provider=fixtureProvider({packages:()=>({offers:['1000','3000','5000'].map(amount=>({id:'plot-'+amount,amount,methods:[]})),packages:[],network:'devnet',solEnabled:false,usdcEnabled:false}),config:{id:'solana-devnet',network:'devnet',asset:{id:'BTvdvF5UUeL7Et8VDH9WfaWfrAcAVSoKkD6rfZNPpVQE',symbol:'PLOT',decimals:0},execution:'solana',program:'6sj6Mq8obPN8yBbsU2fd68aNoVpjjXF8UPhsT3QQxr3C',mint:'BTvdvF5UUeL7Et8VDH9WfaWfrAcAVSoKkD6rfZNPpVQE'},account:async wallet=>({wallet,balance:'0',positions:[],readStatus:'finalized'})});
 const server=cloudApp(database,env,provider).listen(1358,'127.0.0.1');
 let stopping=false;
 for(const signal of ['SIGINT','SIGTERM'] as const)process.on(signal,()=>{if(stopping)return;stopping=true;server.close(()=>{void (async()=>{

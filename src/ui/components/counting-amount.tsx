@@ -1,7 +1,7 @@
 import {useEffect,useRef,useState} from 'react';
 
 // Stable across market refreshes: replay only when the verified amount changes.
-export function CountingAmount({value,fractionDigits=0,signed=true,locale='es-AR'}:{value:number;fractionDigits?:number;signed?:boolean;locale?:string}){
+export function CountingAmount({value,fractionDigits=0,signed=true,locale='en-US'}:{value:number;fractionDigits?:number;signed?:boolean;locale?:string}){
  const ref=useRef<HTMLSpanElement>(null),[display,setDisplay]=useState({value:0,complete:false});
  useEffect(()=>{
   const media=matchMedia('(prefers-reduced-motion: reduce)');let raf=0;

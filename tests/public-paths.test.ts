@@ -16,7 +16,7 @@ test('public channel paths normalize logins and reject unsupported platforms and
 test('public channel URLs require an HTTPS origin without paths or query strings',()=>{
   assert.equal(publicChannelUrl('https://plot.example','twitch','eggsterr'),'https://plot.example/s/twitch/eggsterr');
   for(const origin of ['http://plot.example','https://plot.example/app','https://plot.example/?x=1','not a url'])
-    assert.throws(()=>publicChannelUrl(origin,'twitch','eggsterr'),/origen HTTPS/);
+    assert.throws(()=>publicChannelUrl(origin,'twitch','eggsterr'),/HTTPS origin/);
 });
 
 test('route parsing accepts only s/join/overlay with a supported platform and normalizes the login',()=>{
@@ -48,6 +48,6 @@ test('Phantom browse links wrap only same-origin http(s) targets and preserve pu
   try{
     assert.equal(phantomBrowseUrl('/s/twitch/eggsterr?market=pm_1'),`https://phantom.com/ul/browse/${encodeURIComponent(`${origin}/s/twitch/eggsterr?market=pm_1`)}?ref=${encodeURIComponent(origin)}`);
     for(const target of ['https://evil.example/s/twitch/eggsterr','javascript:alert(1)','//evil.example/x'])
-      assert.throws(()=>phantomBrowseUrl(target),/Destino de wallet inválido/);
+      assert.throws(()=>phantomBrowseUrl(target),/Invalid wallet destination\./);
   }finally{if(saved)Object.defineProperty(globalThis,'location',{value:saved,configurable:true});}
 });

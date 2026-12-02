@@ -9,10 +9,10 @@ test('only the owner of a linked Twitch identity can enable its bot, and unlink 
  const dir=await mkdtemp(`${tmpdir()}/plot-bot-permissions-`);
  try{
   const points=new Points(dir);await points.load();const first=await points.walletLogin('wallet-a'),second=await points.walletLogin('wallet-b');
-  await assert.rejects(points.setBotEnabled(first.token,true),/Vinculá/);
+  await assert.rejects(points.setBotEnabled(first.token,true),/Link your/);
   await points.linkTwitch(first.token,{id:'123',login:'streamer',displayName:'Streamer',linkedAt:new Date().toISOString()});
-  await assert.rejects(points.setBotEnabled(second.token,true),/Vinculá/);
-  await assert.rejects(points.setBotEnabled(first.token,true),/perfil de streamer/);await grantStreamer(points,first.token);
+  await assert.rejects(points.setBotEnabled(second.token,true),/Link your/);
+  await assert.rejects(points.setBotEnabled(first.token,true),/streamer profile/);await grantStreamer(points,first.token);
   await points.setBotEnabled(first.token,true);assert.deepEqual(points.botChannels(),['streamer']);
   const restored=new Points(dir);await restored.load();assert.deepEqual(restored.botChannels(),['streamer']);
   await restored.unlinkTwitch(first.token);assert.deepEqual(restored.botChannels(),[]);

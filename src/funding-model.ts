@@ -5,13 +5,13 @@ export const POINT_PACKAGES = [
 ] as const;
 export function fundingPackageAmount(currency:Currency,packageId:string,solPrice:string){
   const pack=POINT_PACKAGES.find(item=>item.id===packageId);
-  if(!pack)throw new Error('Elegí un paquete de puntos válido');
+  if(!pack)throw new Error('Pick a valid points package');
   const scale=currency==='USDC'?1_000_000n:1_000_000_000n;
   const price=currency==='USDC'?1_000_000n:parseUnits(solPrice,6);
   const numerator=BigInt(pack.points)*scale*1_000_000n,denominator=price*BigInt(POINTS_PER_USDC);
   // Round payment upward by at most one base unit; the advertised points stay exact.
   const units=(numerator+denominator-1n)/denominator;
-  if(units<=0n||units>BigInt(Number.MAX_SAFE_INTEGER))throw new Error('Importe fuera de rango');
+  if(units<=0n||units>BigInt(Number.MAX_SAFE_INTEGER))throw new Error('Amount out of range');
   return {points:pack.points,units:units.toString()};
 }
 export const USDC_DEVNET = '4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU';
@@ -34,10 +34,10 @@ export function publicOrder(order:FundingOrder):PublicFundingOrder {
 }
 // Monetary arithmetic uses integer base units, including the quoted SOL/USDC price.
 export function parseUnits(value:string,decimals:number):bigint {
-  if(!new RegExp(`^(0|[1-9]\\d{0,12})(\\.\\d{1,${decimals}})?$`).test(value))throw new Error(`Ingresá un importe con hasta ${decimals} decimales`);
+  if(!new RegExp(`^(0|[1-9]\\d{0,12})(\\.\\d{1,${decimals}})?$`).test(value))throw new Error(`Enter an amount with up to ${decimals} decimals`);
   const [whole,fraction='']=value.split('.');
   const units=BigInt(whole)*10n**BigInt(decimals)+BigInt(fraction.padEnd(decimals,'0'));
-  if(units<=0n||units>BigInt(Number.MAX_SAFE_INTEGER))throw new Error('Importe fuera de rango');
+  if(units<=0n||units>BigInt(Number.MAX_SAFE_INTEGER))throw new Error('Amount out of range');
   return units;
 }
 export function fundingAmount(direction:FundingOrder['direction'],currency:Currency,input:string,solPrice:string) {
@@ -46,8 +46,8 @@ export function fundingAmount(direction:FundingOrder['direction'],currency:Curre
   const points=direction==='deposit'
     ? parseUnits(input,currency==='USDC'?6:9)*price*BigInt(POINTS_PER_USDC)/(scale*1_000_000n)
     : /^\d{1,9}$/.test(input)?BigInt(input):0n;
-  if(points<1n||points>1_000_000n)throw new Error('La operación admite entre 1 y 1.000.000 puntos');
+  if(points<1n||points>1_000_000n)throw new Error('The operation allows between 1 and 1,000,000 points');
   const units=direction==='deposit'?parseUnits(input,currency==='USDC'?6:9):points*scale*1_000_000n/(price*BigInt(POINTS_PER_USDC));
-  if(units<=0n||units>BigInt(Number.MAX_SAFE_INTEGER))throw new Error('Importe fuera de rango');
+  if(units<=0n||units>BigInt(Number.MAX_SAFE_INTEGER))throw new Error('Amount out of range');
   return {points:Number(points),units:units.toString()};
 }

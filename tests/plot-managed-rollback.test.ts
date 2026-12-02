@@ -25,7 +25,7 @@ test('an ambiguous provider failure stays submitted and is never retried blindly
   const client=await quoted(async()=>{throw new Error('network dropped');});
   await assert.rejects(client.pay(),/network dropped/);
   assert.equal((await client.state())?.stage,'submitted');
-  await assert.rejects(client.pay(),/Prepará la compra/);
+  await assert.rejects(client.pay(),/Prepare the purchase first\./);
 });
 
 type Status={status:string;onChain?:{txId?:string}};

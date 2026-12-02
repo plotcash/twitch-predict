@@ -75,7 +75,7 @@ test('publication replay: same requestId+payload returns the same receipt; chang
  const first=await p.proposalTransaction(draft=>draft.publishMarket({actor,channel,input,requestId:'req-1'}));
  const replay=await p.proposalTransaction(draft=>draft.publishMarket({actor,channel,input,requestId:'req-1'}));
  assert.deepEqual(replay,first);assert.equal(p.markets().filter(m=>m.source==='plot').length,1);
- await assert.rejects(p.proposalTransaction(draft=>draft.publishMarket({actor,channel,input:{title:'Distinta',options:['Sí','No']},requestId:'req-1'})),/reutilizado/);
+ await assert.rejects(p.proposalTransaction(draft=>draft.publishMarket({actor,channel,input:{title:'Distinta',options:['Sí','No']},requestId:'req-1'})),/reused/);
  // Viewer bets, owner cancels (automatic refund): replay must not reopen nor re-credit.
  await p.chatBet('456',first.key,'1','bet-before-cancel');
  assert.equal(p.me(viewer).balance,9900);

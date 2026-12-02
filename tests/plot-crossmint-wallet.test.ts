@@ -48,8 +48,8 @@ test('a USDC payment creates the treasury ATA idempotently and transfers checked
 
 test('invalid amounts, unknown mints and paying yourself are refused before signing',async()=>{
   const {client,sent}=fake();
-  await assert.rejects(async()=>client.pay({destination:treasury,amount:'0'}),/Monto/);
+  await assert.rejects(async()=>client.pay({destination:treasury,amount:'0'}),/amount/);
   await assert.rejects(async()=>client.pay({destination:treasury,amount:'1',mint:Keypair.generate().publicKey.toBase58()}),/no soportado/);
-  await assert.rejects(async()=>client.pay({destination:wallet,amount:'1'}),/tesorería/);
+  await assert.rejects(async()=>client.pay({destination:wallet,amount:'1'}),/treasury/);
   assert.equal(sent.length,0);
 });

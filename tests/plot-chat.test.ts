@@ -66,7 +66,7 @@ test('native chat bets settle and claim with existing point conservation and rec
  await assert.rejects(p.plotCommand('123','123',{kind:'resolve',option:1},'too-early'),/cerrá/);
  await p.plotCommand('123','123',{kind:'lock'},'lock');
  await assert.rejects(p.plotCommand('123','123',{kind:'resolve',option:6},'invalid'),/no existe/);
- await assert.rejects(p.chatBet('456',key,'1','after-close'),/cerrada/);
+ await assert.rejects(p.chatBet('456',key,'1','after-close'),/closed/);
  await p.plotCommand('123','123',{kind:'resolve',option:1},'resolve');
  assert.equal(p.market(key).winnerId,'1');assert.equal(p.market(key).phase,'resolved');
  const paid=await p.claim(viewer,key,randomUUID()) as {paid:number};assert.equal(paid.paid,192);assert.equal(p.me(viewer).balance,10092);assert.equal(p.me(owner).balance,10004);assert.equal(p.me(losingViewer.token).balance,9900);
@@ -76,7 +76,7 @@ test('native chat bets settle and claim with existing point conservation and rec
 test('canceling a native market auto-refunds the stake without a claim',()=>fixture(async({p,viewer})=>{
  const {key}=await p.plotCommand('123','123',create(),'create');await p.chatBet('456',key,'2','bet');
  await p.plotCommand('123','123',{kind:'cancel'},'cancel');assert.equal(p.market(key).phase,'void');assert.equal(p.me(viewer).balance,10000);assert.equal(p.me(viewer).claimable,0);
- await assert.rejects(p.claim(viewer,key,'claim'),/pendientes/);assert.equal(p.me(viewer).ledger.filter(l=>l.kind==='refund').length,1);
+ await assert.rejects(p.claim(viewer,key,'claim'),/pending/);assert.equal(p.me(viewer).ledger.filter(l=>l.kind==='refund').length,1);
 }));
 function message(text:string,actor='123',id:string=randomUUID()){
  const raw=Buffer.from(JSON.stringify({subscription:{type:'channel.chat.message',condition:{user_id:'42'}},event:{broadcaster_user_id:'123',chatter_user_id:actor,message:{text}}}));
@@ -99,7 +99,7 @@ test('native betting expires on time even with no Twitch updates',()=>fixture(as
  const {key}=await p.plotCommand('123','123',create(),'create');
  const state=JSON.parse(await readFile(join(directory,'points.json'),'utf8'));state.markets[key].prediction.createdAt=new Date(Date.now()-180000).toISOString();await writeFile(join(directory,'points.json'),JSON.stringify(state));
  const restored=new Points(directory);await restored.load();assert.equal(restored.market(key).canBet,false);assert.equal(restored.market(key).phase,'locked');
- await assert.rejects(restored.chatBet('456',key,'1','expired-bet'),/cerrada/);
+ await assert.rejects(restored.chatBet('456',key,'1','expired-bet'),/closed/);
  await restored.plotCommand('123','123',{kind:'resolve',option:1},'resolve');assert.equal(restored.market(key).prediction.status,'RESOLVED');
 }));
 
@@ -108,7 +108,7 @@ function mountProposals(bot:CloudTwitchBot,p:Points){
  const proposals=new ProposalService(p);
  bot.mountProposals({accountForTwitch:async id=>p.accountForTwitch(id),submit:async args=>{
   const proposal=await proposals.submit(args);
-  return {...proposal,text:`Propuesta ${proposal.shortId} enviada al streamer; pendiente de aprobación.`};
+  return {...proposal,text:`Proposal ${proposal.shortId} sent to the streamer; awaiting approval.`};
  }});
  return proposals;
 }
@@ -138,7 +138,7 @@ test('signed viewer create registers one pending proposal while help and other c
   const e=message(text,actor,id);await bot.webhook(e.headers,e.raw);
  }
  const {outbox}=await store.read('twitch-bot-runtime',botRuntime);
- assert.match(outbox['command:viewer-create'].text,/Propuesta .* enviada al streamer; pendiente de aprobación/);
+ assert.match(outbox['command:viewer-create'].text,/Proposal .* sent to the streamer; awaiting approval/);
  assert.match(outbox['command:help-after'].text,/!plot mercados/);
  assert.match(outbox['command:unlinked'].text,/vinculá tu Twitch/);
  assert.match(outbox['command:forbidden'].text,/No tenés permisos.*dueño/);

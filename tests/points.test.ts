@@ -12,11 +12,11 @@ test('separate accounts debit atomically, settle a shared pool, persist and cann
   assert.equal(m.totalPoints,0);assert.equal(p.me(a.token).balance,STARTING_POINTS);
   const id=randomUUID();await Promise.all(Array.from({length:5},()=>p.bet(a.token,m.key,'victory',300,id)));
   await p.bet(b.token,m.key,'defeat',700,randomUUID());assert.equal(p.market(m.key).totalPoints,1000);assert.equal(p.me(a.token).balance,9700);
-  await assert.rejects(p.bet(a.token,m.key,'defeat',300,id),/reutilizado/);
+  await assert.rejects(p.bet(a.token,m.key,'defeat',300,id),/reused/);
   await p.demoResolve(m.key,'victory');assert.equal(p.me(a.token).claimable,960);assert.equal(p.me(b.token).claimable,0);
   const claimId=randomUUID();await Promise.all(Array.from({length:5},()=>p.claim(a.token,m.key,claimId)));
   assert.equal(p.me(a.token).balance,10660);assert.equal(p.me(b.token).balance,9300);
-  await assert.rejects(p.claim(a.token,m.key,randomUUID()),/pendientes/);
+  await assert.rejects(p.claim(a.token,m.key,randomUUID()),/pending/);
   const loaded=new Points(dir);await loaded.load();assert.equal(loaded.me(a.token).balance,10660);assert.equal(loaded.me(a.token).bets[0].claimed,true);
   await loaded.claim(a.token,m.key,claimId);assert.equal(loaded.me(a.token).balance,10660);
   assert.equal(loaded.me(a.token).balance+loaded.me(b.token).balance,2*STARTING_POINTS-40);
@@ -26,8 +26,8 @@ test('concurrent spend never overdraws, rejects fractional/negative points and b
   const results=await Promise.allSettled([p.bet(a.token,m.key,'victory',7000,randomUUID()),p.bet(a.token,m.key,'defeat',7000,randomUUID())]);
   assert.equal(results.filter(r=>r.status==='fulfilled').length,1);assert.equal(p.me(a.token).balance,3000);
   for(const amount of [-1,0,.5,NaN,Infinity,1_000_001])await assert.rejects(p.bet(a.token,m.key,'victory',amount,randomUUID()));
-  await assert.rejects(p.bet('invalid',m.key,'victory',1,randomUUID()),/Sesión/);
-  await assert.rejects(p.bet(a.token,m.key,'unknown',1,randomUUID()),/Opción/);
+  await assert.rejects(p.bet('invalid',m.key,'victory',1,randomUUID()),/session/);
+  await assert.rejects(p.bet(a.token,m.key,'unknown',1,randomUUID()),/option/);
   assert.equal(p.market(m.key).totalPoints,7000);
 }));
 test('integer payouts conserve the whole pool; cancellation and zero winners refund all stakes',()=>fixture(async p=>{
@@ -39,14 +39,14 @@ test('integer payouts conserve the whole pool; cancellation and zero winners ref
 test('source locks, deadline and stale verification reject bets; terminal results cannot regress',()=>fixture(async(p,dir)=>{
   const account=await p.walletLogin(`fixture-${randomUUID()}`);const source=demoPrediction();const m=await p.accept(source);
   await p.bet(account.token,m.key,'victory',100,randomUUID());await p.accept({...source,status:'LOCKED'});
-  await assert.rejects(p.bet(account.token,m.key,'defeat',100,randomUUID()),/cerrada/);
+  await assert.rejects(p.bet(account.token,m.key,'defeat',100,randomUUID()),/closed/);
   await p.accept(source);assert.equal(p.market(m.key).phase,'locked');
   await p.accept({...source,status:'RESOLVED',winningOutcomeId:'victory'});await p.accept({...source,status:'CANCELED'});assert.equal(p.market(m.key).phase,'resolved');
-  await assert.rejects(p.accept({...source,status:'RESOLVED',winningOutcomeId:'defeat'}),/otro ganador/);
-  await assert.rejects(p.accept({...source,title:'changed'}),/identidad/);
+  await assert.rejects(p.accept({...source,status:'RESOLVED',winningOutcomeId:'defeat'}),/different winner/);
+  await assert.rejects(p.accept({...source,title:'changed'}),/identity/);
   const second=await p.accept(demoPrediction());const raw=JSON.parse(await readFile(`${dir}/points.json`,'utf8'));raw.markets[second.key].sourceCheckedAt=new Date(Date.now()-60_000).toISOString();await writeFile(`${dir}/points.json`,JSON.stringify(raw));const loaded=new Points(dir);await loaded.load();
-  await assert.rejects(loaded.bet(account.token,second.key,'victory',1,randomUUID()),/actualizar/);
-  const expired={...demoPrediction(),createdAt:new Date(Date.now()-2000).toISOString(),predictionWindowSeconds:1};await assert.rejects(p.accept(expired),/abierta/);
+  await assert.rejects(loaded.bet(account.token,second.key,'victory',1,randomUUID()),/needs to refresh/);
+  const expired={...demoPrediction(),createdAt:new Date(Date.now()-2000).toISOString(),predictionWindowSeconds:1};await assert.rejects(p.accept(expired),/not open/);
 }));
 
 test('failed disk commit cannot debit points and the operation queue recovers',()=>fixture(async(p,dir)=>{
@@ -91,7 +91,7 @@ test('no winning bets keep the void/refund policy and expose an explicit cancell
   if(withBet)await p.bet(viewer.token,key,'1',100,randomUUID());
   await p.streamerAction(owner.token,{key,action:'lock',requestId:randomUUID()});
   const preview=p.previewSettlement(owner.token,key,'2');assert.equal(preview.phase,'void');
-  assert.match(preview.reason!,withBet?/No hubo apuestas a la opción ganadora/:/no recibió apuestas/);
+  assert.match(preview.reason!,withBet?/Nobody bet on the winning option/:/The prediction received no bets\./);
   const action={key,action:'resolve' as const,winnerId:'2',requestId:randomUUID()};
   await p.streamerAction(owner.token,action);await p.streamerAction(owner.token,action);
   const market=p.market(key);assert.equal(market.phase,'void');assert.equal(market.winnerId,'2');

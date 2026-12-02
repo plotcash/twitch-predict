@@ -75,42 +75,42 @@ export class CloudTwitchBot {
   return {configured:this.configured,available,login:this.config.login??'plotfun',enabled:own.enabled,channel:own.twitch?.login??null,phase:!own.enabled?'disabled':!available?'unavailable':fresh?channel.phase:'connecting',error:own.enabled?channel?.error??null:null};
  }
  async start(kind:Flow['kind'],token?:string){
-  if(!this.configured)throw new Error('Twitch todavía no está configurado');
+  if(!this.configured)throw new Error('Twitch is not configured yet');
   let identity:Partial<Flow>={};
-  if(kind==='channel'){const p=await this.points(),a=p.me(token??'');if(!a.twitch)throw new Error('Vinculá primero tu canal de Twitch');if(!a.streamerChannels.length)throw new Error('Tu cuenta necesita el perfil de streamer habilitado');identity={accountId:a.id,...(a.wallet?{wallet:a.wallet}:{}),twitchId:a.twitch.id};}
+  if(kind==='channel'){const p=await this.points(),a=p.me(token??'');if(!a.twitch)throw new Error('Link your Twitch channel first');if(!a.streamerChannels.length)throw new Error('Your account needs the streamer profile enabled');identity={accountId:a.id,...(a.wallet?{wallet:a.wallet}:{}),twitchId:a.twitch.id};}
   const state=nonce(),cookie=nonce();
   await this.documents.update('twitch-bot-auth',authState,s=>{s.flows??={};s.pending??={};for(const map of [s.flows,s.pending])for(const [key,value] of Object.entries(map))if(value.expires<=this.now())delete map[key];if(Object.keys(s.flows).length>=1000)throw new Error('Demasiadas conexiones pendientes');s.flows[state]={kind,cookieHash:hash(cookie),expires:this.now()+600_000,...identity};});
   let url:URL;
-  try{url=new URL('https://id.twitch.tv/oauth2/authorize');}catch(e){throw new Error('No se pudo armar la URL de Twitch',{cause:e});}
+  try{url=new URL('https://id.twitch.tv/oauth2/authorize');}catch(e){throw new Error('Could not build the Twitch URL',{cause:e});}
   // Get Moderators needs moderation:read granted by the broadcaster; request it on channel linking.
   const scope=kind==='account'?botScopes.join(' '):'channel:bot moderation:read';
-  try{url.search=new URLSearchParams({client_id:this.config.clientId,redirect_uri:this.callbackUrl,response_type:'code',scope,state,force_verify:'true'}).toString();}catch(e){throw new Error('No se pudo armar la URL de Twitch',{cause:e});}return {url:url.href,cookie};
+  try{url.search=new URLSearchParams({client_id:this.config.clientId,redirect_uri:this.callbackUrl,response_type:'code',scope,state,force_verify:'true'}).toString();}catch(e){throw new Error('Could not build the Twitch URL',{cause:e});}return {url:url.href,cookie};
  }
  async callback(state:string,cookie:string,code:string,denied=false){
-  const {result:flow}=await this.documents.update('twitch-bot-auth',authState,s=>{const f=s.flows[state];if(!f||f.expires<=this.now()||!cookie||!equal(f.cookieHash,hash(cookie)))throw new Error('La conexión venció o pertenece a otro navegador');delete s.flows[state];return f;});
-  if(denied||!code||code.length>2048)throw new Error('Autorización cancelada');
+  const {result:flow}=await this.documents.update('twitch-bot-auth',authState,s=>{const f=s.flows[state];if(!f||f.expires<=this.now()||!cookie||!equal(f.cookieHash,hash(cookie)))throw new Error('The connection expired or belongs to another browser');delete s.flows[state];return f;});
+  if(denied||!code||code.length>2048)throw new Error('Authorization canceled');
   const response=await this.request('https://id.twitch.tv/oauth2/token',{method:'POST',body:new URLSearchParams({client_id:this.config.clientId,client_secret:this.config.clientSecret,grant_type:'authorization_code',redirect_uri:this.callbackUrl,code}),signal:AbortSignal.timeout(10000)});
-  if(!response.ok)throw new Error('Twitch rechazó la autorización');
+  if(!response.ok)throw new Error('Twitch rejected the authorization');
   const tokens=z.object({access_token:z.string().min(1)}).parse(await response.json());
   const validation=await this.request('https://id.twitch.tv/oauth2/validate',{headers:{Authorization:`OAuth ${tokens.access_token}`},signal:AbortSignal.timeout(10000)});
-  if(!validation.ok)throw new Error('Twitch no pudo validar el permiso');
+  if(!validation.ok)throw new Error('Twitch could not validate the permission');
   const user=z.object({client_id:z.string(),user_id:z.string().regex(/^\d+$/),login:z.string(),scopes:z.array(z.string()),expires_in:z.number().positive()}).parse(await validation.json());
   const scopes=flow.kind==='account'?botScopes:['channel:bot','moderation:read'];
-  if(user.client_id!==this.config.clientId||!scopes.every(scope=>user.scopes.includes(scope)))throw new Error('Twitch no otorgó los permisos necesarios');
+  if(user.client_id!==this.config.clientId||!scopes.every(scope=>user.scopes.includes(scope)))throw new Error('Twitch did not grant the required permissions');
   if(flow.kind==='account'){
-   if(user.login.toLowerCase()!==(this.config.login??'plotfun').toLowerCase())throw new Error('Iniciá sesión con la cuenta plotfun para autorizar al bot');
+   if(user.login.toLowerCase()!==(this.config.login??'plotfun').toLowerCase())throw new Error('Sign in with the plotfun account to authorize the bot');
    await this.documents.update('twitch-bot-auth',authState,s=>{s.bot={id:user.user_id,login:user.login,clientId:this.config.clientId,authorizedAt:this.now()};});
    // EventSub and Send Chat Message use an app token plus these durable authorization grants.
    // Discard the user token without revoking the grant that the account just approved.
    return {kind:'account' as const};
   }
-  if(user.user_id!==flow.twitchId)throw new Error('Autorizá el mismo canal que vinculaste a tu cuenta');
+  if(user.user_id!==flow.twitchId)throw new Error('Authorize the same channel you linked to your account');
   const ticket=nonce();await this.documents.update('twitch-bot-auth',authState,s=>{s.pending[ticket]={...flow,twitchId:user.user_id,expires:this.now()+300_000};});
   return {kind:'channel' as const,ticket};
  }
  async complete(token:string,ticket:string,cookie:string){
   const p=await this.points(),a=p.me(token);
-  const {result}=await this.documents.update('twitch-bot-auth',authState,async s=>{const pending=s.pending[ticket];if(!pending||pending.expires<=this.now()||!equal(pending.cookieHash,hash(cookie))||a.id!==pending.accountId||(pending.wallet!==undefined&&a.wallet!==pending.wallet)||a.twitch?.id!==pending.twitchId)throw new Error('La cuenta cambió durante la conexión');delete s.pending[ticket];return p.setBotEnabled(token,true,{accountId:pending.accountId!,twitchId:pending.twitchId});});
+  const {result}=await this.documents.update('twitch-bot-auth',authState,async s=>{const pending=s.pending[ticket];if(!pending||pending.expires<=this.now()||!equal(pending.cookieHash,hash(cookie))||a.id!==pending.accountId||(pending.wallet!==undefined&&a.wallet!==pending.wallet)||a.twitch?.id!==pending.twitchId)throw new Error('The account changed while connecting');delete s.pending[ticket];return p.setBotEnabled(token,true,{accountId:pending.accountId!,twitchId:pending.twitchId});});
   return result;
  }
  async disable(token:string){return (await this.points()).setBotEnabled(token,false);}
@@ -158,11 +158,11 @@ export class CloudTwitchBot {
   }catch(e){
    const message=(e as Error).message;
    // Missing moderation:read scope is a configuration problem, not an empty moderator list.
-   return {ok:false,error:/401|403/.test(message)?'Falta el permiso moderation:read para verificar moderadores':message};
+   return {ok:false,error:/401|403/.test(message)?'Missing the moderation:read permission to verify moderators':message};
   }
  }
  async webhook(headers:Record<string,string>,body:Buffer){
-  if(!this.verify(headers,body))return {status:403,body:'Firma inválida'};
+  if(!this.verify(headers,body))return {status:403,body:'Invalid signature'};
   const data=JSON.parse(body.toString('utf8')),type=headers['twitch-eventsub-message-type'];
   if(type==='webhook_callback_verification')return {status:200,body:z.string().max(1000).parse(data.challenge)};
   if(type==='revocation'){
@@ -250,13 +250,13 @@ export class CloudTwitchBot {
  private async accessToken(){
   if(this.appToken&&this.appToken.expires>this.now()+60_000)return this.appToken.value;
   const r=await this.request('https://id.twitch.tv/oauth2/token',{method:'POST',body:new URLSearchParams({client_id:this.config.clientId,client_secret:this.config.clientSecret,grant_type:'client_credentials'}),signal:AbortSignal.timeout(10000)});
-  if(!r.ok)throw new Error('No se pudo autenticar la aplicación de Twitch');const t=z.object({access_token:z.string().min(1),expires_in:z.number().positive()}).parse(await r.json());this.appToken={value:t.access_token,expires:this.now()+t.expires_in*1000};return t.access_token;
+  if(!r.ok)throw new Error('Could not authenticate the Twitch app');const t=z.object({access_token:z.string().min(1),expires_in:z.number().positive()}).parse(await r.json());this.appToken={value:t.access_token,expires:this.now()+t.expires_in*1000};return t.access_token;
  }
  private async api(path:string,init:RequestInit={}){
   const run=async()=>this.request(`https://api.twitch.tv/helix/${path}`,{...init,headers:{Authorization:`Bearer ${await this.accessToken()}`,'Client-Id':this.config.clientId,'Content-Type':'application/json'},signal:AbortSignal.timeout(10000)});
   let r=await run();if(r.status===401){this.appToken=undefined;r=await run();}if(!r.ok)throw new Error(`Twitch API ${r.status}`);return r.status===204?{}:r.json();
  }
- private async subscriptions(){const all:Subscription[]=[];let after='';do{const page=await this.api(`eventsub/subscriptions?first=100${after?'&after='+encodeURIComponent(after):''}`);const parsed=z.object({data:z.array(z.object({id:z.string(),status:z.string(),type:z.string(),condition:z.object({broadcaster_user_id:z.string().optional(),user_id:z.string().optional()}),transport:z.object({method:z.string(),callback:z.string().optional()})})),pagination:z.object({cursor:z.string().optional()}).optional()}).parse(page);all.push(...parsed.data);after=parsed.pagination?.cursor??'';if(all.length>10000)throw new Error('Demasiadas suscripciones de Twitch');}while(after);return all;}
+ private async subscriptions(){const all:Subscription[]=[];let after='';do{const page=await this.api(`eventsub/subscriptions?first=100${after?'&after='+encodeURIComponent(after):''}`);const parsed=z.object({data:z.array(z.object({id:z.string(),status:z.string(),type:z.string(),condition:z.object({broadcaster_user_id:z.string().optional(),user_id:z.string().optional()}),transport:z.object({method:z.string(),callback:z.string().optional()})})),pagination:z.object({cursor:z.string().optional()}).optional()}).parse(page);all.push(...parsed.data);after=parsed.pagination?.cursor??'';if(all.length>10000)throw new Error('Too many Twitch subscriptions');}while(after);return all;}
  async sync(snapshot:(channel:string)=>{prediction:Prediction;market:{byteMarketId?:string;state:string}}[],canRun:()=>boolean=()=>true){
   if(!this.configured||!canRun())return;
   const auth=await this.botAuthorization();if(!auth.bot||auth.bot.clientId!==this.config.clientId)return;
@@ -289,7 +289,7 @@ export class CloudTwitchBot {
   // Check the authoritative account again immediately before sending; a disable cancels queued work.
   const current=(await this.points()).enabledBotChannels().some(c=>c.id===job.channelId&&c.epoch===job.epoch);
   let sent=false;if(current)try{const result=await this.api('chat/messages',{method:'POST',body:JSON.stringify({broadcaster_id:job.channelId,sender_id:auth.bot.id,message:[...tidy(job.text)].slice(0,500).join(''),for_source_only:true})});sent=z.object({data:z.array(z.object({is_sent:z.boolean()})).length(1)}).parse(result).data[0].is_sent;}catch{/* Ambiguous sends remain failed to avoid duplicate public messages. */}
-  await this.documents.update('twitch-bot-runtime',runtime,s=>{const item=s.outbox[job.id];if(item){item.status=sent?'sent':'failed';if(!sent)item.error='No se confirmó la entrega del mensaje';}});
+  await this.documents.update('twitch-bot-runtime',runtime,s=>{const item=s.outbox[job.id];if(item){item.status=sent?'sent':'failed';if(!sent)item.error='Message delivery was not confirmed';}});
  }
  private enqueue(s:Runtime,channel:Channel,id:string,text:string){if(s.outbox[id])return;if(id.startsWith('welcome:'))for(const [key,job] of Object.entries(s.outbox))if(key.startsWith('welcome:')&&job.channelId===channel.id&&job.epoch!==channel.epoch)delete s.outbox[key];s.outbox[id]={id,channelId:channel.id,epoch:channel.epoch,text,createdAt:this.now(),status:'pending'};}
 }

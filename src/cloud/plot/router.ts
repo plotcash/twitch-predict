@@ -38,44 +38,44 @@ export function plotRouter(deps:PlotRouterDependencies){
   res.json({network:'devnet',solEnabled:!!deps.sol,usdcEnabled:!!deps.usdc,packages:Object.keys(PLOT_PACKAGES).map(id=>({id,plot:packages[id],lamports:configured.find(p=>p.plot===packages[id])?.lamports??null,usdc:usdc.find(p=>p.plot===packages[id])?.units??null}))});
  });
  router.get('/account',async(req,res)=>{try{
-  const actor=await deps.actor(req);if(!actor.wallet){res.status(403).json({error:'Wallet no verificada'});return;}
-  if(!deps.accountRead){res.status(503).json({error:'Lectura PLOT no disponible'});return;}
+  const actor=await deps.actor(req);if(!actor.wallet){res.status(403).json({error:'Wallet not verified'});return;}
+  if(!deps.accountRead){res.status(503).json({error:'PLOT read unavailable'});return;}
   res.json(await deps.accountRead(actor.wallet));
- }catch(error){res.status(error instanceof PointsSessionError?401:503).json({error:'Lectura PLOT no disponible'});}});
+ }catch(error){res.status(error instanceof PointsSessionError?401:503).json({error:'PLOT read unavailable'});}});
  router.post('/orders',async(req,res)=>{try{
-  const actor=await deps.actor(req);if(!actor.wallet){res.status(403).json({error:'Wallet no verificada'});return;}
+  const actor=await deps.actor(req);if(!actor.wallet){res.status(403).json({error:'Wallet not verified'});return;}
   const body=input.parse(req.body),id=key(actor.id,body.idempotencyKey);
   res.json(await deps.payments.create({id,wallet:actor.wallet,amount:packages[body.package]}));
- }catch{res.status(400).json({error:'No se pudo crear la orden'});}});
+ }catch{res.status(400).json({error:'Could not create the order'});}});
  router.post('/orders/:idempotencyKey/confirm',async(req,res)=>{try{
   if(!deps.allowMockConfirmation){res.sendStatus(404);return;}
   const actor=await deps.actor(req);if(!actor.wallet){res.sendStatus(403);return;}
   const id=key(actor.id,String(req.params.idempotencyKey));await deps.mock.confirm(id,actor.wallet);res.json({status:'paid',simulated:true});
- }catch{res.status(400).json({error:'No se pudo confirmar la orden'});}});
+ }catch{res.status(400).json({error:'Could not confirm the order'});}});
  router.post('/orders/:idempotencyKey/prepare',async(req,res)=>{try{
   if(!deps.sol){res.sendStatus(404);return;}const actor=await deps.actor(req);if(!actor.wallet){res.sendStatus(403);return;}
   res.json(await deps.sol.prepare(key(actor.id,String(req.params.idempotencyKey)),actor.wallet));
- }catch{res.status(409).json({error:'No se pudo preparar el pago'});}});
+ }catch{res.status(409).json({error:'Could not prepare the payment'});}});
  router.post('/orders/:idempotencyKey/payment',async(req,res)=>{try{
   if(!deps.sol){res.sendStatus(404);return;}const actor=await deps.actor(req);if(!actor.wallet){res.sendStatus(403);return;}
   const body=z.object({signature:z.string().min(80).max(90)}).strict().parse(req.body),id=key(actor.id,String(req.params.idempotencyKey));
   await deps.sol.confirm(id,actor.wallet,body.signature);res.json(await deps.payments.reconcile(id));
- }catch{res.status(409).json({error:'Pago pendiente de verificación o conciliación'});}});
+ }catch{res.status(409).json({error:'Payment pending verification or reconciliation'});}});
  router.post('/usdc/orders',async(req,res)=>{try{
-  const actor=await deps.actor(req);if(!actor.wallet){res.status(403).json({error:'Wallet no verificada'});return;}
+  const actor=await deps.actor(req);if(!actor.wallet){res.status(403).json({error:'Wallet not verified'});return;}
   if(!deps.usdcPayments)throw new Error('USDC disabled');
   const body=input.parse(req.body),id=key(actor.id,body.idempotencyKey);
   res.json(await deps.usdcPayments.create({id,wallet:actor.wallet,amount:packages[body.package]}));
- }catch{res.status(400).json({error:'No se pudo crear la orden'});}});
+ }catch{res.status(400).json({error:'Could not create the order'});}});
  router.post('/usdc/orders/:idempotencyKey/prepare',async(req,res)=>{try{
   if(!deps.usdc){res.sendStatus(404);return;}const actor=await deps.actor(req);if(!actor.wallet){res.sendStatus(403);return;}
   res.json(await deps.usdc.prepare(key(actor.id,String(req.params.idempotencyKey)),actor.wallet));
- }catch{res.status(409).json({error:'No se pudo preparar el pago'});}});
+ }catch{res.status(409).json({error:'Could not prepare the payment'});}});
  router.post('/usdc/orders/:idempotencyKey/payment',async(req,res)=>{try{
   if(!deps.usdc||!deps.usdcPayments){res.sendStatus(404);return;}const actor=await deps.actor(req);if(!actor.wallet){res.sendStatus(403);return;}
   const body=z.object({signature:z.string().min(64).max(90)}).strict().parse(req.body),id=key(actor.id,String(req.params.idempotencyKey));
   await deps.usdc.confirm(id,actor.wallet,body.signature);res.json(await deps.usdcPayments.reconcile(id));
- }catch{res.status(409).json({error:'Pago pendiente de verificación o conciliación'});}});
+ }catch{res.status(409).json({error:'Payment pending verification or reconciliation'});}});
  router.post('/sol/broadcast',async(req,res)=>{try{
   if(!deps.sol){res.sendStatus(404);return;}const actor=await deps.actor(req);if(!actor.wallet){res.sendStatus(403);return;}
   const body=z.object({transaction:z.string().min(64).max(3000)}).strict().parse(req.body);
@@ -83,26 +83,26 @@ export function plotRouter(deps:PlotRouterDependencies){
   res.json({signature});
  }catch(error){
   if(error instanceof SolPreflightRejectedError){res.status(422).json({code:'preflight_rejected',error:error.message});return;}
-  res.status(409).json({error:'No se pudo enviar el pago a Solana Devnet'});
+  res.status(409).json({error:'Could not send the payment to Solana Devnet'});
  }});
  router.post('/sol/expired-absent',async(req,res)=>{try{
   if(!deps.sol){res.sendStatus(404);return;}const actor=await deps.actor(req);if(!actor.wallet){res.sendStatus(403);return;}
   const body=z.object({signature:z.string().min(80).max(90),blockhash:z.string().min(32).max(48)}).strict().parse(req.body);
   res.json({expiredAbsent:await deps.sol.expiredAbsent(body.signature,body.blockhash)});
- }catch{res.status(409).json({error:'No se pudo verificar el vencimiento del pago'});}});
+ }catch{res.status(409).json({error:'Could not verify the payment expiry'});}});
  router.post('/orders/:idempotencyKey/reconcile',async(req,res)=>{try{
   const actor=await deps.actor(req);if(!actor.wallet){res.sendStatus(403);return;}
   const id=key(actor.id,String(req.params.idempotencyKey));const order=await (deps.sol??deps.mock).getOrder(id);
   if(!order||order.wallet!==actor.wallet){res.sendStatus(404);return;}
   res.json(await deps.payments.reconcile(id));
- }catch{res.status(409).json({error:'Pago pendiente de verificación o conciliación'});}});
+ }catch{res.status(409).json({error:'Payment pending verification or reconciliation'});}});
  if(deps.read)router.get('/markets',marketReadHandler(deps.read.pool,deps.read.namespace,deps.chainMarketRead));
  router.post('/markets',async(req,res)=>{try{
   if(!deps.twitch){res.sendStatus(503);return;}
   const actor=await deps.actor(req),body=z.object({broadcaster:z.string().min(1).max(128),prediction:z.string().min(1).max(128),outcomes:z.array(z.string().min(1).max(128)).min(2).max(6),closesAt:z.iso.datetime(),timeoutAt:z.iso.datetime()}).strict().parse(req.body);
   if(!actor.isStreamer)throw new Error('Streamer approval required');
   await deps.twitch.register(actor,body);res.status(201).json({status:'registered'});
- }catch{res.status(400).json({error:'No se pudo registrar el mercado'});}});
+ }catch{res.status(400).json({error:'Could not register the market'});}});
  return router;
 }
 
@@ -110,7 +110,7 @@ export function plotRouter(deps:PlotRouterDependencies){
 export function marketReadHandler(pool:Pool,namespace:string,chainMarketRead?:PlotRouterDependencies['chainMarketRead'],channelOf?:(res:import('express').Response,broadcaster:string)=>{login:string}|null){
  return async (req:Request,res:import('express').Response)=>{try{
   const filter=z.string().regex(/^\d{1,40}$/).optional().safeParse(req.query.plotBroadcaster);
-  if(!filter.success){res.status(400).json({error:'Canal de Twitch inválido'});return;}
+  if(!filter.success){res.status(400).json({error:'Invalid Twitch channel'});return;}
   const {rows}=await pool.query(`SELECT broadcaster,broadcaster_login,broadcaster_name,prediction,title,outcomes,outcome_labels,phase,winner,closes_at,timeout_at
    FROM plot_private.plot_twitch_markets
    WHERE namespace=$1 AND ($2::text IS NULL OR (broadcaster=$2 AND prediction LIKE 'plot-%'))
@@ -121,5 +121,5 @@ export function marketReadHandler(pool:Pool,namespace:string,chainMarketRead?:Pl
    let login:string|null=m.broadcaster_login??null;if(!login&&channelOf)try{login=channelOf(res,m.broadcaster)?.login??null;}catch{/* Label only. */}
    return {id:`${m.broadcaster}:${m.prediction}`,broadcasterId:m.broadcaster,broadcasterLogin:login,broadcasterName:m.broadcaster_name??null,predictionId:m.prediction,marketIdentity:twitchMarketHash(m.broadcaster,m.prediction),title:m.title,options:m.outcomes.map((id:string)=>{const option=chain?.options.find(o=>o.id===id);return {id,label:m.outcome_labels?.[id]??null,stake:option?.stake??null,optionIndex:option?.optionIndex??null};}),twitchStatus:m.phase,winnerId:m.winner,chainStatus:chain?.chainStatus??null,streamerBps:chain?.streamerBps??null,treasuryBps:chain?.treasuryBps??null,streamerFee:chain?.streamerFee??null,treasuryFee:chain?.treasuryFee??null,closesAt:m.closes_at.toISOString(),timeoutAt:m.timeout_at.toISOString()};
   }));res.json({markets});
- }catch{res.status(503).json({error:'Mercados no disponibles'});}};
+ }catch{res.status(503).json({error:'Markets unavailable'});}};
 }

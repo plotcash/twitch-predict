@@ -20,10 +20,10 @@ type Offers={usdc:boolean;sol:Record<string,string>};
 
 /** Asks our server for a card top-up of what the wallet lacks for the package (server reads the balance). */
 export async function requestOnrampOrder(pack:NewPlotPackageId,receiptEmail:string|undefined,request:typeof fetch=fetch):Promise<OnrampOrder>{
- if(!receiptEmail)throw new Error('Necesitamos el email de tu cuenta para el recibo. Volvé a entrar con Google o email.');
+ if(!receiptEmail)throw new Error('We need your account email for the receipt. Sign in again with Google or email.');
  const response=await request('/api/onramp/orders',{method:'POST',headers:{'Content-Type':'application/json',Authorization:`Bearer ${token()??''}`},body:JSON.stringify({package:pack,receiptEmail})});
  const body=await response.json().catch(()=>({})) as Partial<OnrampOrder>&{error?:string};
- if(!response.ok||typeof body.orderId!=='string'||typeof body.clientSecret!=='string'||typeof body.amountUsd!=='string'||typeof body.amountUsdc!=='string')throw new Error(body.error??'No se pudo iniciar la carga con tarjeta.');
+ if(!response.ok||typeof body.orderId!=='string'||typeof body.clientSecret!=='string'||typeof body.amountUsd!=='string'||typeof body.amountUsdc!=='string')throw new Error(body.error??'Could not start the card top-up.');
  return {orderId:body.orderId,clientSecret:body.clientSecret,amountUsd:body.amountUsd,amountUsdc:body.amountUsdc};
 }
 
@@ -31,7 +31,7 @@ export async function requestOnrampOrder(pack:NewPlotPackageId,receiptEmail:stri
 export async function usdcBalance(request:typeof fetch=fetch):Promise<bigint>{
  const response=await request('/api/managed-wallet/usdc-balance',{headers:{accept:'application/json',Authorization:`Bearer ${token()??''}`}});
  const body=await response.json().catch(()=>null) as {units?:unknown}|null;
- if(!response.ok||typeof body?.units!=='string'||!/^[0-9]{1,20}$/.test(body.units))throw new Error('No se pudo consultar tu saldo de USDC.');
+ if(!response.ok||typeof body?.units!=='string'||!/^[0-9]{1,20}$/.test(body.units))throw new Error('Could not check your USDC balance.');
  return BigInt(body.units);
 }
 
@@ -67,13 +67,13 @@ function ManagedPurchaseActions({selected,managed,accountWallet,offered,checkout
  useEffect(()=>{if(wallet){const pending=loadTopUp(wallet);setTopUpState(pending);if(pending)setWaiting(true);}},[wallet]);
  const purchase=useMemo(()=>wallet&&client?new ManagedPurchaseClient(store,plotTransport(location.origin,async()=>token()??''),`${location.origin}|${wallet}`,wallet,client,'USDC',USDC_DEVNET):null,[wallet,client]);
  // On load, an ambiguous send (no signature) asks the provider first: it may be provably unsent.
- useEffect(()=>{let live=true;setLoaded(false);if(!purchase)return;void purchase.state().then(async value=>value?.stage==='submitted'&&!value.signature?await purchase.recover().catch(()=>value):value).then(value=>{if(live){setOrder(value);setLoaded(true);}}).catch(()=>{if(live)setError('No se pudo recuperar la compra pendiente.');});return()=>{live=false;};},[purchase]);
+ useEffect(()=>{let live=true;setLoaded(false);if(!purchase)return;void purchase.state().then(async value=>value?.stage==='submitted'&&!value.signature?await purchase.recover().catch(()=>value):value).then(value=>{if(live){setOrder(value);setLoaded(true);}}).catch(()=>{if(live)setError('Could not recover the pending purchase.');});return()=>{live=false;};},[purchase]);
  const usable=offered&&session&&!!wallet&&wallet===accountWallet&&!!purchase&&loaded;
  const active=!!order&&!['finalized','expired_absent'].includes(order.stage);
  useEffect(()=>{onLocked(active||busy||!!topUp);},[active,busy,topUp]);
  const payOnce=async(pack:NewPlotPackageId)=>{
   if(!purchase)return;
-  await purchase.start(crypto.randomUUID(),pack);const quoted=await purchase.quote();if(quoted.quote?.lamports!==PLOT_PACKAGES[pack].usdc)throw new Error('El precio recibido no coincide con el paquete.');await purchase.pay();await purchase.reconcile().catch(()=>{/* not final yet: the confirmation poller finishes it */});
+  await purchase.start(crypto.randomUUID(),pack);const quoted=await purchase.quote();if(quoted.quote?.lamports!==PLOT_PACKAGES[pack].usdc)throw new Error('The received price does not match the package.');await purchase.pay();await purchase.reconcile().catch(()=>{/* not final yet: the confirmation poller finishes it */});
  };
  // Nothing reached the network (expired or rejected confirmation): drop that order and try once more.
  const pay=async(pack:NewPlotPackageId)=>{
@@ -90,19 +90,19 @@ function ManagedPurchaseActions({selected,managed,accountWallet,offered,checkout
    // Not enough USDC: top up only the difference by card, then this same purchase resumes.
    if(await usdcBalance()<BigInt(PLOT_PACKAGES[selected].usdc)){setTopUp({order:await requestOnrampOrder(selected,managed.email),pack:selected,since:Date.now()});return;}
    await pay(selected);
-  }catch(e){setError(e instanceof Error?e.message:'No se pudo completar la compra.');}finally{setOrder(await purchase.state().catch(()=>null));setBusy(false);}
+  }catch(e){setError(e instanceof Error?e.message:'Could not complete the purchase.');}finally{setOrder(await purchase.state().catch(()=>null));setBusy(false);}
  };
  // While a top-up is open (or just closed), poll the on-chain balance and resume once it covers the package.
  useEffect(()=>{
   if(!topUp||!purchase)return;let live=true,timer:ReturnType<typeof setTimeout>|undefined;
   const tick=async()=>{
    if(!live)return;
-   if(Date.now()-topUp.since>WAIT_MS){setTopUp(null);setWaiting(false);setError('Todavía no llegó el USDC de la tarjeta. Cuando llegue, tocá Buy y la compra usa ese saldo.');return;}
+   if(Date.now()-topUp.since>WAIT_MS){setTopUp(null);setWaiting(false);setError('The card USDC has not arrived yet. When it does, tap Buy and the purchase will use that balance.');return;}
    const balance=await usdcBalance().catch(()=>null);
    if(!live)return;
    if(balance!==null&&balance>=BigInt(PLOT_PACKAGES[topUp.pack].usdc)){
     setTopUp(null);setWaiting(false);setBusy(true);setError('');
-    try{await pay(topUp.pack);}catch(e){setError(e instanceof Error?e.message:'No se pudo completar la compra.');}finally{setOrder(await purchase.state().catch(()=>null));setBusy(false);}
+    try{await pay(topUp.pack);}catch(e){setError(e instanceof Error?e.message:'Could not complete the purchase.');}finally{setOrder(await purchase.state().catch(()=>null));setBusy(false);}
     return;
    }
    timer=setTimeout(()=>void tick(),POLL_MS);
@@ -120,9 +120,9 @@ function ManagedPurchaseActions({selected,managed,accountWallet,offered,checkout
   const current=await purchase.state();
   if(current?.quote&&Date.now()>=Date.parse(current.quote.expiresAt)){await purchase.abandon();await pay(current.package as NewPlotPackageId);}
   else{await purchase.pay();await purchase.reconcile().catch(()=>{/* not final yet: the confirmation poller finishes it */});}
- }catch(e){setError(e instanceof Error?e.message:'No se pudo completar la compra.');}finally{setOrder(await purchase.state().catch(()=>null));setBusy(false);}};
+ }catch(e){setError(e instanceof Error?e.message:'Could not complete the purchase.');}finally{setOrder(await purchase.state().catch(()=>null));setBusy(false);}};
  // Ambiguous send: ask the provider again; with a signature, verify it on chain.
- const check=async()=>{if(!purchase||busy)return;setBusy(true);setError('');try{const value=await purchase.recover();if(value?.signature)await purchase.reconcile();else if(value?.stage==='submitted')setError('Crossmint todavía no confirma el envío. Esperá unos segundos y volvé a comprobar.');}catch(e){setError(e instanceof Error?e.message:'No se pudo comprobar el pago.');}finally{setOrder(await purchase.state().catch(()=>null));setBusy(false);}};
+ const check=async()=>{if(!purchase||busy)return;setBusy(true);setError('');try{const value=await purchase.recover();if(value?.signature)await purchase.reconcile();else if(value?.stage==='submitted')setError('Crossmint has not confirmed the transfer yet. Wait a few seconds and check again.');}catch(e){setError(e instanceof Error?e.message:'Could not check the payment.');}finally{setOrder(await purchase.state().catch(()=>null));setBusy(false);}};
  // A sent payment needs Solana finality twice (the USDC transfer, then the PLOT credit). Wait for
  // both without asking the viewer to press anything; offer a manual check only if it takes too long.
  const confirming=!!order?.signature&&['signed','submitted'].includes(order.stage);
@@ -140,8 +140,8 @@ function ManagedPurchaseActions({selected,managed,accountWallet,offered,checkout
   timer=setTimeout(()=>void tick(),CONFIRM_POLL_MS);
   return()=>{live=false;if(timer)clearTimeout(timer);};
  },[confirming,order?.signature,purchase]);
- const reconcile=async()=>{if(!purchase||busy)return;setBusy(true);setError('');try{await purchase.reconcile();}catch(e){setError(e instanceof Error?e.message:'El pago sigue pendiente.');}finally{setOrder(await purchase.state().catch(()=>null));setBusy(false);}};
- const cancel=async()=>{if(!purchase||busy)return;setBusy(true);try{await purchase.abandon();setOrder(null);setError('');}catch(e){setError(e instanceof Error?e.message:'No se pudo cancelar.');}finally{setBusy(false);}};
+ const reconcile=async()=>{if(!purchase||busy)return;setBusy(true);setError('');try{await purchase.reconcile();}catch(e){setError(e instanceof Error?e.message:'The payment is still pending.');}finally{setOrder(await purchase.state().catch(()=>null));setBusy(false);}};
+ const cancel=async()=>{if(!purchase||busy)return;setBusy(true);try{await purchase.abandon();setOrder(null);setError('');}catch(e){setError(e instanceof Error?e.message:'Could not cancel.');}finally{setBusy(false);}};
  const label=busy?'Processing…':selected?`Buy ${PLOT_PACKAGES[selected].plot} PLOT · ${usdc(selected)}`:'Buy points';
  return <>
   {topUp?<div className="funding-actions">
@@ -153,7 +153,7 @@ function ManagedPurchaseActions({selected,managed,accountWallet,offered,checkout
   :confirming?<><p role="status">Payment sent. Confirming your PLOT on Solana… this takes a few seconds.</p>{slow&&<Button type="button" variant="secondary" disabled={busy} onClick={()=>void reconcile()}>Check purchase</Button>}</>
   :order?.stage==='quoted'?<div className="funding-actions"><Button type="button" disabled={busy} onClick={()=>void retry()}>{busy?'Processing…':'Retry payment'}</Button><Button type="button" variant="secondary" disabled={busy} onClick={()=>void cancel()}>Cancel unsigned purchase</Button></div>
   :order&&['creating','pending'].includes(order.stage)?<Button type="button" disabled={busy} onClick={()=>void cancel()}>Cancel unsigned purchase</Button>
-  :<><p role="status">El envío está pendiente de revisión. No vuelvas a pagar hasta comprobarlo.</p>{order?.providerRef&&<Button type="button" disabled={busy} onClick={()=>void check()}>{busy?'Checking…':'Check purchase'}</Button>}</>}
+  :<><p role="status">The transfer is pending review. Do not pay again until it is checked.</p>{order?.providerRef&&<Button type="button" disabled={busy} onClick={()=>void check()}>{busy?'Checking…':'Check purchase'}</Button>}</>}
   {!offered&&<p role="status" className="funding-muted">PLOT purchases are not available yet.</p>}
   {offered&&!usable&&<p role="status" className="funding-muted">Sign in with Google or email to buy points with USDC.</p>}
   {offered&&usable&&!active&&!topUp&&<p className="funding-muted">If your wallet is short on USDC, you can pay by card.</p>}
@@ -182,7 +182,7 @@ export function PlotPurchaseExperience({managed,checkout}:{managed:Managed;check
  const busy=locked.usdc||locked.sol;
  const price=(id:NewPlotPackageId)=>method==='usdc'?usdc(id):offers.sol[id]?formatSol(offers.sol[id]):'Price unavailable';
  const lock=(m:Method)=>(value:boolean)=>setLocked(current=>current[m]===value?current:{...current,[m]:value});
- return <section className="phone-funding funding-page" aria-label="Tus puntos"><h2 className="funding-title">Tus puntos</h2><div className="funding-layout"><Glass className="funding-panel"><h2>Buy points</h2>
+ return <section className="phone-funding funding-page" aria-label="Your points"><h2 className="funding-title">Your points</h2><div className="funding-layout"><Glass className="funding-panel"><h2>Buy points</h2>
   <FundingPackages name="plot-package" selected={selected} onSelect={setSelected} disabled={busy} price={price}/>
   <fieldset className="funding-payment" disabled={busy}><legend>Pay with</legend>
    <label><input type="radio" name="plot-payment" value="usdc" checked={method==='usdc'} onChange={()=>setChosen('usdc')}/>USDC · Google or email</label>

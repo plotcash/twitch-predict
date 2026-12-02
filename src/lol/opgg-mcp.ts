@@ -31,6 +31,33 @@ export type LolMatch = {
   assists: number;
 };
 
+export type LolProfile = {
+  riotId: string;
+  region: LolRegion;
+  level: number | null;
+  iconUrl: string | null;
+  /** Current ranks by queue, e.g. { SOLORANKED: 'MASTER 1 · 637 LP' }. */
+  ranks: Record<string, string>;
+};
+
+export function toProfile(parsed: OpggValue, region: LolRegion): LolProfile {
+  const summoner = (parsed as { data?: { summoner?: Record<string, unknown> } })?.data?.summoner;
+  if (!summoner || typeof summoner.game_name !== 'string' || typeof summoner.tagline !== 'string') throw new Error('OP.GG no devolvió el perfil.');
+  const ranks: Record<string, string> = {};
+  for (const stat of Array.isArray(summoner.league_stats) ? summoner.league_stats as Array<{ game_type?: unknown; tier_info?: { tier?: unknown; division?: unknown; lp?: unknown } }> : []) {
+    const tier = stat.tier_info?.tier;
+    if (typeof stat.game_type !== 'string' || typeof tier !== 'string') continue;
+    const apex = ['MASTER', 'GRANDMASTER', 'CHALLENGER'].includes(tier);
+    ranks[stat.game_type] = `${tier}${!apex && stat.tier_info?.division ? ` ${stat.tier_info.division}` : ''}${typeof stat.tier_info?.lp === 'number' ? ` · ${stat.tier_info.lp} LP` : ''}`;
+  }
+  return {
+    riotId: `${summoner.game_name}#${summoner.tagline}`, region,
+    level: typeof summoner.level === 'number' ? summoner.level : null,
+    iconUrl: typeof summoner.profile_image_url === 'string' ? summoner.profile_image_url : null,
+    ranks,
+  };
+}
+
 export function parseRiotId(input: string): RiotId {
   const match = /^\s*([^#]{3,16})#([^#\s]{2,5})\s*$/u.exec(input);
   if (!match) throw new Error('Riot ID inválido: usá el formato Nombre#TAG.');
@@ -153,6 +180,21 @@ export class OpggMcpClient {
       ],
     });
     return toMatches(parsed, player);
+  }
+
+  /** Confirms a Riot ID exists and returns what the operator needs to recognize it. */
+  async profile(player: RiotId, region: LolRegion): Promise<LolProfile> {
+    let parsed: OpggValue;
+    try {
+      parsed = await this.callTool('lol_get_summoner_profile', {
+        game_name: player.gameName, tag_line: player.tagLine, region,
+        desired_output_fields: ['data.summoner.{game_name,tagline,level,profile_image_url}', 'data.summoner.league_stats[].{game_type}', 'data.summoner.league_stats[].tier_info.{tier,division,lp}'],
+      });
+    } catch (error) {
+      if (/not found/i.test((error as Error).message)) throw new Error(`No encontramos ${player.gameName}#${player.tagLine} en ${region}.`, { cause: error });
+      throw error;
+    }
+    return toProfile(parsed, region);
   }
 
   async callTool(name: string, args: Record<string, unknown>): Promise<OpggValue> {

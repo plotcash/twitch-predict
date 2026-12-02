@@ -12,7 +12,7 @@ npm run build
 npm run dev:byte
 ```
 
-Portless informa la URL estable `twitch-predict-byte.localhost` con el puerto de su proxy. En este equipo es `http://twitch-predict-byte.localhost:1356/byte`. El comando observa cambios de código y de `.env`; el modo puntos anterior conserva `npm run dev`. `MARKET_MODE=byte` sirve el panel de Plot directamente en `/`; `/byte` conserva acceso compatible.
+La interfaz propia de Byte (`/byte`) se retiró: esa ruta redirige a `/app`. Los endpoints `/api/byte` siguen disponibles en el servidor; el recorrido de abajo describe la interfaz anterior y queda como referencia.
 
 Variables:
 
@@ -22,7 +22,7 @@ Variables:
 | `BYTE_BASE_URL` | API de byte. Predeterminado: `https://app.bytearena.fun`. |
 | `BYTE_RPC_URL` | RPC de Solana devnet, usado por un proxy del backend para no exponer credenciales del proveedor. El público puede devolver 429; se puede configurar otro proveedor de devnet. |
 | `BYTE_OPERATOR_WALLETS` | Direcciones operadoras separadas por comas. Vacío habilita el operador local mediante el bridge ya existente. |
-| `MARKET_MODE` | `byte` abre la aplicación de mercados; `offchain` conserva la POC de puntos. |
+| `MARKET_MODE` | `devnet` habilita en el servidor los mercados de byte en Solana devnet (`byte` sigue aceptándose como nombre anterior). Solo cambia lo que devuelve el servidor: `/app` siempre sirve la app actual. |
 | `DATA_DIR` | Almacenamiento local; predeterminado `data` de este checkout. |
 | `APP_ENV_FILE` | Ruta alternativa de entorno. Vacío impide cargar `.env`, usado por las pruebas aisladas. |
 

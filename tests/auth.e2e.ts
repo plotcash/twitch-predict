@@ -1,6 +1,5 @@
 import {test,expect,type Page} from '@playwright/test';
 import {phantomProvider,testWallet,signIn} from './fixtures/phantom.js';
-test.skip(process.env.MARKET_MODE==='solana','Offchain entry');
 test('Phantom login resolves to the same Plot account in a fresh browser context',async({page,browser})=>{
   const wallet=testWallet();
   const login=async(entry:Page)=>{

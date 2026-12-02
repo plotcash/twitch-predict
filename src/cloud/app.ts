@@ -314,8 +314,9 @@ export function cloudApp(documents:Documents,env:NodeJS.ProcessEnv=process.env,p
   app.get('/overlay/:platform/:login',(_req,res)=>res.sendFile('streamer.html',{root:webRoot}));
   app.get(['/','/landing','/landing.html'],(_req,res)=>{res.set('Referrer-Policy','same-origin');res.sendFile('landing.html',{root:webRoot});});
   app.get('/wallet.html',(_req,res)=>res.redirect('/app#balance'));
-  app.get('/byte',(_req,res)=>res.sendFile('byte.html',{root:webRoot}));
-  app.get(['/app','/app.html'],(_req,res)=>res.sendFile(env.MARKET_MODE==='byte'&&env.POINTS_PAYMENTS_ENABLED!=='true'?'byte.html':appHtml,{root:webRoot}));
+  // The former Byte page is gone; keep old links working, as vercel.json does.
+  app.get(['/byte','/byte.html'],(_req,res)=>res.redirect(301,'/app'));
+  app.get(['/app','/app.html'],(_req,res)=>res.sendFile(appHtml,{root:webRoot}));
   app.use(express.static(webRoot,{index:false}));
  }
  app.use((_req,res)=>res.status(404).json({error:'Ruta no disponible'}));

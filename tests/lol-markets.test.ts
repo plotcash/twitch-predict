@@ -53,14 +53,16 @@ const match = (over: Partial<LolMatch> & { id: string; start: number }): LolMatc
   const lengthSeconds = over.lengthSeconds ?? 1800;
   return { gameType: 'SOLORANKED', result: 'WIN', champion: 'Ahri', kills: 7, deaths: 2, assists: 5, lengthSeconds, startedAt: new Date(min(over.start)), endedAt: new Date(min(over.start) + lengthSeconds * 1000), ...over };
 };
-const link = (over: Partial<LolLink> = {}): LolLink => ({ channel: 'streamer', riotId: 'Meph#LAS', region: 'LAS', windowSeconds: 600, queues: ['SOLORANKED', 'FLEXRANKED'], linkedAt: new Date(T0).toISOString(), history: [], ...over });
+const link = (over: Partial<LolLink> = {}): LolLink => ({ channel: 'streamer', accounts: [{ riotId: 'Meph#LAS', region: 'LAS' }], autoOpen: true, live: [], windowSeconds: 600, queues: ['SOLORANKED', 'FLEXRANKED'], linkedAt: new Date(T0).toISOString(), history: [], ...over });
 
-function deps(live: LiveStatus | Error, matches: LolMatch[] = []) {
-  const calls = { history: 0 };
+/** `live` applies to every account, or per Riot game name when given a map. */
+function deps(live: LiveStatus | Error | Record<string, LiveStatus | Error>, matches: LolMatch[] | Record<string, LolMatch[]> = []) {
+  const calls = { history: 0, historyFor: [] as string[] };
+  const pick = <T,>(value: T | Record<string, T>, name: string): T => value && typeof value === 'object' && !('inGame' in (value as object)) && !(value instanceof Error) && !Array.isArray(value) ? (value as Record<string, T>)[name] : value as T;
   return {
     calls,
-    live: { status: async () => { if (live instanceof Error) throw live; return live; } },
-    history: { recentMatches: async () => { calls.history++; return matches; } },
+    live: { status: async (player: { gameName: string }) => { const v = pick(live, player.gameName); if (v instanceof Error) throw v; return v as LiveStatus; } },
+    history: { recentMatches: async (player: { gameName: string }) => { calls.history++; calls.historyFor.push(player.gameName); return pick(matches, player.gameName) ?? []; } },
   };
 }
 async function opened() { return advance(link(), deps(notInGame), min(0)); }
@@ -89,7 +91,7 @@ test('cancels when the game started before the market opened', async () => {
   const open = await opened();
   const result = await advance(open, deps(inGame('g0', -1)), min(1));
   assert.equal(result.round?.status, 'CANCELED');
-  assert.match(result.round!.reason!, /ya había empezado/);
+  assert.match(result.round!.reason!, /ya estaba en partida/);
 });
 
 test('locks when the window ends and refunds if no game starts in the grace period', async () => {
@@ -151,8 +153,8 @@ test('a viewer bets on the market, the game ends, and the winner is paid in poin
     let history: LolMatch[] = [];
     const lol = new LolMarkets(dir, { live: { status: async () => live }, history: { recentMatches: async () => history }, publish: p => points.accept(p), now: () => now });
     await lol.load();
-    await lol.link({ channel: 'StreamerLoL', riotId: 'Meph#LAS', region: 'las' });
-    await assert.rejects(lol.link({ channel: 'x', riotId: 'sin-tag', region: 'LAS' }), /Riot ID/);
+    await lol.saveLink({ channel: 'StreamerLoL', accounts: [{ riotId: 'Meph#LAS', region: 'las' }] });
+    await assert.rejects(lol.saveLink({ channel: 'x', accounts: [{ riotId: 'sin-tag', region: 'LAS' }] }), /Riot ID/);
 
     await lol.tick();
     const market = points.markets().find(m => m.prediction.id.startsWith('lol-'))!;
@@ -202,8 +204,8 @@ test('one streamer whose OP.GG call hangs does not freeze the others', async () 
       deadlineMs: 50,
     });
     await lol.load();
-    await lol.link({ channel: 'stuck', riotId: 'Stuck#KR1', region: 'KR' });
-    await lol.link({ channel: 'fine', riotId: 'Fine#KR1', region: 'KR' });
+    await lol.saveLink({ channel: 'stuck', accounts: [{ riotId: 'Stuck#KR1', region: 'KR' }] });
+    await lol.saveLink({ channel: 'fine', accounts: [{ riotId: 'Fine#KR1', region: 'KR' }] });
     await lol.tick();
     assert.deepEqual(published, ['fine']);
     const byChannel = Object.fromEntries(lol.links().map(l => [l.channel, l]));
@@ -212,4 +214,122 @@ test('one streamer whose OP.GG call hangs does not freeze the others', async () 
     assert.match(byChannel.stuck.lastError!, /tardó más de/);
     assert.match(errors.join('\n'), /stuck/);
   } finally { console.error = original; await rm(dir, { recursive: true }); }
+});
+
+// ---------------------------------------------------------------------------
+// Several Riot accounts per channel and operator controls
+// ---------------------------------------------------------------------------
+
+const twoAccounts = (over: Partial<LolLink> = {}) => link({ accounts: [{ riotId: 'Main#LAS', region: 'LAS' }, { riotId: 'Smurf#LAS', region: 'LAS' }], ...over });
+
+test('with several accounts: opens only when all are out, and the first ranked on any of them decides', async () => {
+  assert.equal((await advance(twoAccounts(), deps({ Main: notInGame, Smurf: inGame('s0', -2, 'ARAM') }), min(0))).round, undefined, 'an ARAM on the smurf keeps the market closed');
+  assert.equal((await advance(twoAccounts(), deps({ Main: notInGame, Smurf: new Error('timeout') }), min(0))).round, undefined, 'one unknown account: never guess');
+  const open = await advance(twoAccounts(), deps(notInGame), min(0));
+  assert.equal(open.round?.status, 'ACTIVE');
+
+  const locked = await advance(open, deps({ Main: notInGame, Smurf: inGame('s1', 4) }), min(4));
+  assert.equal(locked.round?.riotId, 'Smurf#LAS');
+  assert.equal(locked.round?.gameId, 's1');
+  assert.equal(locked.live.find(l => l.riotId === 'Smurf#LAS')?.inGame, true);
+
+  const history = deps({ Main: notInGame, Smurf: notInGame }, { Smurf: [match({ id: 's1', start: 4, result: 'LOSE' })], Main: [] });
+  const resolved = await advance(locked, history, min(40));
+  assert.equal(resolved.round?.winningOutcomeId, 'lose');
+  assert.deepEqual(history.calls.historyFor, ['Smurf'], 'the result is read from the account that played');
+});
+
+test('auto-open off waits for the operator', async () => {
+  assert.equal((await advance(link({ autoOpen: false }), deps(notInGame), min(0))).round, undefined);
+});
+
+async function operatorFixture(live: () => LiveStatus | Record<string, LiveStatus>) {
+  const dir = await mkdtemp(`${tmpdir()}/lol-operator-`);
+  const published: Array<{ id: string; status: string; winningOutcomeId?: string | null }> = [];
+  let now = min(0);
+  const lookups: string[] = [];
+  const base = deps(notInGame);
+  const lol = new LolMarkets(dir, {
+    live: { status: async (player) => { const v = live(); return ('inGame' in v ? v : (v as Record<string, LiveStatus>)[player.gameName]) as LiveStatus; } },
+    history: base.history,
+    profiles: { profile: async (player, region) => { lookups.push(player.gameName); if (player.gameName === 'Ghost') throw new Error('No encontramos Ghost#LAS en LAS.'); return { riotId: `${player.gameName}#${player.tagLine.toUpperCase()}`, region, level: 300, iconUrl: null, ranks: { SOLORANKED: 'DIAMOND 2 · 40 LP' } }; } },
+    publish: async p => { published.push({ id: p.id, status: p.status, winningOutcomeId: p.winningOutcomeId }); },
+    now: () => now,
+  });
+  await lol.load();
+  return { dir, lol, published, lookups, advanceTo: (ms: number) => { now = ms; } };
+}
+
+test('operator opens, closes and cancels; the deadline for a game starts at the manual close', async () => {
+  let live: LiveStatus = notInGame;
+  const f = await operatorFixture(() => live);
+  try {
+    await f.lol.saveLink({ channel: 'Canal', displayName: 'El Canal', autoOpen: false, accounts: [{ riotId: 'Main#las', region: 'LAS' }] });
+    assert.equal(f.lol.links()[0].accounts[0].riotId, 'Main#LAS', 'Riot ID normalized from OP.GG');
+    assert.equal(f.lol.links()[0].accounts[0].profile?.ranks.SOLORANKED, 'DIAMOND 2 · 40 LP');
+
+    live = inGame('g0', -1);
+    await assert.rejects(f.lol.operate('canal', 'open'), /está en partida/);
+    live = notInGame;
+    const opened = await f.lol.operate('canal', 'open');
+    assert.equal(opened.round?.openedBy, 'operator');
+    await assert.rejects(f.lol.operate('canal', 'open'), /Ya hay un mercado/);
+
+    f.advanceTo(min(2));
+    const closed = await f.lol.operate('canal', 'lock');
+    assert.equal(closed.round?.status, 'LOCKED');
+    assert.equal(closed.round?.closedBy, 'operator');
+    await assert.rejects(f.lol.operate('canal', 'lock'), /ya están cerradas/);
+
+    f.advanceTo(min(2) + START_GRACE_MS);
+    await f.lol.tick();
+    assert.equal(f.lol.links()[0].round?.status, 'CANCELED', '15 min after the manual close, not the 10 min window');
+
+    await f.lol.operate('canal', 'open');
+    const cancelled = await f.lol.operate('canal', 'cancel');
+    assert.equal(cancelled.round?.status, 'CANCELED');
+    assert.match(cancelled.round!.reason!, /operador/);
+    assert.deepEqual(f.published.map(p => p.status), ['ACTIVE', 'LOCKED', 'CANCELED', 'ACTIVE', 'CANCELED']);
+    assert.equal(f.lol.links()[0].history[0].status, 'CANCELED', 'reopening archived the previous round');
+
+    await f.lol.setAutoOpen('canal', true);
+    assert.equal(f.lol.links()[0].autoOpen, true);
+  } finally { await rm(f.dir, { recursive: true }); }
+});
+
+test('linking validates accounts, rejects duplicates and protects the account in play', async () => {
+  let live: LiveStatus = notInGame;
+  const f = await operatorFixture(() => live);
+  try {
+    await assert.rejects(f.lol.saveLink({ channel: 'a', accounts: [{ riotId: 'Ghost#LAS', region: 'LAS' }] }), /No encontramos/);
+    await assert.rejects(f.lol.saveLink({ channel: 'a', accounts: [{ riotId: 'Main#LAS', region: 'LAS' }, { riotId: 'main#las', region: 'LAS' }] }), /repetida/);
+    await f.lol.saveLink({ channel: 'a', accounts: [{ riotId: 'Main#LAS', region: 'LAS' }] });
+    await assert.rejects(f.lol.saveLink({ channel: 'b', accounts: [{ riotId: 'MAIN#LAS', region: 'LAS' }] }), /ya está vinculada a @a/);
+
+    await f.lol.saveLink({ channel: 'a', accounts: [{ riotId: 'Main#LAS', region: 'LAS' }, { riotId: 'Smurf#LAS', region: 'LAS' }] });
+    assert.deepEqual(f.lookups, ['Ghost', 'Main', 'Smurf'], 'duplicates fail before OP.GG, and linked accounts are not looked up again');
+    await f.lol.tick();
+    f.advanceTo(min(1));
+    live = inGame('g1', 1);
+    await f.lol.tick();
+    assert.equal(f.lol.links()[0].round?.gameId, 'g1');
+    await assert.rejects(f.lol.saveLink({ channel: 'a', accounts: [{ riotId: 'Smurf#LAS', region: 'LAS' }] }), /No se puede quitar Main#LAS/);
+    await f.lol.saveLink({ channel: 'a', accounts: [{ riotId: 'Main#LAS', region: 'LAS' }] });
+    assert.equal(f.lol.links()[0].round?.gameId, 'g1', 'editing keeps the round in progress');
+  } finally { await rm(f.dir, { recursive: true }); }
+});
+
+test('migrates version 1 state (one Riot ID per channel)', async () => {
+  const dir = await mkdtemp(`${tmpdir()}/lol-migrate-`);
+  try {
+    const { writeFile } = await import('node:fs/promises');
+    await writeFile(`${dir}/lol-markets.json`, JSON.stringify({ version: 1, links: { old: { channel: 'old', riotId: 'Meph#LAS', region: 'LAS', windowSeconds: 1800, queues: ['SOLORANKED'], linkedAt: new Date(T0).toISOString(), history: [{ predictionId: 'lol-x', createdAt: new Date(T0).toISOString(), windowSeconds: 1800, status: 'RESOLVED', winningOutcomeId: 'win' }] } } }));
+    const lol = new LolMarkets(dir, { ...deps(notInGame), publish: async () => {} });
+    await lol.load();
+    const [migrated] = lol.links();
+    assert.deepEqual(migrated.accounts, [{ riotId: 'Meph#LAS', region: 'LAS' }]);
+    assert.equal(migrated.autoOpen, true);
+    assert.equal(migrated.history[0].openedBy, 'auto');
+    assert.equal('riotId' in migrated, false);
+  } finally { await rm(dir, { recursive: true }); }
 });

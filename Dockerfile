@@ -9,7 +9,6 @@ COPY scripts ./scripts
 COPY tsconfig.json ./
 COPY migrations ./migrations
 COPY public ./public
-COPY legacy-public ./legacy-public
 RUN npm run build
 
 FROM node:24-bookworm-slim

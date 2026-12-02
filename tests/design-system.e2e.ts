@@ -1,5 +1,4 @@
 import {test,expect} from '@playwright/test';
-test.skip(process.env.MARKET_MODE==='solana','Offchain UI');
 test('catalog uses the shared market, validates input, supports dialog keyboard flow, and never sends a transaction',async({page})=>{
  const mutations:string[]=[];page.on('request',r=>{if(r.method()==='POST')mutations.push(r.url());});
  await page.goto('/components.html');await page.evaluate(()=>document.fonts.ready);

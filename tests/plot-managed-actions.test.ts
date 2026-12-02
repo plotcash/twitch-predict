@@ -182,8 +182,8 @@ test('an unsigned intent the wallet provider never sent is marked failed instead
  assert.equal((await intent.reconcile()).stage,'failed');
 });
 
-test('an unsigned intent past its window and blockhash lifetime is dropped; a recent one keeps waiting',async()=>{
- const old=await unsignedIntent({expiresAt:Date.now()-10*60_000});assert.equal((await old.reconcile()).stage,'expired_absent');
+test('an intent with an unknown submission outcome stays pending even after expiry',async()=>{
+ const old=await unsignedIntent({expiresAt:Date.now()-10*60_000});assert.equal((await old.reconcile()).stage,'submitting');
  const recent=await unsignedIntent({expiresAt:Date.now()-30_000});assert.equal((await recent.reconcile()).stage,'submitting');
 });
 
@@ -197,10 +197,13 @@ async function rentHarness(options:{balance:number;floor?:number;grants?:{person
  const {Keypair,PublicKey,TransactionInstruction,Transaction}=await import('@solana/web3.js');
  const owner=Keypair.generate().publicKey.toBase58(),programKey=new PublicKey(program),payer=Keypair.generate();
  const sent:bigint[]=[],inserted:unknown[][]=[];
+ let grant:Record<string,unknown>|undefined, failConfirmation=false, failBroadcast=false, landed=false;
  const query=async(sql:string,params:unknown[]=[])=>{
   if(sql.includes('FROM plot_managed_intents WHERE user_id'))return {rowCount:0,rows:[]};
+  if(sql.startsWith('SELECT * FROM plot_managed_rent_grants'))return {rowCount:grant?1:0,rows:grant?[grant]:[]};
   if(sql.includes('FROM plot_managed_rent_grants')){const g=options.grants??{personal:'0',global:'0',grantsPersonal:0,grantsGlobal:0};return {rows:[{personal:g.personal,global:g.global,grants_personal:g.grantsPersonal,grants_global:g.grantsGlobal}]};}
-  if(sql.startsWith('INSERT INTO plot_managed_rent_grants')){inserted.push(params);return {rows:[]};}
+  if(sql.startsWith('INSERT INTO plot_managed_rent_grants')){inserted.push(params);grant={wallet:params[1],lamports:params[2],signature:params[3],request_hash:params[5],transaction_bytes:params[6],blockhash:params[7],last_valid_block_height:params[8],status:'reserved'};return {rows:[grant]};}
+  if(sql.startsWith('UPDATE plot_managed_rent_grants')){if(grant)grant.status='confirmed';return {rows:[]};}
   if(sql.includes('INSERT INTO plot_managed_intents'))return {rows:[{id:'intent',instruction:'AQ==',accounts:[],status:'prepared',expires_at:new Date(Date.now()+60000),program_id:program}]};
   return {rows:[]};
  };
@@ -208,14 +211,15 @@ async function rentHarness(options:{balance:number;floor?:number;grants?:{person
  const connection={
   getBalance:async()=>options.balance,getMinimumBalanceForRentExemption:async()=>options.floor??329600,
   getLatestBlockhash:async()=>({blockhash:'11111111111111111111111111111111',lastValidBlockHeight:1}),
-  sendRawTransaction:async(raw:Buffer)=>{const tx=Transaction.from(raw);sent.push(tx.instructions[0].data.readBigUInt64LE(4));return '5'.repeat(88);},
-  confirmTransaction:async()=>({value:{err:null}}),
+  getSignatureStatuses:async()=>({value:[landed?{err:null,confirmationStatus:'confirmed'}:null]}),getBlockHeight:async()=>0,
+  sendRawTransaction:async(raw:Buffer)=>{if(failBroadcast){failBroadcast=false;throw new Error('broadcast unavailable');}const tx=Transaction.from(raw);sent.push(tx.instructions[0].data.readBigUInt64LE(4));return '5'.repeat(88);},
+  confirmTransaction:async()=>{landed=true;if(failConfirmation){failConfirmation=false;throw new Error('connection lost');}return {value:{err:null}};},
  };
  const build=async()=>({transaction:{instructions:[new TransactionInstruction({programId:programKey,keys:[{pubkey:new PublicKey(owner),isSigner:true,isWritable:true}],data:Buffer.from([1])})]},rentLamports:566500n,newAccounts:1,lastValidBlockHeight:1});
  const policy={maxRent:2_000_000n,maxPerUser:5_000_000n,maxGlobal:50_000_000n,maxAccountsPerUser:5,maxAccountsGlobal:50};
  const service=new ManagedIntents(pool as never,build as never,connection as never,programKey,undefined,{payer,policy});
  const prepare=()=>service.prepare({userId:'user',idempotencyKey:'key',wallet:owner,operation:'place_prediction',parameters:{marketIdentity:'a'.repeat(64),option:0,amount:'1',sequence:'0'}});
- return {prepare,sent,inserted};
+ return {prepare,sent,inserted,failNextConfirmation:()=>{failConfirmation=true;},failNextBroadcast:()=>{failBroadcast=true;}};
 }
 
 test('an empty managed wallet gets exactly the position rent plus the rent-exempt floor',async()=>{
@@ -231,6 +235,20 @@ test('a wallet that already covers the rent is not topped up, and a partial bala
 test('rent top-ups stop at the sponsor per-user limit and nothing is sent',async()=>{
  const h=await rentHarness({balance:0,grants:{personal:'4800000',global:'4800000',grantsPersonal:1,grantsGlobal:1}});
  await assert.rejects(h.prepare(),/Sponsor rent limit reached/);assert.deepEqual(h.sent,[]);
+});
+
+test('a confirmed top-up is recovered after the confirmation response is lost',async()=>{
+ const h=await rentHarness({balance:0});h.failNextConfirmation();
+ await assert.rejects(h.prepare(),/connection lost/);
+ await h.prepare();
+ assert.equal(h.sent.length,1);assert.equal(h.inserted.length,1);
+});
+
+test('a reserved top-up is reused if broadcast fails',async()=>{
+ const h=await rentHarness({balance:0});h.failNextBroadcast();
+ await assert.rejects(h.prepare(),/broadcast unavailable/);
+ await h.prepare();
+ assert.equal(h.sent.length,1);assert.equal(h.inserted.length,1);
 });
 
 test('managed intent schema is installed transactionally in the sponsor pool',async()=>{

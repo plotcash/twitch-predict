@@ -150,10 +150,6 @@ export class ManagedIntentClient {
     const map:Record<string,IntentState['stage']>={prepared:'prepared',confirmed:'confirmed',failed:'failed',expired_absent:'expired_absent'};
     // A transaction may already have been broadcast even if the server never
     // received its signature. A server-side "prepared" is not proof of absence.
-    // A server-side "prepared" is not proof of absence while the transaction could still land. Once the
-    // intent is past its window (plus the blockhash lifetime) with no signature anywhere, it never will.
-    const lapsed=typeof response.expiresAt==='string'&&Date.parse(response.expiresAt)+120_000<Date.now();
-    if(response.status==='prepared'&&!state.signature&&!response.signature&&lapsed){state.stage='expired_absent';await this.save(state);return state;}
     state.stage=response.status==='prepared'?'submitting':map[response.status]??'submitted';await this.save(state);return state;
   });}
 }

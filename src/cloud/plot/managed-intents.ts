@@ -1,5 +1,6 @@
 import {createHash,randomUUID} from 'node:crypto';
 import {readFileSync} from 'node:fs';
+import bs58 from 'bs58';
 import {PublicKey,SystemProgram,Transaction,type Connection,type Keypair,type VersionedTransactionResponse} from '@solana/web3.js';
 import {compiledExecution} from './swig-execution.js';
 import type {Pool} from 'pg';
@@ -72,7 +73,7 @@ export class ManagedIntents {
     if(!instruction.programId.equals(this.program))throw new Error('Program not allowed');
     const accounts=instruction.keys.map(key=>({pubkey:key.pubkey.toBase58(),isSigner:key.isSigner,isWritable:key.isWritable}));
     if(!accounts.some(account=>account.pubkey===wallet&&account.isSigner))throw new Error('Wallet is not a signer');
-    if(request.operation==='place_prediction'&&built.newAccounts>0)await this.fundRent(request.userId,wallet,built.rentLamports);
+    if(request.operation==='place_prediction'&&built.newAccounts>0)await this.fundRent(request.userId,request.idempotencyKey,requestHash,wallet,built.rentLamports);
     const data=instruction.data.toString('base64'),id=randomUUID();
     const row=await this.pool.query(`INSERT INTO plot_managed_intents(id,user_id,idempotency_key,request_hash,wallet,operation,program_id,instruction,accounts,created_at,expires_at,status)
       VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,now(),now()+($10 * interval '1 millisecond'),'prepared') RETURNING *`,
@@ -126,29 +127,52 @@ export class ManagedIntents {
    * Crossmint wallets start with 0 SOL: send exactly what leaves the wallet rent-exempt (or empty)
    * after the position is paid, within the sponsor's per-user and global limits.
    */
-  private async fundRent(userId:string,wallet:string,rent:bigint){
+  private async fundRent(userId:string,key:string,requestHash:string,wallet:string,rent:bigint){
     if(rent<=0n)return;
     const funding=this.rentFunding;if(!funding)throw new Error('Managed rent funding is not configured');
     if(rent>funding.policy.maxRent)throw new Error('Position rent above sponsor policy');
     const owner=new PublicKey(wallet);
-    const [balance,floor]=await Promise.all([this.connection.getBalance(owner,'confirmed'),this.connection.getMinimumBalanceForRentExemption(0,'confirmed')]);
-    const have=BigInt(balance),min=BigInt(floor),left=have-rent;
-    if(have>=rent&&(left===0n||left>=min))return;
-    const grant=rent+min-have;
-    await this.locked(async client=>{
-      await client.query('SELECT pg_advisory_xact_lock(173918, 3)');
-      const usage=await client.query(`SELECT COALESCE(SUM(lamports),0)::text AS global,COALESCE(SUM(lamports) FILTER (WHERE user_id=$1),0)::text AS personal,
-        COUNT(*)::int AS grants_global,(COUNT(*) FILTER (WHERE user_id=$1))::int AS grants_personal FROM plot_managed_rent_grants`,[userId]);
-      const row=usage.rows[0];
-      if(BigInt(row.personal)+grant>funding.policy.maxPerUser||BigInt(row.global)+grant>funding.policy.maxGlobal||row.grants_personal+1>funding.policy.maxAccountsPerUser||row.grants_global+1>funding.policy.maxAccountsGlobal)throw new Error('Sponsor rent limit reached');
-      const lifetime=await this.connection.getLatestBlockhash('confirmed');
-      const transfer=new Transaction({feePayer:funding.payer.publicKey,recentBlockhash:lifetime.blockhash}).add(SystemProgram.transfer({fromPubkey:funding.payer.publicKey,toPubkey:owner,lamports:grant}));
-      transfer.sign(funding.payer);
-      const signature=await this.connection.sendRawTransaction(transfer.serialize(),{preflightCommitment:'confirmed'});
-      const confirmed=await this.connection.confirmTransaction({signature,...lifetime},'confirmed');
-      if(confirmed.value.err)throw new Error('Rent top-up failed');
-      await client.query('INSERT INTO plot_managed_rent_grants(user_id,wallet,lamports,signature) VALUES($1,$2,$3,$4)',[userId,wallet,grant.toString(),signature]);
-    });
+    const client=await this.pool.connect();
+    try{
+      // Keep the lock across reservation, broadcast and confirmation. The reservation
+      // commits before broadcast so a crash can never erase a transfer from the limits.
+      await client.query('SELECT pg_advisory_lock(173918, 3)');
+      let existing=await client.query('SELECT * FROM plot_managed_rent_grants WHERE user_id=$1 AND idempotency_key=$2',[userId,key]);
+      if(existing.rowCount){
+        const row=existing.rows[0];
+        if(row.request_hash!==requestHash||row.wallet!==wallet)throw new Error('Idempotency conflict');
+        if(row.status==='confirmed')return;
+      }else{
+        const [balance,floor]=await Promise.all([this.connection.getBalance(owner,'confirmed'),this.connection.getMinimumBalanceForRentExemption(0,'confirmed')]);
+        const have=BigInt(balance),min=BigInt(floor),left=have-rent;
+        if(have>=rent&&(left===0n||left>=min))return;
+        const grant=rent+min-have;
+        const usage=await client.query(`SELECT COALESCE(SUM(lamports),0)::text AS global,COALESCE(SUM(lamports) FILTER (WHERE user_id=$1),0)::text AS personal,
+          COUNT(*)::int AS grants_global,(COUNT(*) FILTER (WHERE user_id=$1))::int AS grants_personal FROM plot_managed_rent_grants`,[userId]);
+        const row=usage.rows[0];
+        if(BigInt(row.personal)+grant>funding.policy.maxPerUser||BigInt(row.global)+grant>funding.policy.maxGlobal||row.grants_personal+1>funding.policy.maxAccountsPerUser||row.grants_global+1>funding.policy.maxAccountsGlobal)throw new Error('Sponsor rent limit reached');
+        const lifetime=await this.connection.getLatestBlockhash('confirmed');
+        const transfer=new Transaction({feePayer:funding.payer.publicKey,recentBlockhash:lifetime.blockhash}).add(SystemProgram.transfer({fromPubkey:funding.payer.publicKey,toPubkey:owner,lamports:grant}));
+        transfer.sign(funding.payer);
+        const signature=bs58.encode(transfer.signature!);
+        existing=await client.query(`INSERT INTO plot_managed_rent_grants(user_id,wallet,lamports,signature,idempotency_key,request_hash,transaction_bytes,blockhash,last_valid_block_height,status)
+          VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,'reserved') RETURNING *`,[userId,wallet,grant.toString(),signature,key,requestHash,transfer.serialize().toString('base64'),lifetime.blockhash,lifetime.lastValidBlockHeight]);
+      }
+      const row=existing.rows[0];
+      const found=await this.connection.getSignatureStatuses([row.signature],{searchTransactionHistory:true});
+      const status=found.value[0];
+      if(status?.err)throw new Error('Rent top-up failed');
+      if(!status || !['confirmed','finalized'].includes(status.confirmationStatus??'')){
+        if(!status && await this.connection.getBlockHeight('finalized')>Number(row.last_valid_block_height))throw new Error('Rent top-up expired; reconciliation required');
+        await this.connection.sendRawTransaction(Buffer.from(row.transaction_bytes,'base64'),{preflightCommitment:'confirmed'});
+        const confirmed=await this.connection.confirmTransaction({signature:row.signature,blockhash:row.blockhash,lastValidBlockHeight:Number(row.last_valid_block_height)},'confirmed');
+        if(confirmed.value.err)throw new Error('Rent top-up failed');
+      }
+      await client.query("UPDATE plot_managed_rent_grants SET status='confirmed' WHERE signature=$1",[row.signature]);
+    }finally{
+      await client.query('SELECT pg_advisory_unlock(173918, 3)').catch(()=>{});
+      client.release();
+    }
   }
   private async locked<T>(work:(client:import('pg').PoolClient)=>Promise<T>):Promise<T>{
     const client=await this.pool.connect();

@@ -26,6 +26,9 @@ import {TwitchAuth} from './twitch-auth.js';
 import {GoogleAuth} from './google-auth.js';
 import { Points } from './points.js';
 import { TwitchSource } from './twitch-source.js';
+import {LolMarkets} from './lol/lol-markets.js';
+import {OpggLiveGame} from './lol/opgg-live.js';
+import {OpggMcpClient} from './lol/opgg-mcp.js';
 import {proposalsRouter, type ProposalActorResolver} from './proposals-router.js';
 import {ProposalService} from './proposals-service.js';
 import {ProposalError} from './proposals.js';
@@ -49,6 +52,8 @@ const marketEvents=new EventEmitter();marketEvents.setMaxListeners(0);
 const byte=new ByteService(directory,process.env.BYTE_API_KEY??'',process.env.BYTE_BASE_URL||undefined,fetch,undefined,()=>marketEvents.emit('markets'));await byte.load();
 const byteMirror=new ByteTwitchMirror(directory,byte,source,Date.now,undefined,()=>marketEvents.emit('markets'));await byteMirror.load();
 const channelSearch=new TwitchChannelSearch();
+// LoL POC: automatic point markets for linked streamers, resolved from OP.GG (LOL_MARKETS=off disables polling).
+const lol=new LolMarkets(directory,{live:new OpggLiveGame(),history:new OpggMcpClient({clientApp:'plot-lol-poc/0.1'}),publish:p=>points.accept(p)});await lol.load();
 const waitlist=new Waitlist(directory);await waitlist.load();
 // Plan 2 (session 2): proposal service over the shared Points aggregate; the bot derives viewer !plot crear here.
 const proposals=new ProposalService(points);
@@ -308,6 +313,10 @@ app.post('/api/channels',route(async(req,res)=>{const channel=z.string().regex(/
 app.delete('/api/channels/:channel',route(async(req,res)=>res.json({channels:await points.unwatch(String(req.params.channel))})));
 app.post('/api/demo',route(async(_req,res)=>res.status(201).json(await points.accept(demoPrediction(),true))));
 app.post('/api/demo/resolve',route(async(req,res)=>{const input=z.object({key:z.string().max(300),winnerId:z.string().max(128).nullable()}).parse(req.body);res.json(await points.demoResolve(input.key,input.winnerId));}));
+app.get('/api/lol/links',(_req,res)=>res.json({links:lol.links()}));
+app.post('/api/lol/links',route(async(req,res)=>res.status(201).json(await lol.link(req.body))));
+app.delete('/api/lol/links/:channel',route(async(req,res)=>res.json({removed:await lol.unlink(String(req.params.channel))})));
+app.post('/api/lol/tick',route(async(_req,res)=>{await lol.tick();marketEvents.emit('markets');res.json({links:lol.links()});}));
 app.post('/api/sync',route(async(_req,res)=>{await source.sync();res.json({ok:true,sourceError:source.lastError});}));
 // The app is the only entry: every legacy /onboarding*.html URL lands on the app too.
 app.get(['/onboarding','/onboarding.html'],(req,res)=>{
@@ -343,6 +352,7 @@ const server=app.listen(Number(process.env.PORT??3000),'127.0.0.1',async()=>{
 const sync=async()=>{await source.sync();if(!pointsPaymentsEnabled)await byteMirror.sync(points.streamerLogins());};
 let syncingBot=false;
 const botTimer=setInterval(()=>{if(syncingBot)return;syncingBot=true;void bot.sync(channel=>byteMirror.snapshot(channel)).catch(()=>console.error('Twitch bot sync failed')).finally(()=>{syncingBot=false;});},5000);botTimer.unref();
+const lolTimer=process.env.LOL_MARKETS==='off'?undefined:setInterval(()=>{void lol.tick().then(()=>marketEvents.emit('markets')).catch(e=>console.error('LoL sync failed:',(e as Error).message));},Number(process.env.LOL_POLL_MS??20000));lolTimer?.unref();
 const timer=setInterval(()=>{void sync().catch(e=>console.error('Twitch sync failed:',(e as Error).message));},5000);timer.unref();
 void sync().catch(e=>console.error('Initial Twitch sync failed:',(e as Error).message));
-process.on('SIGTERM',()=>{clearInterval(timer);clearInterval(botTimer);server.close();});
+process.on('SIGTERM',()=>{clearInterval(timer);clearInterval(lolTimer);clearInterval(botTimer);server.close();});

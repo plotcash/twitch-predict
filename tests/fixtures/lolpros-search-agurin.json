@@ -1,0 +1,266 @@
+[
+ {
+  "name": "Agurin",
+  "slug": "agurin",
+  "social_media": {
+   "twitch": "agurin"
+  },
+  "league_player": {
+   "accounts": [
+    {
+     "server": "NA",
+     "summoner_name": "NAgurin#EU1",
+     "gamename": "NAgurin",
+     "tagline": "EU1",
+     "rank": {
+      "tier": "00_challenger",
+      "division": 1,
+      "league_points": 3240
+     }
+    },
+    {
+     "server": "EUW",
+     "summoner_name": "EMPEROR AGURIN#ROYAL",
+     "gamename": "EMPEROR AGURIN",
+     "tagline": "ROYAL",
+     "rank": {
+      "tier": "30_diamond",
+      "division": 1,
+      "league_points": 75
+     }
+    },
+    {
+     "server": "EUW",
+     "summoner_name": "Bgurin#4000",
+     "gamename": "Bgurin",
+     "tagline": "4000",
+     "rank": {
+      "tier": "35_emerald",
+      "division": 1,
+      "league_points": 65
+     }
+    },
+    {
+     "server": "EUW",
+     "summoner_name": "NAgurin#EU1",
+     "gamename": "NAgurin",
+     "tagline": "EU1",
+     "rank": {
+      "tier": "90_unranked",
+      "division": 0,
+      "league_points": 0
+     }
+    },
+    {
+     "server": "EUW",
+     "summoner_name": "Wufo#xdd",
+     "gamename": "Wufo",
+     "tagline": "xdd",
+     "rank": {
+      "tier": "90_unranked",
+      "division": 0,
+      "league_points": 0
+     }
+    },
+    {
+     "server": "EUW",
+     "summoner_name": "P0ST LEEMONT#EUW",
+     "gamename": "P0ST LEEMONT",
+     "tagline": "EUW",
+     "rank": {
+      "tier": "90_unranked",
+      "division": 0,
+      "league_points": 0
+     }
+    }
+   ]
+  }
+ },
+ {
+  "name": "favo",
+  "slug": "favo",
+  "social_media": {
+   "twitch": "favoritoeuw"
+  },
+  "league_player": {
+   "accounts": [
+    {
+     "server": "EUW",
+     "summoner_name": "Viltrumite#2005",
+     "gamename": "Viltrumite",
+     "tagline": "2005",
+     "rank": {
+      "tier": "30_diamond",
+      "division": 2,
+      "league_points": 75
+     }
+    },
+    {
+     "server": "EUW",
+     "summoner_name": "favo#dio",
+     "gamename": "favo",
+     "tagline": "dio",
+     "rank": {
+      "tier": "30_diamond",
+      "division": 2,
+      "league_points": 75
+     }
+    },
+    {
+     "server": "EUW",
+     "summoner_name": "Thragg#favo",
+     "gamename": "Thragg",
+     "tagline": "favo",
+     "rank": {
+      "tier": "30_diamond",
+      "division": 2,
+      "league_points": 75
+     }
+    },
+    {
+     "server": "EUW",
+     "summoner_name": "Pennywise#1715",
+     "gamename": "Pennywise",
+     "tagline": "1715",
+     "rank": {
+      "tier": "35_emerald",
+      "division": 1,
+      "league_points": 85
+     }
+    },
+    {
+     "server": "EUW",
+     "summoner_name": "TOP 10 ACCOUNT#Egirl",
+     "gamename": "TOP 10 ACCOUNT",
+     "tagline": "Egirl",
+     "rank": {
+      "tier": "90_unranked",
+      "division": 0,
+      "league_points": 0
+     }
+    },
+    {
+     "server": "EUW",
+     "summoner_name": "Jalebeus#yuuuh",
+     "gamename": "Jalebeus",
+     "tagline": "yuuuh",
+     "rank": {
+      "tier": "90_unranked",
+      "division": 0,
+      "league_points": 0
+     }
+    },
+    {
+     "server": "EUW",
+     "summoner_name": "EL FKIN FAVORITO#Edate",
+     "gamename": "EL FKIN FAVORITO",
+     "tagline": "Edate",
+     "rank": {
+      "tier": "90_unranked",
+      "division": 0,
+      "league_points": 0
+     }
+    },
+    {
+     "server": "EUW",
+     "summoner_name": "FAVORITO BAO LAO#XAOC1",
+     "gamename": "FAVORITO BAO LAO",
+     "tagline": "XAOC1",
+     "rank": {
+      "tier": "90_unranked",
+      "division": 0,
+      "league_points": 0
+     }
+    },
+    {
+     "server": "EUW",
+     "summoner_name": "Agurin#1337",
+     "gamename": "Agurin",
+     "tagline": "1337",
+     "rank": {
+      "tier": "90_unranked",
+      "division": 0,
+      "league_points": 0
+     }
+    },
+    {
+     "server": "EUW",
+     "summoner_name": "Overthinking#2005",
+     "gamename": "Overthinking",
+     "tagline": "2005",
+     "rank": {
+      "tier": "90_unranked",
+      "division": 0,
+      "league_points": 0
+     }
+    }
+   ]
+  }
+ },
+ {
+  "name": "Trobax",
+  "slug": "trobax",
+  "social_media": {
+   "twitch": null
+  },
+  "league_player": {
+   "accounts": [
+    {
+     "server": "EUW",
+     "summoner_name": "先爱自己#继续努力吧",
+     "gamename": "先爱自己",
+     "tagline": "继续努力吧",
+     "rank": {
+      "tier": "20_master",
+      "division": 1,
+      "league_points": 47
+     }
+    },
+    {
+     "server": "EUW",
+     "summoner_name": "Trobax#EUW2",
+     "gamename": "Trobax",
+     "tagline": "EUW2",
+     "rank": {
+      "tier": "30_diamond",
+      "division": 2,
+      "league_points": 75
+     }
+    },
+    {
+     "server": "EUW",
+     "summoner_name": "Trobax#RANK1",
+     "gamename": "Trobax",
+     "tagline": "RANK1",
+     "rank": {
+      "tier": "35_emerald",
+      "division": 1,
+      "league_points": 75
+     }
+    },
+    {
+     "server": "EUW",
+     "summoner_name": "LorianShadowTr23#AURA",
+     "gamename": "LorianShadowTr23",
+     "tagline": "AURA",
+     "rank": {
+      "tier": "90_unranked",
+      "division": 0,
+      "league_points": 0
+     }
+    },
+    {
+     "server": "EUW",
+     "summoner_name": "Agurin#EUW2",
+     "gamename": "Agurin",
+     "tagline": "EUW2",
+     "rank": {
+      "tier": "90_unranked",
+      "division": 0,
+      "league_points": 0
+     }
+    }
+   ]
+  }
+ }
+]

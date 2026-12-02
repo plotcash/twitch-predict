@@ -285,7 +285,8 @@ export class Points {
   enabledBotChannels(){return Object.values(this.state.accounts).filter(a=>a.twitch&&a.botEnabled&&a.botEpoch&&this.managedChannels(this.state,a).length>0).map(a=>({id:a.twitch!.id,login:a.twitch!.login,epoch:a.botEpoch!}));}
   botState(token:string){const a=this.account(this.state,token);return {enabled:!!a.twitch&&!!a.botEnabled&&this.managedChannels(this.state,a).length>0,twitch:a.twitch??null};}
   setBotEnabled(token:string,enabled:boolean,expected?:{accountId:string;twitchId:string}){return this.transaction(state=>{const a=this.account(state,token);if(!a.twitch)throw new Error('Link your Twitch account first');if(enabled&&!this.managedChannels(state,a).length)throw new Error('Your account needs the streamer profile enabled');if(expected&&(a.id!==expected.accountId||a.twitch.id!==expected.twitchId))throw new Error('The account changed while connecting');if(enabled&&!a.botEnabled)a.botEpoch=randomUUID();a.botEnabled=enabled;return {enabled,channel:a.twitch.login};});}
-  pendingSources() {return Object.values(this.state.markets).filter(m=>!m.demo&&m.source!=='plot'&&!['resolved','void'].includes(m.phase)).map(m=>({id:m.prediction.id,channel:m.prediction.channel}));}
+  // LoL POC markets (`lol-…`) are advanced by LolMarkets from OP.GG, never re-read from Twitch.
+  pendingSources() {return Object.values(this.state.markets).filter(m=>!m.demo&&m.source!=='plot'&&!m.prediction.id.startsWith('lol-')&&!['resolved','void'].includes(m.phase)).map(m=>({id:m.prediction.id,channel:m.prediction.channel}));}
   async watch(channel:string) {
     if(!/^[a-zA-Z0-9_]{1,40}$/.test(channel))throw new Error('Invalid channel');
     return this.transaction(s=>{const name=channel.toLowerCase();if(!s.channels.includes(name)){if(s.channels.length>=30)throw new Error('Up to 30 channels in this POC');s.channels.push(name);}return s.channels;});

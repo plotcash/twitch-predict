@@ -7,7 +7,6 @@ await rm('public/chunks',{recursive:true,force:true});
 await build({entryPoints:{'points-ui':'src/ui/points-ui.tsx'},outdir:'public',splitting:true,chunkNames:'chunks/[name]-[hash]',platform:'browser',alias:{crypto:'./src/ui/shims/node-crypto.ts'},format:'esm',bundle:true,minify:true,define:{'process.env.NODE_ENV':'"production"'}});
 await build({entryPoints:{'landing':'src/ui/landing.tsx'},outdir:'public',splitting:true,chunkNames:'chunks/[name]-[hash]',platform:'browser',alias:{crypto:'./src/ui/shims/node-crypto.ts'},format:'esm',bundle:true,minify:true,define:{'process.env.NODE_ENV':'"production"'}});
 await build({entryPoints:{'consoles':'src/ui/consoles.tsx'},outdir:'public',splitting:true,chunkNames:'chunks/[name]-[hash]',platform:'browser',alias:{crypto:'./src/ui/shims/node-crypto.ts'},format:'esm',bundle:true,minify:true,define:{'process.env.NODE_ENV':'"production"'}});
-await build({entryPoints:{'byte-ui':'src/ui/byte-ui.tsx'},outdir:'public',splitting:true,chunkNames:'chunks/[name]-[hash]',platform:'browser',alias:{crypto:'./src/ui/shims/node-crypto.ts'},format:'esm',bundle:true,minify:true,define:{'process.env.NODE_ENV':'"production"'}});
 await build({entryPoints:{'brand-ui':'src/ui/static-brand.ts'},outdir:'public',splitting:true,chunkNames:'chunks/[name]-[hash]',platform:'browser',alias:{crypto:'./src/ui/shims/node-crypto.ts'},format:'esm',bundle:true,minify:true});
 await build({entryPoints:{'streamer-ui':'src/ui/streamer-app.tsx'},outdir:'public',splitting:true,chunkNames:'chunks/[name]-[hash]',platform:'browser',alias:{crypto:'./src/ui/shims/node-crypto.ts'},format:'esm',bundle:true,minify:true,define:{'process.env.NODE_ENV':'"production"'}});
 await build({entryPoints:{'plot-markets':'src/ui/plot-market-entry.tsx'},outdir:'public',splitting:true,chunkNames:'chunks/[name]-[hash]',platform:'browser',alias:{crypto:'./src/ui/shims/node-crypto.ts'},format:'esm',bundle:true,minify:true,define:{'process.env.NODE_ENV':'"production"'}});
@@ -17,6 +16,7 @@ await build({entryPoints:{'navbar-options':'src/ui/navbar-options.tsx'},outdir:'
 await build({entryPoints:{'catalog':'src/ui/catalog.tsx'},outdir:'public',splitting:true,chunkNames:'chunks/[name]-[hash]',platform:'browser',alias:{crypto:'./src/ui/shims/node-crypto.ts'},format:'esm',bundle:true,minify:true,define:{'process.env.NODE_ENV':'"production"'}});
 await build({entryPoints:{'resolution':'src/ui/resolution.tsx'},outdir:'public',splitting:true,chunkNames:'chunks/[name]-[hash]',platform:'browser',alias:{crypto:'./src/ui/shims/node-crypto.ts'},format:'esm',bundle:true,minify:true,define:{'process.env.NODE_ENV':'"production"'}});
 await build({entryPoints:{'payout-showcase':'src/ui/payout-showcase.tsx'},outdir:'public',splitting:true,chunkNames:'chunks/[name]-[hash]',platform:'browser',alias:{crypto:'./src/ui/shims/node-crypto.ts'},format:'esm',bundle:true,minify:true,define:{'process.env.NODE_ENV':'"production"'}});
+await build({entryPoints:{'lol-operator':'src/ui/lol-operator.tsx'},outdir:'public',splitting:true,chunkNames:'chunks/[name]-[hash]',platform:'browser',alias:{crypto:'./src/ui/shims/node-crypto.ts'},format:'esm',bundle:true,minify:true,define:{'process.env.NODE_ENV':'"production"'}});
 execFileSync('./node_modules/.bin/tailwindcss',['-i','src/ui/theme.css','-o','public/points-ui.css','--minify'],{stdio:'inherit'});
 await build({entryPoints:{'surfaces':'src/ui/surfaces.tsx'},outdir:'public',splitting:true,chunkNames:'chunks/[name]-[hash]',platform:'browser',alias:{crypto:'./src/ui/shims/node-crypto.ts'},format:'esm',bundle:true,minify:true,define:{'process.env.NODE_ENV':'"production"'}});
 await cp('node_modules/@paper-design/shaders/LICENSE','public/brand/Paper-Shaders-LICENSE.txt');
@@ -28,7 +28,6 @@ await cp('src/ui/resolution-card.css','public/resolution-card.css');
 await rm('dist', { recursive: true, force: true });
 await mkdir('dist', { recursive: true });
 await build({ entryPoints: ['src/server.ts'], outfile: 'dist/server.js', platform: 'node', format: 'esm', packages: 'external', bundle: true });
-await cp('legacy-public', 'dist/legacy-public', { recursive: true });
 await cp('public', 'dist/public', { recursive: true });
 
 await build({entryPoints:['src/cloud/server.ts','src/cloud/worker.ts','src/cloud/probe.ts'],outdir:'dist/cloud',platform:'node',format:'esm',packages:'external',bundle:true});
@@ -37,5 +36,5 @@ await cp('public','dist/web',{recursive:true});
 // Keep the public privacy policy in the web release.
 const privacyPolicy=await readFile('dist/web/privacy.html','utf8');
 if(!privacyPolicy.includes('<h1>Privacidad de plot BETA</h1>'))throw new Error('Missing privacy policy in web release');
-await cp(process.env.PLOT_WEB_APP_MODE==='byte'?'public/byte.html':'public/index.html','dist/web/app.html');
+await cp('public/index.html','dist/web/app.html');
 await cp('public/landing.html','dist/web/index.html');

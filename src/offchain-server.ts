@@ -12,7 +12,7 @@ import {AsyncLocalStorage} from 'node:async_hooks';
 import {execFile} from 'node:child_process';
 import {promisify} from 'node:util';
 import { readFile, writeFile, mkdir } from 'node:fs/promises';
-import { randomBytes, timingSafeEqual } from 'node:crypto';
+import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
@@ -26,6 +26,13 @@ import {TwitchAuth} from './twitch-auth.js';
 import {GoogleAuth} from './google-auth.js';
 import { Points } from './points.js';
 import { TwitchSource } from './twitch-source.js';
+import {LolMarkets} from './lol/lol-markets.js';
+import {OpggLiveGame} from './lol/opgg-live.js';
+import {OpggMcpClient} from './lol/opgg-mcp.js';
+import {OpggSummonerSearch} from './lol/opgg-search.js';
+import {Lolpros} from './lol/lolpros.js';
+import {ChampionVision} from './lol/champion-vision.js';
+import {TwitchStream} from './twitch-stream.js';
 import {proposalsRouter, type ProposalActorResolver} from './proposals-router.js';
 import {ProposalService} from './proposals-service.js';
 import {ProposalError} from './proposals.js';
@@ -49,12 +56,20 @@ const marketEvents=new EventEmitter();marketEvents.setMaxListeners(0);
 const byte=new ByteService(directory,process.env.BYTE_API_KEY??'',process.env.BYTE_BASE_URL||undefined,fetch,undefined,()=>marketEvents.emit('markets'));await byte.load();
 const byteMirror=new ByteTwitchMirror(directory,byte,source,Date.now,undefined,()=>marketEvents.emit('markets'));await byteMirror.load();
 const channelSearch=new TwitchChannelSearch();
+// LoL POC: automatic point markets for linked streamers, resolved from OP.GG (LOL_MARKETS=off disables polling).
+const opgg=new OpggMcpClient({clientApp:'plot-lol-poc/0.1'});
+// Account search and live verification (operator only). The AI hint is optional: OPENCODE_API_KEY (OpenCode Go).
+const vision=process.env.OPENCODE_API_KEY?new ChampionVision({apiKey:process.env.OPENCODE_API_KEY,model:process.env.LOL_VISION_MODEL,minProbability:process.env.LOL_VISION_MIN_PROBABILITY?Number(process.env.LOL_VISION_MIN_PROBABILITY):undefined}):undefined;
+const lol=new LolMarkets(directory,{live:new OpggLiveGame(),history:opgg,profiles:opgg,search:new OpggSummonerSearch(),lolpros:new Lolpros(),stream:new TwitchStream(),...(vision?{vision}:{}),
+ verificationSecret:createHash('sha256').update(`lol-verification:${token}`).digest('hex'),publish:p=>points.accept(p)});await lol.load();
 const waitlist=new Waitlist(directory);await waitlist.load();
 // Plan 2 (session 2): proposal service over the shared Points aggregate; the bot derives viewer !plot crear here.
 const proposals=new ProposalService(points);
 
 const pointsPaymentsEnabled=process.env.POINTS_PAYMENTS_ENABLED==='true';
-const byteMode=process.env.MARKET_MODE==='byte'&&!pointsPaymentsEnabled;
+// MARKET_MODE only changes server behavior (Byte partner markets on devnet), never which UI is served.
+// `byte` is the former name of `devnet`.
+const byteMode=['devnet','byte'].includes(process.env.MARKET_MODE??'')&&!pointsPaymentsEnabled;
 const app=express();app.disable('x-powered-by');app.set('trust proxy','loopback');
 app.use((req,res,next)=>{
   const trustedHost=(name:string)=>trustedLocalHostname(name,process.env.AUTH_ORIGIN);
@@ -308,6 +323,16 @@ app.post('/api/channels',route(async(req,res)=>{const channel=z.string().regex(/
 app.delete('/api/channels/:channel',route(async(req,res)=>res.json({channels:await points.unwatch(String(req.params.channel))})));
 app.post('/api/demo',route(async(_req,res)=>res.status(201).json(await points.accept(demoPrediction(),true))));
 app.post('/api/demo/resolve',route(async(req,res)=>{const input=z.object({key:z.string().max(300),winnerId:z.string().max(128).nullable()}).parse(req.body);res.json(await points.demoResolve(input.key,input.winnerId));}));
+app.get('/api/lol/links',(_req,res)=>res.json({links:lol.links()}));
+// Operator-only (bridge token): streamers are linked by us, not by viewers.
+app.post('/api/lol/lookup',route(async(req,res)=>res.json(await lol.lookup(req.body))));
+app.post('/api/lol/search',route(async(req,res)=>res.json(await lol.search(req.body))));
+app.post('/api/lol/verify',route(async(req,res)=>res.json(await lol.verify(req.body))));
+app.post('/api/lol/links',route(async(req,res)=>res.status(201).json(await lol.saveLink(req.body))));
+app.delete('/api/lol/links/:channel',route(async(req,res)=>res.json({removed:await lol.unlink(String(req.params.channel))})));
+app.post('/api/lol/links/:channel/auto-open',route(async(req,res)=>res.json(await lol.setAutoOpen(String(req.params.channel),z.object({autoOpen:z.boolean()}).parse(req.body).autoOpen))));
+app.post('/api/lol/links/:channel/:action',route(async(req,res)=>{const action=z.enum(['open','lock','cancel']).parse(req.params.action);const link=await lol.operate(String(req.params.channel),action);marketEvents.emit('markets');res.json(link);}));
+app.post('/api/lol/tick',route(async(_req,res)=>{await lol.tick();marketEvents.emit('markets');res.json({links:lol.links()});}));
 app.post('/api/sync',route(async(_req,res)=>{await source.sync();res.json({ok:true,sourceError:source.lastError});}));
 // The app is the only entry: every legacy /onboarding*.html URL lands on the app too.
 app.get(['/onboarding','/onboarding.html'],(req,res)=>{
@@ -323,7 +348,7 @@ app.get(['/s/:platform/:login','/join/:platform/:login'],(req,res)=>{
 });
 app.get('/overlay/:platform/:login',(_req,res)=>res.sendFile('streamer.html',{root:`${root}/public`}));
 // Named .localhost hosts need HTTPS for Phantom's injected provider.
-app.get(['/app', '/app.html', '/byte', '/wallet.html'],(req,res,next)=>{
+app.get(['/app', '/app.html', '/wallet.html'],(req,res,next)=>{
   const origin=process.env.AUTH_ORIGIN;
   if((byteMode||pointsPaymentsEnabled)&&origin?.startsWith('https://')&&appOrigin(req)!==origin){res.redirect(`${origin}${req.originalUrl}`);return;}
   next();
@@ -331,8 +356,10 @@ app.get(['/app', '/app.html', '/byte', '/wallet.html'],(req,res,next)=>{
 // Native form POSTs need the same-origin referrer policy to retain their Origin.
 app.get(['/','/landing','/landing.html'],(_req,res)=>{res.set('Referrer-Policy','same-origin');res.sendFile('landing.html',{root:`${root}/public`});});
 app.get('/wallet.html',(_req,res)=>res.redirect('/app#balance'));
-app.get('/byte',(_req,res)=>res.sendFile('byte.html',{root:`${root}/public`}));
-app.get(['/app','/app.html'],(_req,res)=>res.sendFile(byteMode?'byte.html':'index.html',{root:`${root}/public`}));
+app.get(['/operador/lol','/operador/lol/'],(_req,res)=>{res.set('Referrer-Policy','same-origin');res.sendFile('lol-operator.html',{root:`${root}/public`});});
+// The former Byte page is gone; keep old links working, as vercel.json does.
+app.get(['/byte','/byte.html'],(_req,res)=>res.redirect(301,'/app'));
+app.get(['/app','/app.html'],(_req,res)=>res.sendFile('index.html',{root:`${root}/public`}));
 app.use(express.static(`${root}/public`));
 const server=app.listen(Number(process.env.PORT??3000),'127.0.0.1',async()=>{
   console.log('Prediction Mirror ready (centralized offchain points).');
@@ -343,6 +370,7 @@ const server=app.listen(Number(process.env.PORT??3000),'127.0.0.1',async()=>{
 const sync=async()=>{await source.sync();if(!pointsPaymentsEnabled)await byteMirror.sync(points.streamerLogins());};
 let syncingBot=false;
 const botTimer=setInterval(()=>{if(syncingBot)return;syncingBot=true;void bot.sync(channel=>byteMirror.snapshot(channel)).catch(()=>console.error('Twitch bot sync failed')).finally(()=>{syncingBot=false;});},5000);botTimer.unref();
+const lolTimer=process.env.LOL_MARKETS==='off'?undefined:setInterval(()=>{void lol.tick().then(()=>marketEvents.emit('markets')).catch(e=>console.error('LoL sync failed:',(e as Error).message));},Number(process.env.LOL_POLL_MS??20000));lolTimer?.unref();
 const timer=setInterval(()=>{void sync().catch(e=>console.error('Twitch sync failed:',(e as Error).message));},5000);timer.unref();
 void sync().catch(e=>console.error('Initial Twitch sync failed:',(e as Error).message));
-process.on('SIGTERM',()=>{clearInterval(timer);clearInterval(botTimer);server.close();});
+process.on('SIGTERM',()=>{clearInterval(timer);clearInterval(lolTimer);clearInterval(botTimer);server.close();});

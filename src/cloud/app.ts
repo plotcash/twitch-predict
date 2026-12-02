@@ -62,6 +62,7 @@ export function cloudApp(documents:Documents,env:NodeJS.ProcessEnv=process.env,p
   },
   accountForTwitch:async twitchId=>{const p=new Points('',documents);await p.load();return p.accountForTwitch(twitchId);},
  });
+ const marketsCacheMs=Number.parseInt(env.PLOT_MARKETS_CACHE_MS??'3000',10)||0;
  const liveMarkets=new LiveMarkets(documents);app.locals.liveMarkets=liveMarkets;
  app.use((req,res,next)=>{
   const rawHost=(req.get('x-forwarded-host')??req.get('host')??'').split(',')[0].trim().toLowerCase();
@@ -141,7 +142,7 @@ export function cloudApp(documents:Documents,env:NodeJS.ProcessEnv=process.env,p
   }catch{res.status(503).json({error:'The Plot database is unavailable'});}
  });
  // Mounted ahead of the PLOT router so every market list can label legacy rows with the linked streamer login.
- if(env.PLOT_ONCHAIN_TWITCH_ENABLED==='true'||plot?.read)app.get('/api/plot/v1/markets',marketReadHandler(documents.pool,documents.namespace,plot?.chainMarketRead,(res,id)=>context(res).points.streamerChannel(id)));
+ if(env.PLOT_ONCHAIN_TWITCH_ENABLED==='true'||plot?.read)app.get('/api/plot/v1/markets',marketReadHandler(documents.pool,documents.namespace,plot?.chainMarketRead,(res,id)=>context(res).points.streamerChannel(id),{cacheMs:marketsCacheMs}));
  if(plot?.intentsRouter)app.use('/api/plot/v1/intents',plot.intentsRouter);
  if(plot?.managedIntentsRouter)app.use('/api/plot/v1/managed-intents',plot.managedIntentsRouter);
  if(plot)app.use('/api/plot/v1',plotRouter(plot));

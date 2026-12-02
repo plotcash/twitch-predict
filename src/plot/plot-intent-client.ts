@@ -48,7 +48,8 @@ export class PlotIntentController {
     const snapshot = JSON.parse(JSON.stringify(request)) as PlotRequest;
     return this.run(async () => {
     validateRequest(snapshot); if (!key || key.length > 128) throw new Error('Invalid intent key.');
-    const previous = await this.load(); if (previous && !['confirmed','failed','expired_absent'].includes(previous.stage)) throw new Error('An operation is still being reconciled.');
+    // An unsigned intent never left this device, so a new operation may replace it.
+    const previous = await this.load(); if (previous && ['submitting','submitted'].includes(previous.stage)) throw new Error('An operation is still being reconciled.');
     const state: IntentState = { key, request: snapshot, stage: 'preparing' }; await this.save(state); return this.prepareSaved(state);
   }); }
   private async prepareSaved(state: IntentState) {

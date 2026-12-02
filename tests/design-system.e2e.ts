@@ -23,7 +23,7 @@ test('catalog families fit narrow viewports and load local fonts and mascot',asy
   for(const family of ['Botones y campos','Mercados','Estados','Identidad']){
    await page.getByRole('button',{name:family,exact:true}).click();expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
   }
-  expect(await page.evaluate(()=>getComputedStyle(document.querySelector('.plot-mascot')!).backgroundImage)).toContain('mascot-watching.png');
+  expect(await page.evaluate(()=>getComputedStyle(document.querySelector('.plot-mascot')!).backgroundImage)).toContain('mascot-watching.webp');
   await page.screenshot({path:`test-results/plot-identity-${width}.png`,fullPage:true});
  }
 });

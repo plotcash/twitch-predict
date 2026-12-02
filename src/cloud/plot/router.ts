@@ -17,6 +17,8 @@ export interface PlotRouterDependencies {
  intentsRouter?:import('express').Router;
  managedIntentsRouter?:import('express').Router;
  accountRead?:(wallet:string)=>Promise<unknown>;
+ /** Shared window for the public market list; 0 disables it (tests). */
+ marketsCacheMs?:number;
  chainMarketRead?:(broadcaster:string,prediction:string)=>Promise<{chainStatus:string;options:{id:string;optionIndex:number;stake:string}[];streamerBps:number;treasuryBps:number;streamerFee:string|null;treasuryFee:string|null}>;
  twitch?:TwitchProjection;
  read?:{pool:Pool;namespace:string};
@@ -96,7 +98,7 @@ export function plotRouter(deps:PlotRouterDependencies){
   if(!order||order.wallet!==actor.wallet){res.sendStatus(404);return;}
   res.json(await deps.payments.reconcile(id));
  }catch{res.status(409).json({error:'Payment pending verification or reconciliation'});}});
- if(deps.read)router.get('/markets',marketReadHandler(deps.read.pool,deps.read.namespace,deps.chainMarketRead));
+ if(deps.read)router.get('/markets',marketReadHandler(deps.read.pool,deps.read.namespace,deps.chainMarketRead,undefined,{cacheMs:deps.marketsCacheMs}));
  router.post('/markets',async(req,res)=>{try{
   if(!deps.twitch){res.sendStatus(503);return;}
   const actor=await deps.actor(req),body=z.object({broadcaster:z.string().min(1).max(128),prediction:z.string().min(1).max(128),outcomes:z.array(z.string().min(1).max(128)).min(2).max(6),closesAt:z.iso.datetime(),timeoutAt:z.iso.datetime()}).strict().parse(req.body);
@@ -107,19 +109,28 @@ export function plotRouter(deps:PlotRouterDependencies){
 }
 
 /** `channelOf` labels markets stored before the broadcaster login was recorded. */
-export function marketReadHandler(pool:Pool,namespace:string,chainMarketRead?:PlotRouterDependencies['chainMarketRead'],channelOf?:(res:import('express').Response,broadcaster:string)=>{login:string}|null){
+export function marketReadHandler(pool:Pool,namespace:string,chainMarketRead?:PlotRouterDependencies['chainMarketRead'],channelOf?:(res:import('express').Response,broadcaster:string)=>{login:string}|null,options:{cacheMs?:number}={}){
+ // Every viewer polls the same list; one shared read per window keeps Solana RPC off the request path.
+ const cacheMs=options.cacheMs??0,cache=new Map<string,{at:number;markets:Promise<unknown[]>}>();
  return async (req:Request,res:import('express').Response)=>{try{
   const filter=z.string().regex(/^\d{1,40}$/).optional().safeParse(req.query.plotBroadcaster);
   if(!filter.success){res.status(400).json({error:'Invalid Twitch channel'});return;}
+  const key=filter.data??'',hit=cache.get(key);
+  if(cacheMs>0&&hit&&Date.now()-hit.at<cacheMs){res.json({markets:await hit.markets});return;}
+  const markets=readMarkets(filter.data??null,res);
+  if(cacheMs>0){if(cache.size>200)for(const [k,v] of cache)if(Date.now()-v.at>=cacheMs)cache.delete(k);const entry={at:Date.now(),markets};cache.set(key,entry);markets.catch(()=>{if(cache.get(key)===entry)cache.delete(key);});}
+  res.json({markets:await markets});
+ }catch{res.status(503).json({error:'Markets unavailable'});}};
+ async function readMarkets(broadcasterFilter:string|null,res:import('express').Response):Promise<unknown[]>{
   const {rows}=await pool.query(`SELECT broadcaster,broadcaster_login,broadcaster_name,prediction,title,outcomes,outcome_labels,phase,winner,closes_at,timeout_at
    FROM plot_private.plot_twitch_markets
    WHERE namespace=$1 AND ($2::text IS NULL OR (broadcaster=$2 AND prediction LIKE 'plot-%'))
-   ORDER BY created_at DESC NULLS LAST, closes_at DESC, broadcaster, prediction LIMIT 100`,[namespace,filter.data??null]);
+   ORDER BY created_at DESC NULLS LAST, closes_at DESC, broadcaster, prediction LIMIT 100`,[namespace,broadcasterFilter]);
   const markets=await Promise.all(rows.map(async m=>{
    let chain:Awaited<ReturnType<NonNullable<PlotRouterDependencies['chainMarketRead']>>>|null=null;
    if(chainMarketRead)try{const candidate=await chainMarketRead(m.broadcaster,m.prediction);const ids=candidate.options.map(o=>o.id);if(ids.length===m.outcomes.length&&new Set(ids).size===ids.length&&m.outcomes.every((id:string)=>ids.includes(id)))chain=candidate;}catch{/* Source unavailable: never infer chain state. */}
    let login:string|null=m.broadcaster_login??null;if(!login&&channelOf)try{login=channelOf(res,m.broadcaster)?.login??null;}catch{/* Label only. */}
    return {id:`${m.broadcaster}:${m.prediction}`,broadcasterId:m.broadcaster,broadcasterLogin:login,broadcasterName:m.broadcaster_name??null,predictionId:m.prediction,marketIdentity:twitchMarketHash(m.broadcaster,m.prediction),title:m.title,options:m.outcomes.map((id:string)=>{const option=chain?.options.find(o=>o.id===id);return {id,label:m.outcome_labels?.[id]??null,stake:option?.stake??null,optionIndex:option?.optionIndex??null};}),twitchStatus:m.phase,winnerId:m.winner,chainStatus:chain?.chainStatus??null,streamerBps:chain?.streamerBps??null,treasuryBps:chain?.treasuryBps??null,streamerFee:chain?.streamerFee??null,treasuryFee:chain?.treasuryFee??null,closesAt:m.closes_at.toISOString(),timeoutAt:m.timeout_at.toISOString()};
-  }));res.json({markets});
- }catch{res.status(503).json({error:'Markets unavailable'});}};
+  }));return markets;
+ }
 }

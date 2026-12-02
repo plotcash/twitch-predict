@@ -6,7 +6,7 @@ test('Phantom login resolves to the same Plot account in a fresh browser context
     await phantomProvider(entry,wallet);await entry.goto('/app');
     await entry.getByRole('button',{name:'Continue with Phantom',exact:true}).click();await entry.waitForURL('**/app#markets');
     await expect(entry.locator('.phone-app')).toHaveAttribute('data-signed-in','true');
-    return entry.evaluate(async()=>{const r=await fetch('/api/points/me',{headers:{Authorization:`Bearer ${localStorage.getItem('pointsToken')}`}});return r.json();});
+    return entry.evaluate(async()=>{const r=await fetch('/api/account/me',{headers:{Authorization:`Bearer ${localStorage.getItem('pointsToken')}`}});return r.json();});
   };
   const first=await login(page);expect(first.wallet).toBe(wallet.address);
   const other=await browser.newContext({baseURL:new URL(page.url()).origin});

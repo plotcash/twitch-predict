@@ -83,3 +83,12 @@ Use `PLOT_TEST_DATABASE_URL` for a disposable local PostgreSQL database. Tests n
 fall back to DATABASE_URL or production/staging credentials. Run `npm run check` and
 `INSTABOX_HEADLESS=1 npm run test:e2e` with that variable. Live chain tests remain
 explicit opt-ins; fixture tests do not send transactions.
+
+## Implementation status (draft)
+
+The SQL repositories, runtime provider boundary, worker, wallet-based recovery and
+legacy removal are implemented. Current main has been merged; the shared market
+cache remains. The full Playwright suite is still being repaired and must pass before
+this change is ready. Purchase UI and asset formatting still contain PLOT/Solana
+assumptions; complete that client boundary and add an alternative-provider UI exercise
+before claiming adapter-plus-configuration replacement. Do not deploy this draft.

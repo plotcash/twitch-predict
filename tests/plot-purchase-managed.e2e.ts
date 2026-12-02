@@ -8,7 +8,7 @@ test('purchase binds the selected package to USDC and confirms mint finality on 
  const wallet=Keypair.generate().publicKey.toBase58(),recipient=Keypair.generate().publicKey.toBase58();let confirmations=0,createdPackage='';
  await page.route('**/plot-purchase-harness.js',route=>route.fulfill({status:200,contentType:'application/javascript',body:bundle.outputFiles[0].text}));
  await page.route('**/plot-purchase-harness?*',route=>route.fulfill({status:200,contentType:'text/html',body:'<div id="root"></div><script type="module" src="/plot-purchase-harness.js"></script>'}));
- await page.route('**/api/points/me',route=>route.fulfill({json:{wallet}}));
+ await page.route('**/api/account/me',route=>route.fulfill({json:{wallet}}));
  await page.route('**/api/managed-wallet/usdc-balance',route=>route.fulfill({json:{units:'10000000'}}));
  await page.route('**/api/plot/v1/**',async route=>{
   const path=new URL(route.request().url()).pathname;let json:unknown={};
@@ -34,7 +34,7 @@ test('a changed USDC quote cannot trigger a payment',async({page})=>{
  const wallet=Keypair.generate().publicKey.toBase58(),recipient=Keypair.generate().publicKey.toBase58();
  await page.route('**/plot-purchase-harness.js',route=>route.fulfill({status:200,contentType:'application/javascript',body:bundle.outputFiles[0].text}));
  await page.route('**/plot-purchase-harness?*',route=>route.fulfill({status:200,contentType:'text/html',body:'<div id="root"></div><script type="module" src="/plot-purchase-harness.js"></script>'}));
- await page.route('**/api/points/me',route=>route.fulfill({json:{wallet}}));
+ await page.route('**/api/account/me',route=>route.fulfill({json:{wallet}}));
  await page.route('**/api/managed-wallet/usdc-balance',route=>route.fulfill({json:{units:'10000000'}}));
  await page.route('**/api/plot/v1/**',async route=>{const path=new URL(route.request().url()).pathname;
   const json=path.endsWith('/packages')?{network:'devnet',usdcEnabled:true,packages:Object.entries(PLOT_PACKAGES).map(([id,p])=>({id,...p}))}:path.endsWith('/orders')?{id:'a'.repeat(64),wallet,amount:'1000'}:{recipient,units:'1000001',expiresAt:new Date(Date.now()+60000).toISOString()};
@@ -53,7 +53,7 @@ test('a short wallet is sent to the Crossmint card checkout and the same purchas
  await page.setViewportSize({width:360,height:740});
  await page.route('**/plot-purchase-harness.js',route=>route.fulfill({status:200,contentType:'application/javascript',body:bundle.outputFiles[0].text}));
  await page.route('**/plot-purchase-harness?*',route=>route.fulfill({status:200,contentType:'text/html',body:'<div id="root"></div><script type="module" src="/plot-purchase-harness.js"></script>'}));
- await page.route('**/api/points/me',route=>route.fulfill({json:{wallet}}));
+ await page.route('**/api/account/me',route=>route.fulfill({json:{wallet}}));
  await page.route('**/api/managed-wallet/usdc-balance',route=>route.fulfill({json:{units:balance}}));
  await page.route('**/api/onramp/orders',route=>{requested=route.request().postDataJSON();return route.fulfill({json:{orderId:'order-1',clientSecret:'secret',amountUsd:'5.15',amountUsdc:'4.5'}});});
  await page.route('**/api/plot/v1/**',async route=>{const path=new URL(route.request().url()).pathname;let json:unknown={};
@@ -86,7 +86,7 @@ test('closing the card sheet keeps waiting and lets the viewer reopen it or stop
  await page.setViewportSize({width:320,height:640});
  await page.route('**/plot-purchase-harness.js',route=>route.fulfill({status:200,contentType:'application/javascript',body:bundle.outputFiles[0].text}));
  await page.route('**/plot-purchase-harness?*',route=>route.fulfill({status:200,contentType:'text/html',body:'<div id="root"></div><script type="module" src="/plot-purchase-harness.js"></script>'}));
- await page.route('**/api/points/me',route=>route.fulfill({json:{wallet}}));
+ await page.route('**/api/account/me',route=>route.fulfill({json:{wallet}}));
  await page.route('**/api/managed-wallet/usdc-balance',route=>route.fulfill({json:{units:'0'}}));
  await page.route('**/api/onramp/orders',route=>route.fulfill({json:{orderId:'order-2',clientSecret:'secret',amountUsd:'1.15',amountUsdc:'1'}}));
  await page.route('**/api/plot/v1/packages',route=>route.fulfill({json:{network:'devnet',usdcEnabled:true,packages:Object.entries(PLOT_PACKAGES).map(([id,p])=>({id,...p}))}}));
@@ -108,7 +108,7 @@ async function shortWallet(page:import('@playwright/test').Page,wallet:string,st
  const recipient=Keypair.generate().publicKey.toBase58();
  await page.route('**/plot-purchase-harness.js',route=>route.fulfill({status:200,contentType:'application/javascript',body:bundle.outputFiles[0].text}));
  await page.route('**/plot-purchase-harness?*',route=>route.fulfill({status:200,contentType:'text/html',body:'<div id="root"></div><script type="module" src="/plot-purchase-harness.js"></script>'}));
- await page.route('**/api/points/me',route=>route.fulfill({json:{wallet}}));
+ await page.route('**/api/account/me',route=>route.fulfill({json:{wallet}}));
  await page.route('**/api/managed-wallet/usdc-balance',route=>route.fulfill({json:{units:state.balance}}));
  await page.route('**/api/onramp/orders',route=>route.fulfill({json:{orderId:'order-3',clientSecret:'secret',amountUsd:'3.15',amountUsdc:'3'}}));
  await page.route('**/api/plot/v1/**',async route=>{const path=new URL(route.request().url()).pathname;let json:unknown={};

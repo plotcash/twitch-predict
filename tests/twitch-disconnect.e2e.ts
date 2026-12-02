@@ -4,7 +4,7 @@ import {resolve} from 'node:path';
 import {randomUUID} from 'node:crypto';
 import {signIn} from './fixtures/phantom.js';
 
-async function me(page:Page){return page.evaluate(async()=>{const r=await fetch('/api/points/me',{headers:{Authorization:`Bearer ${localStorage.getItem('pointsToken')}`}});return r.json();});}
+async function me(page:Page){return page.evaluate(async()=>{const r=await fetch('/api/account/me',{headers:{Authorization:`Bearer ${localStorage.getItem('pointsToken')}`}});return r.json();});}
 
 test('profile offers a working Disconnect button for a linked Twitch account',async({page})=>{
   test.setTimeout(90_000);

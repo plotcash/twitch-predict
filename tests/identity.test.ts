@@ -1,72 +1,45 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {mkdtemp,rm} from 'node:fs/promises';
-import {tmpdir} from 'node:os';
-import {join} from 'node:path';
-import {randomUUID} from 'node:crypto';
-import {Points} from '../src/points.js';
+import {Accounts} from '../src/cloud/accounts.js';
+import {withDatabase,sqlOptions} from './fixtures/database.js';
+import {grantStreamer} from './fixtures/streamer-role.js';
+const twitch=(id:string)=>({id,login:`channel_${id}`,displayName:'Viewer',linkedAt:new Date().toISOString()});
 
-const identity=(id:string,login:string)=>({id,login,displayName:login,linkedAt:new Date().toISOString()});
-async function fixture(work:(p:Points)=>Promise<void>){
- const dir=await mkdtemp(join(tmpdir(),'points-identity-'));
- try{const p=new Points(dir);await p.load();await work(p);}finally{await rm(dir,{recursive:true,force:true});}
-}
-
-test('Twitch is a first-class login: no wallet required for points, bets or claims',()=>fixture(async p=>{
- const viewer=await p.createAccount();await p.linkTwitch(viewer.token,identity('777','social_viewer'));
- const m=await p.accept((await import('../src/mirror.js')).demoPrediction(),true);
- await p.bet(viewer.token,m.key,'victory',500,randomUUID());
- assert.equal(p.me(viewer.token).balance,9500);
- await p.demoResolve(m.key,'victory');
- const claim=await p.claim(viewer.token,m.key,randomUUID()) as {paid:number};
- assert.equal(claim.paid,480);assert.equal(p.me(viewer.token).balance,9980);
- assert.equal(p.me(viewer.token).wallet,null);
+test('concurrent Twitch logins share one account, persist hashed sessions and isolate namespaces',sqlOptions,()=>withDatabase(async(db,accounts)=>{
+ const second=new Accounts(db);
+ const logins=await Promise.all(Array.from({length:6},(_,i)=>(i%2?accounts:second).loginWithTwitch(twitch('123'))));
+ assert.equal(new Set(logins.map(x=>x.account.id)).size,1);assert.equal(new Set(logins.map(x=>x.token)).size,6);
+ const stored=await db.query('SELECT token_hash FROM plot_private.account_sessions WHERE namespace=$1',[db.namespace]);
+ for(const login of logins){assert.equal((await second.me(login.token)).twitch?.id,'123');assert.ok(!JSON.stringify(stored.rows).includes(login.token));}
+ await assert.rejects(accounts.me('old-document-token'));
+ assert.equal((await db.query('SELECT * FROM plot_private.identity_roles WHERE namespace=$1',[db.namespace])).rowCount,0);
 }));
 
-test('link/unlink preserves the accountId; conflicts never merge or steal identities',()=>fixture(async p=>{
- const first=await p.createAccount();await p.linkTwitch(first.token,identity('777','shared_login'));
- const firstId=p.me(first.token).id;
- // Unlink keeps the account, balance and bets; only Twitch capabilities go away.
- await p.unlinkTwitch(first.token);
- assert.equal(p.me(first.token).id,firstId);assert.equal(p.me(first.token).twitch,null);
- await p.linkTwitch(first.token,identity('777','shared_login'));
- assert.equal(p.me(first.token).id,firstId);
- // A different Plot account cannot claim an identity owned by someone else.
- const other=await p.createAccount();
- await assert.rejects(p.linkTwitch(other.token,identity('777','shared_login')),/another Plot account/);
- // Changing the Twitch identity on the same account requires unlinking first.
- await assert.rejects(p.linkTwitch(first.token,identity('888','other_login')),/This account already has another Twitch account connected\. Disconnect it first\./);
+test('linking never merges accounts; unlink cannot remove the last login or leave chat active',sqlOptions,()=>withDatabase(async(_db,accounts)=>{
+ const first=await accounts.loginWithTwitch(twitch('777'));
+ await assert.rejects(accounts.unlinkTwitch(first.token),/only sign-in/);
+ const linked=await accounts.walletLogin('wallet-a',first.token);assert.equal(linked.account.id,first.account.id);
+ const other=await accounts.walletLogin('wallet-b');await assert.rejects(accounts.linkTwitch(other.token,twitch('777')),/another account/);
+ await assert.rejects(accounts.linkTwitch(first.token,twitch('888')),/Disconnect/);
+ await grantStreamer(accounts,first.token);await accounts.setBotEnabled(first.token,true);assert.equal((await accounts.enabledBotChannels()).length,1);
+ await accounts.unlinkTwitch(first.token);assert.equal((await accounts.enabledBotChannels()).length,0);
+ await accounts.linkTwitch(other.token,twitch('777'));assert.equal((await accounts.me(other.token)).isStreamer,false);
+ assert.equal((await accounts.me(first.token)).wallet,'wallet-a');
 }));
 
-test('re-linking a removed Twitch identity does not resurrect streamer registration',()=>fixture(async p=>{
- const streamer=await p.createAccount();
- await p.linkTwitch(streamer.token,identity('999','channel_owner'));
- await p.unlinkTwitch(streamer.token);
- assert.equal(p.channels().includes('channel_owner'),false);
- assert.equal(Object.values(p.botChannels()).includes('channel_owner'),false);
- await p.linkTwitch(streamer.token,identity('999','channel_owner'));
- // Without a wallet the viewer path never claims the channel again.
- assert.equal(p.channels().includes('channel_owner'),false);
+test('streamer permissions and shared follows are explicit SQL state and survive repository restart',sqlOptions,()=>withDatabase(async(db,accounts)=>{
+ const login=await accounts.loginWithTwitch(twitch('123'));
+ assert.deepEqual(await accounts.channels(),[]);await grantStreamer(accounts,login.token);
+ await Promise.all([accounts.watch('NEW_CHANNEL'),accounts.watch('new_channel')]);
+ const restored=new Accounts(db);assert.deepEqual(await restored.channels(),['channel_123','new_channel']);
+ assert.deepEqual(await restored.streamerChannel('123'),{id:'123',login:'channel_123'});
+ await db.query('DELETE FROM plot_private.identity_roles WHERE namespace=$1',[db.namespace]);assert.equal(await restored.streamerChannel('123'),undefined);
 }));
 
-test('unidentified and Google-only accounts cannot receive starter points or place new bets',()=>fixture(async p=>{
- const anonymous=await p.createAccount();
- const google=await p.loginWithGoogle({id:'googleonly',displayName:'Google only',linkedAt:new Date().toISOString()});
- const market=await p.accept((await import('../src/mirror.js')).demoPrediction(),true);
- for(const account of [anonymous,google]){
-  assert.equal(p.me(account.token).balance,0);assert.equal(p.me(account.token).ledger.length,0);
-  await assert.rejects(p.bet(account.token,market.key,'victory',100,randomUUID()),/Twitch o Phantom/);
- }
- await p.linkTwitch(google.token,identity('97011','google_to_twitch'));
- assert.equal(p.me(google.token).balance,10000);
- await p.bet(google.token,market.key,'victory',100,randomUUID());
- await p.unlinkTwitch(google.token);
- await assert.rejects(p.bet(google.token,market.key,'victory',100,randomUUID()),/Twitch o Phantom/);
- await p.linkTwitch(google.token,identity('97011','google_to_twitch'));
- assert.equal(p.me(google.token).balance,9900);
- assert.equal(p.me(google.token).ledger.filter(l=>l.kind==='welcome').length,1);
- const wallet=await p.walletLogin('identity-wallet',anonymous.token);
- assert.equal(wallet.account.id,anonymous.account.id);assert.equal(wallet.account.balance,10000);
- await p.bet(wallet.token,market.key,'defeat',100,randomUUID());
- assert.equal(p.me(wallet.token).balance,9900);
+test('concurrent unlink operations preserve a login identity',sqlOptions,()=>withDatabase(async(_db,accounts)=>{
+ const login=await accounts.loginWithTwitch(twitch('123'));
+ await accounts.linkGoogle(login.token,{id:'google1',displayName:'Viewer',linkedAt:new Date().toISOString()});
+ const result=await Promise.allSettled([accounts.unlinkGoogle(login.token),accounts.unlinkTwitch(login.token)]);
+ assert.equal(result.filter(x=>x.status==='fulfilled').length,1);
+ const profile=await accounts.me(login.token);assert.ok(profile.twitch||profile.google);
 }));

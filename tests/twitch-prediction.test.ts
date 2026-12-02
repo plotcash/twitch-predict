@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { demoPrediction } from '../src/mirror.js';
+import { demoPrediction } from './fixtures/prediction.js';
 import { parseTwitchPrediction } from '../src/twitch-prediction.js';
 test('preserves native Twitch totals, timings, winner, and IDs',()=>{
   const p=demoPrediction();const parsed=parseTwitchPrediction({...p,lockedAt:null,endedAt:null,winningOutcome:{id:'victory'},outcomes:p.outcomes.map(o=>({...o,color:'BLUE',totalPoints:12,totalUsers:2}))},'PGL');

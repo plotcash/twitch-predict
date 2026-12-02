@@ -1,3 +1,4 @@
+import {withDatabase,sqlOptions} from './fixtures/database.js';
 import { test } from 'node:test';
 import { strict as assert } from 'node:assert';
 import { PlotSessionClient, validatePlotChallenge } from '../src/plot/plot-session-client.js';
@@ -18,16 +19,13 @@ test('session is scoped by wallet and origin and stores only verified response',
  const bad=new PlotSessionClient(base,signer,store,async()=>({ok:true,async json(){return {...challenge,message:challenge.message.replace(wallet,'other')};}}));
  await assert.rejects(()=>bad.login());assert.equal(signs,1);
 });
-test('session client interoperates with the existing signed challenge service',async()=>{
- const {generateKeyPairSync,sign}=await import('node:crypto'); const {mkdtemp,rm}=await import('node:fs/promises');const {tmpdir}=await import('node:os'); const {getAddressDecoder}=await import('@solana/kit');
- const {Points}=await import('../src/points.js'); const {Auth}=await import('../src/auth.js');
- const dir=await mkdtemp(`${tmpdir()}/plot-mobile-auth-`);
- try {
-  const points=new Points(dir);await points.load();const auth=new Auth(points), keys=generateKeyPairSync('ed25519');
+test('session client interoperates with the existing signed challenge service',sqlOptions,()=>withDatabase(async(_db,points)=>{
+ const {generateKeyPairSync,sign}=await import('node:crypto');const {getAddressDecoder}=await import('@solana/kit');
+ const {Auth}=await import('../src/auth.js');
+ const auth=new Auth(points), keys=generateKeyPairSync('ed25519');
   const address=getAddressDecoder().decode(keys.publicKey.export({format:'der',type:'spki'}).subarray(-32));
   const values=new Map<string,string>(),store={async getItem(k:string){return values.get(k)??null;},async setItem(k:string,v:string){values.set(k,v);},async deleteItem(k:string){values.delete(k);}};
-  const request=async (url:string,init:RequestInit)=>{const body=JSON.parse(String(init.body));const data=url.endsWith('/challenge')?auth.challenge(body.address,base):await auth.authenticate(body.challengeId,body.signature,base);return {ok:true,async json(){return data;}};};
+  const request=async (url:string,init:RequestInit)=>{const body=JSON.parse(String(init.body));const data=url.endsWith('/challenge')?await auth.challenge(body.address,base):await auth.authenticate(body.challengeId,body.signature,base);return {ok:true,async json(){return data;}};};
   const signer={async connect(){return {publicKey:{toBase58:()=>address}};},async signMessage(message:Uint8Array){return sign(null,Buffer.from(message),keys.privateKey);}};
-  const client=new PlotSessionClient(base,signer,store,request);await client.login();assert.equal(points.me(await client.token(address)).wallet,address);
- } finally {await rm(dir,{recursive:true,force:true});}
-});
+  const client=new PlotSessionClient(base,signer,store,request);await client.login();assert.equal((await points.me(await client.token(address))).wallet,address);
+}));

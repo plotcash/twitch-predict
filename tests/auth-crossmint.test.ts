@@ -1,9 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {mkdtemp,rm} from 'node:fs/promises';
-import {tmpdir} from 'node:os';
 import {Keypair} from '@solana/web3.js';
-import {Points} from '../src/points.js';
+import {withDatabase,sqlOptions} from './fixtures/database.js';
 import {Auth} from '../src/auth.js';
 import {createCrossmintSessionVerifier,crossmintConfig,type CrossmintConfig} from '../src/crossmint-session.js';
 
@@ -43,18 +41,14 @@ test('a missing, malformed or non-Solana smart wallet is rejected',async()=>{
   await assert.rejects(createCrossmintSessionVerifier(config,{verifyJwt:async()=>({}),request:stubFetch({body:{address:wallet}})})(jwt),/no identifica/);
 });
 
-test('a Crossmint session issues the same Plot session as any wallet login',async()=>{
-  const dir=await mkdtemp(`${tmpdir()}/crossmint-auth-`);
-  try{
-    const points=new Points(dir);await points.load();
+test('a Crossmint session issues the same Plot session as any wallet login',sqlOptions,()=>withDatabase(async(_db,points)=>{
     const auth=new Auth(points,undefined,async()=>({userId:'user-123',wallet}));
     const first=await auth.crossmintSession(jwt),again=await auth.crossmintSession(jwt);
     assert.match(first.token,/^[a-f0-9]{64}$/);
     assert.equal(first.account.wallet,wallet);
     assert.equal(again.account.id,first.account.id);
     await assert.rejects(new Auth(points).crossmintSession(jwt),/no está habilitado/);
-  }finally{await rm(dir,{recursive:true,force:true});}
-});
+}));
 
 test('Crossmint config is off without keys and rejects mismatched or non-staging keys',()=>{
   assert.equal(crossmintConfig({}),null);

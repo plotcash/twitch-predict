@@ -1,6 +1,6 @@
 import {createHash,randomBytes,timingSafeEqual} from 'node:crypto';
 import {z} from 'zod';
-import type {Points} from './points.js';
+import type {IdentityStore} from './identity.js';
 
 /** Google OIDC identity adapter (P1-09). Validate signature, issuer, audience, expiry and nonce
  * server-side; use `sub` as the stable subject. Email is never an identity. Runs without any
@@ -43,18 +43,18 @@ async function verifyIdToken(idToken:string,config:Config,expectedNonceHash:stri
 
 export class GoogleAuth {
   private flows=new Map<string,Flow>();private pending=new Map<string,Pending>();
-  constructor(readonly points:Points,private readonly config:Config,private readonly request:typeof fetch=fetch,private readonly clock:()=>number=Date.now){}
+  constructor(readonly accounts:IdentityStore,private readonly config:Config,private readonly request:typeof fetch=fetch,private readonly clock:()=>number=Date.now){}
   exportState(){return {flows:Object.fromEntries(this.flows),pending:Object.fromEntries(this.pending)};}
   importState(state:ReturnType<GoogleAuth['exportState']>){this.flows=new Map(Object.entries(state.flows));this.pending=new Map(Object.entries(state.pending));}
   get configured(){return !!this.config.clientId;}
   private prune(){for(const map of [this.flows,this.pending])for(const [key,f] of map)if(f.expires<=this.clock())map.delete(key);}
   /** start(token?) — same dual login/link shape as TwitchAuth: no session starts a Google-first
    * login; an existing session links Google to that account without changing accountId. */
-  start(token?:string){
+  async start(token?:string){
     if(!this.configured)throw new Error('El acceso con Google todavía no está configurado');
     this.prune();if(this.flows.size+this.pending.size>=1000)throw new Error('Too many pending connections');
     let flow:Flow={cookieHash:'',nonceHash:'',expires:0};
-    if(token){const a=this.points.me(token);if(!a.id)throw new Error('Iniciá sesión en Plot antes de vincular Google');flow={accountId:a.id,cookieHash:'',nonceHash:'',expires:0};}
+    if(token){const a=await this.accounts.me(token);if(!a.id)throw new Error('Iniciá sesión en Plot antes de vincular Google');flow={accountId:a.id,cookieHash:'',nonceHash:'',expires:0};}
     const state=nonce(),cookie=nonce(),userNonce=nonce();
     this.flows.set(state,{...flow,cookieHash:hash(cookie),nonceHash:hash(userNonce),expires:this.clock()+10*60_000});
     let url:URL;
@@ -93,9 +93,9 @@ export class GoogleAuth {
     this.prune();const p=this.pending.get(ticket);
     if(!p||!cookie||!equal(p.cookieHash,hash(cookie)))throw new Error('La cuenta cambió durante la conexión. Volvé a conectar Google.');
     this.pending.delete(ticket);
-    if(!p.accountId)return this.points.loginWithGoogle(p.identity);
-    const a=this.points.me(token??'');
+    if(!p.accountId)return this.accounts.loginWithGoogle(p.identity);
+    const a=await this.accounts.me(token??'');
     if(a.id!==p.accountId)throw new Error('La cuenta cambió durante la conexión. Volvé a conectar Google.');
-    return this.points.linkGoogle(token!,p.identity);
+    return this.accounts.linkGoogle(token!,p.identity);
   }
 }

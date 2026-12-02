@@ -1,56 +1,20 @@
 import {useState} from 'react';
-import {createRoot,type Root} from 'react-dom/client';
-import {flushSync} from 'react-dom';
 import {ArrowUpRight,Check,Loader2,Coins} from 'lucide-react';
 import {Button} from './components/button.js';
 import {Input} from './components/input.js';
-import {enableSpotlight} from './components/materials.js';
-import {EmptyState} from './components/plot.js';
 import {PointsResolution} from './points-resolution.js';
 import {Badge} from './components/badge.js';
-import type {Points} from '../points.js';
-type Market=ReturnType<Points['market']>;
-type Account=ReturnType<Points['me']>;
-type Form={amount:number|string;busy:boolean;message:string;failed:boolean;pending?:{fingerprint:string;id:string}};
+import {number} from './account-client.js';
+import type {SampleMarket as Market,SampleAccount as Account} from './sample-types.js';
+type Form={amount:number|string;busy:boolean;message:string;failed:boolean};
 type Action={type:'render'}|{type:'bet'|'claim';market:Market;form:Form;outcomeId?:string;amount?:number};
-type Client=ReturnType<typeof createPointsClient>;
-const roots=new Map<string,{root:Root;node:HTMLElement;generation:number}>();
-let generation=0;
-export const number=(n:number|null|undefined)=>new Intl.NumberFormat('en-US').format(n??0);
-export {hasPointsIdentity} from '../points-identity.js';
-export function createPointsClient(base:string,storage:{get():Promise<string|null|undefined>;set(token:string):Promise<void>;clear?():Promise<void>}) {
-  const request=async<T=unknown>(path:string,body?:unknown,token?:string):Promise<T>=>{
-    const response=await fetch(`${base}${path}`,{method:body===undefined?'GET':'POST',headers:{...(body===undefined?{}:{'Content-Type':'application/json'}),...(token?{Authorization:`Bearer ${token}`}:{})},body:body===undefined?undefined:JSON.stringify(body),signal:AbortSignal.timeout(15000)});
-    const data=await response.json();if(!response.ok)throw Object.assign(new Error(data.error||`HTTP ${response.status}`),{status:response.status});return data;
-  };
-  const ensure=async()=>{const token=await storage.get();if(!token)throw new Error('Sign in with Twitch or Phantom to access your points.');return token;};
-  return {request,authRequest:async<T=unknown>(path:string,body?:unknown)=>request<T>(path,body,await ensure()),me:async()=>{try{return await request<Account>('/api/points/me',undefined,await ensure());}catch(error){if((error as {status?:number}).status===401)await storage.clear?.();throw error;}},bet:async(body:unknown)=>request<{amount:number}>('/api/points/bet',body,await ensure()),claim:async(body:unknown)=>request<{paid:number}>('/api/points/claim',body,await ensure())};
-}
-// Reconcile retained markets instead of replacing a focused input on every poll.
-// The callers render synchronously; prune only roots not reused in this generation.
-export function disposePointsViews(){
-  const current=++generation;
-  queueMicrotask(()=>{for(const [key,view] of roots)if(view.generation<current){view.root.unmount();roots.delete(key);}});
-}
-function marketRoot(key:string,className:string){
-  let view=roots.get(key);
-  if(!view){const node=document.createElement('section');node.className=className;view={node,root:createRoot(node),generation};roots.set(key,view);}
-  view.generation=generation;return view;
-}
-export function emptyMarketView(){
-  const {node,root}=marketRoot('__empty__','plot-empty-container');flushSync(()=>root.render(<EmptyState title="The next one is coming" action={<Button variant="outline" asChild><a href="#channels">Follow a channel</a></Button>}>No predictions yet. Follow a channel or create a sample to try it out.</EmptyState>));return node;
-}
-export function bettingView(market:Market,account:Account|undefined,onAction:(a:Action)=>unknown,forms:Map<string,Form>){
-  const form=forms.get(market.key)??{amount:100,busy:false,message:'',failed:false};forms.set(market.key,form);
-  const {node,root}=marketRoot(market.key,'points-market');node.dataset.marketKey=market.key;enableSpotlight(node);flushSync(()=>root.render(<Betting market={market} account={account} form={form} onAction={onAction}/>));return node;
-}
 export function Betting({market,account,form,onAction}:{market:Market;account?:Account;form:Form;onAction:(a:Action)=>unknown}){
   const [amount,setAmount]=useState(String(form.amount));
   const own=(account?.bets??[]).filter(b=>b.marketKey===market.key);
   const pending=own.filter(b=>!b.claimed).reduce((n,b)=>n+b.payout,0);
   const stake=own.reduce((n,b)=>n+b.amount,0);
   const status={open:market.canBet?'Bets open':market.sourceFresh?'Bets closed':'Waiting for Twitch confirmation',locked:market.source==='plot'?'Waiting for the streamer to confirm':'Waiting for the Twitch result',resolved:'Result confirmed',void:'Refund available'};
-  const change=(value:string)=>{setAmount(value);form.amount=value;form.pending=undefined;};
+  const change=(value:string)=>{setAmount(value);form.amount=value;};
   const bet=(outcomeId:string)=>{const value=Number(form.amount);if(!Number.isSafeInteger(value)||value<1||value>(account?.balance??0)){form.message='Enter a whole amount within your balance.';form.failed=true;onAction({type:'render'});return;}void onAction({type:'bet',market,form,outcomeId,amount:value});};
   if(['resolved','void'].includes(market.phase))return <PointsResolution key={`${market.key}:${market.phase}`} market={market} account={account} busy={form.busy} message={form.message} failed={form.failed} onClaim={()=>onAction({type:'claim',market,form})}/>;
   return <>
@@ -78,17 +42,4 @@ export function Betting({market,account,form,onAction}:{market:Market;account?:A
     {(form.busy||form.message)&&<p role="status" className={`points-message ${form.failed?'error':''}`}>{form.busy?<><Loader2 size={14} className="animate-spin"/> {'Saving…'}</>:form.message}</p>}
 
   </>;
-}
-export async function performPointsAction(action:Action,client:Client,refresh:()=>Promise<void>){
-  if(action.type==='render'){await refresh();return;}
-  const {form,market}=action;if(form.busy)return;form.busy=true;form.message='';form.failed=false;
-  const fingerprint=JSON.stringify([action.type,market.key,action.outcomeId,action.amount]);
-  if(form.pending?.fingerprint!==fingerprint)form.pending={fingerprint,id:crypto.randomUUID()};
-  void refresh();
-  try{
-    if(action.type==='bet'){const result=await client.bet({key:market.key,outcomeId:action.outcomeId,amount:action.amount,requestId:form.pending.id});form.message=`Bet placed: ${number(result.amount)} pts.`;}
-    else{const result=await client.claim({key:market.key,requestId:form.pending.id});form.message=`${number(result.paid)} pts credited to your balance.`;}
-    form.pending=undefined;
-  }catch(e){form.message=(e as Error).message;form.failed=true;}
-  finally{form.busy=false;await refresh();}
 }

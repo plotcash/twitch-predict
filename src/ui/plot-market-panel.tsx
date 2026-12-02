@@ -1,6 +1,5 @@
 import {useEffect,useMemo,useRef,useState} from 'react';
 import type {PlotAccount} from '../plot/plot-account-client.js';
-import {PublicKey} from '@solana/web3.js';
 import {Search} from 'lucide-react';
 import {PlotBrowserWallet,plotBrowserWallets} from '../plot/browser-wallet.js';
 import {PlotClientController,type PlotControllerSnapshot} from '../plot/client-controller.js';
@@ -16,7 +15,7 @@ import {plotChannelMatches} from '../plot/plot-read-client.js';
 import {formatPlot} from '../plot/ui-bridge.js';
 
 const store={getItem:async(k:string)=>localStorage.getItem(k),setItem:async(k:string,v:string)=>localStorage.setItem(k,v),deleteItem:async(k:string)=>localStorage.removeItem(k)};
-const signingPolicy=()=>({program:new PublicKey('6sj6Mq8obPN8yBbsU2fd68aNoVpjjXF8UPhsT3QQxr3C'),mint:new PublicKey('BTvdvF5UUeL7Et8VDH9WfaWfrAcAVSoKkD6rfZNPpVQE')});
+const signingPolicy=()=>{throw new Error('Provider signing configuration unavailable');};
 
 export function PlotMarketExperience({wallet,canBet,managed,onAccount}:{wallet:string;canBet:boolean;managed:{ready:boolean;wallet?:string;client:ManagedWalletClient|null};onAccount?:(account:PlotAccount|null)=>void}){
  const {ready,client:managedClient}=managed;
@@ -26,6 +25,7 @@ export function PlotMarketExperience({wallet,canBet,managed,onAccount}:{wallet:s
  const [error,setError]=useState(''),[busy,setBusy]=useState(false),[query,setQuery]=useState(''),[tab,setTab]=useState<'active'|'own'>('active');
  const [selection,setSelection]=useState<{marketId:string;optionId:string}|null>(null),[amount,setAmount]=useState('');
  const connected=useRef(''),dialog=useRef<HTMLDialogElement>(null);
+ useEffect(()=>{let active=true;void fetch('/api/plot/v1/config').then(r=>r.json()).then(async config=>{if(!active||!['server','handoff'].includes(config.execution))return;const token=localStorage.getItem('pointsToken');if(token)setSnapshot(await controller.loginWithSession({wallet,token,refresh:true}));}).catch(()=>{});return()=>{active=false;};},[controller,wallet]);
  useEffect(()=>{if(selection&&dialog.current&&!dialog.current.open)dialog.current.showModal();},[selection]);
  const refresh=async()=>{const result=await controller.refresh();setSnapshot(result);};
  useEffect(()=>{let active=true;if(localStorage.getItem('plotLoginMethod')!=='crossmint'||!ready||!managedClient||!managedWallet||managedWallet!==wallet||connected.current===wallet)return;

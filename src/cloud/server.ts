@@ -1,10 +1,10 @@
 import {cloudConfig} from './config.js';
-import {Documents} from './documents.js';
+import {Database} from './database.js';
 import {cloudApp} from './app.js';
-import {createPlotRuntimeFromEnv} from './plot/runtime.js';
-const config=cloudConfig(),documents=new Documents(config.database,config.namespace,{directUrl:config.directDatabase});
+import {createMarketProvider} from '../markets/factory.js';
+const config=cloudConfig(),documents=new Database(config.database,config.namespace,{directUrl:config.directDatabase});
 await documents.migrate();
-const runtime=await createPlotRuntimeFromEnv(documents,process.env).catch(()=>{console.error('PLOT test runtime configuration or RPC unavailable');process.exit(1);});
-const app=cloudApp(documents,process.env,runtime?.dependencies);
+const runtime=await createMarketProvider(documents,process.env).catch(()=>{console.error('PLOT test runtime configuration or RPC unavailable');process.exit(1);});
+const app=cloudApp(documents,process.env,runtime);
 const server=app.listen(Number(process.env.PORT??3000),'0.0.0.0',()=>console.log('Plot API ready'));
-process.on('SIGTERM',()=>{app.locals.liveMarkets.close();server.close(()=>{void Promise.all([documents.close(),runtime?.close()]);});setTimeout(()=>process.exit(1),25000).unref();});
+process.on('SIGTERM',()=>{server.close(()=>{void Promise.all([documents.close(),runtime?.close()]);});setTimeout(()=>process.exit(1),25000).unref();});

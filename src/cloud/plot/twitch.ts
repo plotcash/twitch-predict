@@ -42,9 +42,10 @@ export class TwitchProjection {
 export type ChainMarketState={phase:'open'|'locked'|'resolved'|'canceled';winner?:string;pool?:bigint};
 export interface ReconciledPlotMarketChain extends PlotMarketChain { read(broadcaster:string,prediction:string):Promise<ChainMarketState>;exists?(broadcaster:string,prediction:string):Promise<boolean>;create?(input:{broadcaster:string;prediction:string;outcomes:string[];close:number;timeout:number;wallet:string}):Promise<string> }
 /** A cycle only submits the next operation after observing chain state; adapters reconcile ambiguous submissions. */
-export async function reconcileTwitchMarkets(pool:Pool,namespace:string,chain:ReconciledPlotMarketChain,now=Date.now()){
+export async function reconcileTwitchMarkets(pool:Pool,namespace:string,chain:ReconciledPlotMarketChain,now=Date.now(),canRun:()=>Promise<boolean>=async()=>true){
  const {rows}=await pool.query('SELECT * FROM plot_private.plot_twitch_markets WHERE namespace=$1',[namespace]);
  for(const m of rows){
+  if(!await canRun())return;
   if(chain.exists&&chain.create&&!await chain.exists(m.broadcaster,m.prediction)){
    const close=Math.floor(new Date(m.closes_at).getTime()/1000),timeout=Math.floor(new Date(m.timeout_at).getTime()/1000);
    if(m.phase!=='open'||close<=Math.floor(now/1000)+15||timeout<=close)continue;

@@ -1,6 +1,6 @@
-import type {Points} from '../points.js';
-export type AppMarket=ReturnType<Points['market']>;
-export type AppAccount=ReturnType<Points['me']>;
+import type {SampleMarket,SampleAccount} from './sample-types.js';
+export type AppMarket=SampleMarket;
+export type AppAccount=SampleAccount;
 export type AppSnapshot={markets:AppMarket[];account?:AppAccount;followed:string[]};
 export type AppTheme='ember'|'pearl'|'jade';
 export const appThemes=[{id:'ember',name:'Ember',description:'Warm glass, roomy cards and liquid-metal buttons.'},{id:'pearl',name:'Pearl',description:'Silver and black, compact rows and glass controls.'},{id:'jade',name:'Jade',description:'Mineral green, large percentages and glossy buttons.'}] as const;

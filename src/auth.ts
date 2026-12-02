@@ -1,6 +1,6 @@
 import {randomBytes,createPublicKey,verify} from 'node:crypto';
 import {address,getAddressEncoder} from '@solana/kit';
-import type {Points} from './points.js';
+import type {IdentityStore} from './identity.js';
 import type {CrossmintSessionVerifier} from './crossmint-session.js';
 const id=()=>randomBytes(32).toString('hex');
 const ttl=5*60_000;
@@ -9,16 +9,16 @@ type PersistedAuth={challenges:Record<string,Challenge&{flowId?:string}>;pollar?
 function publicKey(value:string){const bytes=getAddressEncoder().encode(address(value));return createPublicKey({key:Buffer.concat([Buffer.from('302a300506032b6570032100','hex'),Buffer.from(bytes)]),format:'der',type:'spki'});}
 export class Auth {
   private challenges=new Map<string,Challenge>();
-  constructor(readonly points:Points,readonly clock=()=>Date.now(),private readonly crossmintVerifier?:CrossmintSessionVerifier){}
+  constructor(readonly accounts:IdentityStore,readonly clock=()=>Date.now(),private readonly crossmintVerifier?:CrossmintSessionVerifier){}
   exportState(){return {challenges:Object.fromEntries(this.challenges)};}
   importState(state:PersistedAuth){
     // Old handoff challenges were bound to the retired flow, not standalone logins.
     this.challenges=new Map(Object.entries(state.challenges).filter(([,challenge])=>!challenge.flowId));
   }
   private prune(){for(const [key,c] of this.challenges)if(c.expires<=this.clock())this.challenges.delete(key);}
-  challenge(wallet:string,origin:string,preferredToken?:string){
+  async challenge(wallet:string,origin:string,preferredToken?:string){
     this.prune();publicKey(wallet);const url=new URL(origin);if(!['http:','https:'].includes(url.protocol)||url.origin!==origin)throw new Error('Origen inválido');
-    if(preferredToken){try{this.points.me(preferredToken);}catch{preferredToken=undefined;}}
+    if(preferredToken){try{await this.accounts.me(preferredToken);}catch{preferredToken=undefined;}}
     if(this.challenges.size>=1000)throw new Error('Demasiados intentos de acceso');
     const challengeId=id(),nonce=id().slice(0,24),issuedAt=new Date(this.clock()).toISOString(),expires=this.clock()+ttl;
     // SIWS statements use RFC 3986 reserved/unreserved characters (ASCII).
@@ -33,12 +33,12 @@ export class Auth {
     const bytes=Buffer.from(signature,'base64');if(bytes.length!==64||!verify(null,Buffer.from(c.message),publicKey(c.address),bytes))throw new Error('La firma de Phantom no es válida');
     // Reserve before persistence: two concurrent proofs cannot consume a challenge twice.
     this.challenges.delete(challengeId);
-    return this.points.walletLogin(c.address,c.preferredToken);
+    return this.accounts.walletLogin(c.address,c.preferredToken);
   }
   /** Crossmint: the JWT proves the user, and the server (not the client) resolves their wallet. */
   async crossmintSession(jwt:string){
     if(!this.crossmintVerifier)throw new Error('El acceso con Crossmint no está habilitado.');
     const proof=await this.crossmintVerifier(jwt);
-    return this.points.walletLogin(proof.wallet);
+    return this.accounts.walletLogin(proof.wallet);
   }
 }

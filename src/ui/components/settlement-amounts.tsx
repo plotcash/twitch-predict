@@ -1,6 +1,6 @@
 import {LiquidMetalSurface} from './materials.js';
 import {CountingAmount} from './counting-amount.js';
-import {number} from '../points-ui.js';
+import {number} from '../account-client.js';
 
 /** Amounts come from the server settlement preview, including actual refunds. */
 export function SettlementAmounts({streamer,winners,refunded=false}:{streamer:number;winners:number;refunded?:boolean}){

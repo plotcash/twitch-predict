@@ -21,7 +21,7 @@ test('Phantom wallet connects verified Twitch channel through OAuth and can disc
 test('cancel, forged callback and switching wallets during OAuth cannot grant streamer access',async({page,context})=>{
   const user=await identity();await signIn(page);await provider(page,user.login);await startOAuth(page);await page.getByRole('link',{name:'Cancelar',exact:true}).click();await expect(page.getByRole('alert')).toContainText('Cancelaste');expect((await me(page)).twitch).toBeNull();
   await page.goto('/auth/twitch/callback?state=forged&code=e2e-code');await expect(page.getByRole('alert')).toContainText('No se pudo completar');expect((await me(page)).twitch).toBeNull();
-  await startOAuth(page);await expect(page.getByRole('link',{name:'Autorizar canal',exact:true})).toBeVisible();const other=await context.newPage();await other.goto('/app');await other.evaluate(()=>localStorage.removeItem('pointsToken'));await signIn(other);await page.getByRole('link',{name:'Autorizar canal',exact:true}).click();await expect(page.getByRole('alert')).toContainText('La cuenta cambió');expect((await me(page)).twitch).toBeNull();await other.close();
+  await startOAuth(page);await expect(page.getByRole('link',{name:'Autorizar canal',exact:true})).toBeVisible();const other=await context.newPage();await other.goto('/app');await other.evaluate(()=>localStorage.removeItem('pointsToken'));await signIn(other);await page.getByRole('link',{name:'Autorizar canal',exact:true}).click();await expect(page.getByRole('alert')).toContainText(/cuenta cambió|account changed/);expect((await me(page)).twitch).toBeNull();await other.close();
 });
 
 test('streamer and channel navigation stay absent across old links and refresh',async({page})=>{

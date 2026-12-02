@@ -20,7 +20,7 @@ import {Button} from './components/button.js';
 import {LiquidGlass} from './vendor/opaline/liquid-glass.js';
 import {PhoneGlass as Glass} from './components/phone-glass.js';
 import {useActiveIndicator} from './vendor/opaline/use-active-indicator.js';
-import {createPointsClient,number} from './points-ui.js';
+import {createAccountClient,number} from './account-client.js';
 import {enhancePointerGlow} from '@/components/ui/spotlight-card';
 import {appThemes,applyDemoBet,demoSnapshot,isAppTheme,type AppMarket,type AppSnapshot,type AppTheme} from './mobile-app-data.js';
 import {PlotStreamerManager} from './plot-streamer-manager.js';
@@ -28,7 +28,7 @@ import {ManagedWalletProvider} from './managed-wallet-provider.js';
 
 type SearchResult={login:string;displayName:string;live:boolean};
 
-const client=createPointsClient('',{get:async()=>localStorage.getItem('pointsToken'),set:async value=>localStorage.setItem('pointsToken',value),clear:async()=>localStorage.removeItem('pointsToken')});
+const client=createAccountClient('',{get:async()=>localStorage.getItem('pointsToken'),set:async value=>localStorage.setItem('pointsToken',value),clear:async()=>localStorage.removeItem('pointsToken')});
 const normalize=(value:string)=>value.trim().replace(/^@/,'').toLowerCase();
 
 
@@ -186,7 +186,7 @@ export function PhoneApp({theme='ember',demo=false,embedded=false,detailLayout='
  },[demo,embedded,refresh]);
  const go=(next:'bets'|'profile'|'wallet')=>{setDetailKey('');if(!embedded){const url=new URL(location.href);url.searchParams.delete('market');history.replaceState(null,'',url);}setPage(next);if(next==='bets')setTab('active');setMessage('');content.current?.scrollTo({top:0});if(!embedded)history.replaceState(null,'',`${location.pathname}${location.search}#${next==='bets'?'markets':next==='wallet'?'balance':'profile'}`);};
  const q=normalize(query);const visible=snapshot.markets.filter(m=>['open','locked'].includes(m.phase)&&(selected?m.prediction.channel===selected:q?m.prediction.channel.includes(q):snapshot.followed.includes(m.prediction.channel))).sort((a,b)=>Number(b.canBet)-Number(a.canBet));
- const follow=async(channel:string)=>{if(demo){setSnapshot(old=>({...old,followed:[...new Set([...old.followed,channel])]}));return;}let token=localStorage.getItem('pointsToken')??'';try{token=(await client.request<{token:string}>('/api/pair')).token;}catch{/* Cloud accepts the account session instead of a local bridge. */}await client.request('/api/channels',{channel},token);await refresh();};
+ const follow=async(channel:string)=>{if(demo){setSnapshot(old=>({...old,followed:[...new Set([...old.followed,channel])]}));return;}const token=localStorage.getItem('pointsToken')??'';await client.request('/api/channels',{channel},token);await refresh();};
  const followedShared=useRef('');
  useEffect(()=>{if(demo||embedded||!initialChannel||!hasPointsIdentity(snapshot.account)||followedShared.current===initialChannel)return;followedShared.current=initialChannel;void follow(initialChannel).then(()=>{sessionStorage.removeItem('plotSharedChannel');}).catch(problem=>{followedShared.current='';setMessage(`Could not follow @${initialChannel}: ${(problem as Error).message}`);});},[demo,embedded,initialChannel,snapshot.account?.id]);
  const bet=async(market:AppMarket,outcome:string,amount:number,id:string)=>{

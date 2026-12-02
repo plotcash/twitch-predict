@@ -8,7 +8,7 @@ import type {UsdcPaymentProvider} from './usdc-payment.js';
 import type {TwitchProjection} from './twitch.js';
 import type {Pool} from 'pg';
 import {twitchMarketHash} from './identity.js';
-import {PointsSessionError} from '../../points-identity.js';
+import {SessionError} from '../../identity.js';
 import {PLOT_PACKAGES} from '../../plot/packages.js';
 
 export interface PlotActor { id:string; wallet:string|null; twitch:{id:string;login?:string;displayName?:string}|null; isStreamer?:boolean }
@@ -41,7 +41,7 @@ export function plotRouter(deps:PlotRouterDependencies){
   const actor=await deps.actor(req);if(!actor.wallet){res.status(403).json({error:'Wallet not verified'});return;}
   if(!deps.accountRead){res.status(503).json({error:'PLOT read unavailable'});return;}
   res.json(await deps.accountRead(actor.wallet));
- }catch(error){res.status(error instanceof PointsSessionError?401:503).json({error:'PLOT read unavailable'});}});
+ }catch(error){res.status(error instanceof SessionError?401:503).json({error:'PLOT read unavailable'});}});
  router.post('/orders',async(req,res)=>{try{
   const actor=await deps.actor(req);if(!actor.wallet){res.status(403).json({error:'Wallet not verified'});return;}
   const body=input.parse(req.body),id=key(actor.id,body.idempotencyKey);

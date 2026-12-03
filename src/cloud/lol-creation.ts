@@ -10,6 +10,7 @@ import {Lolpros} from '../lol/lolpros.js';
 import {LOL_REGIONS,OpggMcpClient,parseRiotId,type LolMatch} from '../lol/opgg-mcp.js';
 import {OpggSummonerSearch,type LolCandidate} from '../lol/opgg-search.js';
 import {LOL_TWITCH_GAME_ID,TwitchStream,type TwitchStreamInfo} from '../twitch-stream.js';
+import type {TwitchLiveFrames} from '../twitch-live-frame.js';
 import {Accounts} from './accounts.js';
 import {registerMarket,registerOperatorMarket} from './create-market.js';
 import type {Database} from './database.js';
@@ -24,7 +25,7 @@ type Settings=z.infer<typeof settingsInput>;
 const MAX_DISCOVERY_ACCOUNTS=8;
 const MAX_NAME_CANDIDATES=3;
 type Subscription={channel:string;twitch_id:string|null;display_name:string|null;settings:Settings;revision:number;last_opened_at:Date|null;last_closes_at:Date|null;market_ids:string[]};
-export type LolCreationSources={live:Pick<OpggLiveGame,'status'>;history:Pick<OpggMcpClient,'recentMatches'>;stream:Pick<TwitchStream,'info'> & Partial<Pick<TwitchStream,'preview'>>;search?:Pick<OpggSummonerSearch,'accounts'>;pros?:Pick<Lolpros,'accountsForTwitch'>;vision?:Pick<ChampionVision,'check'>;nameReader?:Pick<RiotNameVision,'read'>};
+export type LolCreationSources={live:Pick<OpggLiveGame,'status'>;history:Pick<OpggMcpClient,'recentMatches'>;stream:Pick<TwitchStream,'info'> & Partial<Pick<TwitchStream,'preview'>>;frames?:Pick<TwitchLiveFrames,'capture'>;search?:Pick<OpggSummonerSearch,'accounts'>;pros?:Pick<Lolpros,'accountsForTwitch'>;vision?:Pick<ChampionVision,'check'>;nameReader?:Pick<RiotNameVision,'read'>};
 type StreamFrame={stream:TwitchStreamInfo;preview:Awaited<ReturnType<TwitchStream['preview']>>;downloadedAt:number};
 type Streamer=AccountProfile & {twitch:NonNullable<AccountProfile['twitch']>};
 

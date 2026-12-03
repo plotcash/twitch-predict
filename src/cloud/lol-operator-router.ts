@@ -5,6 +5,7 @@ import {LolCreation,lolMarketWallet,type LolCreationSources} from './lol-creatio
 import {LOL_REGIONS} from '../lol/opgg-mcp.js';
 import {RiotNameVision} from '../lol/riot-name-vision.js';
 import {TwitchStream,LOL_TWITCH_GAME_ID} from '../twitch-stream.js';
+import {TwitchLiveFrames} from '../twitch-live-frame.js';
 import {ChampionVision} from '../lol/champion-vision.js';
 import type {Database} from './database.js';
 
@@ -19,6 +20,7 @@ export function lolOperatorRouter(database:Database,password:string,sources:LolC
  const router=Router(),operator=new LolCreation(database,sources,vision,lolMarketWallet(env),providerId);
  const nameReader=sources?.nameReader??((env.PLOT_LOL_NAME_READ_ENABLED==='true'||!secure&&env.PLOT_LOL_NAME_READ_DEV==='true')&&env.OPENCODE_API_KEY?new RiotNameVision(env.OPENCODE_API_KEY):undefined);
  const twitch=sources?.stream??new TwitchStream();
+ const frames=sources?.frames??new TwitchLiveFrames();
  const passwordHash=digest(password);
  const cookie={httpOnly:true,secure,sameSite:'strict' as const,path:'/api/lol'};
  const sign=(expires:string)=>createHmac('sha256',password).update(JSON.stringify(['plot-lol-operator',database.namespace,expires])).digest('base64url');
@@ -59,18 +61,35 @@ export function lolOperatorRouter(database:Database,password:string,sources:LolC
  router.post('/settings/:channel',json(async(req,res)=>res.json(await operator.configure(channelInput.parse(req.params.channel),req.body))));
  router.post('/name-from-stream/:channel',json(async(req,res)=>{
   const channel=channelInput.parse(req.params.channel);
+  const {region,liveFrame,previousFrame}=z.object({
+   region:z.enum(LOL_REGIONS).optional(),liveFrame:z.boolean().default(false),
+   previousFrame:z.string().regex(/^[a-f0-9]{64}$/).optional(),
+  }).parse(req.body??{});
   if(!nameReader){res.json({status:'unavailable'});return;}
+  const abort=new AbortController();
+  res.once('close',()=>abort.abort());
   const stream=await twitch.info(channel);
-  if(!stream.live||stream.gameId!==LOL_TWITCH_GAME_ID||!stream.previewImageUrl||!twitch.preview){
-   res.json({status:'no_frame'});return;
+  if(abort.signal.aborted)return;
+  if(!stream.live||stream.gameId!==LOL_TWITCH_GAME_ID){res.json({status:'no_frame'});return;}
+  let frame:Awaited<ReturnType<TwitchStream['preview']>>|undefined;
+  let frameId:string|undefined;
+  if(liveFrame||!stream.previewImageUrl||!twitch.preview){
+   const current=await frames.capture(channel,previousFrame,abort.signal).catch(()=>undefined);
+   if(abort.signal.aborted)return;
+   if(!current){res.json({status:current===null?'no_new_frame':'live_capture_unavailable'});return;}
+   frame=current;
+   frameId=current.id;
+  }else{
+   frame=await twitch.preview(stream.previewImageUrl).catch(()=>undefined);
   }
-  const frame=await twitch.preview(stream.previewImageUrl).catch(()=>undefined);
-  if(!frame){res.json({status:'no_frame'});return;}
+  if(abort.signal.aborted)return;
+  if(!frame){res.json({status:'no_new_frame'});return;}
   const downloadedAt=Date.now();
-  const name=await nameReader.read(frame.dataUrl).catch(()=>undefined);
-  if(!name){res.json({status:name===null?'not_visible':'unavailable'});return;}
-  const {region}=z.object({region:z.enum(LOL_REGIONS).optional()}).parse(req.body??{});
+  const name=await nameReader.read(frame.dataUrl,abort.signal).catch(()=>undefined);
+  if(abort.signal.aborted)return;
+  if(!name){res.json({status:name===null?'not_visible':'unavailable',frameId});return;}
   const discovery=await operator.discover(channel,{name:name.name,region},{stream,preview:frame,downloadedAt}).catch(()=>undefined);
+  if(abort.signal.aborted)return;
   res.json({status:'found',...name,discovery,...(!discovery?{warning:'No pudimos completar la comprobación en OP.GG.'}:{})});
  }));
  router.post('/discover/:channel',json(async(req,res)=>res.json(await operator.discover(channelInput.parse(req.params.channel),req.body))));

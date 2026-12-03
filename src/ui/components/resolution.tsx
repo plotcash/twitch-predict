@@ -10,7 +10,7 @@ export function Resolution({title,titleLink,channel,outcomes,winnerId,canceled,r
  const showPersonal=!hideEmptyPersonal||played;
  const winner=outcomes.find(o=>o.id===winnerId);
  const Icon=canceled?RotateCcw:hit?Trophy:played?X:Minus;
- const label=material==='count'&&played?(canceled?('Bet refunded'):net>0?('Net gain'):net<0?('Net loss'):('No gain or loss')):!accountKnown?(unavailableMessage??('Connect your account to see your result')):!played?('No participaste'):canceled?('Bet refunded'):hit?('You got it'):('Not this time');
+ const label=material==='count'&&played?(canceled?('Bet refunded'):net>0?('Net gain'):net<0?('Net loss'):('No gain or loss')):!accountKnown?(unavailableMessage??('Connect your account to see your result')):!played?('You did not take part'):canceled?('Bet refunded'):hit?('You got it'):('Not this time');
  const signedNet=`${net>0?'+':net<0?'−':''}${fmt(Math.abs(net))}`;
  return <article className={`plot-resolution ${material}${titleLink?' resolution-clickable':''}`} data-state={state} aria-label={`Resolution ${material==='count'?'Count':material==='liquid'?'Liquid glass':material==='glass'?'Glass':'Solid'}`}>
   <div className="resolution-content"><div className="resolution-meta"><span>@{channel}</span><span><ShieldCheck size={13}/>{canceled?('Voided'):('Resolved')}</span></div>

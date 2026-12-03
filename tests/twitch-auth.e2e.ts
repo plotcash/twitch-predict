@@ -18,12 +18,12 @@ test('Phantom wallet connects verified Twitch channel through OAuth and can disc
   const disconnected=await page.evaluate(async()=>{const r=await fetch('/api/twitch/disconnect',{method:'POST',headers:{'Content-Type':'application/json',Authorization:`Bearer ${localStorage.getItem('pointsToken')}`},body:'{}'});return r.ok;});expect(disconnected).toBe(true);const after=await me(page);expect(after.twitch).toBeNull();expect(after.balance).toBe(before.balance);expect(after.bets).toEqual(before.bets);
 });
 test('cancel, forged callback and switching wallets during OAuth cannot grant streamer access',async({page,context})=>{
-  const user=await identity();await signIn(page);await provider(page,user.login);await startOAuth(page);await page.getByRole('link',{name:'Cancelar',exact:true}).click();await expect(page.getByRole('alert')).toContainText('Cancelaste');expect((await me(page)).twitch).toBeNull();
-  await page.goto('/auth/twitch/callback?state=forged&code=e2e-code');await expect(page.getByRole('alert')).toContainText('No se pudo completar');expect((await me(page)).twitch).toBeNull();
+  const user=await identity();await signIn(page);await provider(page,user.login);await startOAuth(page);await page.getByRole('link',{name:'Cancelar',exact:true}).click();await expect(page.getByRole('alert')).toContainText('You canceled');expect((await me(page)).twitch).toBeNull();
+  await page.goto('/auth/twitch/callback?state=forged&code=e2e-code');await expect(page.getByRole('alert')).toContainText('Could not complete the connection');expect((await me(page)).twitch).toBeNull();
   await startOAuth(page);await expect(page.getByRole('link',{name:'Autorizar canal',exact:true})).toBeVisible();const other=await context.newPage();await other.goto('/app');await other.evaluate(()=>localStorage.removeItem('pointsToken'));await signIn(other);await page.getByRole('link',{name:'Autorizar canal',exact:true}).click();await expect(page.getByRole('alert')).toContainText(/cuenta cambió|account changed/);expect((await me(page)).twitch).toBeNull();await other.close();
 });
 
 test('streamer and channel navigation stay absent across old links and refresh',async({page})=>{
  await signIn(page);
- for(const hash of ['markets','profile','streamer','channels','connect']){await page.goto(`/app#${hash}`);await expect(page.getByRole('navigation',{name:'Secciones'}).getByRole('button')).toHaveCount(3);await expect(page.locator('#own-balance')).toContainText('PLOT');await expect(page.locator('#twitch-connection,.twitch-connect')).toHaveCount(0);await expect(page.getByRole('button',{name:'Streamer',exact:true})).toHaveCount(0);}
+ for(const hash of ['markets','profile','streamer','channels','connect']){await page.goto(`/app#${hash}`);await expect(page.getByRole('navigation',{name:'Sections'}).getByRole('button')).toHaveCount(3);await expect(page.locator('#own-balance')).toContainText('PLOT');await expect(page.locator('#twitch-connection,.twitch-connect')).toHaveCount(0);await expect(page.getByRole('button',{name:'Streamer',exact:true})).toHaveCount(0);}
 });

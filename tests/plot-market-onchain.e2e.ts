@@ -105,9 +105,10 @@ for(const serverConfirms of [true,false])test(`a bet needs few requests and show
  }finally{release();}
  await expect(card.getByRole('status')).toHaveCount(0);
  await expect(card.locator('[data-chosen="true"]')).toContainText('100 PLOT');
- // The public market list also refreshes by itself every 10 s, so it may appear once more.
- expect(requests.filter(r=>r!=='markets')).toEqual(['managed-intents','managed-intents/submit',...(serverConfirms?[]:['managed-intents/reconcile']),'account']);
- expect(requests.filter(r=>r==='markets').length).toBeLessThanOrEqual(2);
+ // The feed also refreshes by itself every 10 s, so its two reads may appear once more.
+ const reads=['markets','account'];
+ expect(requests.filter(r=>!reads.includes(r))).toEqual(['managed-intents','managed-intents/submit',...(serverConfirms?[]:['managed-intents/reconcile'])]);
+ for(const read of reads)expect(requests.filter(r=>r===read).length).toBeLessThanOrEqual(2);
  expect(await page.evaluate(()=>(window as unknown as {plotTestCalls:number}).plotTestCalls)).toBe(1);
 });
 
@@ -176,7 +177,7 @@ test('managed sign-in loads the account once and never asks for Phantom',async({
  await page.goto(`/plot-test-harness?wallet=${wallet}`);
  await expect(page.getByText('Public market loads')).toBeVisible();
  await expect(page.getByText(/install Phantom/)).toHaveCount(0);
- expect(marketReads).toBe(2);
+ expect(marketReads).toBe(1);
  expect(accountReads).toBe(1);
 });
 
@@ -203,7 +204,8 @@ test('markets render while a slow account read and provider updates are pending'
   await expect(page.getByText('Connecting your Plot wallet…')).toHaveCount(0);
   await expect.poll(()=>accountReads).toBe(1);
   await page.evaluate(()=>window.dispatchEvent(new Event('plot-test-wallet-update')));
-  await page.clock.fastForward(40000);
+  // A read that takes longer than 20 s is dropped and asked again.
+  await page.clock.fastForward(15000);
   expect(accountReads).toBe(1);
   await expect(page.getByRole('button',{name:/Yes/})).toBeDisabled();
   releaseAccount();

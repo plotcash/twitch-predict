@@ -17,15 +17,15 @@ import {plotChannelMatches} from '../plot/plot-read-client.js';
 import {decimalAmount,formatAssetAmount,parseAssetAmount,plotAsset} from '../markets/amount.js';
 import {useMarketProvider} from './use-market-provider.js';
 import {prefetchingFetch} from './lib/markets-prefetch.js';
+import {poll} from './lib/poll.js';
+import {browserStore,sessionToken} from './lib/session.js';
 
-const store={getItem:async(k:string)=>localStorage.getItem(k),setItem:async(k:string,v:string)=>localStorage.setItem(k,v),deleteItem:async(k:string)=>localStorage.removeItem(k)};
-const signingPolicy=()=>{throw new Error('Provider signing configuration unavailable');};
 
 type ManagedSession={ready:boolean;wallet?:string;client:ManagedWalletClient|null;status?:ManagedWalletState['status'];login?:()=>void;logout?:()=>Promise<void>};
 /** Leaving the section and coming back keeps the session, the balance and any operation in progress. */
 let shared:{wallet:string;controller:PlotClientController}|null=null;
 function controllerFor(wallet:string){
- if(shared?.wallet!==wallet)shared={wallet,controller:new PlotClientController({base:location.origin,sessionStore:store,stateStore:store,signingPolicy,randomId:()=>crypto.randomUUID(),fetchImpl:prefetchingFetch})};
+ if(shared?.wallet!==wallet)shared={wallet,controller:new PlotClientController({base:location.origin,stateStore:browserStore,randomId:()=>crypto.randomUUID(),fetchImpl:prefetchingFetch})};
  return shared.controller;
 }
 const findPhantom=()=>plotBrowserWallets().find(w=>w.name.toLowerCase().includes('phantom'))??null;
@@ -64,10 +64,10 @@ export function PlotMarketExperience({wallet,canBet,managed,onAccount,initialQue
  // Reads start right away; the same session gains its signer once the wallet is ready.
  const canSign=!!managedClient||!!signer;
  useEffect(()=>{
-  const token=localStorage.getItem('pointsToken'),current=controller.snapshot();
+  const token=sessionToken(),current=controller.snapshot();
   if(!token||current.wallet===wallet&&(!current.readOnly||!canSign))return;
   let active=true;
-  void controller.loginWithSession({wallet,token,...(managedClient?{client:managedClient}:signer?{signer}:{}),refresh:false})
+  void controller.loginWithSession({wallet,token,...(managedClient?{client:managedClient}:signer?{signer}:{})})
    .then(result=>{if(active)setSnapshot(result);}).catch(()=>{if(active)setError('Could not connect your account.');});
   return()=>{active=false;};
  },[controller,wallet,canSign,attempt]);
@@ -75,45 +75,35 @@ export function PlotMarketExperience({wallet,canBet,managed,onAccount,initialQue
  // Only a signed operation blocks new bets; it is confirmed in the background, never by the user.
  const pending=intentPending(snapshot.intent);
  const refresh=async()=>{const result=await controller.refresh();setSnapshot(result);setLoadError('');};
+ // One loop reads everything the feed shows. Markets are public, so they load before the session opens.
  useEffect(()=>{
-  let active=true,timer:ReturnType<typeof setTimeout>;
+  let active=true;
   const load=async()=>{
-   try{const result=await controller.loadPublic();if(active){setSnapshot(result);if(!result.wallet)setLoadError('');}}
-   catch(e){if(active)setLoadError(e instanceof Error?e.message:'Could not load markets.');}
-   finally{if(active)timer=setTimeout(()=>void load(),10000);}
+   try{
+    const first=!loaded.current;
+    const result=await (controller.snapshot().wallet?controller.refresh(first?5000:0,found=>{if(active)setSnapshot(found);}):controller.loadPublic());
+    if(result.wallet)loaded.current=true;
+    if(active){setSnapshot(result);setLoadError('');}
+   }catch(e){if(active)setLoadError(e instanceof Error?e.message:'Could not load markets.');}
   };
-  void load();
-  return()=>{active=false;clearTimeout(timer);};
- },[controller]);
- useEffect(()=>{
-  if(!snapshot.wallet||pending)return;
-  let active=true,timer:ReturnType<typeof setTimeout>;
-  const load=async()=>{
-   try{const result=await controller.refresh();if(active){setSnapshot(result);setLoadError('');}}
-   catch(e){if(active)setLoadError(e instanceof Error?e.message:'Could not load your market account.');}
-   finally{if(active)timer=setTimeout(()=>void load(),10000);}
-  };
-  // An operation that just ended already left a new account, so only the first load reads at once.
-  if(loaded.current)timer=setTimeout(()=>void load(),10000);else{loaded.current=true;void load();}
-  return()=>{active=false;clearTimeout(timer);};
- },[controller,snapshot.wallet,pending]);
+  const stop=poll(load,()=>10000);
+  return()=>{active=false;stop();};
+ },[controller,snapshot.wallet]);
  // While an operation is pending only its state matters: ask often at first, then at the usual pace.
  useEffect(()=>{
   if(!snapshot.wallet||!pending)return;
-  let active=true,checks=0,timer:ReturnType<typeof setTimeout>;
+  let active=true,checks=0;
   const check=async()=>{
    // The operation in progress reports its own result.
-   if(!working.current){
-    checks++;
-    const result=await controller.reconcileIntent().catch(()=>controller.snapshot());
-    if(!active)return;
-    setSnapshot(result);
-    if(result.intent&&['failed','expired_absent'].includes(result.intent.stage))setError(result.intent.request.operation==='claim'?'Your last claim did not go through. You can try again.':'Your last bet was not placed and your balance was not charged. You can try again.');
-   }
-   if(active)timer=setTimeout(()=>void check(),checks<15?2000:10000);
+   if(working.current)return;
+   checks++;
+   const result=await controller.reconcileIntent().catch(()=>controller.snapshot());
+   if(!active)return;
+   setSnapshot(result);
+   if(result.intent&&['failed','expired_absent'].includes(result.intent.stage))setError(result.intent.request.operation==='claim'?'Your last claim did not go through. You can try again.':'Your last bet was not placed and your balance was not charged. You can try again.');
   };
-  timer=setTimeout(()=>void check(),1000);
-  return()=>{active=false;clearTimeout(timer);};
+  const stop=poll(check,()=>checks<15?2000:10000,1000);
+  return()=>{active=false;stop();};
  },[controller,snapshot.wallet,pending]);
  useEffect(()=>{onAccount?.(snapshot.account);},[onAccount,snapshot.account]);
  const run=async(work:()=>Promise<unknown>)=>{

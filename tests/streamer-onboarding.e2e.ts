@@ -9,21 +9,21 @@ test('a linked Twitch account sees channel tools only with the operator grant',a
  await page.addInitScript(()=>localStorage.setItem('pointsToken','fixture'));
  await page.route('**/api/account/me',route=>route.fulfill({json:profile}));
  await page.goto('/app#profile');
- const accounts=page.getByRole('region',{name:'Cuentas conectadas'});
+ const accounts=page.getByRole('region',{name:'Connected accounts'});
  await expect(accounts.getByText(`@${login}`,{exact:true})).toBeVisible();
- const share=page.getByRole('region',{name:'Compartir canal'});
+ const share=page.getByRole('region',{name:'Your channel'});
  await expect(share).toHaveCount(0);
  await expect(page.getByRole('button',{name:'Convertirse en streamer'})).toHaveCount(0);
  profile.streamerChannels=[login];
  await page.reload();
  await expect(share.getByText(`/app?channel=${login}#markets`,{exact:false})).toBeVisible();
  await expect(share.getByText('Tus predicciones',{exact:true})).toHaveCount(0);
- await expect(share.getByRole('button',{name:'Descargar'}).first()).toBeVisible();
+ await expect(share.getByRole('button',{name:'Download'}).first()).toBeVisible();
  await expect(page.getByText('Activar seguimiento')).toHaveCount(0);
  await expect(page.getByText('Comprar y retirar puntos')).toHaveCount(0);
  for(const width of [360,700]){await page.setViewportSize({width,height:600});expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);}
- const download=page.waitForEvent('download');await share.getByRole('button',{name:'Descargar'}).first().click();expect((await download).suggestedFilename()).toBe(`plot-qr-${login}.png`);
- const overlayDownload=page.waitForEvent('download');await share.getByRole('button',{name:'Descargar'}).last().click();expect((await overlayDownload).suggestedFilename()).toBe(`plot-overlay-${login}.html`);
+ const download=page.waitForEvent('download');await share.getByRole('button',{name:'Download'}).first().click();expect((await download).suggestedFilename()).toBe(`plot-qr-${login}.png`);
+ const overlayDownload=page.waitForEvent('download');await share.getByRole('button',{name:'Download'}).last().click();expect((await overlayDownload).suggestedFilename()).toBe(`plot-overlay-${login}.html`);
  await page.reload();await expect(share).toBeVisible();
 
 });
@@ -31,7 +31,7 @@ test('a linked Twitch account sees channel tools only with the operator grant',a
 test('a wallet sign-in that fails keeps the account signed out and shows the reason',async({page})=>{
  await phantomProvider(page,undefined,true);await page.goto('/app');
  await page.getByRole('button',{name:'Continue with Phantom',exact:true}).click();
- await expect(page.getByRole('alert')).toContainText('Cancelaste');
+ await expect(page.getByRole('alert')).toContainText('You canceled');
  await expect(page.getByRole('region',{name:'Sign in'})).toBeVisible();
  expect(await page.evaluate(()=>localStorage.getItem('pointsToken'))).toBeNull();
 });
@@ -42,7 +42,7 @@ test('missing Twitch configuration is surfaced instead of a dead connect action'
  await page.route('**/api/account/me',route=>route.fulfill({json:{id:'fixture',wallet:'wallet-fixture',twitch:null,balance:100,bets:[],streamerChannels:[]}}));
  await page.route('**/api/twitch/start',route=>route.fulfill({status:400,json:{error:'Falta configurar la app de Twitch en el servidor'}}));
  await page.goto('/app#profile');
- await page.getByRole('region',{name:'Cuentas conectadas'}).getByRole('button',{name:'Conectar',exact:true}).first().click();
+ await page.getByRole('region',{name:'Connected accounts'}).getByRole('button',{name:'Connect',exact:true}).first().click();
  await expect(page.getByRole('alert')).toContainText('Falta configurar la app de Twitch');
 });
 
@@ -52,9 +52,9 @@ test('Twitch cancellation keeps the account usable and permits a retry',async({p
  await page.goto('/app');
  await page.getByRole('button',{name:'Continue with Phantom',exact:true}).click();await page.waitForURL('**/app#markets');
  await page.goto('/app#profile');
- await page.getByRole('region',{name:'Cuentas conectadas'}).getByRole('button',{name:'Conectar',exact:true}).first().click();
+ await page.getByRole('region',{name:'Connected accounts'}).getByRole('button',{name:'Connect',exact:true}).first().click();
  await page.getByRole('link',{name:'Cancelar'}).click();
- await expect(page.getByRole('alert')).toContainText('Cancelaste la conexión con Twitch');
+ await expect(page.getByRole('alert')).toContainText('You canceled the Twitch connection');
  // The session survives the cancelled link, so the user can try again.
- await expect(page.getByRole('region',{name:'Cuentas conectadas'}).getByRole('button',{name:'Conectar',exact:true}).first()).toBeEnabled();
+ await expect(page.getByRole('region',{name:'Connected accounts'}).getByRole('button',{name:'Connect',exact:true}).first()).toBeEnabled();
 });

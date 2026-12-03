@@ -4,15 +4,9 @@ import {PhantomHandoff} from './phantom-handoff.js';
 import {useEffect,useRef,useState} from 'react';
 import {ManagedLoginButton} from '../managed-login-button.js';
 import {PlotMascot} from './plot.js';
+import {apiRequest as request} from '../lib/session.js';
+import {phantomWallet,signInWithPhantom} from '../lib/phantom-sign-in.js';
 
-type Provider={isPhantom?:boolean;connect():Promise<{publicKey:{toString():string}}>;signMessage(message:Uint8Array,display:string):Promise<{signature:Uint8Array;publicKey?:{toString():string}}>};
-type Login={token:string;account:{wallet?:string;id:string}};
-const phantomWallet=()=>(window as unknown as {phantom?:{solana?:Provider}}).phantom?.solana;
-async function request<T>(path:string,body?:unknown):Promise<T>{
- const token=localStorage.getItem('pointsToken');
- const response=await fetch(path,{method:body===undefined?'GET':'POST',headers:{...(body===undefined?{}:{'Content-Type':'application/json'}),...(token?{Authorization:`Bearer ${token}`}:{})},body:body===undefined?undefined:JSON.stringify(body),signal:AbortSignal.timeout(15000)});
- const data=await response.json();if(!response.ok)throw Object.assign(new Error(data.error||'Could not complete sign-in'),{status:response.status});return data;
-}
 /**
  * Start a provider connection for an account that is already signed in. The profile rows and
  * deep links use this instead of a separate screen: a connected user must still be able to
@@ -23,14 +17,7 @@ export async function connectProvider(provider:'twitch'|'google'|'phantom',optio
   const result=await request<{url:string}>(`/api/${provider}/start`,options.streamerOnboarding?{streamerOnboarding:true}:{});
   return result.url;
  }
- const wallet=phantomWallet();if(!wallet?.isPhantom)throw new Error('Install Phantom in this browser and come back to this page.');
- const {publicKey}=await wallet.connect();const address=publicKey.toString();
- const challenge=await request<{challengeId:string;message:string}>('/api/auth/challenge',{address});
- const signed=await wallet.signMessage(new TextEncoder().encode(challenge.message),'utf8');
- if(signed.publicKey&&signed.publicKey.toString()!==address)throw new Error('You switched wallets while signing in. Connect again.');
- const signature=btoa(String.fromCharCode(...new Uint8Array(signed.signature)));
- const result=await request<Login>('/api/auth/verify',{challengeId:challenge.challengeId,signature});
- localStorage.setItem('pointsToken',result.token);
+ await signInWithPhantom();
 }
 /** The one sign-in surface. It used to live on /onboarding; the app renders it inline. */
 export function AuthGate({onSignedIn}:{onSignedIn:()=>Promise<void>|void}){
@@ -52,14 +39,9 @@ export function AuthGate({onSignedIn}:{onSignedIn:()=>Promise<void>|void}){
  const connect=async()=>{
   setError('');
   try{
-   const wallet=phantomWallet();if(!wallet?.isPhantom){setInstalled(false);setMissingPhantom(true);throw new Error('Install Phantom in this browser and come back to this page.');}
-   setPhase('connecting');const {publicKey}=await wallet.connect();const address=publicKey.toString();
-   const challenge=await request<{challengeId:string;message:string}>('/api/auth/challenge',{address});
-   setPhase('signing');const signed=await wallet.signMessage(new TextEncoder().encode(challenge.message),'utf8');
-   if(signed.publicKey&&signed.publicKey.toString()!==address)throw new Error('You switched wallets while signing in. Connect again.');
-   const signature=btoa(String.fromCharCode(...new Uint8Array(signed.signature)));
-   const result=await request<Login>('/api/auth/verify',{challengeId:challenge.challengeId,signature});
-     localStorage.setItem('pointsToken',result.token);localStorage.setItem('plotLoginMethod','phantom');await finish();
+   if(!phantomWallet()?.isPhantom){setInstalled(false);setMissingPhantom(true);}
+   setPhase('connecting');await signInWithPhantom(()=>setPhase('signing'));
+   localStorage.setItem('plotLoginMethod','phantom');await finish();
   }catch(problem){const failure=problem as Error&{code?:number};setError(failure.code===4001?'You canceled the connection or signature. You can try again.':failure.message);setPhase('ready');}
  };
  // Deep links from the profile land straight on the provider, so a connect row is one click.

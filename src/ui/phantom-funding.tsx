@@ -6,10 +6,9 @@ import {SolPurchaseClient,formatSol,type SolPurchase} from '../plot/sol-purchase
 import {PlotBrowserWallet,plotBrowserWallets} from '../plot/browser-wallet.js';
 import {apiSolBroadcaster} from '../plot/sol-broadcast.js';
 import {plotTransport} from '../plot/plot-account-client.js';
+import {browserStore as store,sessionToken as token} from './lib/session.js';
 
 export {formatSol};
-const store={getItem:async(k:string)=>localStorage.getItem(k),setItem:async(k:string,v:string)=>localStorage.setItem(k,v),deleteItem:async(k:string)=>localStorage.removeItem(k)};
-const token=()=>localStorage.getItem('pointsToken')??'';
 
 /**
  * The Phantom (SOL) half of the points purchase. The package is chosen in the shared purchase

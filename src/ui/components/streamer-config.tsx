@@ -1,21 +1,19 @@
 import {useEffect,useState} from 'react';
 import {Bot,Download,Link2,Share2} from 'lucide-react';
 import {drawQr} from '../streamer-page.js';
+import {apiRequest} from '../lib/session.js';
+import {poll} from '../lib/poll.js';
 
 type BotStatus={configured:boolean;available:boolean;enabled?:boolean;phase?:string;error?:string|null};
-async function botRequest<T>(path:string,body?:unknown):Promise<T>{
- const token=localStorage.getItem('pointsToken');
- const response=await fetch(path,{method:body===undefined?'GET':'POST',credentials:'same-origin',headers:{...(body===undefined?{}:{'Content-Type':'application/json'}),...(token?{Authorization:`Bearer ${token}`}:{})},body:body===undefined?undefined:JSON.stringify(body),signal:AbortSignal.timeout(30000)});
- const result=await response.json().catch(()=>({}));if(!response.ok)throw new Error(result.error||'Could not reach the chat bot.');return result as T;
-}
+const botRequest=<T,>(path:string,body?:unknown)=>apiRequest<T>(path,body,{timeoutMs:30000,fallback:'Could not reach the chat bot.'});
 const botLabel=(bot:BotStatus|undefined)=>!bot?'Checking…':bot.configured===false?'Not configured yet':!bot.enabled?'Announces predictions and answers !plot in your chat':bot.phase==='connected'?'Connected to your chat. Try !plot.':bot.error??(bot.available?'Connecting to your chat…':'Waiting for the plotfun authorization');
 
 /** Adds or removes the plotfun bot from the linked channel; Twitch returns here with a one-use bot_ticket. */
 function ChatBotRow(){
  const [bot,setBot]=useState<BotStatus>(),[busy,setBusy]=useState(''),[error,setError]=useState('');
  useEffect(()=>{
-  let active=true;
-  const update=()=>void botRequest<BotStatus>('/api/twitch/bot/status').then(result=>{if(active)setBot(result);}).catch(()=>{});
+  let active=true,stop=()=>{};
+  const update=()=>botRequest<BotStatus>('/api/twitch/bot/status').then(result=>{if(active)setBot(result);}).catch(()=>{});
   void (async()=>{
    const params=new URLSearchParams(location.search),ticket=params.get('bot_ticket'),failed=params.get('bot_error');
    if(ticket||failed){
@@ -23,9 +21,9 @@ function ChatBotRow(){
     if(failed){if(active)setError('Could not add the bot. Authorize the same Twitch channel you linked to your account.');}
     else{if(active)setBusy('Adding plotfun…');try{await botRequest('/api/twitch/bot/complete',{ticket});}catch(problem){if(active)setError((problem as Error).message);}finally{if(active)setBusy('');}}
    }
-   update();
+   if(active)stop=poll(update,()=>5000);
   })();
-  const timer=setInterval(update,5000);return()=>{active=false;clearInterval(timer);};
+  return()=>{active=false;stop();};
  },[]);
  const toggle=async()=>{setError('');setBusy(bot?.enabled?'Removing plotfun…':'Opening Twitch…');try{
   if(bot?.enabled){await botRequest('/api/twitch/bot/disable',{});setBot(await botRequest<BotStatus>('/api/twitch/bot/status'));setBusy('');}

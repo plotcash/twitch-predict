@@ -1,7 +1,7 @@
 /* Dia's black showcase tokens, shared by the dashboard and onboarding. */
 :root{--background:#080808;--foreground:#f2f2f2;--primary:#101010;--primary-foreground:#f5f5f5;--secondary:#282828;--secondary-foreground:#f2f2f2;--muted-surface:#202020;--muted-foreground:#b5b5b5;--accent-surface:#303030;--border:#383838;--input:#686868;--ring:#dedede;--paper:#151515;--success-ink:#e5e5e5;--warning-ink:#f0d3ae;--destructive:#ff9ca7;--data-accent:#e5e5e5;color-scheme:dark}
 body{background:var(--background);color:var(--foreground)}
-h1,h2,h3{font-family:Fraunces,Georgia,serif;letter-spacing:-.025em}h1{font-weight:700}p{color:var(--muted-foreground)}
+h1,h2,h3{font-family:Inter,system-ui,sans-serif;letter-spacing:-.025em}h1{font-weight:700}p{color:var(--muted-foreground)}
 .plot-logo{color:var(--foreground)}.plot-logo>span{font-weight:800;color:inherit}.plot-logo .plot-o-dot{background:var(--orange)}
 .plot-button{font-size:14px}.button-primary:hover:not(:disabled){background:#202020}.button-outline{background:#161616;border-color:#666}.button-secondary{background:#2b2b2b}.button-link{color:#f2f2f2}
 .liquid-metal-surface{background:linear-gradient(120deg,#484848,#e0e0e0 20%,#303030 42%,#aaa 60%,#242424 76%,#ddd)}.liquid-metal-surface::after{background:var(--primary)}

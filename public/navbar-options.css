@@ -1,7 +1,7 @@
 @font-face{font-family:Inter;src:url('/fonts/inter.woff2') format('woff2');font-weight:100 900;font-display:swap}
 @font-face{font-family:Fraunces;src:url('/fonts/fraunces.woff2') format('woff2');font-weight:100 900;font-display:swap}
 :root{color-scheme:dark;--ink:#f2f2f2;--muted:#aaa8a5;--orange:#ff926e;--motion:cubic-bezier(.22,1,.36,1);font-family:Inter,system-ui,sans-serif;color:var(--ink);background:#080808}
-*{box-sizing:border-box}body{margin:0}button,a{-webkit-tap-highlight-color:transparent;touch-action:manipulation}button{font:inherit;color:inherit;cursor:pointer}a{color:inherit;text-decoration:none}button:focus-visible,a:focus-visible{outline:2px solid var(--orange);outline-offset:4px}button{min-height:44px}h1,h2,h3,p{margin:0}h1,h2,h3{font-family:Fraunces,Georgia,serif;letter-spacing:-.04em;line-height:1.12}p{line-height:1.6}svg{flex:none}button:disabled{cursor:default}
+*{box-sizing:border-box}body{margin:0}button,a{-webkit-tap-highlight-color:transparent;touch-action:manipulation}button{font:inherit;color:inherit;cursor:pointer}a{color:inherit;text-decoration:none}button:focus-visible,a:focus-visible{outline:2px solid var(--orange);outline-offset:4px}button{min-height:44px}h1,h2,h3,p{margin:0}h1,h2,h3{font-family:Inter,system-ui,sans-serif;letter-spacing:-.04em;line-height:1.12}p{line-height:1.6}svg{flex:none}button:disabled{cursor:default}
 .nav-brand{display:block;position:relative;width:96px;height:44px;overflow:hidden;mix-blend-mode:screen;flex:none}.nav-brand img{position:absolute;width:148px;height:auto;max-width:none;left:50%;top:50%;transform:translate(-54%,-45%)}
 /* The comparison lives outside the previews, so each navbar has its own viewport. */
 .navbar-lab{max-width:1600px;margin:auto;padding:0 clamp(16px,3vw,48px) 40px}

@@ -41,7 +41,7 @@ test('the global LoL operator configures automatic creation in the cloud catalog
    })):[]},
    search:{accounts:async(name,region)=>{
     searchedRegions.push(region);
-    const candidates=region===(name==='Player'?'EUW':'NA')?[
+    const candidates=name!=='Missing'&&region===(name==='Player'?'EUW':'NA')?[
      {riotId:`${name}#TAG`,region,level:500,source:'opgg' as const},
      {riotId:`${name}#ALT`,region,level:30,source:'opgg' as const,lookalike:'similar'},
     ]:[];
@@ -93,17 +93,23 @@ test('the global LoL operator configures automatic creation in the cloud catalog
    await page.getByLabel('Usuario de Twitch').fill('@other_streamer');
    await expect(page.getByLabel('Nombre o Riot ID')).toHaveCount(0);
    await page.getByRole('button',{name:'Buscar streamer'}).click();
-   await expect(page.getByRole('status')).toContainText('El nombre no se ve en la captura. Podés escribirlo a mano.');
+   const searchForm=page.getByRole('form',{name:'Buscar y verificar un streamer'});
+   const feedback=searchForm.getByRole('status');
+   await expect(feedback).toHaveText('No pudimos leer el nombre de LoL de @other_streamer en la captura. Podés escribirlo a mano.');
+   await expect(feedback).toBeInViewport();
+   await page.getByLabel('Nombre o Riot ID').fill('Missing');
+   await page.getByRole('button',{name:'Usar nombre ingresado'}).click();
+   await expect(feedback).toHaveText('No encontramos cuentas en OP.GG para ese nombre.');
    await page.getByLabel('Nombre o Riot ID').fill('Other#TAG');
    await page.getByRole('button',{name:'Usar nombre ingresado'}).click();
    await expect(page.getByText('Coincidencia con Gemini: Other#TAG · Vi')).toBeVisible();
    await expect(page.getByLabel('Canal de Twitch')).toHaveValue('other_streamer');
    await expect(page.getByRole('checkbox',{name:/Other#TAG/})).toBeChecked();
    await page.getByRole('button',{name:'Guardar configuración'}).click();
-   await expect(page.getByRole('status')).toHaveText('Configuración guardada.');
+   await expect(page.locator('main > [role=status]')).toHaveText('Configuración guardada.');
    await expect(page.getByRole('button',{name:'Crear mercados ahora'})).toBeEnabled();
    await page.getByRole('button',{name:'Crear mercados ahora'}).click();
-   await expect(page.getByRole('status')).toContainText('Hay una cuenta en partida');
+   await expect(page.locator('main > [role=status]')).toContainText('Hay una cuenta en partida');
    await page.reload();
    await expect(page.getByRole('option',{name:'Other · @other_streamer'})).toHaveCount(1);
    const framesBefore=downloads;
@@ -133,7 +139,7 @@ test('the global LoL operator configures automatic creation in the cloud catalog
    await expect(page.getByRole('checkbox',{name:/Player#OFF.*fuera de partida/})).toBeVisible();
    await page.getByRole('checkbox',{name:'Crear mercados automáticamente'}).check();
    await page.getByRole('button',{name:'Guardar configuración'}).click();
-   await expect(page.getByRole('status')).toHaveText('Configuración guardada.');
+   await expect(page.locator('main > [role=status]')).toHaveText('Configuración guardada.');
 
    const canRun=async()=>true;
    await new LolCreation(database,sources).tick(canRun);
@@ -167,7 +173,7 @@ test('the global LoL operator configures automatic creation in the cloud catalog
    expect(await database.query("SELECT 1 FROM plot_private.account_identities WHERE namespace=$1 AND provider='twitch' AND subject='456'",[database.namespace]).then(result=>result.rowCount)).toBe(0);
    await page.getByRole('checkbox',{name:'Crear mercados automáticamente'}).check();
    await page.getByRole('button',{name:'Guardar configuración'}).click();
-   await expect(page.getByRole('status')).toHaveText('Configuración guardada.');
+   await expect(page.locator('main > [role=status]')).toHaveText('Configuración guardada.');
    await Promise.all([new LolCreation(database,sources,undefined,platformWallet).tick(canRun),new LolCreation(database,sources,undefined,platformWallet).tick(canRun)]);
    await reconcileTwitchMarkets(database.pool,database.namespace,provider.lifecycle);
    expect(publishedWallets).toEqual([...Array(4).fill('fixture-wallet'),...Array(4).fill(platformWallet)]);

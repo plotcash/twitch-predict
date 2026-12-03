@@ -53,6 +53,7 @@ function Operator(){
  const [newChannel,setNewChannel]=useState('');
  const [name,setName]=useState<string>(),[candidates,setCandidates]=useState<Candidate[]>([]);
  const [discovering,setDiscovering]=useState(false);
+ const [searchMessage,setSearchMessage]=useState('');
  const [message,setMessage]=useState(''),[error,setError]=useState(''),[busy,setBusy]=useState(false);
  const [password,setPassword]=useState('');
  const [verification,setVerification]=useState<Verification>();
@@ -79,7 +80,7 @@ function Operator(){
   setSettings(data.settings??emptySettings);setMarketIds(data.marketIds);setChannel(login);
  }
  function selectChannel(login:string){
-  setNewChannel(login);setName(undefined);
+  setNewChannel(login);setName(undefined);setSearchMessage('');
   if(login)startDiscovery(login);
   else void run(()=>loadChannel(login));
  }
@@ -93,42 +94,48 @@ function Operator(){
  }
  function startDiscovery(login:string,manualName?:string){
   void run(async()=>{
-   setDiscovering(true);
+   setDiscovering(true);setSearchMessage('');
    setVerification(undefined);setCandidates([]);
    try{
     if(login!==channel)await loadChannel(login);
     if(manualName){
-     applyDiscovery(await request<Discovery>(`/discover/${login}`,{name:manualName}));
+     const result=await request<Discovery>(`/discover/${login}`,{name:manualName});
+     applyDiscovery(result);
+     setSearchMessage(discoveryMessage(result));
      return;
     }
     const result=await request<StreamDiscovery>(`/name-from-stream/${login}`,{});
     if(result.status==='found'){
      setName(result.discovery?.verification?.matchedAccount?undefined:result.name);
      applyDiscovery(result.discovery);
-     setMessage([`Nombre detectado: ${result.name}.`,result.evidence,
+     setSearchMessage([`Nombre detectado: ${result.name}.`,result.evidence,
       result.chat?`Texto sugerido del chat del juego: ${result.chat}.`:undefined,
       result.warning??discoveryMessage(result.discovery),
      ].filter(Boolean).join(' '));
      return;
     }
     setName('');
-    setMessage({
+    setSearchMessage({
      no_frame:'No hay una captura de un directo de LoL. Podés escribir el nombre a mano.',
-     not_visible:'El nombre no se ve en la captura. Podés escribirlo a mano.',
+     not_visible:`No pudimos leer el nombre de LoL de @${login} en la captura. Podés escribirlo a mano.`,
      unavailable:'El lector de nombres no está disponible. Podés escribir el nombre a mano.',
-    }[result.status]);
+    }[result.status]??'No pudimos completar la búsqueda. Volvé a intentar o escribí el nombre de LoL.');
+   }catch(failure){
+    if((failure as {status?:number}).status===401)throw failure;
+    setName(manualName??'');
+    setSearchMessage(failure instanceof Error&&'status' in failure
+     ?failure.message:'No pudimos completar la búsqueda. Volvé a intentar.');
    }finally{setDiscovering(false);}
   });
  }
  function discoveryMessage(result?:Discovery){
-  return result?.warning??(result&&!result.candidates.length?'No encontramos cuentas para ese nombre.':undefined);
+  if(!result?.candidates.length)return result?.warning??'No encontramos cuentas en OP.GG para ese nombre.';
+  return result.warning??(result.verification?.matchedAccount?'Cuenta confirmada.':'No pudimos confirmar qué cuenta está jugando en el directo.');
  }
  function applyDiscovery(result?:Discovery){
   setCandidates(result?.candidates??[]);
   showVerification(result?.verification);
   if(result?.verification?.matchedAccount)setName(undefined);
-  const note=discoveryMessage(result);
-  if(note)setMessage(note);
  }
  const toggleCandidate=(account:RiotAccount)=>setSettings(previous=>({...previous,accounts:previous.accounts.some(item=>idOf(item)===idOf(account))
   ?previous.accounts.filter(item=>idOf(item)!==idOf(account))
@@ -146,15 +153,16 @@ function Operator(){
    <label className="lol-card">Canal de Twitch<select value={channel} disabled={busy} onChange={event=>selectChannel(event.target.value)}>
     <option value="">Elegí un streamer</option>{channels.map(item=><option key={item.login} value={item.login}>{item.displayName} · @{item.login}</option>)}
    </select>{!channels.length&&<p className="lol-detail">Todavía no hay streamers habilitados para crear mercados.</p>}</label>
-   <form className="lol-card" onSubmit={event=>{
+   <form className="lol-card" aria-labelledby="lol-search-title" onSubmit={event=>{
     event.preventDefault();
     const login=newChannel.trim().replace(/^@/,'').toLowerCase();
-    if(!/^[a-z0-9_]{1,40}$/.test(login)){setError('Ingresá el nombre de usuario de Twitch.');return;}
+    if(!/^[a-z0-9_]{1,40}$/.test(login)){setSearchMessage('Ingresá el nombre de usuario de Twitch.');return;}
     startDiscovery(login,login===channel?name?.trim():undefined);
    }}>
-    <h2>Buscar y verificar un streamer</h2>
+    <h2 id="lol-search-title">Buscar y verificar un streamer</h2>
     <label htmlFor="lol-new-channel">Usuario de Twitch</label>
-    <input id="lol-new-channel" autoCapitalize="none" spellCheck={false} value={newChannel} disabled={busy} onChange={event=>{setNewChannel(event.target.value);setName(undefined);setCandidates([]);setVerification(undefined);setMessage('');}} placeholder="@usuario" required/>
+    <input id="lol-new-channel" autoCapitalize="none" spellCheck={false} value={newChannel} disabled={busy} onChange={event=>{setNewChannel(event.target.value);setName(undefined);setCandidates([]);setVerification(undefined);setSearchMessage('');}} placeholder="@usuario" required/>
+    <p className="lol-search-feedback" role="status">{discovering?'Consultando Twitch y OP.GG…':searchMessage}</p>
     {name!==undefined&&<>
      <label htmlFor="lol-name">Nombre o Riot ID</label>
      <input id="lol-name" value={name} disabled={busy} onChange={event=>setName(event.target.value)} placeholder="Nombre o Nombre#TAG"/>

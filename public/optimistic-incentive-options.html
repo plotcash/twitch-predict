@@ -1,0 +1,201 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#080808">
+<title>Incentivos optimistas · Plot</title>
+<link rel="stylesheet" href="points-ui.css">
+<link rel="stylesheet" href="mobile-app.css">
+<style>
+/* página de showcase (no es UI de producto) */
+.doc{max-width:1240px;margin:auto;padding:28px 16px 64px;color:#f2f2f2;font:14px/1.5 Inter,system-ui,sans-serif}
+.doc>h1{margin:0 0 6px;font:600 28px/1.15 Inter,system-ui,sans-serif;letter-spacing:-.03em}
+.doc>p{margin:0 0 6px;color:#b6b1ad;max-width:760px}
+.doc>h2{margin:40px 0 4px;font:600 22px Inter,system-ui,sans-serif}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,360px));gap:32px 24px;margin-top:20px}
+.opt>h3{margin:0 0 2px;font-size:15px;display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.opt>.why{margin:0 0 12px;color:#8f8a86;font-size:12.5px;min-height:56px}
+.step{display:inline-grid;place-items:center;width:24px;height:24px;border-radius:50%;background:#ffffff14;font-size:12px}
+.tag{font-size:11px;font-weight:600;padding:1px 8px;border-radius:999px;background:#ffffff14;color:#b6b1ad}
+.tag.rec{background:rgb(245 196 81/.16);color:#ffd77a}
+.tag.new{background:#91e9bd22;color:#91e9bd}
+/* marco de teléfono: reutiliza .phone-app real, sin alto fijo */
+.doc .phone-app{height:auto!important;min-height:0;overflow:visible;border-radius:28px;border:1px solid #ffffff12;max-width:360px;padding:12px 0}
+.doc .phone-content{position:static!important;padding:0 12px!important;overflow:visible;height:auto}
+.doc .phone-app .inc-cta,.doc .phone-app .inc-cta *{color:#1d1503!important}
+.doc .phone-app .inc-add,.doc .phone-app .inc-add *:not(.inc-coin){color:#ffd77a!important}
+.doc .phone-app .inc-seg button,.doc .phone-app .inc-seg button *{font-family:Inter,system-ui,sans-serif}
+.doc .phone-app .inc-seg button[aria-pressed=true] small{color:#ffd77a!important}
+.doc .phone-app .inc-seg button small{color:#8f8a86!important}
+.doc .phone-app :is(.inc-cta,.inc-add){font-weight:700;font-size:14px}
+.inc-pill{white-space:nowrap}
+.doc .phone-app .inc-cta{background:rgb(245 196 81)!important;border:0!important}
+.doc .phone-app .inc-add{background:rgb(245 196 81/.08)!important;border:1px solid rgb(245 196 81/.45)!important}
+.v6 .phone-outcomes{position:relative}
+.doc .phone-feed{display:grid;gap:12px}
+.doc .phone-bet-sheet{position:static;display:block;width:auto;margin:0}
+
+/* ===== agregados nuevos (lo único que no existe hoy) ===== */
+.phone-app{--inc-rgb:245 196 81;--inc-ink:#ffd77a}
+.inc-sun{display:inline-flex;align-items:center;gap:4px;color:var(--inc-ink);font-weight:600}
+.inc-sun svg{width:13px;height:13px;flex:none}
+.inc-coin{display:inline-grid;place-items:center;width:15px;height:15px;border-radius:50%;background:#2775ca;color:#fff;font-size:9px;font-weight:800;flex:none}
+.inc-add{min-height:44px;min-width:44px;padding:0 14px;border-radius:999px;border:1px solid rgb(var(--inc-rgb)/.45);background:rgb(var(--inc-rgb)/.08);color:var(--inc-ink);font:600 13px Inter,sans-serif;display:inline-flex;align-items:center;gap:6px;white-space:nowrap}
+/* V1 */
+.v1 .phone-outcome-name small.inc-line{display:flex;align-items:center;gap:4px;color:var(--inc-ink);font-size:12px;font-weight:600;margin-top:2px}
+/* V2 */
+.v2 .inc-meta{display:flex;align-items:center;justify-content:space-between;gap:10px;margin:-4px 0 14px;font-size:13px;color:#b6b1ad}
+.v2 .inc-meta b{color:var(--inc-ink);font-size:16px;font-weight:600}
+/* V3 */
+.inc-goal{display:grid;gap:6px;margin:-4px 0 16px;font-size:12.5px;color:#b6b1ad}
+.inc-goal .row{display:flex;justify-content:space-between;align-items:center;gap:8px}
+.inc-goal b{color:var(--inc-ink);font-weight:600}
+.inc-goal .sub{flex:1;min-width:0;line-height:1.35}
+.inc-goal .done{color:var(--inc-ink);font-weight:700}
+.inc-bar{height:6px;border-radius:99px;background:#ffffff12;overflow:hidden}
+.inc-bar i{display:block;height:100%;border-radius:99px;background:repeating-linear-gradient(-45deg,rgb(var(--inc-rgb)) 0 5px,rgb(var(--inc-rgb)/.65) 5px 10px)}
+.inc-goal .inc-add{min-height:44px;padding:0 12px}
+.inc-mute{opacity:.35;pointer-events:none}
+.doc .phone-app .inc-cta.inc-neutral{background:#f2f2f2!important}
+/* V4 */
+.inc-foot{display:flex;align-items:center;gap:10px;margin-top:14px;padding-top:12px;border-top:1px solid #ffffff12;font-size:13px;color:#b6b1ad}
+.inc-foot .txt{flex:1;min-width:0;line-height:1.35}
+.inc-foot .txt b{display:block;color:var(--inc-ink);font-size:15px;font-weight:600}
+.inc-avs{display:flex}.inc-avs i{width:22px;height:22px;border-radius:50%;border:2px solid #1b1715;margin-left:-7px;display:grid;place-items:center;font:700 9px Inter;color:#111;font-style:normal}.inc-avs i:first-child{margin-left:0}
+/* V5 */
+.v5 .phone-market-top{gap:8px}
+.inc-pill{display:inline-flex;align-items:center;gap:5px;min-height:28px;padding:0 10px;border-radius:999px;background:rgb(var(--inc-rgb)/.14);color:var(--inc-ink);font-size:12px;font-weight:600;margin-left:auto}
+/* V6 */
+.v6 .phone-outcomes{padding-top:14px}
+.inc-tab{position:absolute;left:10px;top:2px;z-index:3;display:inline-flex;align-items:center;gap:4px;padding:2px 9px;border-radius:999px;background:#2a2112;border:1px solid rgb(var(--inc-rgb)/.6);color:var(--inc-ink);font-size:11px;font-weight:700;white-space:nowrap}
+
+/* flujo */
+.inc-sheet{--choice-rgb:245 196 81;--choice-ink:#ffd77a;border-color:rgb(245 196 81/.45)!important}
+.inc-sheet .phone-sheet-head h2{color:var(--inc-ink)}
+.inc-sum{margin:14px 0 6px;padding:12px 14px;border-radius:16px;background:#ffffff06;border:1px solid #ffffff10;font-size:13px;display:grid;gap:6px}
+.inc-sum div{display:flex;justify-content:space-between;gap:10px}.inc-sum span{color:#b6b1ad}.inc-sum b{text-align:right}
+.inc-cta{width:100%;min-height:50px;border:0;border-radius:999px;background:rgb(var(--inc-rgb));color:#1d1503;font:700 15px Inter,sans-serif;display:flex;align-items:center;justify-content:space-between;padding:0 20px;margin-top:8px}
+.inc-form{display:grid;gap:12px;font-size:13px;color:#b6b1ad}
+.inc-form .in{min-height:48px;border-radius:14px;background:#0d0b0a;border:1px solid #ffffff24;padding:12px 14px;color:#f2f2f2;font-size:15px}
+.inc-seg{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.inc-seg button{min-height:56px;border-radius:14px;border:1px solid #ffffff24;background:#ffffff06;color:#f2f2f2;font:600 15px Inter;display:grid;place-items:center;gap:0;padding:6px}
+.inc-seg button small{font-size:11px;color:#8f8a86}
+.inc-seg button[aria-pressed=true]{border-color:rgb(var(--inc-rgb)/.7);background:rgb(var(--inc-rgb)/.1)}
+.inc-seg button[aria-pressed=true] small{color:var(--inc-ink);font-weight:700}
+.inc-note{font-size:12px;color:#8f8a86;margin:0}
+.inc-toast{display:flex;align-items:center;gap:10px;padding:12px 14px;border-radius:16px;background:#1d1a12;border:1px solid rgb(var(--inc-rgb)/.35);font-size:13px}
+.inc-chat{border-radius:16px;background:#18181b;border:1px solid #ffffff10;padding:12px;font-size:13px;display:grid;gap:6px}
+.inc-chat .h{font-size:11px;color:#8f8a86;letter-spacing:.06em}
+.inc-chat .bot{color:#bf94ff;font-weight:700}
+.inc-res{display:grid;gap:8px}
+.inc-res .o{display:flex;justify-content:space-between;align-items:center;min-height:48px;padding:0 14px;border-radius:14px;background:#ffffff08;font-weight:600}
+.inc-res .o.win{box-shadow:inset 0 0 0 1px #91e9bd88}
+.inc-res .o.lose{opacity:.6}
+.inc-res .o small{font-size:12px;font-weight:600;color:#b6b1ad}
+</style>
+</head>
+<body>
+<div class="doc">
+<h1>Incentivos optimistas · variantes sobre la UI actual</h1>
+<p>Todo usa la tarjeta real (<code>UserMarketCard</code>, tema ember) con su CSS actual. Lo único nuevo es el bloque dorado del incentivo. ☀ + la palabra “Optimistic” marcan el lado optimista; nunca solo el color.</p>
+<p>Regla de ejemplo: cualquiera suma <b>USDC</b> al lado optimista y, si sale ese lado, <b>el streamer cobra todo</b>. Las apuestas siguen en pts y el incentivo no toca las cuotas. Datos de ejemplo; no se ejecuta ninguna transacción.</p>
+
+<h2>Variantes de la tarjeta</h2>
+<div class="grid" id="variants"></div>
+
+<h2>Opción 3 · estados</h2>
+<p>La misma tarjeta en sus cuatro estados. La meta es opcional: si el streamer no la pone, se muestra solo el monto, sin barra.</p>
+<div class="grid" id="states"></div>
+<h2>Flujo completo con la opción 3</h2>
+<div class="grid" id="flow"></div>
+</div>
+
+<script>
+const SUN='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>';
+const COIN='<span class="inc-coin" aria-hidden="true">$</span>';
+const sun=(t='Optimistic')=>`<span class="inc-sun">${SUN}${t}</span>`;
+const phone=(inner,cls='')=>`<div class="phone-app theme-ember ${cls}"><div class="phone-content"><div class="phone-feed">${inner}</div></div></div>`;
+const btn=(tone,name,pct,extra='',attrs='')=>`<button data-slot="button" data-variant="default" data-size="default" data-tone="${tone}" class="plot-button button-primary button-md phone-outcome" ${attrs}><span class="liquid-metal-surface" data-tone="${tone}" aria-hidden="true"></span><span class="plot-button-content"><span class="phone-outcome-name">${name}${extra}</span><span class="phone-percentage">${pct}</span></span></button>`;
+/* card real; slots: top (en cabecera), afterMeta, yesExtra, yesTab, foot */
+const card=({top='',afterMeta='',yesExtra='',yesTab='',foot='',title='Wins the next game?',status='<span></span>Open',yes='Yes',no='No',pool='3,200',ppl='18'}={})=>`
+<div data-slot="liquid-glass" class="relative isolate phone-glass phone-market phone-market-ember" data-choice-tone="neutral"><span aria-hidden="true" data-slot="liquid-glass-backdrop" class="pointer-events-none absolute inset-0 -z-10 overflow-hidden rounded-[inherit]" style="backdrop-filter:blur(8px) saturate(1.8) brightness(1.04)"></span><span aria-hidden="true" data-slot="liquid-glass-tint" class="pointer-events-none absolute inset-0 -z-10 rounded-[inherit]" style="background:var(--surface)"></span><span aria-hidden="true" data-slot="liquid-glass-rim" class="pointer-events-none absolute inset-0 -z-10 rounded-[inherit] shadow-(--glass-rim)"></span>
+<div class="phone-market-top"><span class="phone-channel"><span class="streamer-avatar">R</span>@ramitapai</span>${top}<span class="phone-status">${status}</span></div>
+<h2>${title}</h2>
+<div class="phone-market-meta"><span>${pool} <small>pts at stake</small></span><span>${ppl} people</span></div>
+<div class="phone-pool-split" role="img" aria-label="Points split: ${yes} 64%, ${no} 36%"><span class="phone-pool-share phone-pool-first" style="width:64%"></span><span class="phone-pool-share phone-pool-second" style="width:36%"></span></div>
+${afterMeta}
+<div class="phone-outcomes">${yesTab}${btn('positive',yes,'64%',yesExtra,'aria-label="Bet on '+yes+' (optimistic)"')}${btn('negative',no,'36%')}</div>
+${foot}</div>`;
+const goal=(amt,target,{add=true,sub,who='@ramitapai'}={})=>{const pct=target?Math.min(100,amt/target*100):0;const reached=target&&amt>=target;
+ const right=target?`<span><b>${amt}</b> / ${target} USDC</span>`:`<span><b>${amt}</b> USDC</span>`;
+ const sub2=sub??(amt===0?`Be the first · goes to ${who} if Yes`:reached?`<span class="done">✓ Goal reached</span> · still open to add`:`For ${who} if Yes`);
+ return `<div class="inc-goal"><div class="row"><span>${sun('Yes bounty')}</span>${right}</div>${target?`<div class="inc-bar" role="img" aria-label="${amt} of ${target} USDC${reached?', goal reached':''}"><i style="width:${pct}%"></i></div>`:''}<div class="row"><span class="sub">${sub2}</span>${add?`<button class="inc-add" aria-label="Add USDC bounty">${COIN} Add</button>`:''}</div></div>`;};
+const avs=`<span class="inc-avs" aria-hidden="true"><i style="background:#ff9c78">M</i><i style="background:#91e9bd">J</i><i style="background:#ffd77a">+7</i></span>`;
+const foot=(amt='135 USDC',sub='bounty for @ramitapai if Yes',lead=avs)=>`<div class="inc-foot">${lead}<span class="txt"><b>${amt}</b>${sub}</span><button class="inc-add" aria-label="Add USDC bounty">${COIN} Add</button></div>`;
+
+const variants=[
+ {c:'v1',t:'1 · Línea dentro de la opción',tag:'mínima',why:'Igual que hoy aparece “you bet 250 pts”, la opción optimista muestra ☀ + el incentivo. Cero layout nuevo, pero no hay botón para sumar en la tarjeta.',
+  html:card({yesExtra:`<small class="inc-line">${SUN} +135 USDC</small>`})},
+ {c:'v2',t:'2 · Segunda línea en el meta',tag:'meta',why:'Debajo de “pts at stake” va una fila con el incentivo y el botón Add. Separa claramente pts (apuestas) de USDC (incentivo) y deja la acción a mano.',
+  html:card({afterMeta:`<div class="inc-meta"><span>${sun('')} <b>+135 USDC</b> to streamer if Yes</span><button class="inc-add" aria-label="Add USDC bounty">${COIN} Add</button></div>`})},
+ {c:'v3',t:'3 · Barra de meta bajo el split',tag:'elegida',why:'Una segunda barra fina, rayada en dorado, muestra el progreso hacia una meta que pone el streamer. La barra actual del pozo queda intacta.',
+  html:card({afterMeta:goal(135,200)})},
+ {c:'v4',t:'4 · Pie de tarjeta con aportantes',tag:'social',why:'Fila nueva al final de la tarjeta, debajo de los botones: avatares de quienes aportaron, monto y Add. No toca nada de lo que ya existe arriba.',
+  html:card({foot:foot()})},
+ {c:'v5',t:'5 · Pill en la cabecera',tag:'mínima',why:'Un pill dorado junto a “Open” avisa que hay incentivo. No hay desglose ni botón para sumar en la tarjeta. Sirve para el feed con muchas tarjetas.',
+  html:card({top:`<span class="inc-pill">${SUN} 135 USDC</span>`})},
+ {c:'v6',t:'6 · Pestaña sobre la opción optimista',tag:'visible',why:'Una pestaña colgada del borde del botón optimista. El incentivo queda pegado a la opción y se lee como un “premio” de ese lado.',
+  html:card({yesTab:`<span class="inc-tab">${SUN} Optimistic · +135 USDC</span>`})},
+];
+document.getElementById('variants').innerHTML=variants.map(v=>`<article class="opt"><h3>${v.t}<span class="tag ${v.tag==='elegida'?'rec':''}">${v.tagText||v.tag}</span></h3><p class="why">${v.why}</p>${phone(v.html,v.c)}</article>`).join('');
+
+const sheet=`<div class="phone-bet-sheet inc-sheet" role="dialog" aria-label="Add bounty"><form onsubmit="return false"><div class="phone-sheet-head"><h2>Add bounty</h2><button type="button" class="phone-icon-button" aria-label="Close">✕</button></div>
+<p>Wins the next game? · goes to ${sun('Yes')}</p>
+<label class="phone-amount-label">Your bounty<div><input type="number" inputmode="decimal" value="25" aria-label="USDC to add"><span>USDC</span></div></label>
+<div class="phone-quick"><button type="button">5</button><button type="button">10</button><button type="button" aria-pressed="true">25</button></div>
+<div class="inc-sum"><div><span>You add</span><b>25 USDC</b></div><div><span>If Yes wins</span><b style="color:#ffd77a">@ramitapai gets 160 USDC</b></div><div><span>If No wins</span><b>You get 25 USDC back</b></div></div>
+<button type="button" class="inc-cta">Add 25 USDC <span>↗</span></button><small>Sample · No transactions · Not a bet: you don’t win anything</small></form></div>`;
+
+const states=[
+ {t:'Sin aportes',why:'Barra vacía. El texto invita a ser el primero y aclara a quién va el incentivo.',html:card({afterMeta:goal(0,200)})},
+ {t:'En progreso',why:'Monto actual sobre meta, con la barra rayada. Es el estado más común.',html:card({afterMeta:goal(135,200)})},
+ {t:'Meta alcanzada',why:'Barra llena + “✓ Goal reached” en texto (no solo color). Se puede seguir aportando por encima de la meta.',html:card({afterMeta:goal(230,200)})},
+ {t:'Sin meta',why:'Si el streamer no fija meta, no hay barra: solo el monto y Add.',html:card({afterMeta:goal(135,0)})},
+];
+document.getElementById('states').innerHTML=states.map(v=>`<article class="opt"><h3>${v.t}</h3><p class="why">${v.why}</p>${phone(v.html)}</article>`).join('');
+
+const flow=[
+ {s:1,t:'El streamer crea el mercado',tag:'cambia',why:'En el composer actual, con 2 opciones aparece “Optimistic side” (por defecto, la primera). En los mercados automáticos de LoL, “Win” queda marcada sola. Con 3 a 6 opciones no hay lado optimista. La meta es opcional.',
+  html:`<div class="phone-glass phone-market" style="background:var(--surface)"><div class="inc-form"><label>Question<div class="in">Wins the next game?</div></label><label>Options (2 to 6)<div class="in">Yes</div><div class="in">No</div></label>
+  <div>Optimistic side<div class="inc-seg" style="margin-top:6px"><button aria-pressed="true">Yes<small>☀ OPTIMISTIC</small></button><button aria-pressed="false">No<small>—</small></button></div></div>
+  <label>Bounty goal <span style="color:#8f8a86">(optional)</span><div class="in" style="display:flex;justify-content:space-between">200<span style="color:#8f8a86">USDC</span></div></label>
+  <p class="inc-note">Viewers can add USDC to the optimistic side. If it wins, you collect it all.</p>
+  <button class="inc-cta inc-neutral" style="justify-content:center">Create market</button></div></div>`},
+ {s:2,t:'Mercado en el feed, sin incentivo',tag:'nuevo',why:'Antes del primer aporte, la barra de meta está vacía e invita a ser el primero. El lado optimista ya está marcado.',
+  html:card({afterMeta:goal(0,200)})},
+ {s:3,t:'Viewer toca “Add” → sheet de aporte',tag:'nuevo',why:'Es el mismo sheet que la apuesta, en tono dorado y en USDC. El resumen dice con unidades qué pasa en cada resultado y aclara que no es una apuesta.',
+  html:`<div class="inc-mute">${card({afterMeta:goal(0,200)})}</div>${sheet}`},
+ {s:4,t:'Sin sesión o sin USDC',tag:'reusa',why:'Se reusa lo que ya existe: AuthGate para el login gestionado y el panel de fondeo (onramp con tarjeta). Al volver, el sheet conserva el monto.',
+  html:`<div class="phone-bet-sheet inc-sheet"><div class="phone-sheet-head"><h2>Add USDC</h2><button type="button" class="phone-icon-button" aria-label="Close">✕</button></div><p>You need 25 USDC to add this bounty. Balance: 0 USDC.</p>
+  <button class="inc-cta">Buy 25 USDC with card <span>↗</span></button><button class="inc-add" style="width:100%;justify-content:center;margin-top:10px;min-height:50px">Receive from a wallet</button><small>Opens the existing funding panel</small></div>`},
+ {s:5,t:'Confirmado: feed + chat de Twitch',tag:'nuevo',why:'La tarjeta se actualiza y aparece un aviso. El bot lo anuncia en el chat, que es donde se genera el efecto contagio.',
+  html:`<div class="inc-toast">${COIN}<span>You added <b>25 USDC</b> to Yes. If Yes wins, @ramitapai collects 160 USDC.</span></div>${card({afterMeta:goal(160,200)})}
+  <div class="inc-chat"><span class="h">TWITCH CHAT</span><span><span class="bot">PlotBot</span>: mati_gg added 25 USDC ☀ to “Yes” · 160/200 USDC for ramitapai if they win · !plot</span></div>`},
+ {s:6,t:'Vista del streamer (Your channel)',tag:'cambia',why:'En el gestor, la tarjeta del mercado muestra cuánto incentivo hay en juego y que se cobra solo si sale el lado optimista.',
+  html:card({status:'Betting open',afterMeta:goal(160,200,{add:false,sub:'Yours if Yes wins · 10 backers'})})},
+ {s:7,t:'Resolución: gana el lado optimista',tag:'cambia',why:'Ganador y perdedor primero; después, el incentivo y el resultado personal por separado, cada uno con sus unidades.',
+  html:`<div class="phone-glass phone-market" style="background:var(--surface)"><div class="phone-market-top"><span class="phone-channel"><span class="streamer-avatar">R</span>@ramitapai</span><span class="phone-status">Resolved</span></div><h2>Wins the next game?</h2>
+  <div class="inc-res"><div class="o win"><span>✓ Yes ${sun('')}</span><small>Winner</small></div><div class="o lose"><span>✕ No</span><small>Lost</small></div></div>
+  <div class="inc-sum"><div><span>${sun('Bounty')}</span><b style="color:#ffd77a">160 USDC → @ramitapai</b></div><div><span>Your bounty</span><b>25 USDC (sent)</b></div></div>
+  <div class="inc-sum"><div><span>Your bet on Yes</span><b>250 pts</b></div><div><span>Total payout (incl. your bet)</span><b>390 pts</b></div><div><span>Net</span><b>+140 pts</b></div></div></div>`},
+ {s:8,t:'Resolución: pierde el lado optimista',tag:'a definir',why:'Supuesto: el incentivo se devuelve a cada aportante. Si en vez de eso queda en el pozo o se pierde, cambia este texto y el del sheet.',
+  html:`<div class="phone-glass phone-market" style="background:var(--surface)"><div class="phone-market-top"><span class="phone-channel"><span class="streamer-avatar">R</span>@ramitapai</span><span class="phone-status">Resolved</span></div><h2>Wins the next game?</h2>
+  <div class="inc-res"><div class="o lose"><span>✕ Yes ${sun('')}</span><small>Lost</small></div><div class="o win"><span>✓ No</span><small>Winner</small></div></div>
+  <div class="inc-sum"><div><span>${sun('Bounty')}</span><b>Not paid · refunded</b></div><div><span>Your bounty</span><b>25 USDC back to you</b></div></div>
+  <div class="inc-sum"><div><span>Your bet on Yes</span><b>250 pts</b></div><div><span>Total payout</span><b>0 pts</b></div><div><span>Net</span><b>−250 pts</b></div></div></div>`},
+];
+document.getElementById('flow').innerHTML=flow.map(v=>`<article class="opt"><h3><span class="step">${v.s}</span>${v.t}<span class="tag ${v.tag==='nuevo'?'new':''}">${v.tag}</span></h3><p class="why">${v.why}</p>${phone(v.html)}</article>`).join('');
+</script>
+</body>
+</html>

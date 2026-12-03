@@ -7,6 +7,7 @@ import type {Asset} from '../../markets/provider.js';
 import {Button} from './button.js';
 import {MarketHead} from './market-head.js';
 import {PhoneGlass as Glass} from './phone-glass.js';
+import {IncentiveBar,type MarketIncentive} from './optimistic-incentive.js';
 
 /** PLOT values remain decimal strings so u64 balances are never rounded by JS. */
 export function PlotMarketCard({
@@ -16,6 +17,8 @@ export function PlotMarketCard({
  chosenStake,
  onChoose,
  enabled=true,
+ incentive,
+ onAddIncentive,
  children,
 }:{
  market:PlotReadMarket;
@@ -24,6 +27,10 @@ export function PlotMarketCard({
  chosenStake?:string;
  onChoose:(id:string)=>void;
  enabled?:boolean;
+ /** USDC bounty on the optimistic option. Only when the server sends it; nothing renders otherwise. */
+ incentive?:MarketIncentive;
+ /** Opens the bounty sheet. Without it there is no Add button. */
+ onAddIncentive?:()=>void;
  children?:ReactNode;
 }){
  const [hovered,setHovered]=useState<string>(),[focused,setFocused]=useState<string>();
@@ -56,6 +63,7 @@ export function PlotMarketCard({
   <div className="phone-pool-split" role="img" aria-label={total&&total>0n?`${asset.symbol} distribution: ${market.options.map((o,i)=>`${o.label??o.id} ${sharePercent(stakes[i])}`).join(', ')}`:`No bets: ${market.options.map(o=>o.label??o.id).join(' / ')}`} data-empty={total===null||total===0n?'true':undefined}>
    {market.options.map((option,index)=><span key={option.id} className={`phone-pool-share ${index===0?'phone-pool-first':'phone-pool-second'}`} style={{width:barWidth(stakes[index])}}/>)}
   </div>
+  {incentive&&(()=>{const option=market.options.find(o=>o.id===incentive.outcomeId);return option?<IncentiveBar incentive={incentive} outcomeTitle={option.label??option.id} channel={plotChannelLabel(market)} onAdd={ready&&enabled?onAddIncentive:undefined}/>:null;})()}
   {market.chainStatus==='canceled'&&<p className="phone-result phone-result-refund">Market canceled · Bets refunded</p>}
   {winner&&market.chainStatus!=='canceled'&&<p className="phone-result">Market result: winner {winner.label??winner.id}{losers?` · lost ${losers}`:''}</p>}
   <div className="phone-outcomes">

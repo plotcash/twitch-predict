@@ -5,6 +5,7 @@ import {accountFinalized,claimAvailable} from '../../plot/plot-action-guards.js'
 import {formatAssetAmount,plotAsset} from '../../markets/amount.js';
 import type {Asset} from '../../markets/provider.js';
 import {Button} from './button.js';
+import {IncentiveResult,type MarketIncentive} from './optimistic-incentive.js';
 
 type PlotPosition=PlotAccount['positions'][number];
 
@@ -18,6 +19,7 @@ export function PlotResolutionCard({
  busy,
  pending,
  onClaim,
+ incentive,
 }:{
  market:PlotReadMarket;
  asset?:Asset;
@@ -27,6 +29,8 @@ export function PlotResolutionCard({
  busy:boolean;
  pending:boolean;
  onClaim:()=>void;
+ /** USDC bounty on the optimistic option, when the server sends it. Shown apart from the personal result. */
+ incentive?:MarketIncentive;
 }){
  const format=(value:bigint|string)=>formatAssetAmount(value,asset);
  const signed=(value:bigint)=>(value>0n?'+':'')+format(value);
@@ -88,6 +92,7 @@ export function PlotResolutionCard({
     })}
    </div>
    {winner&&!canceled&&<p className="resolution-result" style={{marginTop:10}}>Official result: <strong>{winner.label??winner.id}</strong>{losers?` · lost ${losers}`:''}</p>}
+   {incentive&&resolved&&<IncentiveResult incentive={incentive} outcomeTitle={market.options.find(o=>o.id===incentive.outcomeId)?.label??incentive.outcomeId} channel={plotChannelLabel(market)} winnerId={market.winnerId}/>}
    <section className={`resolution-personal ${personalTone}`} aria-label="Your result">
     <div className="resolution-label"><PersonalIcon size={17} aria-hidden="true"/><span>{personalHeading}</span></div>
     {payout!==null&&net!==null?(

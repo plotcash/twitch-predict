@@ -83,7 +83,9 @@ test('a USDC market recovers its checkout and a PLOT market still dispatches cla
     assert.equal((await post(path,receipt)).status,409);
     assert.equal((await post('/markets/123/old-market/actions',{operation:'claim'})).status,200);
     assert.equal((await post('/managed-intents',{operation:'claim'})).status,200);
-    assert.deepEqual(calls,['byte:action.prepare','byte:action.submit','plot:action.prepare','plot:intent.prepare']);
+    // The bet sheet warms the rent through the PLOT provider, not as an intent id.
+    assert.equal((await post('/managed-intents/warm',{wallet:'w',marketIdentity:'c'.repeat(64)})).status,200);
+    assert.deepEqual(calls,['byte:action.prepare','byte:action.submit','plot:action.prepare','plot:intent.prepare','plot:intent.warm']);
   }finally{
     await new Promise<void>((resolve,reject)=>server.close(error=>error?reject(error):resolve()));
   }

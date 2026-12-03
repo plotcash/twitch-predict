@@ -59,6 +59,7 @@ export function providerRouter(providers:MarketProviders,database:Database,accou
  }
  router.post('/sol/broadcast',invoke('payment.broadcast'));
  router.post('/sol/expired-absent',invoke('payment.expired-absent'));
+ router.post('/managed-intents/warm',invoke('intent.warm',{managed:true}));
  for(const [prefix,managed] of [['/intents',false],['/managed-intents',true]] as const){
   router.post(prefix,invoke('intent.prepare',{managed}));
   router.get(`${prefix}/:id`,invoke('intent.get',{managed}));

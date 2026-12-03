@@ -4,6 +4,7 @@ import {useMarketProvider} from './use-market-provider.js';
 import {ProviderPurchasePanel} from './provider-purchase-panel.js';
 import {useEffect,useMemo,useRef,useState,type ReactNode} from 'react';
 import {Button} from './components/button.js';
+import {Sheet} from './components/sheet.js';
 import {PhoneGlass as Glass} from './components/phone-glass.js';
 import {PLOT_PACKAGES,type NewPlotPackageId} from '../plot/packages.js';
 import {ManagedPurchaseClient,NotSubmittedError,type ManagedWalletClient} from '../plot/managed-wallet.js';
@@ -39,16 +40,13 @@ export async function usdcBalance(request:typeof fetch=fetch):Promise<bigint>{
  return BigInt(body.units);
 }
 
-/** Bottom sheet on phones, centered dialog on wide screens. Closing never cancels a paid order. */
+/** Closing never cancels a paid order. */
 function OnrampSheet({order,pack,waiting,onClose,children}:{order:OnrampOrder;pack:NewPlotPackageId;waiting:boolean;onClose:()=>void;children:ReactNode}){
- const dialog=useRef<HTMLDialogElement>(null);
- useEffect(()=>{const d=dialog.current;if(d&&!d.open)d.showModal();return()=>{if(d?.open)d.close();};},[]);
- return <dialog ref={dialog} className="phone-bet-sheet onramp-sheet" aria-label="Pay by card" onCancel={e=>{e.preventDefault();onClose();}}>
-  <div className="phone-sheet-head"><h2>Pay {order.amountUsd} USD by card</h2><button type="button" className="phone-icon-button" aria-label="Close" onClick={onClose}>×</button></div>
+ return <Sheet label="Pay by card" title={`Pay ${order.amountUsd} USD by card`} className="onramp-sheet" onClose={onClose}>
   <p className="funding-muted">You need {order.amountUsdc} more USDC for {PLOT_PACKAGES[pack].plot} PLOT. Crossmint charges your card (fees included) and sends the USDC to your Plot wallet on Solana Devnet. The purchase continues on its own when it arrives.</p>
   <div className="onramp-frame">{children}</div>
   {waiting&&<p role="status" className="funding-muted">Waiting for your USDC…</p>}
- </dialog>;
+ </Sheet>;
 }
 
 const POLL_MS=4000,WAIT_MS=30*60_000,CONFIRM_POLL_MS=3000,CONFIRM_SLOW_MS=3*60_000;

@@ -1,6 +1,8 @@
 import {useCallback,useEffect,useRef,useState} from 'react';
 import {MarketComposer} from './proposals-ui.js';
 import {Button} from './components/button.js';
+import {MarketHead} from './components/market-head.js';
+import {ErrorState} from './components/list-state.js';
 import {PhoneGlass} from './components/phone-glass.js';
 import {Trophy,X} from 'lucide-react';
 import {formatPlot} from '../plot/ui-bridge.js';
@@ -27,7 +29,7 @@ function ManagedMarket({market:m,channel,busy,winner,onWinner,onAction,readOnly}
  const canManage=!readOnly&&!m.operatorManaged;
  const stage=marketStage(m),open=canManage&&m.twitchStatus==='open'&&m.chainStatus==='open',choosing=canManage&&m.twitchStatus==='locked'&&m.chainStatus==='locked',settled=m.chainStatus==='resolved',title=m.title??'Market';
  return <PhoneGlass className="phone-market phone-manager-chain-market" data-stage={stage.badge}><article aria-label={`${title}: ${stage.badge}`}>
-  <div className="phone-market-top"><span className="phone-channel">@{channel}</span><span className="phone-status">{stage.badge}</span></div>
+  <MarketHead channel={channel} status={stage.badge} avatar={false}/>
   <h2>{title}</h2>
   <p className="phone-manager-stage" role={stage.pending?'status':undefined}>{!canManage&&m.chainStatus==='locked'&&m.twitchStatus==='locked'?'Bets closed.':stage.note}</p>
   <div className="phone-manager-chain-options" role={choosing?'radiogroup':'list'} aria-label={choosing?'Pick the winning result':settled?'Market result':'Market options'}>{m.options.map(o=>{
@@ -65,7 +67,7 @@ export function PlotStreamerManager({broadcaster,channel,readOnly=false}:{broadc
  const action=async(m:Market,action:'lock'|'resolve'|'cancel')=>{const key=`${m.id}:${action}:${winner[m.id]??''}`;if(!intent.current.has(key))intent.current.set(key,crypto.randomUUID());setBusy(true);setError('');try{await request('/api/plot/manage/action',{prediction:m.predictionId,action,requestId:intent.current.get(key),...(action==='resolve'?{winner:winner[m.id]}:{})});await load();}catch(e){setError((e as Error).message);}finally{setBusy(false);}};
  return <section className="phone-manager" aria-label={readOnly?'Channel market history':'Streamer console'}><header className="phone-manager-heading"><div><h2>{readOnly?'Market history':'Your channel'}</h2><p>@{channel}</p></div>{!readOnly&&<Button type="button" aria-expanded={composing} aria-controls="plot-market-composer" onClick={()=>setComposing(!composing)}>{composing?'Close form':'Create market'}</Button>}</header>
   {!readOnly&&composing&&<section id="plot-market-composer" className="phone-manager-panel"><MarketComposer mode="create" channelLabel={`@${channel}`} onSubmit={async input=>{const key=JSON.stringify(input);if(!intent.current.has(key))intent.current.set(key,crypto.randomUUID());const result=await request<{id?:string}>('/api/plot/manage/create',{...input,intentId:intent.current.get(key)});intent.current.delete(key);setComposing(false);void load();return result;}}/></section>}
-  {(error||loadError)&&<p className="phone-error" role="alert">{error||loadError}</p>}
+  {(error||loadError)&&<ErrorState>{error||loadError}</ErrorState>}
   <div className="phone-manager-markets">{markets.map(m=><ManagedMarket key={m.id} market={m} channel={channel} readOnly={readOnly} busy={busy} winner={winner[m.id]} onWinner={id=>setWinner({...winner,[m.id]:id})} onAction={kind=>void action(m,kind)}/>)}{!markets.length&&!loadError&&<p className="phone-manager-empty">No markets on this channel yet.</p>}</div>
  </section>;
 }

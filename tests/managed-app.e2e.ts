@@ -72,9 +72,9 @@ test('the app displays only finalized PLOT balance and never the legacy points b
 });
 
 test('logging out ends the session on the server and clears it from the browser even offline',async({page})=>{
+ await page.route('**/api/account/me',route=>route.fulfill({json:{id:'fixture',wallet:null,name:'Fixture',twitch:{id:'1',login:'viewer',displayName:'Viewer'},balance:0,bets:[],streamerChannels:[]}}));
  await page.goto('/app');
  await page.evaluate(()=>{localStorage.setItem('pointsToken','a'.repeat(64));localStorage.setItem('plotLoginMethod','phantom');localStorage.setItem('plot.managed.intent.v1.x','pending');});
- await page.route('**/api/account/me',route=>route.fulfill({json:{id:'fixture',wallet:null,name:'Fixture',twitch:{id:'1',login:'viewer',displayName:'Viewer'},balance:0,bets:[],streamerChannels:[]}}));
  let logouts=0;await page.route('**/api/account/logout',route=>{logouts++;expect(route.request().headers().authorization).toBe(`Bearer ${'a'.repeat(64)}`);return route.abort();});
  await page.setViewportSize({width:320,height:640});await page.goto('/app#profile');await page.reload();
  const button=page.getByRole('button',{name:'Log out'});expect((await button.boundingBox())!.height).toBeGreaterThanOrEqual(44);

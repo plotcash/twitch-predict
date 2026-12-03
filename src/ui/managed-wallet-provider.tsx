@@ -1,4 +1,5 @@
 import {useContext,useEffect,useState,type ReactNode} from 'react';
+import {LoadingState} from './components/list-state.js';
 import {disabledManagedWallet as disabled,ManagedWalletContext,type ManagedWalletState} from './managed-wallet-context.js';
 
 /**
@@ -38,7 +39,7 @@ if(typeof window!=='undefined')void loadRuntime();
 export function ManagedWalletProvider({children}:{children:ReactNode}){
   const [ready,setReady]=useState<Ready|undefined>(undefined);
   useEffect(()=>{let live=true;void loadRuntime().then(value=>{if(live)setReady(value);});return()=>{live=false;};},[]);
-  if(!ready)return <div className="phone-loading" role="status" aria-live="polite">Loading…</div>;
+  if(!ready)return <LoadingState/>;
   const {config,Runtime}=ready;
   if(!config||!Runtime)return <ManagedWalletContext.Provider value={disabled}>{children}</ManagedWalletContext.Provider>;
   return <Runtime clientApiKey={config.clientApiKey}>{children}</Runtime>;

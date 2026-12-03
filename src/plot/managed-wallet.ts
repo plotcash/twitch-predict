@@ -1,6 +1,6 @@
 import type {PlotAuthenticatedTransport} from './plot-account-client.js';
 import type {PlotStorage} from './storage.js';
-import type {IntentState,PlotRequest} from './plot-intent-client.js';
+import {isJustPrepared,type IntentState,type PlotRequest} from './plot-intent-client.js';
 import type {SolPurchase} from './sol-purchase.js';
 import {PLOT_PACKAGES,type NewPlotPackageId} from './packages.js';
 import {Buffer} from 'buffer';
@@ -22,6 +22,8 @@ export type ManagedOutcome={hash?:string};
 export type ManagedWalletClient={
   /** Shown in recovery copy ("revisá la operación en …"). */
   readonly providerName:string;
+  /** Starts loading what the next send needs, so it can overlap with the server's work. Never signs. */
+  prefetch?():void;
   /** Signs and broadcasts the instructions with the wallet as owner/payer; resolves with the signature. */
   executeInstructions(instructions:ManagedInstruction[],options:{idempotencyKey:string;onPrepared?:PreparedHook}):Promise<ManagedOutcome>;
   /** Pays SOL (lamports) or an SPL token (base units of `mint`); `memo` binds the payment to an order when supported. */
@@ -101,10 +103,14 @@ export class ManagedPurchaseClient {
 }
 
 export const MANAGED_INTENTS_PATH='/api/plot/v1/managed-intents';
+/** Never start signing an instruction about to leave the window the server verifies on-chain. */
+const EXPIRY_MARGIN_MS=30_000;
 
 /** Managed-wallet intent path: the server returns the instruction, the provider submits it. */
 export class ManagedIntentClient {
   private readonly storageKey:string;private queue:Promise<unknown>=Promise.resolve();
+  /** The last validated instruction, usable once by the signature that follows it. Lost on reload. */
+  private fresh:{id:string;preparedAt:number;expiresAt:number;instruction:ManagedInstruction}|null=null;
   constructor(private store:PlotStorage,private api:PlotAuthenticatedTransport,scope:string,private wallet:string,private client:ManagedWalletClient,private validate:(instruction:ManagedInstruction,request:PlotRequest)=>void){this.storageKey=`plot.managed.intent.v1.${scope}`;}
   private run<T>(work:()=>Promise<T>):Promise<T>{const task=this.queue.then(work);this.queue=task.catch(()=>{});return task;}
   private async load():Promise<IntentState|null>{const value=await this.store.getItem(this.storageKey);return value?JSON.parse(value) as IntentState:null;}
@@ -114,24 +120,30 @@ export class ManagedIntentClient {
     if(!key||key.length>128||request.wallet!==this.wallet)throw new Error('Invalid intent or wallet.');
     // An unsigned intent never reached the provider, so a new operation may replace it.
     const previous=await this.load();if(previous&&['submitting','submitted'].includes(previous.stage))throw new Error('An operation is still being reconciled.');
-    const state:IntentState={key,request,stage:'preparing'};await this.save(state);return this.prepare(state);
+    const state:IntentState={key,request,stage:'preparing'};await this.save(state);
+    this.client.prefetch?.();
+    return this.prepare(state);
   });}
-  private async prepare(state:IntentState){const response=await this.api.request(MANAGED_INTENTS_PATH,{method:'POST',headers:{'Idempotency-Key':state.key},body:JSON.stringify({wallet:state.request.wallet,operation:state.request.operation,parameters:state.request.parameters})});
+  private async prepare(state:IntentState){this.fresh=null;const response=await this.api.request(MANAGED_INTENTS_PATH,{method:'POST',headers:{'Idempotency-Key':state.key},body:JSON.stringify({wallet:state.request.wallet,operation:state.request.operation,parameters:state.request.parameters})});
   // An unsigned intent past its window can never land; drop it so it stops blocking new bets.
   if(record(response)&&typeof response.expiresAt==='string'&&Date.parse(response.expiresAt)<=Date.now()&&!state.signature&&['preparing','prepared'].includes(state.stage)){state.stage='expired_absent';await this.save(state);throw new Error('That operation expired before it was signed. Nothing was charged; try again.');}
-  if(!record(response)||typeof response.id!=='string'||(state.id&&state.id!==response.id)||!record(response.instruction)||typeof response.instruction.programId!=='string'||!Array.isArray(response.instruction.accounts)||typeof response.instruction.data!=='string'||typeof response.expiresAt!=='string'||!Number.isFinite(Date.parse(response.expiresAt))||Date.parse(response.expiresAt)<=Date.now()||(response.status!==undefined&&response.status!=='prepared'))throw new Error('The server did not return a valid instruction.');this.validate(response.instruction as ManagedInstruction,state.request);state.id=response.id;state.stage='prepared';await this.save(state);return {state,prepared:response};}
+  if(!record(response)||typeof response.id!=='string'||(state.id&&state.id!==response.id)||!record(response.instruction)||typeof response.instruction.programId!=='string'||!Array.isArray(response.instruction.accounts)||typeof response.instruction.data!=='string'||typeof response.expiresAt!=='string'||!Number.isFinite(Date.parse(response.expiresAt))||Date.parse(response.expiresAt)<=Date.now()||(response.status!==undefined&&response.status!=='prepared'))throw new Error('The server did not return a valid instruction.');this.validate(response.instruction as ManagedInstruction,state.request);state.id=response.id;state.stage='prepared';await this.save(state);
+  this.fresh={id:response.id,preparedAt:Date.now(),expiresAt:Date.parse(response.expiresAt),instruction:response.instruction as ManagedInstruction};return {state,prepared:response};}
+  private takeFresh(id:string){const fresh=this.fresh;this.fresh=null;return fresh&&fresh.id===id&&isJustPrepared(fresh.preparedAt)&&fresh.expiresAt-Date.now()>EXPIRY_MARGIN_MS?fresh.instruction:null;}
   resumePreparation(){return this.run(async()=>{const state=await this.load();if(!state||!['preparing','prepared'].includes(state.stage))throw new Error('Nothing prepared to resume.');return this.prepare(state);});}
-  signAndSubmit(){return this.run(async()=>{
+  /** `onSigned` runs once the signature is saved, before the server has accepted it. */
+  signAndSubmit(onSigned?:(state:IntentState)=>void){return this.run(async()=>{
     const state=await this.load();if(!state||state.stage!=='prepared'||!state.id)throw new Error('Intent not prepared.');
-    const {prepared}=await this.prepare(state);
-    const instruction=prepared.instruction as ManagedInstruction;
+    const instruction=this.takeFresh(state.id)??(await this.prepare(state)).prepared.instruction as ManagedInstruction;
+    this.fresh=null;
     state.stage='submitting';await this.save(state);
     const outcome=await this.client.executeInstructions([instruction],{idempotencyKey:`plot-intent-${state.id}`,onPrepared:async ref=>{state.providerRef=ref;await this.save(state);}})
       .catch(async(error:unknown)=>{if(error instanceof NotSubmittedError){state.stage='prepared';await this.save(state);}throw error;});
     if(!outcome?.hash)throw new Error(`${this.client.providerName} did not return the operation signature.`);
     state.signature=outcome.hash;await this.save(state);
-    await this.api.request(`${MANAGED_INTENTS_PATH}/${encodeURIComponent(state.id)}/submit`,{method:'POST',body:JSON.stringify({signature:outcome.hash})});
-    state.stage='submitted';await this.save(state);return state;
+    onSigned?.({...state});
+    const response=await this.api.request(`${MANAGED_INTENTS_PATH}/${encodeURIComponent(state.id)}/submit`,{method:'POST',body:JSON.stringify({signature:outcome.hash})});
+    state.stage=record(response)&&response.status==='confirmed'?'confirmed':'submitted';await this.save(state);return state;
   });}
   reconcile(){return this.run(async()=>{
     const state=await this.load();if(!state?.id||!['submitting','submitted'].includes(state.stage))throw new Error('Nothing sent to reconcile.');

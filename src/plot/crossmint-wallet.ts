@@ -62,9 +62,12 @@ export function splPaymentInstructions(owner:PublicKey,destination:PublicKey,min
  */
 export function crossmintWallet(wallet:CrossmintSolanaWallet,options:{blockhash:()=>Promise<string>}):ManagedWalletClient{
   const owner=new PublicKey(wallet.address);
+  let prefetched:{at:number;value:Promise<string|null>}|null=null;
+  // A prefetched blockhash is used once and only while recent; otherwise ask for a new one.
+  const blockhash=async()=>{const ready=prefetched;prefetched=null;return (ready&&Date.now()-ready.at<20_000?await ready.value:null)??options.blockhash();};
   const status=async(id:string)=>{const tx=await wallet.transaction(id);return {status:tx?.status??'',hash:tx?.onChain?.txId??tx?.onChain?.txHash};};
   const send=async(instructions:TransactionInstruction[],onPrepared?:PreparedHook)=>{
-    const message=new TransactionMessage({payerKey:owner,recentBlockhash:await options.blockhash(),instructions}).compileToV0Message();
+    const message=new TransactionMessage({payerKey:owner,recentBlockhash:await blockhash(),instructions}).compileToV0Message();
     // Preparing never executes anything: any failure here is safely "not submitted".
     const prepared=await wallet.sendTransaction({serializedTransaction:bs58.encode(new VersionedTransaction(message).serialize()),options:{prepareOnly:true}})
       .catch((error:unknown)=>{
@@ -91,6 +94,7 @@ export function crossmintWallet(wallet:CrossmintSolanaWallet,options:{blockhash:
   };
   return {
     providerName:'Crossmint',
+    prefetch:()=>{prefetched={at:Date.now(),value:options.blockhash().catch(()=>null)};},
     executeInstructions:(instructions,{onPrepared}={idempotencyKey:''})=>send(instructions.map(toInstruction),onPrepared),
     pay:({destination,amount,mint,memo:text},hooks)=>{
       const to=new PublicKey(destination),value=units(amount);

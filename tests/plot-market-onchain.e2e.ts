@@ -28,7 +28,8 @@ test('a legacy failed operation unlocks the market after server recovery without
   await expect.poll(()=>recoveryRequests).toBe(1);
   await expect(page.getByRole('button',{name:/Yes/})).toBeDisabled();
   release();
-  await expect(page.getByText('Confirming your last transaction…')).toHaveCount(0);
+  await expect(page.getByText(/^Confirming your/)).toHaveCount(0);
+  await expect(page.getByRole('alert')).toContainText('Your last bet was not placed');
   await expect(page.getByRole('button',{name:/Yes/})).toBeEnabled();
   await page.getByRole('button',{name:/Yes/}).click();
   await page.getByLabel('PLOT to bet').fill('10');
@@ -60,14 +61,54 @@ test('on-chain bet recovers a lost registration response without signing twice',
  });
  await page.goto(`/plot-test-harness?wallet=${wallet.toBase58()}`);
  await page.getByRole('button',{name:/Sí/}).click();await page.getByLabel('PLOT to bet').fill('100');await page.getByRole('button',{name:'Confirm bet'}).click();
- await expect(page.getByRole('status').filter({hasText:'Confirming your last transaction…'})).toBeVisible();await expect(page.getByRole('button',{name:'Check transaction'})).toHaveCount(0);
- await expect(page.getByText('Confirming your last transaction…')).toHaveCount(0,{timeout:15000});
+ const card=page.locator('.phone-market',{hasText:'¿Gana?'});await expect(card.getByRole('status')).toHaveText('Confirming your bet: 100 PLOT on Sí…');await expect(page.getByRole('dialog')).toHaveCount(0);await expect(page.getByRole('alert')).toHaveCount(0);await expect(page.getByRole('button',{name:'Check transaction'})).toHaveCount(0);
+ await expect(page.getByText(/^Confirming your/)).toHaveCount(0,{timeout:15000});
  await expect(page.getByRole('button',{name:'My bets'})).toBeVisible();await page.getByRole('button',{name:'My bets'}).click();
  await expect(page.getByRole('group',{name:'Your bet on ¿Gana?'}).getByRole('heading',{name:'¿Gana?'})).toBeVisible();
  await expect(page.getByText('100 PLOT',{exact:true})).toBeVisible();expect(submits).toBe(2);expect(await page.evaluate(()=>(window as unknown as {plotTestCalls:number}).plotTestCalls)).toBe(1);
  resolved=true;await expect(page.getByText('Total payout (includes stake)')).toBeVisible({timeout:15000});
  await expect(page.getByLabel('Net +90 PLOT')).toBeVisible();await page.getByRole('button',{name:'Prepare claim'}).click();
  await expect(page.getByRole('button',{name:'Claimed'})).toBeDisabled();expect(submits).toBe(3);expect(await page.evaluate(()=>(window as unknown as {plotTestCalls:number}).plotTestCalls)).toBe(2);
+});
+
+for(const serverConfirms of [true,false])test(`a bet needs few requests and shows as pending once signed (${serverConfirms?'submit confirms':'submit only registers'})`,async({page})=>{
+ const bundle=await build({entryPoints:['tests/fixtures/plot-market-harness.tsx'],bundle:true,platform:'browser',format:'esm',write:false,alias:{crypto:'./src/ui/shims/node-crypto.ts'},define:{'process.env.NODE_ENV':'"production"'}});
+ const wallet=Keypair.generate().publicKey,program=new PublicKey('6sj6Mq8obPN8yBbsU2fd68aNoVpjjXF8UPhsT3QQxr3C'),mint=new PublicKey('BTvdvF5UUeL7Et8VDH9WfaWfrAcAVSoKkD6rfZNPpVQE'),identity='9'.repeat(64);
+ const idl=JSON.parse(readFileSync('tests/fixtures/plot/idl-ae18a73.json','utf8')) as PlotIdl;idl.address=program.toBase58();
+ const market={id:'channel:few',broadcasterId:'channel',predictionId:'few',marketIdentity:identity,title:'Few requests',options:[{id:'yes',label:'Yes',optionIndex:0,stake:'0'},{id:'no',label:'No',optionIndex:1,stake:'0'}],twitchStatus:'open',chainStatus:'open',winnerId:null,treasuryBps:200,streamerBps:200,streamerFee:null,treasuryFee:null,closesAt:'2100-01-01T00:00:00Z',timeoutAt:'2100-01-02T00:00:00Z'};
+ const requests:string[]=[];let confirmed=false,release!:()=>void;const submitted=new Promise<void>(resolve=>{release=resolve;});
+ await page.route('**/plot-test-harness.js',route=>route.fulfill({contentType:'application/javascript',body:bundle.outputFiles[0].text}));
+ await page.route('**/plot-test-harness?*',route=>route.fulfill({contentType:'text/html',body:'<div id="root"></div><script type="module" src="/plot-test-harness.js"></script>'}));
+ await page.route('**/api/plot/v1/**',async route=>{
+  const path=new URL(route.request().url()).pathname.replace('/api/plot/v1/','').replace('intent-id/','');requests.push(path);
+  if(path==='managed-intents/warm'){expect(route.request().postDataJSON()).toEqual({wallet:wallet.toBase58(),marketIdentity:identity});await route.fulfill({status:404,json:{error:'Not found'}});return;}
+  if(path==='markets'){await route.fulfill({json:{markets:[market]}});return;}
+  if(path==='account'){await route.fulfill({json:{wallet:wallet.toBase58(),balance:confirmed?'900':'1000',readStatus:'finalized',positions:confirmed?[{marketId:market.id,optionId:'yes',optionIndex:0,sequence:'1',stake:'100',payout:null,claimed:false,chainStatus:'open'}]:[]}});return;}
+  if(path==='managed-intents/submit'){await submitted;confirmed=serverConfirms;await route.fulfill({json:{signature:'2'.repeat(88),status:serverConfirms?'confirmed':'submitted'}});return;}
+  if(path==='managed-intents/reconcile'){confirmed=true;await route.fulfill({json:{status:'confirmed'}});return;}
+  if(path==='managed-intents'){
+   const ix=buildIdlPlotInstruction(idl,program,{operation:'place_prediction',owner:wallet,payer:wallet,allowOwnerPayer:true,mint,marketIdentity:Buffer.from(identity,'hex'),existingPosition:false,option:0,amount:100n,sequence:0n});
+   await route.fulfill({json:{id:'intent-id',status:'prepared',expiresAt:new Date(Date.now()+60000).toISOString(),instruction:{programId:program.toBase58(),accounts:ix.keys.map(k=>({pubkey:k.pubkey.toBase58(),isSigner:k.isSigner,isWritable:k.isWritable})),data:ix.data.toString('base64')}}});return;
+  }
+  await route.fulfill({status:404,json:{}});
+ });
+ await page.goto(`/plot-test-harness?wallet=${wallet.toBase58()}`);
+ const card=page.locator('.phone-market',{hasText:'Few requests'});
+ await card.getByRole('button',{name:/Yes/}).click();await expect.poll(()=>requests.filter(r=>r==='managed-intents/warm').length).toBe(1);
+ await page.getByLabel('PLOT to bet').fill('100');requests.length=0;
+ await page.getByRole('button',{name:'Confirm bet'}).click();
+ try{
+  // Signed but not accepted by the server yet: the sheet is gone and the bet is pending, not placed.
+  await expect(card.getByRole('status')).toHaveText('Confirming your bet: 100 PLOT on Yes…');
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await expect(card.locator('[data-chosen="true"]')).toHaveCount(0);
+ }finally{release();}
+ await expect(card.getByRole('status')).toHaveCount(0);
+ await expect(card.locator('[data-chosen="true"]')).toContainText('100 PLOT');
+ // The public market list also refreshes by itself every 10 s, so it may appear once more.
+ expect(requests.filter(r=>r!=='markets')).toEqual(['managed-intents','managed-intents/submit',...(serverConfirms?[]:['managed-intents/reconcile']),'account']);
+ expect(requests.filter(r=>r==='markets').length).toBeLessThanOrEqual(2);
+ expect(await page.evaluate(()=>(window as unknown as {plotTestCalls:number}).plotTestCalls)).toBe(1);
 });
 
 test('a restored managed wallet does not hijack a Phantom session',async({page})=>{

@@ -93,3 +93,51 @@ test('chain worker persists ambiguous command and does not retransmit after rest
   const rows=await d.pool.query('SELECT operation,signature FROM plot_private.plot_chain_commands WHERE namespace=$1',[d.namespace]);assert.deepEqual(rows.rows,[{operation:'lock',signature:null}]);
  }finally{await d.pool.query('DELETE FROM plot_private.plot_chain_commands WHERE namespace=$1',[d.namespace]);await d.pool.query('DELETE FROM plot_private.plot_twitch_markets WHERE namespace=$1',[d.namespace]);await d.close();}
 });
+
+test('API and worker advancing the same market send the operation once, and settled markets are not read again', {skip:!url},async()=>{
+ const {reconcileTwitchMarkets,advanceTwitchMarket}=await import('../src/cloud/plot/twitch.js');const d=new Database(url!,`plot_test_${randomUUID()}`);await d.migrate();try{
+  const p=new TwitchProjection(d.pool,d.namespace);await p.register({wallet:'w',twitch:{id:'b'}},{broadcaster:'b',prediction:'p',outcomes:['yes','no'],closesAt:'2099-01-01T00:00:00Z',timeoutAt:'2099-01-02T00:00:00Z'});
+  await p.ingest({id:'close',broadcaster:'b',prediction:'p',kind:'lock',source:'streamer'});
+  let phase:'open'|'locked'|'resolved'|'canceled'='open',locks=0,reads=0;
+  const chain={async read(){reads++;return {phase};},async lock(){locks++;await new Promise(r=>setTimeout(r,50));phase='locked';return 'sig-lock';},async resolve(){},async cancel(){}};
+  await Promise.all([advanceTwitchMarket(d.pool,d.namespace,chain,'b','p'),reconcileTwitchMarkets(d.pool,d.namespace,chain),advanceTwitchMarket(d.pool,d.namespace,chain,'b','p')]);
+  assert.equal(locks,1);
+  const {rows}=await d.pool.query('SELECT operation,signature FROM plot_private.plot_chain_commands WHERE namespace=$1',[d.namespace]);assert.deepEqual(rows,[{operation:'lock',signature:'sig-lock'}]);
+  phase='canceled';await reconcileTwitchMarkets(d.pool,d.namespace,chain);reads=0;
+  await reconcileTwitchMarkets(d.pool,d.namespace,chain);assert.equal(reads,0);
+  assert.equal(await advanceTwitchMarket(d.pool,d.namespace,chain,'b','p'),'settled');assert.equal(reads,0);
+ }finally{await d.pool.query('DELETE FROM plot_private.plot_chain_commands WHERE namespace=$1',[d.namespace]);await d.pool.query('DELETE FROM plot_private.plot_twitch_events WHERE namespace=$1',[d.namespace]);await d.pool.query('DELETE FROM plot_private.plot_twitch_markets WHERE namespace=$1',[d.namespace]);await d.close();}
+});
+
+test('a command is sent again only with evidence that it can no longer land', {skip:!url},async()=>{
+ const {reconcileTwitchMarkets,STALE_COMMAND_SECONDS}=await import('../src/cloud/plot/twitch.js');const d=new Database(url!,`plot_test_${randomUUID()}`);await d.migrate();try{
+  const p=new TwitchProjection(d.pool,d.namespace);await p.register({wallet:'w',twitch:{id:'b'}},{broadcaster:'b',prediction:'p',outcomes:['yes','no'],closesAt:'2020-01-01T00:00:00Z',timeoutAt:'2099-01-01T00:00:00Z'});
+  let locks=0,landed=false;const chain={async read(){return {phase:'open' as const,pool:5n};},async lock(){locks++;return `sig-${locks}`;},async landed(){return landed;},async resolve(){},async cancel(){}};
+  const age=(sql:string)=>d.pool.query(`UPDATE plot_private.plot_chain_commands SET ${sql} WHERE namespace=$1`,[d.namespace]);
+  await reconcileTwitchMarkets(d.pool,d.namespace,chain);await reconcileTwitchMarkets(d.pool,d.namespace,chain);assert.equal(locks,1); // Recent send: still ambiguous.
+  await age(`sent_at=now()-interval '${STALE_COMMAND_SECONDS+1} seconds'`);landed=true;
+  await reconcileTwitchMarkets(d.pool,d.namespace,chain);assert.equal(locks,1); // Its signature executed: never resent.
+  landed=false;await reconcileTwitchMarkets(d.pool,d.namespace,chain);assert.equal(locks,2); // Expired and never executed: dropped, send again.
+  await age(`sent_at=NULL,signature=NULL,submitted_at=now()-interval '1 day'`);
+  await reconcileTwitchMarkets(d.pool,d.namespace,chain);assert.equal(locks,2); // Crash mid-send: no evidence, so it stays reserved.
+  const {rows}=await d.pool.query('SELECT signature FROM plot_private.plot_chain_commands WHERE namespace=$1',[d.namespace]);assert.deepEqual(rows,[{signature:null}]);
+ }finally{await d.pool.query('DELETE FROM plot_private.plot_chain_commands WHERE namespace=$1',[d.namespace]);await d.pool.query('DELETE FROM plot_private.plot_twitch_markets WHERE namespace=$1',[d.namespace]);await d.close();}
+});
+
+test('a send that failed is retried after its window, without a signature to check', {skip:!url},async()=>{
+ const {reconcileTwitchMarkets,STALE_COMMAND_SECONDS}=await import('../src/cloud/plot/twitch.js');const d=new Database(url!,`plot_test_${randomUUID()}`);await d.migrate();try{
+  const p=new TwitchProjection(d.pool,d.namespace);await p.register({wallet:'w',twitch:{id:'b'}},{broadcaster:'b',prediction:'p',outcomes:['yes','no'],closesAt:'2020-01-01T00:00:00Z',timeoutAt:'2099-01-01T00:00:00Z'});
+  let locks=0;const chain={async read(){return {phase:'open' as const,pool:5n};},async lock(){locks++;if(locks===1)throw new Error('preflight failed');return 'sig';},async resolve(){},async cancel(){}};
+  await assert.rejects(reconcileTwitchMarkets(d.pool,d.namespace,chain));await reconcileTwitchMarkets(d.pool,d.namespace,chain);assert.equal(locks,1);
+  await d.pool.query(`UPDATE plot_private.plot_chain_commands SET sent_at=now()-interval '${STALE_COMMAND_SECONDS+1} seconds' WHERE namespace=$1`,[d.namespace]);
+  await reconcileTwitchMarkets(d.pool,d.namespace,chain);assert.equal(locks,2);
+ }finally{await d.pool.query('DELETE FROM plot_private.plot_chain_commands WHERE namespace=$1',[d.namespace]);await d.pool.query('DELETE FROM plot_private.plot_twitch_markets WHERE namespace=$1',[d.namespace]);await d.close();}
+});
+
+test('a market that was never created and is past its close stops being checked', {skip:!url},async()=>{
+ const {reconcileTwitchMarkets}=await import('../src/cloud/plot/twitch.js');const d=new Database(url!,`plot_test_${randomUUID()}`);await d.migrate();try{
+  const p=new TwitchProjection(d.pool,d.namespace);await p.register({wallet:'w',twitch:{id:'b'}},{broadcaster:'b',prediction:'p',outcomes:['yes','no'],closesAt:'2020-01-01T00:00:00Z',timeoutAt:'2099-01-01T00:00:00Z'});
+  let checks=0;const chain={async exists(){checks++;return false;},async create(){throw new Error('too late');},async read(){return {phase:'open' as const};},async lock(){},async resolve(){},async cancel(){}};
+  await reconcileTwitchMarkets(d.pool,d.namespace,chain);await reconcileTwitchMarkets(d.pool,d.namespace,chain);assert.equal(checks,1);
+ }finally{await d.pool.query('DELETE FROM plot_private.plot_chain_commands WHERE namespace=$1',[d.namespace]);await d.pool.query('DELETE FROM plot_private.plot_twitch_markets WHERE namespace=$1',[d.namespace]);await d.close();}
+});

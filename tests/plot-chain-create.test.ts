@@ -7,8 +7,10 @@ const now=1_900_000_000_000;
 const row={broadcaster:'b',prediction:'p',outcomes:['yes','no'],wallet:'wallet',phase:'open',closes_at:new Date(now+120000),timeout_at:new Date(now+360000)};
 function database(){let reserved=false;return {query:async(sql:string)=>{
  if(sql.startsWith('SELECT * FROM'))return {rows:[row]};
+ if(sql.startsWith('SELECT signature'))return {rows:[]};
  if(sql.startsWith('INSERT INTO')){if(reserved)return {rowCount:0};reserved=true;return {rowCount:1};}
- if(sql.startsWith('UPDATE'))return {rowCount:1};throw new Error('unexpected query');
+ if(sql.startsWith('UPDATE'))return {rowCount:1};
+ if(sql.startsWith('DELETE'))return {rowCount:0};throw new Error('unexpected query');
  }};}
 test('creation is reserved before submission and an ambiguous send is never repeated',async()=>{
  const db=database();let sends=0,exists=false;

@@ -1,0 +1,222 @@
+# DESIGN.md · Plot
+
+Guía de diseño de la app de Plot (feed de mercados, detalle, sheets, perfil y panel del streamer). Describe la UI **tal como está hoy**: sirve para que cualquier pantalla nueva se vea como el resto. Si algo nuevo no encaja en estas reglas, primero se agrega aquí y después al código.
+
+Fuente de verdad del código:
+
+| Qué | Dónde |
+| --- | --- |
+| Estilos de la app (tema, tarjetas, sheets, feed) | `public/mobile-app.css` (CSS escrito a mano, no se genera) |
+| Tokens base, botones "liquid metal", marca | `src/ui/plot.css`, `src/ui/app-materials.css` → compilados en `public/points-ui.css` (`src/ui/theme.css`) |
+| Componentes compartidos | `src/ui/components/` (`button.tsx`, `phone-glass.tsx`, `user-market-card.tsx`, …) |
+| Catálogo visual | `/components.html` (`src/ui/catalog.tsx`) |
+| Showcases de exploración | `public/*-options.html` (datos de ejemplo, sin transacciones) |
+
+---
+
+## 1. Principios
+
+1. **Mobile-first.** Se diseña y se valida a **360 px** (y se revisa a 320 px); después tablet y desktop. El popup de la extensión de navegador está en retiro: no se diseña para él.
+2. **Una acción principal por pantalla**, al alcance del pulgar (zona inferior). Las acciones secundarias van en botones de contorno o en texto.
+3. **Lectura inmediata.** Pregunta → pozo → reparto → opciones. Lo demás (detalle, historial) se abre aparte.
+4. **Oscuro, cálido y con vidrio.** Fondos casi negros, superficies translúcidas y un único color de acento por tema.
+5. **El color no es el único mensaje.** Todo estado lleva texto o icono además del color (✓ Winner, ✕ Lost, ☀ Optimistic, "Goal reached").
+6. **Sin depender de animación.** Las animaciones decoran; nada se comunica solo con movimiento. Se respeta `prefers-reduced-motion`.
+7. **Unidades siempre explícitas.** `pts`, `USDC`, `SOL`. Nunca un número suelto que represente dinero o puntos.
+
+---
+
+## 2. Tipografía
+
+**Una sola familia de lectura: Inter.** Fraunces (la serif) está retirada: ningún título, sheet ni encabezado nuevo usa serif, y los usos que queden se migran a Inter.
+
+| Uso | Familia | Peso / tamaño | Notas |
+| --- | --- | --- | --- |
+| Texto, controles, etiquetas | Inter | 400–500 · 13–14 px | `line-height:1.5` |
+| Títulos de tarjeta (`.phone-market h2`) | Inter | 600 · 23 px · `line-height:1.18` | `letter-spacing:-.035em`, `max-width:32ch` |
+| Títulos de sheet (`.phone-sheet-head h2`) | Inter | 600 · 26 px | Ej.: "Yes", "Add bounty" |
+| Cifras grandes (pozo, saldo) | Inter | 500 · 23 px | `letter-spacing:-.04em` |
+| Cifras destacadas (ganancias, odds en Jade, montos del panel) | Space Grotesk | 500–700 | `letter-spacing:-.06em`, `tabular-nums` |
+| Wordmark "Plot!" | Space Grotesk 700 (`.phone-wordmark`) o la imagen `/brand/plot-logo-transparent.png` (`.plot-logo`) | — | El "!" va en el color de acento |
+| Metadatos (estado, "18 people", "pts at stake") | Inter | 400 · 11–12 px | Color atenuado |
+
+Reglas:
+- `font-variant-numeric: tabular-nums` en todo lo que muestre cifras.
+- Títulos con `letter-spacing` negativo (entre −.025 y −.05 em); el texto corrido va sin tracking.
+- `overflow-wrap:anywhere` en títulos y nombres de opciones (los nombres de canal y de opción pueden ser largos).
+- Las fuentes son locales (`public/fonts/`); no se consultan servicios de fuentes.
+
+---
+
+## 3. Color
+
+### Base (tema Ember, el predeterminado)
+
+| Token | Valor | Uso |
+| --- | --- | --- |
+| Fondo de la app | `#080808` / `#090807` | `body`, `.phone-app` |
+| Superficie de tarjeta | `--surface: rgb(27 23 21 / .66)` + blur | `PhoneGlass` |
+| Superficie de navegación | `--nav-surface: rgb(25 21 19 / .84)` | header y tabs |
+| Sheet | `#141614f5` | `.phone-bet-sheet` |
+| Texto principal | `#f4f0ed` / `#f2f2f2` | |
+| Texto secundario | `#b6b1ad` · `#aea59e` | metadatos y etiquetas |
+| Texto terciario | `#8f8a86` · `#98938f` | notas ("Sample · No transactions") |
+| Línea / borde | `#ffffff1c` (10–14 % blanco) | bordes de sheets e inputs |
+| Relleno sutil | `#ffffff08` → `#ffffff18` (activo) | chips, inputs, botones secundarios |
+| Acento (Ember) | `--accent: #ff9c78` · marca `#ff7049` | estado "Open", tab activo, wordmark, feedback |
+
+### Tonos de decisión (`data-choice-tone`)
+
+Cada tarjeta y cada sheet de apuesta toman el tono de la opción elegida. Se definen con dos variables: `--choice-rgb` (para fondos y bordes con alfa) y `--choice-ink` (para el texto).
+
+| Tono | `--choice-rgb` | `--choice-ink` | Uso |
+| --- | --- | --- | --- |
+| `positive` (primera opción) | `89 210 155` | `#91e9bd` | Yes / primera opción, ganancias |
+| `negative` (segunda opción) | `255 108 127` | `#ff9aa8` | No / segunda opción, pérdidas |
+| `neutral` | — | — | sin selección |
+
+Los botones de opción usan el material **liquid metal** (`.liquid-metal-surface`): verde para `positive` (`#42c98a`) y rojo para `negative` (`#ff646f`). La barra del pozo (`.phone-pool-split`) usa los mismos colores, en el mismo orden.
+
+### Incentivo optimista (USDC)
+
+Color propio, que no se mezcla con los tonos de apuesta:
+
+| Token | Valor |
+| --- | --- |
+| `--incentive-rgb` | `245 196 81` |
+| `--incentive-ink` | `#ffd77a` |
+| Moneda USDC | círculo `#2775ca` con "$" blanco |
+
+### Estados
+
+| Estado | Color | Siempre con |
+| --- | --- | --- |
+| Error | texto `#ffbaad` sobre `#ff8d7410` (`.phone-error`), alertas `#ffb4a7` | texto + botón "Retry" |
+| Feedback / éxito | `var(--accent)` (`.phone-feedback`) | texto ("Simulated bet.") |
+| Destructivo | `#e5566f` | etiqueta explícita |
+
+### Temas
+
+El tema se elige con `?theme=` (`appThemes` en `mobile-app-data.ts`). **Ember es el predeterminado** y la referencia para todo diseño nuevo; Pearl y Jade solo cambian tokens.
+
+| Tema | Fondo | Acento | Radio de panel | Rasgo |
+| --- | --- | --- | --- | --- |
+| Ember | `#080808` | `#ff9c78` | 24 px | vidrio cálido, tarjetas anchas, botones liquid metal |
+| Pearl | `#080b0d` | `#e4edf4` | 18 px | plateado, filas compactas, detalle plegable |
+| Jade | `#050e0a` | `#94e8c8` | 26 px | verde mineral, porcentajes grandes, botones outline |
+
+---
+
+## 4. Forma, espacio y superficies
+
+- **Radios:** panel/tarjeta `--panel-radius` (24 px en Ember) · sheet 28 px · input de monto 16 px · campos y cajas de resumen 14–16 px · controles (botones, chips, pills) `999px`.
+- **Espaciado:** base de 4 px. Separaciones habituales: 8 (chips), 10 (entre opciones), 12–16 (bloques internos), 18 (padding de tarjeta), 24 (padding de sheet).
+- **Vidrio (`PhoneGlass`):** capas `backdrop` (blur 8 px, saturate 1.8), `tint` (`--surface`) y `rim` (`inset 0 1px 0 rgb(255 255 255 / .1)`). Sombra `--glass-shadow: 0 10px 30px #0004`.
+- **Sheets:** `<dialog>` nativo, anclado abajo y separado 12 px de los bordes (`max(12px, env(safe-area-inset-bottom))`), con fondo difuminado (`::backdrop` `#0009` + blur 6 px).
+- **Ancho máximo del contenido:** 940 px (`.phone-content > *`); en desktop el feed se centra.
+
+---
+
+## 5. Componentes
+
+### Tarjeta de mercado (`UserMarketCard`)
+
+Orden fijo, de arriba a abajo:
+
+1. **Cabecera** (`.phone-market-top`): avatar con inicial + `@canal` · código `#id` (si existe) · estado (`• Open`, `Closed`, `Betting open`, `Resolved`…).
+2. **Pregunta** (`h2`, enlace al detalle).
+3. **Meta** (`.phone-market-meta`): `3,200 pts at stake` · `18 people`.
+4. **Reparto** (`.phone-pool-split`): barra de 5 px, verde | rojo.
+5. *(opcional, en desarrollo)* **Incentivo optimista** (ver §6).
+6. **Opciones** (`.phone-outcomes`): grilla de 2 columnas con botones liquid metal; nombre + porcentaje y, si apostaste, `you bet 250 pts`.
+7. `children` (acciones de gestión del streamer).
+
+La tarjeta entera es clickeable hacia el detalle; los botones internos frenan la propagación del click.
+
+### Sheet de acción (`BetSheet`, `IncentiveSheet`)
+
+1. Cabecera: título (nombre de la opción o de la acción) + botón cerrar de 44 px.
+2. Contexto en una línea (pregunta del mercado).
+3. Campo de monto grande (`.phone-amount-label`): número en 28 px con la unidad a la derecha.
+4. Montos rápidos (`.phone-quick`): 3 chips de 44 px; el activo lleva `aria-pressed="true"`.
+5. *(si aplica)* Resumen (`dl`): qué ponés y qué pasa en cada resultado, con unidades.
+6. Botón de confirmación a todo el ancho (50 px de alto) con `ArrowUpRight`.
+7. Nota al pie en 11 px ("Sample · No transactions").
+
+### Botones
+
+| Tipo | Uso | Aspecto |
+| --- | --- | --- |
+| Primario liquid metal (`Button`, `tone`) | apostar, confirmar | cápsula con borde metálico animado del tono |
+| Secundario | chips, "Retry", "Back" | `#ffffff08`, sin borde, cápsula |
+| Contorno de acento | acción secundaria con color (p. ej. "Add" del incentivo) | borde al 45 % del color, fondo al 8 % |
+| Icono | cerrar, buscar | círculo de 44 × 44 px |
+
+Todos: mínimo **44 × 44 px**, estado `:focus-visible` con contorno de 2 px y `disabled` al 50 % de opacidad.
+
+### Navegación
+
+Header de vidrio con wordmark y saldo (`9,750 pts`); pestañas "My bets / My profile" con un indicador de 2 px en el color de acento. Debajo del buscador van las pestañas de feed ("Active / My bets"), con el mismo indicador.
+
+### Estados de lista
+
+- **Cargando:** `Loader2` girando + "Loading…" (`role="status"`).
+- **Vacío:** icono de 24 px + una frase + acción si corresponde (`.phone-empty`).
+- **Error:** caja `.phone-error` con mensaje y "Retry" (`role="alert"`).
+
+---
+
+## 6. Incentivo optimista (patrón en desarrollo)
+
+En un mercado de 2 opciones, una se marca como **optimista** y cualquiera puede sumarle USDC. Si sale esa opción, el streamer cobra todo. Todavía no está en `main`: la implementación visual (`src/ui/components/optimistic-incentive.tsx`, solo con datos de demo) vive en una rama aparte. Showcase: `public/optimistic-incentive-options.html`.
+
+- **Ubicación:** bloque `IncentiveGoal`, debajo de la barra del pozo y antes de las opciones. No reemplaza nada que ya exista.
+- **Contenido:** `☀ {opción} bounty` · `135 / 200 USDC` · barra rayada de 6 px (solo si hay meta) · nota ("For @canal if Yes" / "Be the first…" / "✓ Goal reached") · botón **Add** (contorno de acento, 44 px).
+- **Sin meta:** sin barra; solo el monto.
+- **Vista del streamer (`management`):** sin Add; nota "Yours if Yes wins · N backers".
+- **Accesibilidad:** el botón de la opción optimista suma "(optimistic)" al `aria-label`; la barra lleva `role="img"` con "135 of 200 USDC".
+- **Sheet:** igual al de apuesta, pero en el color del incentivo y en USDC; aclara "Not a bet: you don’t win anything".
+
+---
+
+## 7. Resolución y montos
+
+Siempre se separa el **resultado del mercado** del **resultado personal**:
+
+1. Ganador y perdedor, con texto e icono (`✓ Winner`, `✕ Lost`), no solo con color.
+2. Lo personal: **apuesta**, **cobro total (incluye la apuesta recuperada)** y **ganancia o pérdida neta**, cada uno con su unidad (`+140 pts`, `−250 pts`).
+3. El incentivo, si lo hay, va en un bloque aparte de las apuestas.
+
+Signos: `+` para ganancia y `−` (signo menos tipográfico U+2212, no guion) para pérdida.
+
+---
+
+## 8. Accesibilidad y móvil
+
+- Áreas táctiles de al menos 44 × 44 px; nada depende de hover ni de gestos ocultos.
+- Safe areas: `env(safe-area-inset-*)` en sheets y en el contenido inferior.
+- El teclado no debe tapar campos ni botones (OTP, montos): los sheets hacen scroll (`max-height: calc(100svh - 24px)`).
+- No se asume una wallet inyectada en móvil: Phantom entra por deep link y los flujos gestionados (login, fondeo) no la requieren.
+- Los sheets son `<dialog>`: Escape cierra y el foco vuelve al botón que los abrió.
+- `prefers-reduced-motion: reduce` apaga animaciones y transiciones en `.phone-app` y `.phone-bet-sheet`.
+- Contraste: el texto secundario no baja de `#8f8a86` sobre fondos oscuros.
+
+---
+
+## 9. Textos
+
+- La UI de la app está **en inglés** ("Open", "pts at stake", "Confirm bet"). La documentación y los showcases internos, en español.
+- Frases cortas, en sentence case, sin signos de exclamación salvo en el logo.
+- Los ejemplos y showcases dicen que son ejemplos ("Sample · No transactions") y nunca ejecutan transacciones.
+
+---
+
+## 10. Hacer / no hacer
+
+| Hacer | No hacer |
+| --- | --- |
+| Reusar `PhoneGlass`, `Button` y las clases `phone-*` | Crear tarjetas o botones con estilos propios |
+| Un color de acento por tema + los tonos positive/negative | Sumar colores nuevos sin token (salvo uno por patrón, como el del incentivo) |
+| Inter para todo; Space Grotesk solo para cifras grandes y el wordmark | Serif (Fraunces) u otras familias |
+| Texto + icono + color para cada estado | Comunicar estado solo con color o animación |
+| Validar a 360 y 320 px antes que en desktop | Diseñar primero para desktop o para el popup de la extensión |

@@ -130,3 +130,24 @@ test('markets render while a slow account read and provider updates are pending'
   await expect(page.getByRole('button',{name:/Yes/})).toBeEnabled();
  }finally{releaseAccount();}
 });
+
+test('a market past its close time shows Closed and takes no bets while still open on-chain',async({page})=>{
+ const bundle=await build({entryPoints:['tests/fixtures/plot-market-harness.tsx'],bundle:true,platform:'browser',format:'esm',write:false,alias:{crypto:'./src/ui/shims/node-crypto.ts'},define:{'process.env.NODE_ENV':'"production"'}});
+ const wallet=Keypair.generate().publicKey.toBase58();let intents=0;
+ const base={broadcasterId:'channel',options:[{id:'yes',label:'Sí',optionIndex:0,stake:'0'},{id:'no',label:'No',optionIndex:1,stake:'0'}],twitchStatus:'open',chainStatus:'open',winnerId:null,treasuryBps:200,streamerBps:200,streamerFee:null,treasuryFee:null,timeoutAt:'2100-01-02T00:00:00Z'};
+ const markets=[{...base,id:'channel:expired',predictionId:'expired',marketIdentity:'e'.repeat(64),title:'Expired market',closesAt:new Date(Date.now()-60_000).toISOString()},{...base,id:'channel:live',predictionId:'live',marketIdentity:'f'.repeat(64),title:'Live market',options:[{id:'a',label:'Arriba',optionIndex:0,stake:'0'},{id:'b',label:'Abajo',optionIndex:1,stake:'0'}],closesAt:'2100-01-01T00:00:00Z'}];
+ await page.route('**/plot-test-harness.js',route=>route.fulfill({contentType:'application/javascript',body:bundle.outputFiles[0].text}));
+ await page.route('**/plot-test-harness?*',route=>route.fulfill({contentType:'text/html',body:'<div id="root"></div><script type="module" src="/plot-test-harness.js"></script>'}));
+ await page.route('**/api/plot/v1/**',async route=>{
+  const path=new URL(route.request().url()).pathname;
+  if(path.endsWith('/managed-intents'))intents++;
+  await route.fulfill({json:path.endsWith('/markets')?{markets}:path.endsWith('/account')?{wallet,balance:'1000',readStatus:'finalized',positions:[]}:{packages:[]}});
+ });
+ await page.goto(`/plot-test-harness?wallet=${wallet}`);
+ const expired=page.locator('.phone-market',{hasText:'Expired market'}),live=page.locator('.phone-market',{hasText:'Live market'});
+ await expect(live.getByRole('button',{name:/Arriba/})).toBeEnabled();
+ await expect(expired.locator('.phone-status')).toHaveText('Closed');
+ await expect(expired.getByRole('button',{name:/Sí/})).toBeDisabled();
+ await expect(expired.getByRole('button',{name:/No/})).toBeDisabled();
+ expect(intents).toBe(0);
+});

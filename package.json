@@ -19,7 +19,9 @@
     "localnet": "bash scripts/localnet.sh",
     "dev:byte": "portless twitch-predict-byte tsx watch --include .env src/server.ts",
     "test:cloud": "tsx --test tests/cloud.test.ts",
-    "import:supabase": "tsx scripts/import-plot-dev.ts"
+    "import:supabase": "tsx scripts/import-plot-dev.ts",
+    "test:live": "playwright test -c playwright.live.config.ts",
+    "test:live:login": "tsx scripts/plot-live-login.ts"
   },
   "keywords": [],
   "author": "",

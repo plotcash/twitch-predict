@@ -40,20 +40,32 @@ export class TwitchProjection {
 
 /** `pool` is the total on-chain stake in base units when the adapter can read it. */
 export type ChainMarketState={phase:'open'|'locked'|'resolved'|'canceled';winner?:string;pool?:bigint};
-export interface ReconciledPlotMarketChain extends PlotMarketChain { read(broadcaster:string,prediction:string):Promise<ChainMarketState>;exists?(broadcaster:string,prediction:string):Promise<boolean>;create?(input:{broadcaster:string;prediction:string;outcomes:string[];close:number;timeout:number;wallet:string}):Promise<string> }
-// A send's blockhash expires within about a minute. Past this age a command the chain still does not reflect never
-// landed and never will, so it may be claimed again; until then it stays ambiguous and is not retransmitted.
+export interface ReconciledPlotMarketChain extends PlotMarketChain { read(broadcaster:string,prediction:string):Promise<ChainMarketState>;exists?(broadcaster:string,prediction:string):Promise<boolean>;create?(input:{broadcaster:string;prediction:string;outcomes:string[];close:number;timeout:number;wallet:string}):Promise<string>;landed?(signature:string):Promise<boolean> }
+// A send fetches its blockhash right before signing, and `sent_at` is stamped once the send call returns or fails, so
+// the blockhash is older than `sent_at`. A finalized blockhash is valid for well under this window after that.
 export const STALE_COMMAND_SECONDS=120;
 type MarketRow={broadcaster:string;prediction:string;outcomes:string[];wallet:string;phase:string;winner:string|null;closes_at:Date;timeout_at:Date};
-async function claim(pool:Pool,namespace:string,m:MarketRow,operation:string,decision:string){
- // The chain still shows the state that called for this operation, so an old attempt with an expired blockhash was dropped.
- await pool.query(`DELETE FROM plot_private.plot_chain_commands WHERE namespace=$1 AND broadcaster=$2 AND prediction=$3 AND operation=$4 AND submitted_at<now()-make_interval(secs=>$5)`,[namespace,m.broadcaster,m.prediction,operation,STALE_COMMAND_SECONDS]);
+type Command={signature:string|null;sent:string|null;age:number|null};
+async function claim(pool:Pool,namespace:string,chain:ReconciledPlotMarketChain,m:MarketRow,operation:string,decision:string){
+ const key=[namespace,m.broadcaster,m.prediction,operation];
+ const {rows}=await pool.query<Command>('SELECT signature,sent_at::text AS sent,extract(epoch FROM now()-sent_at)::float8 AS age FROM plot_private.plot_chain_commands WHERE namespace=$1 AND broadcaster=$2 AND prediction=$3 AND operation=$4',key);
+ const prior=rows[0];
+ if(prior){
+  // Retry only with evidence: the send finished long enough ago for its blockhash to expire (never while one is in flight
+  // or after a crash mid-send, which leaves sent_at empty), and its signature, if any, never executed on-chain.
+  if(prior.sent===null||prior.age===null||prior.age<STALE_COMMAND_SECONDS)return false;
+  if(prior.signature){if(!chain.landed||await chain.landed(prior.signature))return false;}
+  // Compare-and-delete: if another process already re-claimed it, sent_at changed and this deletes nothing.
+  await pool.query('DELETE FROM plot_private.plot_chain_commands WHERE namespace=$1 AND broadcaster=$2 AND prediction=$3 AND operation=$4 AND sent_at::text=$5',[...key,prior.sent]);
+ }
  // The primary key makes the API and the worker race safely: only one of them reserves and sends.
- const reserved=await pool.query('INSERT INTO plot_private.plot_chain_commands(namespace,broadcaster,prediction,operation,decision) VALUES($1,$2,$3,$4,$5) ON CONFLICT DO NOTHING RETURNING operation',[namespace,m.broadcaster,m.prediction,operation,decision]);
+ const reserved=await pool.query('INSERT INTO plot_private.plot_chain_commands(namespace,broadcaster,prediction,operation,decision) VALUES($1,$2,$3,$4,$5) ON CONFLICT DO NOTHING RETURNING operation',[...key,decision]);
  return !!reserved.rowCount;
 }
-async function record(pool:Pool,namespace:string,m:MarketRow,operation:string,signature:void|string){
- if(signature)await pool.query('UPDATE plot_private.plot_chain_commands SET signature=$5 WHERE namespace=$1 AND broadcaster=$2 AND prediction=$3 AND operation=$4',[namespace,m.broadcaster,m.prediction,operation,signature]);
+async function send(pool:Pool,namespace:string,m:MarketRow,operation:string,submit:()=>Promise<void|string>){
+ let signature:void|string=undefined;
+ try{signature=await submit();}
+ finally{await pool.query('UPDATE plot_private.plot_chain_commands SET signature=COALESCE($5,signature),sent_at=now() WHERE namespace=$1 AND broadcaster=$2 AND prediction=$3 AND operation=$4',[namespace,m.broadcaster,m.prediction,operation,signature??null]);}
 }
 /** Observes one market on-chain and submits at most its next operation. Shared by the API (right after a streamer acts) and the worker. */
 export async function reconcileTwitchMarket(pool:Pool,namespace:string,chain:ReconciledPlotMarketChain,m:MarketRow,now=Date.now()):Promise<'settled'|'submitted'|'waiting'>{
@@ -62,8 +74,8 @@ export async function reconcileTwitchMarket(pool:Pool,namespace:string,chain:Rec
   // Never created and already past its close (plus margin for a create still finalizing): nothing can happen to it any more.
   if(now>=close*1000+60_000){await pool.query('UPDATE plot_private.plot_twitch_markets SET chain_settled_at=now() WHERE namespace=$1 AND broadcaster=$2 AND prediction=$3 AND chain_settled_at IS NULL',[namespace,m.broadcaster,m.prediction]);return 'settled';}
   if(m.phase!=='open'||close<=Math.floor(now/1000)+15||timeout<=close)return 'waiting';
-  if(!await claim(pool,namespace,m,'create','create'))return 'waiting';
-  await record(pool,namespace,m,'create',await chain.create({broadcaster:m.broadcaster,prediction:m.prediction,outcomes:m.outcomes,close,timeout,wallet:m.wallet}));
+  if(!await claim(pool,namespace,chain,m,'create','create'))return 'waiting';
+  await send(pool,namespace,m,'create',()=>chain.create!({broadcaster:m.broadcaster,prediction:m.prediction,outcomes:m.outcomes,close,timeout,wallet:m.wallet}));
   return 'submitted';
  }
  const state=await chain.read(m.broadcaster,m.prediction);
@@ -80,9 +92,9 @@ export async function reconcileTwitchMarket(pool:Pool,namespace:string,chain:Rec
  if(closedEmpty||now>=new Date(m.timeout_at).getTime()||m.phase==='canceled'){operation='cancel';decision='cancel';}
  else if(state.phase==='open'&&(m.phase==='locked'||m.phase==='resolved'||now>=new Date(m.closes_at).getTime())){operation='lock';decision='lock';}
  else if(state.phase==='locked'&&m.phase==='resolved'&&m.winner&&now>=new Date(m.closes_at).getTime()){operation='resolve';decision=m.winner;}
- if(!operation||!await claim(pool,namespace,m,operation,decision))return 'waiting';
- const signature=operation==='lock'?await chain.lock(m.broadcaster,m.prediction):operation==='cancel'?await chain.cancel(m.broadcaster,m.prediction):await chain.resolve(m.broadcaster,m.prediction,decision);
- await record(pool,namespace,m,operation,signature);
+ if(!operation||!await claim(pool,namespace,chain,m,operation,decision))return 'waiting';
+ const op=operation;
+ await send(pool,namespace,m,op,()=>op==='lock'?chain.lock(m.broadcaster,m.prediction):op==='cancel'?chain.cancel(m.broadcaster,m.prediction):chain.resolve(m.broadcaster,m.prediction,decision));
  return 'submitted';
 }
 /** Advances one market right away, e.g. after the streamer creates, closes or resolves it, instead of waiting for the worker. */

@@ -44,7 +44,7 @@ function checkedAccount(account:AccountInfo<Buffer>|null,program:PublicKey,name:
 export type MarketBinding={identity:string; optionHashes:Record<string,string>};
 class MarketNotInitializedError extends Error {}
 /** No network or key is selected here. The integrator supplies a verified RPC and authority-specific sender. */
-export interface PlotSolanaTransport { account(address:PublicKey):Promise<AccountInfo<Buffer>|null>; accounts?(addresses:PublicKey[]):Promise<(AccountInfo<Buffer>|null)[]>; send(instruction:TransactionInstruction,authority:'payment'|'resolver'):Promise<string>; sendMany?(instructions:TransactionInstruction[],authority:'payment'|'resolver'):Promise<string> }
+export interface PlotSolanaTransport { account(address:PublicKey):Promise<AccountInfo<Buffer>|null>; accounts?(addresses:PublicKey[]):Promise<(AccountInfo<Buffer>|null)[]>; send(instruction:TransactionInstruction,authority:'payment'|'resolver'):Promise<string>; landed?(signature:string):Promise<boolean>; sendMany?(instructions:TransactionInstruction[],authority:'payment'|'resolver'):Promise<string> }
 export class SolanaPlotAdapter implements PlotChain,ReconciledPlotMarketChain {
  constructor(private transport:PlotSolanaTransport,private config:{program:PublicKey;mint:PublicKey;paymentAuthority:PublicKey;resolver:PublicKey;binding:(broadcaster:string,prediction:string)=>Promise<MarketBinding>}){}
  private configVerifiedAt=0;
@@ -97,6 +97,7 @@ export class SolanaPlotAdapter implements PlotChain,ReconciledPlotMarketChain {
   const options=input.outcomes.map(id=>{const expected=twitchOutcomeHash(input.broadcaster,input.prediction,id);if(binding.optionHashes[id]!==expected)throw new Error('Outcome binding mismatch');return expected;});
   return this.transport.send(createMarketInstruction({program:this.config.program,operator:this.config.resolver,identity:binding.identity,options,close:input.close,timeout:input.timeout,streamer:new PublicKey(input.wallet)}),'resolver');
  }
+ async landed(signature:string){if(!this.transport.landed)throw new Error('Signature status unavailable');return this.transport.landed(signature);}
  async read(broadcaster:string,prediction:string):Promise<ChainMarketState>{
   const m=await this.market(broadcaster,prediction,true),phase=(['open','locked','resolved','canceled'] as const)[m.state];
   const hashValue=m.data.subarray(105+m.winner*32,137+m.winner*32).toString('hex');
@@ -171,6 +172,8 @@ export function finalizedRpcTransport(connection:Connection,send:PlotSolanaTrans
   // getMultipleAccounts accepts up to 100 keys per call.
   accounts:async addresses=>{const out:(AccountInfo<Buffer>|null)[]=[];for(let i=0;i<addresses.length;i+=100)out.push(...await connection.getMultipleAccountsInfo(addresses.slice(i,i+100),'finalized'));return out;},
   send,
+  // Landed means executed successfully; a missing or failed signature leaves the operation still to do.
+  landed:async signature=>{const status=(await connection.getSignatureStatuses([signature],{searchTransactionHistory:true})).value[0];return !!status&&!status.err;},
  };
 }
 

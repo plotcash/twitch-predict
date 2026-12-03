@@ -6,7 +6,7 @@ html,body{margin:0;min-width:0;background:#080808;color:#f2f2f2}*{box-sizing:bor
 .phone-app [data-slot=liquid-glass]{position:relative;isolation:isolate;min-width:0;--glass-rim:inset 0 1px 0 rgb(255 255 255 / .06)}
 .phone-app [data-slot^=liquid-glass-]{position:absolute;inset:0;pointer-events:none;z-index:-1;border-radius:inherit}
 .phone-app [data-slot=liquid-glass-tint]{background:var(--surface)}.phone-app [data-slot=liquid-glass-rim]{box-shadow:var(--glass-rim)}
-.phone-app :is(button,a,input){touch-action:manipulation;-webkit-tap-highlight-color:transparent}.phone-app button:not(:where([role=dialog][aria-modal=true] button)){font:inherit;color:inherit;cursor:pointer}.phone-app :is(button,a):focus-visible{outline:2px solid var(--accent);outline-offset:3px}.phone-app button:disabled{cursor:default;opacity:.5}.phone-app h2{margin:0;color:inherit;font:600 23px/1.18 Fraunces,Georgia,serif;letter-spacing:-.035em;overflow-wrap:anywhere}.phone-app p{margin:0;color:inherit}.phone-app a{color:inherit;text-decoration:none}
+.phone-app :is(button,a,input){touch-action:manipulation;-webkit-tap-highlight-color:transparent}.phone-app button:not(:where([role=dialog][aria-modal=true] button)){font:inherit;color:inherit;cursor:pointer}.phone-app :is(button,a):focus-visible{outline:2px solid var(--accent);outline-offset:3px}.phone-app button:disabled{cursor:default;opacity:.5}.phone-app h2{margin:0;color:inherit;font:600 23px/1.18 Inter,system-ui,sans-serif;letter-spacing:-.035em;overflow-wrap:anywhere}.phone-app p{margin:0;color:inherit}.phone-app a{color:inherit;text-decoration:none}
 .phone-app .phone-nav-shell{position:absolute;inset:12px 12px auto;z-index:30;border-radius:22px;max-width:980px;margin-inline:auto;isolation:isolate;box-shadow:0 10px 30px #0004}
 .phone-nav-shell::before{content:'';position:absolute;inset:0;border-radius:inherit;pointer-events:none;border:1px solid rgb(var(--accent-rgb) / .3)}
 .phone-top{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:10px 16px 6px;min-height:60px}.phone-brand{position:relative;display:block;width:80px;height:40px;overflow:hidden;mix-blend-mode:screen}.phone-brand img{position:absolute;width:124px;max-width:none;height:auto;left:50%;top:50%;transform:translate(-54%,-45%)}.phone-wordmark{font:700 32px/1 Space Grotesk,Inter,sans-serif;letter-spacing:-.07em}.phone-wordmark>span{color:var(--accent);padding-inline-start:2px}.theme-pearl .phone-wordmark{font-weight:500;letter-spacing:-.08em}.theme-jade .phone-wordmark{font-size:34px;transform:skew(-5deg)}
@@ -289,7 +289,7 @@ html,body{margin:0;min-width:0;background:#080808;color:#f2f2f2}*{box-sizing:bor
 .phone-manager .console-section-title{display:flex;align-items:center;justify-content:space-between;gap:12px}
 .phone-manager .console-section-title h2{font-size:20px}
 .phone-manager .proposal-card{padding:18px;min-width:0;background:transparent}
-.phone-manager .proposal-card h3{font:600 20px/1.3 Fraunces,Georgia,serif;overflow-wrap:anywhere}
+.phone-manager .proposal-card h3{font:600 20px/1.3 Inter,system-ui,sans-serif;overflow-wrap:anywhere}
 .phone-manager .proposal-meta{font-size:12px;color:#c3b9b2}
 .phone-manager .proposal-options{padding-left:20px;font-size:14px}
 .phone-manager .proposal-actions{display:flex;flex-wrap:wrap;gap:12px;margin-top:16px}

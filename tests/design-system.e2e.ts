@@ -2,7 +2,7 @@ import {test,expect} from '@playwright/test';
 test('catalog uses the shared market, validates input, supports dialog keyboard flow, and never sends a transaction',async({page})=>{
  const mutations:string[]=[];page.on('request',r=>{if(r.method()==='POST')mutations.push(r.url());});
  await page.goto('/components.html');await page.evaluate(()=>document.fonts.ready);
- expect(await page.evaluate(()=>document.fonts.check('800 40px Fraunces'))).toBe(true);
+ expect(await page.evaluate(()=>document.fonts.check('700 28px Inter'))).toBe(true);
  await expect(page.locator('.catalog-header').getByRole('img',{name:'Plot!',exact:true})).toBeVisible();
  await page.getByRole('button',{name:'Probar carga',exact:true}).click();await expect(page.getByRole('button',{name:'Guardando…',exact:true})).toBeDisabled();await expect(page.getByRole('button',{name:'Probar carga',exact:true})).toBeEnabled();
  await page.getByRole('button',{name:'Ver detalle',exact:true}).click();await expect(page.getByRole('dialog')).toBeVisible();await page.keyboard.press('Escape');await expect(page.getByRole('dialog')).not.toBeVisible();await expect(page.getByRole('button',{name:'Ver detalle',exact:true})).toBeFocused();

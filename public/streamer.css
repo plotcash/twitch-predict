@@ -56,8 +56,8 @@ body{margin:0;background:var(--background);color:var(--foreground);font:14px/1.5
 .streamer-head{min-height:48px;margin-bottom:24px;flex-wrap:wrap}
 .streamer-head .plot-logo{font-size:36px}
 .streamer-identity{padding:16px 0;margin:0 0 16px;align-items:center}
-.streamer-identity h1{font-family:Fraunces,Georgia,serif;font-size:clamp(24px,5vw,32px);line-height:1.15;letter-spacing:-.025em}
-.streamer-avatar{background:var(--secondary);border-radius:16px;width:52px;height:52px;font-family:Fraunces,Georgia,serif}
+.streamer-identity h1{font-family:Inter,system-ui,sans-serif;font-size:clamp(24px,5vw,32px);line-height:1.15;letter-spacing:-.025em}
+.streamer-avatar{background:var(--secondary);border-radius:16px;width:52px;height:52px;font-family:Inter,system-ui,sans-serif}
 .streamer-platform{font-size:13px;margin-top:6px}
 .streamer-tools{gap:4px;margin-bottom:20px;padding:8px;background:var(--paper);border-radius:var(--radius-panel)}
 .streamer-tools .plot-button,.streamer-tools a{min-height:44px;font-size:13px;padding:10px 12px}
@@ -67,7 +67,7 @@ body{margin:0;background:var(--background);color:var(--foreground);font:14px/1.5
 .streamer-search-link,.streamer-direct-link{min-height:44px;align-items:center;display:inline-flex;text-underline-offset:4px}
 .join-page{padding-top:28px;gap:12px}
 .join-page .streamer-identity{margin:0;padding:8px}
-.join-copy{font-family:Fraunces,Georgia,serif;font-weight:600;font-size:clamp(24px,5vw,32px);line-height:1.2;max-width:480px;overflow-wrap:anywhere}
+.join-copy{font-family:Inter,system-ui,sans-serif;font-weight:600;font-size:clamp(24px,5vw,32px);line-height:1.2;max-width:480px;overflow-wrap:anywhere}
 .join-sub{max-width:360px;margin:0;line-height:1.6}
 .streamer-qr{padding:16px;border-radius:20px;margin:8px auto}
 .streamer-qr canvas{max-width:100%;height:auto!important;aspect-ratio:1}
@@ -82,7 +82,7 @@ body:has(.overlay-page){background:transparent}
 .streamer-results a{background:var(--paper);border-color:transparent;min-height:64px}
 .streamer-results a:focus-visible{outline:3px solid var(--ring);outline-offset:3px}
 .landing-search{background:var(--paper);border-radius:var(--radius-panel);padding:24px;margin:32px auto;max-width:620px}
-.landing-search h2{font-family:Fraunces,Georgia,serif;font-size:28px;line-height:1.2}
+.landing-search h2{font-family:Inter,system-ui,sans-serif;font-size:28px;line-height:1.2}
 @media(max-width:400px){.streamer-head{gap:8px}.streamer-tools>*{flex:1 1 auto}.streamer-wallet{max-width:100%;flex-wrap:wrap}.streamer-form .form-row{flex-wrap:wrap}.streamer-form input{flex-basis:180px}.landing-search{margin-inline:16px}.join-page{padding-top:16px}}
 .streamer-page.plot-glow-stage::before{inset:0}
 .streamer-identity>div{min-width:0}

@@ -1,4 +1,5 @@
 import {test,expect,chromium,type Browser,type BrowserContext,type Page,type Request} from '@playwright/test';
+import {execFileSync} from 'node:child_process';
 import {profileDir} from './profiles.js';
 
 // Full market lifecycle against a deployed Plot, with two real signed-in browsers:
@@ -12,10 +13,15 @@ const windowSeconds=process.env.PLOT_LIVE_WINDOW??'600';
 
 const opened:{browser?:Browser,context?:BrowserContext}[]=[];
 let streamer:Page,viewer:Page;
+// One connection for every run: each new CDP connection needs another approval, and a failed run would restart the worker.
+test.describe.configure({mode:'serial'});
 
 async function plotPage(role:'streamer'|'viewer',cdp:string|undefined){
  let context:BrowserContext;
- if(cdp){const browser=await chromium.connectOverCDP(cdp,{timeout:60_000});opened.push({browser});context=browser.contexts()[0];if(!context)throw new Error(`${role}: the browser has no open window`);}
+ // Chrome and Dia ask to approve each debugging connection; bring the app forward so the prompt is visible.
+ const app=process.env[role==='streamer'?'PLOT_STREAMER_APP':'PLOT_VIEWER_APP'];
+ if(cdp&&app&&process.platform==='darwin')execFileSync('osascript',['-e',`tell application "${app.replace(/"/g,'')}" to activate`]);
+ if(cdp){const browser=await chromium.connectOverCDP(cdp,{timeout:5*60_000});opened.push({browser});context=browser.contexts()[0];if(!context)throw new Error(`${role}: the browser has no open window`);}
  else{context=await chromium.launchPersistentContext(profileDir(role),{headless:process.env.PLOT_LIVE_HEADED!=='1',viewport:{width:390,height:844}});opened.push({context});}
  const page=await context.newPage();
  await page.setViewportSize({width:390,height:844});
@@ -86,7 +92,7 @@ for(let run=1;run<=runs;run++)test(`market lifecycle #${run}: create, bet ${amou
  }finally{bet.stop();await test.info().attach('bet-requests.txt',{body:bet.rows.join('\n'),contentType:'text/plain'});}
 
  await step('the bet appears in My bets',async()=>{
-  await viewer.getByRole('button',{name:'My bets'}).click();
+  await viewer.getByRole('group',{name:'View bets'}).getByRole('button',{name:'My bets'}).click();
   await expect(viewer.locator('.phone-market',{hasText:title})).toBeVisible({timeout:60_000});
   await expect(viewer.locator('.phone-market',{hasText:title}).getByText(`${amount} PLOT`,{exact:true}).first()).toBeVisible();
  });
@@ -101,7 +107,7 @@ for(let run=1;run<=runs;run++)test(`market lifecycle #${run}: create, bet ${amou
 
  await step('viewer claims the payout',async()=>{
   const own=viewer.locator('.phone-market',{hasText:title});
-  await expect(async()=>{await viewer.reload();await viewer.getByRole('button',{name:'My bets'}).click();await expect(own.getByText('Total payout (includes stake)')).toBeVisible({timeout:15_000});}).toPass({timeout:90_000});
+  await expect(async()=>{await viewer.reload();await viewer.getByRole('group',{name:'View bets'}).getByRole('button',{name:'My bets'}).click();await expect(own.getByText('Total payout (includes stake)')).toBeVisible({timeout:15_000});}).toPass({timeout:90_000});
   await own.getByRole('button',{name:'Prepare claim'}).click();
   await expect(own.getByRole('button',{name:'Claimed'})).toBeDisabled({timeout:120_000});
  });

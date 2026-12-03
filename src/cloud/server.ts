@@ -1,10 +1,10 @@
 import {cloudConfig} from './config.js';
 import {Database} from './database.js';
 import {cloudApp} from './app.js';
-import {createMarketProvider} from '../markets/factory.js';
+import {createMarketProviders} from '../markets/factory.js';
 const config=cloudConfig(),documents=new Database(config.database,config.namespace,{directUrl:config.directDatabase});
 await documents.migrate();
-const runtime=await createMarketProvider(documents,process.env).catch(()=>{console.error('PLOT test runtime configuration or RPC unavailable');process.exit(1);});
+const runtime=await createMarketProviders(documents,process.env).catch(()=>{console.error('PLOT test runtime configuration or RPC unavailable');process.exit(1);});
 const app=cloudApp(documents,process.env,runtime);
 const server=app.listen(Number(process.env.PORT??3000),'0.0.0.0',()=>console.log('Plot API ready'));
 process.on('SIGTERM',()=>{server.close(()=>{void Promise.all([documents.close(),runtime?.close()]);});setTimeout(()=>process.exit(1),25000).unref();});

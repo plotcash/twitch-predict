@@ -1,27 +1,52 @@
+import type {MarketProviders} from '../markets/registry.js';
+import {fundMarketIntent} from '../markets/funding.js';
 import {readMarkets} from '../markets/read.js';
 import {Router,type Request} from 'express';
 import {z} from 'zod';
 import {SessionError} from '../identity.js';
-import type {MarketProvider,ProviderAction,ProviderInput} from '../markets/provider.js';
+import type {ProviderAction,ProviderInput} from '../markets/provider.js';
 import {ProviderError} from '../markets/provider.js';
 import type {Accounts} from './accounts.js';
 import type {Database} from './database.js';
 import {TwitchProjection} from './plot/twitch.js';
-export function providerRouter(provider:MarketProvider,database:Database,accounts:Accounts){
- const router=Router(),projection=new TwitchProjection(database.pool,database.namespace);
+export function providerRouter(providers:MarketProviders,database:Database,accounts:Accounts){
+ const provider=providers.current;
+ const router=Router(),projection=new TwitchProjection(database.pool,database.namespace,provider.config.id);
  const marketCache=new Map<string,{expires:number;value:Promise<Awaited<ReturnType<typeof readMarkets>>>}>();
- const cachedMarkets=(filter?:string)=>{const key=filter??'',previous=marketCache.get(key);if(previous&&previous.expires>Date.now())return previous.value;const value=readMarkets(database,provider,filter).catch(error=>{marketCache.delete(key);throw error;});if(marketCache.size>=100)marketCache.delete(marketCache.keys().next().value!);marketCache.set(key,{expires:Date.now()+3000,value});return value;};
+ const cachedMarkets=(filter?:string)=>{const key=filter??'',previous=marketCache.get(key);if(previous&&previous.expires>Date.now())return previous.value;const value=readMarkets(database,providers,filter).catch(error=>{marketCache.delete(key);throw error;});if(marketCache.size>=100)marketCache.delete(marketCache.keys().next().value!);marketCache.set(key,{expires:Date.now()+3000,value});return value;};
  const actor=(request:Request)=>accounts.me(request.get('authorization')?.replace(/^Bearer /,'')??'');
  router.get('/config',(_req,res)=>res.json(provider.config));
  router.get('/packages',(_req,res)=>res.json(provider.packages()));
- router.get('/account',async(req,res)=>{try{const user=await actor(req);if(!user.wallet)throw new ProviderError('Wallet not verified',403);const {rows}=await database.query<{broadcaster:string;prediction:string}>('SELECT broadcaster,prediction FROM plot_private.plot_twitch_markets WHERE namespace=$1',[database.namespace]);res.json(await provider.account(user.wallet,rows));}catch(error){res.status(error instanceof SessionError?401:503).json({error:'Account unavailable'});}});
+ router.get('/account',async(req,res)=>{
+  try{
+   const user=await actor(req);
+   if(!user.wallet)throw new ProviderError('Wallet not verified',403);
+   const id=z.string().min(1).max(128).optional().parse(req.query.providerId);
+   const target=id?providers.get(id):provider;
+   const {rows}=await database.query<{broadcaster:string;prediction:string}>(
+    'SELECT broadcaster,prediction FROM plot_private.plot_twitch_markets WHERE namespace=$1 AND provider_id=$2',
+    [database.namespace,target.config.id],
+   );
+   res.json(await target.account(user.wallet,rows));
+  }catch(error){
+   res.status(error instanceof SessionError?401:error instanceof z.ZodError?400:503).json({error:'Account unavailable'});
+  }
+ });
  router.get('/markets',async(req,res)=>{try{const filter=z.string().regex(/^\d{1,40}$/).optional().parse(req.query.plotBroadcaster);res.json({markets:await cachedMarkets(filter)});}catch(error){res.status(error instanceof z.ZodError?400:503).json({error:'Markets unavailable'});}});
  router.post('/markets',async(req,res)=>{try{const user=await actor(req);if(!user.isStreamer)throw new Error('Streamer permission required');const body=z.object({broadcaster:z.string(),prediction:z.string(),outcomes:z.array(z.string()),closesAt:z.string(),timeoutAt:z.string(),title:z.string().optional(),labels:z.record(z.string(),z.string()).optional()}).strict().parse(req.body);await projection.register(user,body);res.status(201).json({status:'registered'});}catch{res.status(403).json({error:'Market not registered'});}});
+ const marketParams=z.object({broadcaster:z.string().min(1).max(128),prediction:z.string().min(1).max(128)});
+ const respondError=(res:import('express').Response,error:unknown)=>{
+  res.status(error instanceof SessionError?401:error instanceof ProviderError?error.status:error instanceof z.ZodError?400:409).json({error:error instanceof ProviderError?error.message:'Operation pending verification or unavailable',...(error instanceof ProviderError?{code:error.code}:{})});
+ };
  const invoke=(action:ProviderAction,options:Partial<ProviderInput>={})=>async(req:Request,res:import('express').Response)=>{
   try{const user=await actor(req);if(!user.wallet)throw new ProviderError('Wallet not verified',403);
    if(user.isStreamer&&['intent.prepare','action.prepare'].includes(action)&&req.body?.operation!=='claim')throw new ProviderError('Streamer accounts cannot bet',403);
-   res.json(await provider.invoke(action,user,{...options,id:typeof req.params.id==='string'?req.params.id:undefined,key:req.get('Idempotency-Key'),body:req.body??{}}));
-  }catch(error){res.status(error instanceof SessionError?401:error instanceof ProviderError?error.status:error instanceof z.ZodError?400:409).json({error:error instanceof ProviderError?error.message:'Operation pending verification or unavailable',...(error instanceof ProviderError?{code:error.code}:{})});}
+   const market=req.params.prediction===undefined?undefined:marketParams.parse(req.params);
+   const legacyPlotAction=action.startsWith('intent.')||action.startsWith('order.')||action.startsWith('payment.');
+   const target=market?(await providers.forMarket(database,market.broadcaster,market.prediction)).provider:
+    legacyPlotAction?(providers.plot??provider):provider;
+   res.json(await target.invoke(action,user,{...options,market,id:typeof req.params.id==='string'?req.params.id:undefined,key:req.get('Idempotency-Key'),body:req.body??{}}));
+  }catch(error){respondError(res,error);}
  };
  for(const [prefix,currency] of [['','SOL'],['/usdc','USDC']] as const){
   router.post(`${prefix}/orders`,invoke('order.create',{currency}));
@@ -46,5 +71,17 @@ export function providerRouter(provider:MarketProvider,database:Database,account
  router.post('/actions',invoke('action.prepare'));
  router.post('/actions/:id/submit',invoke('action.submit'));
  router.get('/actions/:id',invoke('action.get'));
+ const marketActions='/markets/:broadcaster/:prediction/actions';
+ router.post(marketActions,invoke('action.prepare'));
+ router.post(`${marketActions}/:id/submit`,invoke('action.submit'));
+ router.get(`${marketActions}/:id`,invoke('action.get'));
+ router.post(`${marketActions}/:id/onramp`,async(req,res)=>{
+  try{
+   const market=marketParams.parse(req.params);
+   const intentId=z.string().min(1).max(128).parse(req.params.id);
+   const {receiptEmail}=z.object({receiptEmail:z.string().email().max(254)}).strict().parse(req.body);
+   res.json(await fundMarketIntent(database,providers,await actor(req),market,intentId,receiptEmail));
+  }catch(error){respondError(res,error);}
+ });
  return router;
 }

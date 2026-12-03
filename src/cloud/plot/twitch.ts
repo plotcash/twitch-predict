@@ -7,17 +7,17 @@ export interface VerifiedTwitchSource { poll():Promise<TwitchEvent[]> }
 /** Commands must be idempotent and reconciled against chain state by their implementation. */
 export interface PlotMarketChain { lock(broadcaster:string,prediction:string):Promise<void|string>; resolve(broadcaster:string,prediction:string,winner:string):Promise<void|string>; cancel(broadcaster:string,prediction:string):Promise<void|string> }
 export class TwitchProjection {
- constructor(private pool:Pool,private namespace:string){}
+ constructor(private pool:Pool,private namespace:string,private creationProvider='solana-devnet'){}
  async register(actor:{wallet:string|null;twitch:{id:string;login?:string;displayName?:string}|null},input:{broadcaster:string;prediction:string;outcomes:string[];closesAt:string;timeoutAt:string;title?:string;labels?:Record<string,string>}){
   if(!actor.wallet||actor.twitch?.id!==input.broadcaster)throw new Error('Broadcaster and wallet verification required');
   const close=Date.parse(input.closesAt),timeout=Date.parse(input.timeoutAt);
   if(!input.prediction||input.outcomes.length<2||input.outcomes.length>6||new Set(input.outcomes).size!==input.outcomes.length||input.outcomes.some(x=>!x)||!Number.isFinite(close)||!Number.isFinite(timeout)||close>=timeout)throw new Error('Invalid market');
   // The Twitch id is the identity; login and display name are a label snapshot for readers and search.
   const login=actor.twitch?.login?.trim().toLowerCase()||null,name=actor.twitch?.displayName?.trim()||null;
-  const result=await this.pool.query(`INSERT INTO plot_private.plot_twitch_markets(namespace,broadcaster,prediction,wallet,outcomes,closes_at,timeout_at,title,outcome_labels,broadcaster_login,broadcaster_name)
-   VALUES($1,$2,$3,$4,$5::jsonb,$6,$7,$8,$9::jsonb,$10,$11) ON CONFLICT(namespace,broadcaster,prediction) DO UPDATE SET prediction=excluded.prediction,
+  const result=await this.pool.query(`INSERT INTO plot_private.plot_twitch_markets(namespace,broadcaster,prediction,wallet,outcomes,closes_at,timeout_at,title,outcome_labels,broadcaster_login,broadcaster_name,provider_id)
+   VALUES($1,$2,$3,$4,$5::jsonb,$6,$7,$8,$9::jsonb,$10,$11,$12) ON CONFLICT(namespace,broadcaster,prediction) DO UPDATE SET prediction=excluded.prediction,
    broadcaster_login=COALESCE(excluded.broadcaster_login,plot_twitch_markets.broadcaster_login),broadcaster_name=COALESCE(excluded.broadcaster_name,plot_twitch_markets.broadcaster_name)
-   WHERE plot_twitch_markets.wallet=excluded.wallet AND plot_twitch_markets.outcomes=excluded.outcomes AND plot_twitch_markets.closes_at=excluded.closes_at AND plot_twitch_markets.timeout_at=excluded.timeout_at AND plot_twitch_markets.title IS NOT DISTINCT FROM excluded.title AND plot_twitch_markets.outcome_labels IS NOT DISTINCT FROM excluded.outcome_labels RETURNING prediction`,[this.namespace,input.broadcaster,input.prediction,actor.wallet,JSON.stringify(input.outcomes),input.closesAt,input.timeoutAt,input.title??null,JSON.stringify(input.labels??null),login,name]);
+   WHERE plot_twitch_markets.wallet=excluded.wallet AND plot_twitch_markets.outcomes=excluded.outcomes AND plot_twitch_markets.closes_at=excluded.closes_at AND plot_twitch_markets.timeout_at=excluded.timeout_at AND plot_twitch_markets.title IS NOT DISTINCT FROM excluded.title AND plot_twitch_markets.outcome_labels IS NOT DISTINCT FROM excluded.outcome_labels RETURNING prediction`,[this.namespace,input.broadcaster,input.prediction,actor.wallet,JSON.stringify(input.outcomes),input.closesAt,input.timeoutAt,input.title??null,JSON.stringify(input.labels??null),login,name,this.creationProvider]);
   if(!result.rowCount)throw new Error('Market conflict');
  }
  async ingest(event:TwitchEvent){
@@ -44,7 +44,7 @@ export interface ReconciledPlotMarketChain extends PlotMarketChain { read(broadc
 // A send fetches its blockhash right before signing, and `sent_at` is stamped once the send call returns or fails, so
 // the blockhash is older than `sent_at`. A finalized blockhash is valid for well under this window after that.
 export const STALE_COMMAND_SECONDS=120;
-type MarketRow={broadcaster:string;prediction:string;outcomes:string[];wallet:string;phase:string;winner:string|null;closes_at:Date;timeout_at:Date};
+type MarketRow={provider_id:string;broadcaster:string;prediction:string;outcomes:string[];wallet:string;phase:string;winner:string|null;closes_at:Date;timeout_at:Date};
 type Command={signature:string|null;sent:string|null;age:number|null};
 async function claim(pool:Pool,namespace:string,chain:ReconciledPlotMarketChain,m:MarketRow,operation:string,decision:string){
  const key=[namespace,m.broadcaster,m.prediction,operation];
@@ -97,20 +97,23 @@ export async function reconcileTwitchMarket(pool:Pool,namespace:string,chain:Rec
  await send(pool,namespace,m,op,()=>op==='lock'?chain.lock(m.broadcaster,m.prediction):op==='cancel'?chain.cancel(m.broadcaster,m.prediction):chain.resolve(m.broadcaster,m.prediction,decision));
  return 'submitted';
 }
+type MarketLifecycle = ReconciledPlotMarketChain | ((providerId:string)=>ReconciledPlotMarketChain);
+const lifecycleFor=(chain:MarketLifecycle,market:MarketRow)=>typeof chain==='function'?chain(market.provider_id):chain;
+
 /** Advances one market right away, e.g. after the streamer creates, closes or resolves it, instead of waiting for the worker. */
-export async function advanceTwitchMarket(pool:Pool,namespace:string,chain:ReconciledPlotMarketChain,broadcaster:string,prediction:string,now=Date.now()){
+export async function advanceTwitchMarket(pool:Pool,namespace:string,chain:MarketLifecycle,broadcaster:string,prediction:string,now=Date.now()){
  const {rows}=await pool.query('SELECT * FROM plot_private.plot_twitch_markets WHERE namespace=$1 AND broadcaster=$2 AND prediction=$3 AND chain_settled_at IS NULL',[namespace,broadcaster,prediction]);
- return rows[0]?reconcileTwitchMarket(pool,namespace,chain,rows[0],now):'settled';
+ return rows[0]?reconcileTwitchMarket(pool,namespace,lifecycleFor(chain,rows[0]),rows[0],now):'settled';
 }
 /** A cycle only submits the next operation after observing chain state; adapters reconcile ambiguous submissions. */
-export async function reconcileTwitchMarkets(pool:Pool,namespace:string,chain:ReconciledPlotMarketChain,now=Date.now(),canRun:()=>Promise<boolean>=async()=>true){
+export async function reconcileTwitchMarkets(pool:Pool,namespace:string,chain:MarketLifecycle,now=Date.now(),canRun:()=>Promise<boolean>=async()=>true){
  // Settled markets are never read again: the cycle costs the live markets, not the whole history.
  const {rows}=await pool.query('SELECT * FROM plot_private.plot_twitch_markets WHERE namespace=$1 AND chain_settled_at IS NULL ORDER BY closes_at',[namespace]);
  let failure:unknown;
  for(const m of rows){
   if(!await canRun())break;
   // One market failing (RPC hiccup, ambiguous send) must not hold back the others; the first error still surfaces.
-  try{await reconcileTwitchMarket(pool,namespace,chain,m,now);}catch(error){failure??=error;}
+  try{await reconcileTwitchMarket(pool,namespace,lifecycleFor(chain,m),m,now);}catch(error){failure??=error;}
  }
  if(failure)throw failure;
 }

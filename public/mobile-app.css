@@ -467,3 +467,26 @@ html,body{margin:0;min-width:0;background:#080808;color:#f2f2f2}*{box-sizing:bor
 .phone-wallet-notice{display:grid;justify-items:start;gap:12px;margin-block:12px;padding:14px;border-radius:14px;background:#ffffff08;font-size:13px}
 /* Four quick amounts fit a 320 px phone. */
 .phone-bet-sheet .phone-quick-4{grid-template-columns:repeat(4,minmax(0,1fr))}.phone-bet-sheet .phone-quick-4 button{min-width:0;padding-inline:4px}
+
+/* Optimistic incentive: USDC bounty under the pool bar. Renders only when the server sends it. */
+.phone-app,.phone-bet-sheet{--incentive-rgb:245 196 81;--incentive-ink:#ffd77a}
+.phone-incentive{display:grid;gap:6px;margin:-4px 0 16px;font-size:12.5px;color:#b6b1ad}
+.phone-incentive-row{display:flex;justify-content:space-between;align-items:center;gap:8px;min-width:0}
+.phone-incentive-row strong{color:var(--incentive-ink);font-weight:600}
+.phone-incentive-label{display:inline-flex;align-items:center;gap:4px;color:var(--incentive-ink);font-weight:600;overflow-wrap:anywhere}
+.phone-incentive-label svg{flex:none}
+.phone-incentive-note{flex:1;min-width:0;line-height:1.35}
+.phone-incentive-note b{display:inline-flex;align-items:center;gap:3px;color:var(--incentive-ink);font-weight:700}
+.phone-incentive-bar{height:6px;border-radius:999px;background:#ffffff12;overflow:hidden}
+.phone-incentive-bar span{display:block;height:100%;border-radius:999px;background:repeating-linear-gradient(-45deg,rgb(var(--incentive-rgb)) 0 5px,rgb(var(--incentive-rgb) / .65) 5px 10px)}
+.phone-app .phone-incentive-add{display:inline-flex;align-items:center;gap:6px;flex:none;min-height:44px;min-width:44px;padding:0 12px;border-radius:999px;border:1px solid rgb(var(--incentive-rgb) / .45);background:rgb(var(--incentive-rgb) / .08);color:var(--incentive-ink)!important;font:700 14px/1 Inter,system-ui,sans-serif;transform:none;box-shadow:none}
+.phone-app .phone-incentive-add:hover{background:rgb(var(--incentive-rgb) / .16)}
+.phone-app .phone-incentive-add .phone-incentive-coin,.phone-incentive-coin{display:inline-grid;place-items:center;width:16px;height:16px;border-radius:50%;background:#2775ca;color:#fff!important;font-size:10px;font-weight:800}
+.phone-incentive-sheet{--choice-rgb:var(--incentive-rgb);--choice-ink:var(--incentive-ink);border-color:rgb(var(--incentive-rgb) / .45)}
+.phone-incentive-sheet .phone-sheet-head h2{color:var(--incentive-ink)}
+.phone-incentive-summary{display:grid;gap:6px;margin:14px 0 6px;padding:12px 14px;border-radius:16px;background:#ffffff06;border:1px solid #ffffff10;font-size:13px}
+.phone-incentive-summary div{display:flex;justify-content:space-between;gap:10px}
+.phone-incentive-summary dt{color:#b6b1ad}
+.phone-incentive-summary dd{margin:0;text-align:right;font-weight:600}
+.phone-incentive-ink{color:var(--incentive-ink)}
+.phone-incentive-result{margin-top:12px}

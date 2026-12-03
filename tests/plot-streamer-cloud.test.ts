@@ -28,13 +28,19 @@ test('streamer creates and resolves only their own PLOT market in PostgreSQL',sq
   const created=await post('/api/plot/manage/create',owner.token,input);assert.equal(created.status,201);const market=await created.json();
   assert.equal((await post('/api/plot/manage/create',owner.token,input)).status,201);
   assert.equal((await post('/api/plot/manage/create',owner.token,{...input,title:'Alterado'})).status,400);
+  // Two options only, from the form and from a Twitch prediction.
+  for(const options of [['Sí'],['Sí','No','Empate']])assert.equal((await post('/api/plot/manage/create',owner.token,{...input,options,intentId:randomUUID()})).status,400);
+  assert.equal((await post('/api/plot/v1/markets',owner.token,{...register,outcomes:['0','1','2']})).status,403);
   const newer=await post('/api/plot/manage/create',owner.token,{...input,title:'Más nuevo',durationSeconds:30,intentId:randomUUID()});
   assert.equal(newer.status,201);const newMarket=await newer.json();
   await projection.register({wallet:'owner-wallet',twitch:{id:'123'}},{...register,prediction:'legacy'});
   await docs.pool.query("UPDATE plot_private.plot_twitch_markets SET created_at=NULL WHERE namespace=$1 AND prediction='legacy'",[docs.namespace]);
+  // A market created before the two-option rule is still listed with all its options.
+  await docs.pool.query(`UPDATE plot_private.plot_twitch_markets SET outcomes='["0","1","2"]'::jsonb WHERE namespace=$1 AND prediction='legacy'`,[docs.namespace]);
   const list=await fetch(base+'/api/plot/v1/markets');
-  assert.equal(list.status,200);const listed=(await list.json()).markets as {predictionId:string;broadcasterLogin:string|null;broadcasterName:string|null}[];
+  assert.equal(list.status,200);const listed=(await list.json()).markets as {predictionId:string;options:unknown[];broadcasterLogin:string|null;broadcasterName:string|null}[];
   assert.deepEqual(listed.map(m=>m.predictionId),[newMarket.id,market.id,'legacy']);
+  assert.deepEqual(listed.map(m=>m.options.length),[2,2,3]);
   // New markets store the login; the legacy row is labelled from the linked streamer account.
   assert.deepEqual(listed.map(m=>[m.broadcasterLogin,m.broadcasterName]),[['streamer','Streamer'],['streamer','Streamer'],['streamer',null]]);
   await docs.pool.query(`INSERT INTO plot_private.plot_twitch_markets

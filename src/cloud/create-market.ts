@@ -6,7 +6,7 @@ import {TwitchProjection} from './plot/twitch.js';
 
 export const createMarketInput = z.object({
  title: z.string().trim().min(1).max(140),
- options: z.array(z.string().trim().min(1).max(60)).min(2).max(6),
+ options: z.array(z.string().trim().min(1).max(60)).length(2),
  durationSeconds: z.number().int().min(30).max(86400),
  intentId: z.string().min(8).max(120),
 }).strict();

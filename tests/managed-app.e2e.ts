@@ -81,3 +81,33 @@ test('streamer controls send lock and resolution to PLOT endpoints',async({page}
  await page.getByRole('button',{name:'Close bets'}).click();await page.getByRole('radio',{name:'Sí'}).check();await page.getByRole('button',{name:'Confirm winner'}).click();
  expect(actions).toEqual(['lock','resolve']);
 });
+test('streamer console names the winner of settled markets and explains what is pending',async({page})=>{
+ await page.addInitScript(()=>localStorage.setItem('pointsToken','fixture'));
+ await page.route('**/api/account/me',route=>route.fulfill({json:{id:'owner',wallet:'wallet',name:'Streamer',twitch:{id:'123',login:'streamer'},balance:0,bets:[],streamerChannels:['streamer']}}));
+ await page.route('**/api/channels',route=>route.fulfill({json:{channels:[]}}));
+ await page.route('**/api/plot/v1/account',route=>route.fulfill({json:{wallet:'wallet',balance:'0',readStatus:'finalized',positions:[]}}));
+ const market=(n:string,title:string,twitchStatus:string,chainStatus:string|null,extra:Record<string,unknown>={})=>({id:`123:plot-${n.repeat(64)}`,broadcasterId:'123',predictionId:`plot-${n.repeat(64)}`,title,twitchStatus,chainStatus,winnerId:null,streamerFee:null,closesAt:'2100-01-01T12:00:00Z',options:[{id:'0',label:'Sí',stake:'30'},{id:'1',label:'No',stake:'10'}],...extra});
+ await page.route(url=>url.pathname==='/api/plot/v1/markets'&&url.searchParams.get('plotBroadcaster')==='123',route=>route.fulfill({json:{markets:[
+  market('a','Ya resuelto','resolved','resolved',{winnerId:'0',streamerFee:'1',closesAt:'2000-01-01T00:00:00Z'}),
+  market('b','Ganador elegido','resolved','locked',{winnerId:'1'}),
+  market('c','Cancelado','canceled','canceled'),
+  market('d','Cerrado','locked','locked'),
+ ]}}));
+ await page.setViewportSize({width:360,height:800});
+ await page.goto('/app');
+ const resolved=page.getByRole('article',{name:'Ya resuelto: Resolved'});
+ await expect(resolved.getByText('Winner: Sí')).toBeVisible();
+ await expect(resolved.getByRole('listitem').filter({hasText:'Sí'})).toContainText('Winner');
+ await expect(resolved.getByRole('listitem').filter({hasText:'No'})).toContainText('Lost');
+ await expect(resolved.getByText('Your fee: 1 PLOT')).toBeVisible();
+ await expect(resolved.getByRole('button')).toHaveCount(0);
+ const settling=page.getByRole('article',{name:'Ganador elegido: Settling'});
+ await expect(settling.getByRole('status')).toContainText('Winner picked: No. Pays out after');
+ await expect(page.getByRole('article',{name:'Cancelado: Canceled'}).getByText('Canceled · every bet was refunded')).toBeVisible();
+ const closed=page.getByRole('article',{name:'Cerrado: Bets closed'});
+ await expect(closed.getByRole('radio',{name:/Sí/})).toBeVisible();
+ await expect(closed.getByRole('button',{name:'Confirm winner'})).toBeDisabled();
+ await expect(page.getByText('Transaction awaiting Solana confirmation.')).toHaveCount(0);
+ expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+ await page.screenshot({path:'test-results/streamer-settled-360.png',fullPage:true});
+});

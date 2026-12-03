@@ -4,8 +4,11 @@ test.use({viewport:{width:360,height:800},isMobile:true,hasTouch:true});
 test('touch landing previews a prediction and joins the waitlist',async({page})=>{
  await page.goto('/');await page.getByRole('button',{name:'Pick win',exact:true}).tap();await expect(page.getByLabel('Sample prediction').getByRole('status')).toContainText('You picked win');await page.getByRole('textbox',{name:'Join the waitlist'}).fill(`mobile-${randomUUID()}@example.com`);await page.getByRole('button',{name:'Join the waitlist'}).tap();await expect(page.getByRole('form',{name:'Waitlist'}).getByRole('status')).toContainText('You’re on the list');
 });
-test('mobile profile and inline search replace streamer and channel pages',async({page})=>{
- await page.goto('/mobile-preview.html');const nav=page.getByRole('navigation',{name:'Sections'});await expect(nav.getByRole('button')).toHaveCount(2);await expect(page.getByRole('combobox',{name:'Search streamers'})).toHaveCount(1);await nav.getByRole('button',{name:'My profile',exact:true}).tap();await expect(page.locator('.phone-profile-stats')).toBeVisible();await nav.getByRole('button',{name:'My bets',exact:true}).tap();await expect(page.locator('.phone-feed')).toBeVisible();
- for(const width of [320,360,390,700,768,1024,1440]){await page.setViewportSize({width,height:800});expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);for(const button of await nav.getByRole('button').all()){const bounds=(await button.boundingBox())!;expect(bounds.height).toBeGreaterThanOrEqual(44);}}
+test('a failed account read offers a retry instead of the sign-in screen',async({page})=>{
+ let fail=true;await page.addInitScript(()=>localStorage.setItem('pointsToken','a'.repeat(64)));
+ await page.route('**/api/account/me',route=>fail?route.fulfill({status:500,json:{error:'Account unavailable'}}):route.fulfill({json:{id:'account',name:'Viewer',wallet:'7'.repeat(32),twitch:null,google:null,streamerChannels:[],bets:[],ledger:[]}}));
+ await page.goto('/app#profile');const retry=page.getByRole('button',{name:'Retry'});await expect(retry).toBeVisible();await expect(page.getByRole('region',{name:'Sign in'})).toHaveCount(0);
+ expect((await retry.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+ fail=false;await retry.tap();await expect(page.locator('.phone-profile-stats')).toBeVisible();await expect(page.getByRole('navigation',{name:'Sections'}).getByRole('button')).toHaveCount(3);
 });
 test('app entry, profile and landing fit all content breakpoints',async({page})=>{for(const path of ['/','/app','/app#profile']){await page.goto(path);for(const width of [320,360,390,700,768,1024,1440]){await page.setViewportSize({width,height:800});expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);}}});

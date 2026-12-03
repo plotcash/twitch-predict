@@ -12,10 +12,3 @@ export function demoSnapshot():AppSnapshot{
  const account:AppAccount={id:'preview',name:'@plot_user',wallet:'DemoWallet11111111111111111111111111',twitch:null,google:null,balance:9750,startingPoints:10000,claimable:0,streamerEarnings:0,streamerChannels:[],ledger:[],bets:[{id:'demo-bet',accountId:'preview',marketKey:'demo-1',outcomeId:'yes',amount:250,payout:0,claimed:false,createdAt:stamp,title:markets[0].prediction.title,channel:'ramitapai',outcome:'Yes',phase:'open'}]};
  return {markets,account,followed:['ramitapai','juansguarnizo']};
 }
-
-export function applyDemoBet(snapshot:AppSnapshot,market:AppMarket,outcomeId:string,amount:number,id:string):AppSnapshot{
- const account=snapshot.account;if(!account||account.bets.some(b=>b.id===id))return snapshot;
- if(!Number.isSafeInteger(amount)||amount<1||amount>account.balance)throw new Error('Enter points within your balance.');
- const joined=!account.bets.some(b=>b.marketKey===market.key);
- return {...snapshot,markets:snapshot.markets.map(m=>{if(m.key!==market.key)return m;const totalPoints=m.totalPoints+amount;return {...m,totalPoints,totalBets:m.totalBets+1,participants:m.participants+(joined?1:0),outcomes:m.outcomes.map(o=>{const points=o.points+(o.id===outcomeId?amount:0);return {...o,points,bets:o.bets+(o.id===outcomeId?1:0),share:points/totalPoints*100};})};}),account:{...account,balance:account.balance-amount,bets:[...account.bets,{id,accountId:account.id,marketKey:market.key,outcomeId,amount,payout:0,claimed:false,createdAt:new Date().toISOString(),title:market.prediction.title,channel:market.prediction.channel,outcome:market.outcomes.find(o=>o.id===outcomeId)?.title,phase:market.phase}]}};
-}

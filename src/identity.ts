@@ -1,6 +1,6 @@
 export type TwitchIdentity={id:string;login:string;displayName:string;linkedAt:string};
 export type GoogleIdentity={id:string;email?:string;displayName:string;linkedAt:string};
-export type AccountProfile={id:string;name:string;wallet:string|null;twitch:TwitchIdentity|null;google:GoogleIdentity|null;isStreamer:boolean;streamerChannels:string[]};
+export type AccountProfile={id:string;name:string;wallet:string|null;twitch:TwitchIdentity|null;google:GoogleIdentity|null;isStreamer:boolean;streamerChannels:string[];hasChannelMarketHistory?:boolean};
 export class SessionError extends Error {}
 export function hasIdentity(account:{wallet?:string|null;twitch?:{id:string}|null;google?:{id:string}|null}|null|undefined){return !!(account?.wallet||account?.twitch?.id||account?.google?.id);}
 export interface IdentityStore {

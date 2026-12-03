@@ -1,5 +1,5 @@
 import {createHash} from 'node:crypto';
-import type {Pool} from 'pg';
+import type {Pool,PoolClient} from 'pg';
 
 export type TwitchEvent={id:string;broadcaster:string;prediction:string;kind:'lock'|'resolve'|'cancel';winner?:string;source:'eventsub'|'helix'|'streamer'};
 /** Implementations authenticate EventSub/OAuth or query Helix before returning events. */
@@ -7,17 +7,17 @@ export interface VerifiedTwitchSource { poll():Promise<TwitchEvent[]> }
 /** Commands must be idempotent and reconciled against chain state by their implementation. */
 export interface PlotMarketChain { lock(broadcaster:string,prediction:string):Promise<void|string>; resolve(broadcaster:string,prediction:string,winner:string):Promise<void|string>; cancel(broadcaster:string,prediction:string):Promise<void|string> }
 export class TwitchProjection {
- constructor(private pool:Pool,private namespace:string,private creationProvider='solana-devnet'){}
- async register(actor:{wallet:string|null;twitch:{id:string;login?:string;displayName?:string}|null},input:{broadcaster:string;prediction:string;outcomes:string[];closesAt:string;timeoutAt:string;title?:string;labels?:Record<string,string>}){
+ constructor(private pool:Pool,private namespace:string,private creationProvider='solana-devnet',private writer: Pick<PoolClient,'query'>=pool){}
+ async register(actor:{wallet:string|null;twitch:{id:string;login?:string;displayName?:string}|null},input:{broadcaster:string;prediction:string;outcomes:string[];closesAt:string;timeoutAt:string;title?:string;labels?:Record<string,string>;operatorManaged?:boolean}){
   if(!actor.wallet||actor.twitch?.id!==input.broadcaster)throw new Error('Broadcaster and wallet verification required');
   const close=Date.parse(input.closesAt),timeout=Date.parse(input.timeoutAt);
   if(!input.prediction||input.outcomes.length<2||input.outcomes.length>6||new Set(input.outcomes).size!==input.outcomes.length||input.outcomes.some(x=>!x)||!Number.isFinite(close)||!Number.isFinite(timeout)||close>=timeout)throw new Error('Invalid market');
   // The Twitch id is the identity; login and display name are a label snapshot for readers and search.
   const login=actor.twitch?.login?.trim().toLowerCase()||null,name=actor.twitch?.displayName?.trim()||null;
-  const result=await this.pool.query(`INSERT INTO plot_private.plot_twitch_markets(namespace,broadcaster,prediction,wallet,outcomes,closes_at,timeout_at,title,outcome_labels,broadcaster_login,broadcaster_name,provider_id)
-   VALUES($1,$2,$3,$4,$5::jsonb,$6,$7,$8,$9::jsonb,$10,$11,$12) ON CONFLICT(namespace,broadcaster,prediction) DO UPDATE SET prediction=excluded.prediction,
+  const result=await this.writer.query(`INSERT INTO plot_private.plot_twitch_markets(namespace,broadcaster,prediction,wallet,outcomes,closes_at,timeout_at,title,outcome_labels,broadcaster_login,broadcaster_name,operator_managed,provider_id)
+   VALUES($1,$2,$3,$4,$5::jsonb,$6,$7,$8,$9::jsonb,$10,$11,$12,$13) ON CONFLICT(namespace,broadcaster,prediction) DO UPDATE SET prediction=excluded.prediction,
    broadcaster_login=COALESCE(excluded.broadcaster_login,plot_twitch_markets.broadcaster_login),broadcaster_name=COALESCE(excluded.broadcaster_name,plot_twitch_markets.broadcaster_name)
-   WHERE plot_twitch_markets.wallet=excluded.wallet AND plot_twitch_markets.outcomes=excluded.outcomes AND plot_twitch_markets.closes_at=excluded.closes_at AND plot_twitch_markets.timeout_at=excluded.timeout_at AND plot_twitch_markets.title IS NOT DISTINCT FROM excluded.title AND plot_twitch_markets.outcome_labels IS NOT DISTINCT FROM excluded.outcome_labels RETURNING prediction`,[this.namespace,input.broadcaster,input.prediction,actor.wallet,JSON.stringify(input.outcomes),input.closesAt,input.timeoutAt,input.title??null,JSON.stringify(input.labels??null),login,name,this.creationProvider]);
+   WHERE plot_twitch_markets.wallet=excluded.wallet AND plot_twitch_markets.operator_managed=excluded.operator_managed AND plot_twitch_markets.outcomes=excluded.outcomes AND plot_twitch_markets.closes_at=excluded.closes_at AND plot_twitch_markets.timeout_at=excluded.timeout_at AND plot_twitch_markets.title IS NOT DISTINCT FROM excluded.title AND plot_twitch_markets.outcome_labels IS NOT DISTINCT FROM excluded.outcome_labels RETURNING prediction`,[this.namespace,input.broadcaster,input.prediction,actor.wallet,JSON.stringify(input.outcomes),input.closesAt,input.timeoutAt,input.title??null,JSON.stringify(input.labels??null),login,name,input.operatorManaged??false,this.creationProvider]);
   if(!result.rowCount)throw new Error('Market conflict');
  }
  async ingest(event:TwitchEvent){

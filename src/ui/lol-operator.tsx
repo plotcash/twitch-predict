@@ -1,0 +1,208 @@
+import {useEffect,useState,type FormEvent} from 'react';
+import {createRoot} from 'react-dom/client';
+import type {LolRegion} from '../lol/opgg-mcp.js';
+
+type Channel={login:string;displayName:string};
+type RiotAccount={riotId:string;region:LolRegion};
+type Candidate=RiotAccount & {level?:number|null;lookalike?:string};
+type Discovery={candidates:Candidate[];warning?:string;verification?:Verification};
+type StreamDiscovery={status:'no_frame'|'not_visible'|'unavailable'}|{status:'found';name:string;evidence?:string;chat?:string;discovery?:Discovery;warning?:string};
+type Settings={accounts:RiotAccount[];autoOpen:boolean;durationSeconds:number};
+type Verification={
+ stream:{live:boolean;gameId?:string};
+ accounts:(RiotAccount & {state:'not_in_game'|'stale'|'participant_missing'|'stream_not_lol'|'upstream_error'|'different_frame_game'|'verified';verified:boolean;champion?:string})[];
+ preview?:{dataUrl:string;ageSeconds?:number};
+ hint?:{match?:boolean;error?:string;champion?:{value:string;probability?:number}};
+ matchedAccount?:RiotAccount;
+ ambiguous:boolean;
+};
+const emptySettings:Settings={accounts:[],autoOpen:false,durationSeconds:60};
+const statusText:Record<string,string>={
+ pending_chain:'Mercados enviados a creación.',
+ not_streaming_lol:'El canal debe estar en vivo en la categoría League of Legends.',
+ match_in_progress_or_unknown:'Hay una cuenta en partida o aún no se pudo confirmar su estado.',
+ waiting_for_next_ranked:'Ya se crearon mercados. Esperamos el final de la próxima ranked.',
+ already_created:'Ya existe una ronda de mercados.',
+ changed:'La configuración cambió. Volvé a intentar.',
+ disabled:'Primero guardá las cuentas vinculadas.',
+ operator_wallet_unavailable:'Falta configurar la wallet de Plot para publicar mercados.',
+ twitch_channel_changed:'El nombre del canal ahora pertenece a otra cuenta de Twitch.',
+};
+const liveStatusText:Record<Verification['accounts'][number]['state'],string>={
+ not_in_game:'OP.GG: fuera de partida',
+ stale:'OP.GG: estado desactualizado',
+ participant_missing:'OP.GG: la cuenta no figura en la partida',
+ stream_not_lol:'OP.GG: en partida, pero el canal no está transmitiendo LoL',
+ upstream_error:'OP.GG: no se pudo consultar el estado',
+ different_frame_game:'OP.GG: la partida empezó después de la captura',
+ verified:'OP.GG: en partida',
+};
+const idOf=(account:RiotAccount)=>`${account.region}:${account.riotId.toLowerCase()}`;
+
+async function request<T>(path:string,body?:unknown,method=body===undefined?'GET':'POST'):Promise<T>{
+ const response=await fetch('/api/lol'+path,{method,credentials:'same-origin',...(body===undefined?{}:{headers:{'Content-Type':'application/json'},body:JSON.stringify(body)})});
+ if(response.status===204)return undefined as T;
+ const data=await response.json().catch(()=>({}));
+ if(!response.ok&&response.status!==409)throw Object.assign(new Error(data.error??'El operador no está disponible.'),{status:response.status});
+ return data as T;
+}
+
+function Operator(){
+ const [channels,setChannels]=useState<Channel[]|null>(null),[channel,setChannel]=useState('');
+ const [settings,setSettings]=useState<Settings>(emptySettings),[marketIds,setMarketIds]=useState<string[]>([]);
+ const [newChannel,setNewChannel]=useState('');
+ const [name,setName]=useState<string>(),[candidates,setCandidates]=useState<Candidate[]>([]);
+ const [discovering,setDiscovering]=useState(false);
+ const [message,setMessage]=useState(''),[error,setError]=useState(''),[busy,setBusy]=useState(false);
+ const [password,setPassword]=useState('');
+ const [verification,setVerification]=useState<Verification>();
+ const loadChannels=async()=>setChannels((await request<{channels:Channel[]}>('/channels')).channels);
+ function report(failure:unknown){
+  if((failure as {status?:number}).status===401)setChannels(null);
+  setError(failure instanceof Error?failure.message:'La operación no se pudo completar.');
+ }
+ async function run(operation:()=>Promise<void>){
+  setBusy(true);setError('');setMessage('');
+  try{await operation();}catch(failure){report(failure);}finally{setBusy(false);}
+ }
+ useEffect(()=>{void loadChannels().catch(failure=>{if(failure.status!==401)report(failure);});},[]);
+ const submitLogin=(event:FormEvent)=>{
+  event.preventDefault();
+  const value=password;setPassword('');
+  void run(async()=>{await request('/session',{password:value});await loadChannels();});
+ };
+ async function loadChannel(login:string){
+  setChannel('');setVerification(undefined);setCandidates([]);setSettings(emptySettings);setMarketIds([]);
+  if(!login)return;
+  const data=await request<{settings:Settings|null;marketIds:string[]}>(`/settings/${login}`);
+  setChannels(current=>current?.some(item=>item.login===login)?current:[...(current??[]),{login,displayName:login}]);
+  setSettings(data.settings??emptySettings);setMarketIds(data.marketIds);setChannel(login);
+ }
+ function selectChannel(login:string){
+  setNewChannel(login);setName(undefined);
+  if(login)startDiscovery(login);
+  else void run(()=>loadChannel(login));
+ }
+ function showVerification(result:Verification|undefined){
+  setVerification(result);
+  const match=result?.matchedAccount;
+  if(match)setSettings(previous=>{
+   if(previous.accounts.length>=5||previous.accounts.some(item=>idOf(item)===idOf(match)))return previous;
+   return {...previous,accounts:[...previous.accounts,{riotId:match.riotId,region:match.region}]};
+  });
+ }
+ function startDiscovery(login:string,manualName?:string){
+  void run(async()=>{
+   setDiscovering(true);
+   setVerification(undefined);setCandidates([]);
+   try{
+    if(login!==channel)await loadChannel(login);
+    if(manualName){
+     applyDiscovery(await request<Discovery>(`/discover/${login}`,{name:manualName}));
+     return;
+    }
+    const result=await request<StreamDiscovery>(`/name-from-stream/${login}`,{});
+    if(result.status==='found'){
+     setName(result.discovery?.verification?.matchedAccount?undefined:result.name);
+     applyDiscovery(result.discovery);
+     setMessage([`Nombre detectado: ${result.name}.`,result.evidence,
+      result.chat?`Texto sugerido del chat del juego: ${result.chat}.`:undefined,
+      result.warning??discoveryMessage(result.discovery),
+     ].filter(Boolean).join(' '));
+     return;
+    }
+    setName('');
+    setMessage({
+     no_frame:'No hay una captura de un directo de LoL. Podés escribir el nombre a mano.',
+     not_visible:'El nombre no se ve en la captura. Podés escribirlo a mano.',
+     unavailable:'El lector de nombres no está disponible. Podés escribir el nombre a mano.',
+    }[result.status]);
+   }finally{setDiscovering(false);}
+  });
+ }
+ function discoveryMessage(result?:Discovery){
+  return result?.warning??(result&&!result.candidates.length?'No encontramos cuentas para ese nombre.':undefined);
+ }
+ function applyDiscovery(result?:Discovery){
+  setCandidates(result?.candidates??[]);
+  showVerification(result?.verification);
+  if(result?.verification?.matchedAccount)setName(undefined);
+  const note=discoveryMessage(result);
+  if(note)setMessage(note);
+ }
+ const toggleCandidate=(account:RiotAccount)=>setSettings(previous=>({...previous,accounts:previous.accounts.some(item=>idOf(item)===idOf(account))
+  ?previous.accounts.filter(item=>idOf(item)!==idOf(account))
+  :previous.accounts.length<5?[...previous.accounts,{riotId:account.riotId,region:account.region}]:previous.accounts,
+ }));
+ return <main className="lol-page">
+  <header className="lol-page-head"><h1>Operador de LoL</h1>{channels&&<button className="lol-button" disabled={busy} onClick={()=>void run(async()=>{await request('/session',undefined,'DELETE');setChannels(null);setChannel('');})}>Salir</button>}</header>
+  {error&&<p role="alert" className="lol-error">{error}</p>}
+  {message&&<p role="status" className="lol-detail">{message}</p>}
+  {!channels?<form className="lol-card" onSubmit={submitLogin}>
+   <label htmlFor="lol-password">Contraseña maestra</label>
+   <input id="lol-password" type="password" autoComplete="current-password" value={password} onChange={event=>setPassword(event.target.value)} required/>
+   <button className="lol-button lol-primary" disabled={busy||!password}>Entrar</button>
+  </form>:<div className="lol-list">
+   <label className="lol-card">Canal de Twitch<select value={channel} disabled={busy} onChange={event=>selectChannel(event.target.value)}>
+    <option value="">Elegí un streamer</option>{channels.map(item=><option key={item.login} value={item.login}>{item.displayName} · @{item.login}</option>)}
+   </select>{!channels.length&&<p className="lol-detail">Todavía no hay streamers habilitados para crear mercados.</p>}</label>
+   <form className="lol-card" onSubmit={event=>{
+    event.preventDefault();
+    const login=newChannel.trim().replace(/^@/,'').toLowerCase();
+    if(!/^[a-z0-9_]{1,40}$/.test(login)){setError('Ingresá el nombre de usuario de Twitch.');return;}
+    startDiscovery(login,login===channel?name?.trim():undefined);
+   }}>
+    <h2>Buscar y verificar un streamer</h2>
+    <label htmlFor="lol-new-channel">Usuario de Twitch</label>
+    <input id="lol-new-channel" autoCapitalize="none" spellCheck={false} value={newChannel} disabled={busy} onChange={event=>{setNewChannel(event.target.value);setName(undefined);setCandidates([]);setVerification(undefined);setMessage('');}} placeholder="@usuario" required/>
+    {name!==undefined&&<>
+     <label htmlFor="lol-name">Nombre o Riot ID</label>
+     <input id="lol-name" value={name} disabled={busy} onChange={event=>setName(event.target.value)} placeholder="Nombre o Nombre#TAG"/>
+    </>}
+    <button className="lol-button lol-primary" disabled={busy||!newChannel.trim()}>{discovering?'Buscando y comprobando…':name?.trim()?'Usar nombre ingresado':'Buscar streamer'}</button>
+    {verification&&<div className="lol-verification" aria-live="polite">
+     {verification.matchedAccount?<strong>Coincidencia con Gemini: {verification.matchedAccount.riotId} · {verification.hint?.champion?.value}</strong>:
+      verification.ambiguous?<strong>Coincidencia ambigua: varias cuentas juegan con {verification.hint?.champion?.value}.</strong>:
+      !verification.stream.live||verification.stream.gameId!=='21779'?<strong>El canal no está transmitiendo League of Legends.</strong>:
+      verification.hint?.error?<strong>Gemini no pudo analizar la captura.</strong>:
+      verification.hint?.champion?.value&&verification.hint.champion.value!=='none'?<strong>Gemini detectó {verification.hint.champion.value}, sin coincidencia confirmada.</strong>:
+      verification.accounts.every(account=>account.state==='not_in_game')?<strong>El canal está en vivo. Ninguna de las cuentas consultadas está en partida.</strong>:
+      !verification.accounts.some(account=>account.verified)?<strong>No se pudo confirmar una cuenta en partida.</strong>:
+      <strong>Coincidencia de campeón sin confirmar.</strong>}
+     {!!verification.hint?.match&&verification.hint.champion?.probability!==undefined&&<p>Confianza del campeón: {Math.round(verification.hint.champion.probability*100)} %.</p>}
+     {verification.preview&&<figure className="lol-preview"><img src={verification.preview.dataUrl} alt={`Captura del canal @${channel}`}/>{verification.preview.ageSeconds!==undefined&&<figcaption>Captura de hace {verification.preview.ageSeconds} s</figcaption>}</figure>}
+    </div>}
+    {candidates.map(candidate=>{
+     const checked=verification?.accounts.find(account=>idOf(account)===idOf(candidate));
+     return <label className="lol-choice" key={idOf(candidate)}>
+      <input type="checkbox" disabled={busy} checked={settings.accounts.some(item=>idOf(item)===idOf(candidate))} onChange={()=>toggleCandidate(candidate)}/>
+      <span>{candidate.riotId} · {candidate.region}{candidate.level!=null&&` · Nivel ${candidate.level}`}
+       {checked&&<small>{liveStatusText[checked.state]}{checked.verified&&checked.champion?` con ${checked.champion}`:''}</small>}
+       {candidate.lookalike&&<small>Cuenta similar. Comprobá el Riot ID.</small>}
+      </span>
+     </label>;
+    })}
+   </form>
+   {channel&&
+    <section className="lol-card">
+     <h2>Cuentas y automatización</h2>
+     {settings.accounts.map(account=><div className="lol-card-head" key={idOf(account)}><span>{account.riotId} · {account.region}</span><button className="lol-button" disabled={busy} onClick={()=>toggleCandidate(account)}>Quitar</button></div>)}
+     <label className="lol-choice"><input type="checkbox" checked={settings.autoOpen} onChange={event=>setSettings({...settings,autoOpen:event.target.checked})}/> Crear mercados automáticamente</label>
+     <label htmlFor="lol-window">Segundos para apostar</label>
+     <input id="lol-window" type="number" min={60} max={1800} value={settings.durationSeconds} onChange={event=>setSettings({...settings,durationSeconds:event.target.valueAsNumber})}/>
+     <button className="lol-button lol-primary" disabled={busy||!settings.accounts.length} onClick={()=>void run(async()=>{
+      const data=await request<{settings:Settings;marketIds:string[]}>(`/settings/${channel}`,settings);
+      setSettings(data.settings);setMarketIds(data.marketIds);setMessage('Configuración guardada.');
+     })}>Guardar configuración</button>
+     <button className="lol-button" disabled={busy||!settings.accounts.length} onClick={()=>void run(async()=>{
+      const data=await request<{status:string;marketIds?:string[]}>(`/create/${channel}`,{});
+      if(data.marketIds)setMarketIds(data.marketIds);
+      setMessage(statusText[data.status]??'Volvé a intentar para crear los mercados.');
+     })}>Crear mercados ahora</button>
+     {!!marketIds.length&&<p>Última ronda: {marketIds.length} mercados. <a href={`/app?channel=${encodeURIComponent(channel)}#markets`}>Ver catálogo</a></p>}
+    </section>
+   }
+  </div>}
+ </main>;
+}
+createRoot(document.getElementById('lol-root')!).render(<Operator/>);

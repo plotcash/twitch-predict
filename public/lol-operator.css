@@ -1,0 +1,29 @@
+:root{--lol-bg:#080808;--lol-surface:#141210;--lol-surface-2:#1f1b18;--lol-line:#2a2522;--lol-text:#f4f0ed;--lol-muted:#b1aaa5;--lol-accent:#ff9c78;--lol-live:#7fd7a6;--lol-warn:#ffcf70;--lol-error:#ff8f9f;color-scheme:dark}
+html,body{margin:0;background:var(--lol-bg);color:var(--lol-text)}
+*{box-sizing:border-box}
+.lol-page{max-width:640px;margin:0 auto;padding:calc(16px + env(safe-area-inset-top)) max(16px,env(safe-area-inset-right)) calc(112px + env(safe-area-inset-bottom)) max(16px,env(safe-area-inset-left));font:14px/1.5 Inter,system-ui,sans-serif;font-variant-numeric:tabular-nums}
+.lol-page h1{font-size:22px;font-weight:600;letter-spacing:-.3px;margin:0}
+.lol-page h2{font-size:17px;font-weight:600;margin:0;overflow-wrap:anywhere}
+.lol-page p{margin:0}
+.lol-page a{color:var(--lol-accent)}
+.lol-page-head{display:flex;justify-content:space-between;align-items:flex-start;gap:12px;margin-bottom:16px}
+.lol-list{display:grid;gap:12px}
+.lol-card{background:var(--lol-surface);border:1px solid var(--lol-line);border-radius:20px;padding:16px;display:grid;gap:12px;min-width:0}
+.lol-card-head{display:flex;justify-content:space-between;align-items:flex-start;gap:10px}
+.lol-detail,.lol-hint{color:var(--lol-muted);font-size:13px}
+.lol-error{display:flex;align-items:flex-start;gap:6px;font-size:13px;color:var(--lol-error);overflow-wrap:anywhere}
+
+.lol-page input:not([type=checkbox]),.lol-page select,.lol-button{min-height:44px;max-width:100%;border:1px solid var(--lol-line);border-radius:10px;padding:9px 12px;background:var(--lol-surface-2);color:var(--lol-text);font:inherit}
+.lol-page input:not([type=checkbox]),.lol-page select{width:100%;font-size:16px}
+.lol-button{cursor:pointer}
+.lol-button:disabled{opacity:.55;cursor:default}
+.lol-primary{background:var(--lol-accent);color:var(--lol-bg);font-weight:600}
+.lol-choice{display:flex;align-items:center;min-height:44px;gap:10px;overflow-wrap:anywhere}
+.lol-choice small{display:block;color:var(--lol-warn)}
+.lol-card-head span{min-width:0;overflow-wrap:anywhere}
+.lol-page [role=alert],.lol-page [role=status]{margin-block:0 12px;overflow-wrap:anywhere}
+.lol-preview{margin:0}
+.lol-preview img{display:block;width:100%;height:auto;border-radius:10px}
+.lol-preview figcaption{color:var(--lol-muted);font-size:13px;margin-top:4px}
+.lol-verification{display:grid;gap:6px;overflow-wrap:anywhere}
+.lol-verification p{color:var(--lol-muted)}

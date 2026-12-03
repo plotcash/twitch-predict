@@ -5,6 +5,7 @@ import { flagLookalikes, lookalikeReason } from '../src/lol/lookalike.js';
 import { OpggSummonerSearch, toSearchPage } from '../src/lol/opgg-search.js';
 import { Lolpros, profileCandidates } from '../src/lol/lolpros.js';
 import { ChampionVision, parseVisionAnswer, visionRequest } from '../src/lol/champion-vision.js';
+import {RiotNameVision} from '../src/lol/riot-name-vision.js';
 import { parseLiveGamePayload } from '../src/lol/opgg-live.js';
 
 const fixture = async (name: string) => JSON.parse(await readFile(new URL(`./fixtures/${name}`, import.meta.url), 'utf8'));
@@ -83,6 +84,19 @@ test('lolpros finds the accounts of the player whose Twitch channel matches', as
   assert.deepEqual(profileCandidates({ league_player: { accounts: [{ server: 'XX', gamename: 'a', tagline: 'b' }] } }), [], 'unknown servers are skipped');
 });
 
+test('lolpros checks the exact Twitch channel when a nickname omits the lol_ prefix',async()=>{
+ const lolpros=new Lolpros(async url=>{
+  const path=String(url).replace('https://api.lolpros.gg/es/','');
+  if(path==='search?query=lol_nemesis')return json([]);
+  if(path==='search?query=nemesis')return json([{slug:'nemesis-1'},{slug:'nemesis'}]);
+  return json({
+   social_media:{twitch:path==='profiles/nemesis'?'lol_nemesis':'other_channel'},
+   league_player:{accounts:[{server:'EUW',gamename:path==='profiles/nemesis'?'Dzukill':'Other',tagline:'KISS'}]},
+  });
+ });
+ assert.deepEqual((await lolpros.accountsForTwitch('lol_nemesis')).map(a=>a.riotId),['Dzukill#KISS']);
+});
+
 // ---------------------------------------------------------------------------
 // Live verification and linking (design Q4, Q6)
 // ---------------------------------------------------------------------------
@@ -136,4 +150,21 @@ test('the AI client posts to OpenCode Go with the key and turns failures into a 
   assert.equal((seen!.init.headers as Record<string, string>).authorization, 'Bearer k');
   assert.match((await new ChampionVision({ apiKey: 'k', transport: async () => new Response('quota', { status: 429 }) }).check('d', ['Ahri'])).error!, /HTTP 429: quota/);
   assert.match((await new ChampionVision({ apiKey: 'k', transport: async () => { throw new Error('x'); } }).check('d', ['Ahri'])).error!, /no respondió/);
+});
+
+test('the frame reader suggests a visible account name and abstains on an unknown surface',async()=>{
+ const image='data:image/jpeg;base64,YWJj';
+ const response=(payload:object)=>json({content:[{type:'text',text:JSON.stringify(payload)}]});
+ const reader=new RiotNameVision('fixture-key',async()=>response({
+  name:'NAgurin#EU1',surface:'profile',evidence:'Tarjeta de cuenta junto al avatar',
+ }));
+ assert.deepEqual(await reader.read(image),{name:'NAgurin',evidence:'En la tarjeta de perfil.'});
+ const inGame=new RiotNameVision('fixture-key',async()=>response({
+  name:'ABUSEBROKENROLE',surface:'health_bar',evidence:'Above the health bar',chat:'ABUSEBROKENROLE (Volibear) is asking for assistance',
+ }));
+ assert.deepEqual(await inGame.read(image),{name:'ABUSEBROKENROLE',evidence:'Sobre la barra de vida del jugador.',chat:'ABUSEBROKENROLE (Volibear) is asking for assistance'});
+ const uncertain=new RiotNameVision('fixture-key',async()=>response({
+  name:'Other player',surface:'unknown',evidence:'Chat',
+ }));
+ assert.equal(await uncertain.read(image),null);
 });

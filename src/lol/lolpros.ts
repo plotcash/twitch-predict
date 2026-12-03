@@ -41,13 +41,26 @@ export class Lolpros {
     if (!/^[a-z0-9_]{2,40}$/.test(login)) return [];
     const hit = this.cache.get(login), now = Date.now();
     if (hit && hit.expires > now) return structuredClone(hit.candidates);
-    const results = await this.get(`search?${new URLSearchParams({ query: login })}`);
-    const slugs = (Array.isArray(results) ? results as RawProfile[] : []).map(r => r.slug).filter((s): s is string => typeof s === 'string' && /^[a-z0-9-]{1,60}$/.test(s)).slice(0, 3);
+    const nickname = login.replace(/^lol_/, '');
+    const queries = nickname !== login && nickname.length >= 2 ? [login, nickname] : [login];
+    const seen = new Set<string>();
     let candidates: LolCandidate[] = [];
-    // Search results omit social links: confirm the Twitch channel on the full profile.
-    for (const slug of slugs) {
-      const profile = await this.get(`profiles/${slug}`) as RawProfile | null;
-      if (profile && sameLogin(profile.social_media?.twitch, login)) { candidates = profileCandidates(profile); break; }
+    for (const query of queries) {
+      const results = await this.get(`search?${new URLSearchParams({ query })}`);
+      const slugs = (Array.isArray(results) ? results as RawProfile[] : []).map(r => r.slug)
+        .filter((slug): slug is string => typeof slug === 'string' && /^[a-z0-9-]{1,60}$/.test(slug)).slice(0, 3);
+      // Nickname searches find profiles that the Twitch login search misses.
+      // Only accept an exact Twitch match on the full profile.
+      for (const slug of slugs) {
+        if (seen.has(slug)) continue;
+        seen.add(slug);
+        const profile = await this.get(`profiles/${slug}`) as RawProfile | null;
+        if (profile && sameLogin(profile.social_media?.twitch, login)) {
+          candidates = profileCandidates(profile);
+          break;
+        }
+      }
+      if (candidates.length) break;
     }
     if (this.cache.size >= 200) this.cache.delete(this.cache.keys().next().value!);
     this.cache.set(login, { expires: now + this.ttlMs, candidates });

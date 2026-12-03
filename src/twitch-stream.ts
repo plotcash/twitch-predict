@@ -7,8 +7,8 @@
 import {TWITCH_CLIENT_ID} from './prediction.js';
 
 export const LOL_TWITCH_GAME_ID='21779';
-export type TwitchStreamInfo={login:string;live:boolean;title?:string;gameId?:string;gameName?:string;previewImageUrl?:string};
-const QUERY='query PlotStreamInfo($login:String!){user(login:$login){login stream{id title game{id name} previewImageURL(width:1280,height:720)}}}';
+export type TwitchStreamInfo={login:string;id?:string;displayName?:string;live:boolean;title?:string;gameId?:string;gameName?:string;previewImageUrl?:string};
+const QUERY='query PlotStreamInfo($login:String!){user(login:$login){id login displayName stream{id title game{id name} previewImageURL(width:1280,height:720)}}}';
 
 export class TwitchStream {
  private cache=new Map<string,{expires:number;info:TwitchStreamInfo}>();
@@ -21,15 +21,16 @@ export class TwitchStream {
   try{response=await this.transport('https://gql.twitch.tv/gql',{method:'POST',headers:{'Client-ID':TWITCH_CLIENT_ID,'Content-Type':'application/json'},body:JSON.stringify({query:QUERY,variables:{login}}),signal:AbortSignal.timeout(8000)});}
   catch(error){throw new Error('No pudimos consultar Twitch. Probá de nuevo.',{cause:error});}
   if(!response.ok)throw new Error('No pudimos consultar Twitch. Probá de nuevo.');
-  const data=await response.json() as {errors?:unknown;data?:{user?:{login?:unknown;stream?:{title?:unknown;game?:{id?:unknown;name?:unknown}|null;previewImageURL?:unknown}|null}|null}};
+  const data=await response.json() as {errors?:unknown;data?:{user?:{id?:unknown;login?:unknown;displayName?:unknown;stream?:{title?:unknown;game?:{id?:unknown;name?:unknown}|null;previewImageURL?:unknown}|null}|null}};
   if(data.errors)throw new Error('Twitch no devolvió el estado del canal.');
   const user=data.data?.user;if(!user)throw new Error(`Twitch no tiene un canal @${login}.`);
   const stream=user.stream;
-  const info:TwitchStreamInfo=stream?{login,live:true,
+  const channel={login,...(typeof user.id==='string'?{id:user.id}:{}),...(typeof user.displayName==='string'?{displayName:user.displayName}:{})};
+  const info:TwitchStreamInfo=stream?{...channel,live:true,
    ...(typeof stream.title==='string'?{title:stream.title.slice(0,200)}:{}),
    ...(typeof stream.game?.id==='string'?{gameId:stream.game.id}:{}),
    ...(typeof stream.game?.name==='string'?{gameName:stream.game.name}:{}),
-   ...(typeof stream.previewImageURL==='string'&&/^https:\/\/static-cdn\.jtvnw\.net\//.test(stream.previewImageURL)?{previewImageUrl:stream.previewImageURL}:{})}:{login,live:false};
+   ...(typeof stream.previewImageURL==='string'&&/^https:\/\/static-cdn\.jtvnw\.net\//.test(stream.previewImageURL)?{previewImageUrl:stream.previewImageURL}:{})}:{...channel,live:false};
   if(this.cache.size>=200)this.cache.delete(this.cache.keys().next().value!);
   this.cache.set(login,{expires:now+this.ttlMs,info});return {...info};
  }

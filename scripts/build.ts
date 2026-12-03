@@ -4,6 +4,7 @@ import {execFileSync} from 'node:child_process';
 // Lazy screens (the Crossmint SDK) land in public/chunks; it is rebuilt from scratch each time.
 await rm('public/chunks',{recursive:true,force:true});
 // Crossmint's SDK imports Node's crypto on Node-only paths; browsers get a WebCrypto shim.
+await build({entryPoints:{'lol-operator':'src/ui/lol-operator.tsx'},outdir:'public',platform:'browser',format:'esm',bundle:true,minify:true,define:{'process.env.NODE_ENV':'"production"'}});
 await build({entryPoints:{'landing':'src/ui/landing.tsx'},outdir:'public',splitting:true,chunkNames:'chunks/[name]-[hash]',platform:'browser',alias:{crypto:'./src/ui/shims/node-crypto.ts'},format:'esm',bundle:true,minify:true,define:{'process.env.NODE_ENV':'"production"'}});
 await build({entryPoints:{'brand-ui':'src/ui/static-brand.ts'},outdir:'public',splitting:true,chunkNames:'chunks/[name]-[hash]',platform:'browser',alias:{crypto:'./src/ui/shims/node-crypto.ts'},format:'esm',bundle:true,minify:true});
 await build({entryPoints:{'streamer-ui':'src/ui/streamer-app.tsx'},outdir:'public',splitting:true,chunkNames:'chunks/[name]-[hash]',platform:'browser',alias:{crypto:'./src/ui/shims/node-crypto.ts'},format:'esm',bundle:true,minify:true,define:{'process.env.NODE_ENV':'"production"'}});

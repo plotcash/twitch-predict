@@ -1,5 +1,4 @@
 import {AsyncLocalStorage} from 'node:async_hooks';
-import {createHash} from 'node:crypto';
 import {existsSync} from 'node:fs';
 import {resolve} from 'node:path';
 import {SessionError} from '../identity.js';
@@ -21,7 +20,10 @@ import {MarketProviders} from '../markets/registry.js';
 import type {MarketProvider} from '../markets/provider.js';
 import {EventSubAdapter} from './plot/twitch-adapter.js';
 import {TwitchProjection,advanceTwitchMarket} from './plot/twitch.js';
-export function cloudApp(documents:Database,env:NodeJS.ProcessEnv=process.env,markets?:MarketProvider|MarketProviders){
+import {createMarketInput,registerMarket} from './create-market.js';
+import type {LolCreationSources} from './lol-creation.js';
+import {lolOperatorRouter} from './lol-operator-router.js';
+export function cloudApp(documents:Database,env:NodeJS.ProcessEnv=process.env,markets?:MarketProvider|MarketProviders,options:{lolSources?:LolCreationSources}={}){
  const providers=markets instanceof MarketProviders?markets:markets?new MarketProviders(markets):undefined;
  const plot=providers?.current;
  const walletProvider=providers?.plot??plot;
@@ -192,18 +194,19 @@ export function cloudApp(documents:Database,env:NodeJS.ProcessEnv=process.env,ma
   };
   const streamer=async(req:express.Request,res:express.Response)=>{const {points}=context(res),me=await points.me(bearer(req));if(!me.wallet||!me.twitch||(await points.streamerChannel(me.twitch.id))?.id!==me.twitch.id)throw new Error('A streamer account linked to Twitch and a wallet is required');return me as typeof me&{wallet:string;twitch:NonNullable<typeof me.twitch>};};
   app.post('/api/plot/manage/create',route(async(req,res)=>{
-   const me=await streamer(req,res),i=z.object({title:z.string().trim().min(1).max(140),options:z.array(z.string().trim().min(1).max(60)).min(2).max(6),durationSeconds:z.number().int().min(30).max(86400),intentId:z.string().min(8).max(120)}).strict().parse(req.body);
-   const prediction='plot-'+createHash('sha256').update(JSON.stringify([me.id,i.intentId])).digest('hex'),outcomes=i.options.map((_,n)=>String(n)),labels=Object.fromEntries(outcomes.map((id,n)=>[id,i.options[n]]));
-   const previous=await documents.pool.query('SELECT closes_at,timeout_at FROM plot_private.plot_twitch_markets WHERE namespace=$1 AND broadcaster=$2 AND prediction=$3',[documents.namespace,me.twitch.id,prediction]);
-   const close=previous.rows[0]?.closes_at??new Date(Date.now()+i.durationSeconds*1000),timeout=previous.rows[0]?.timeout_at??new Date(close.getTime()+86400000);
-   await projection.register(me,{broadcaster:me.twitch.id,prediction,outcomes,closesAt:close.toISOString(),timeoutAt:timeout.toISOString(),title:i.title,labels});res.status(201).json({id:prediction,status:'pending_chain',chain:await advance(me.twitch.id,prediction)});
+   const me=await streamer(req,res),i=createMarketInput.parse(req.body);
+   const prediction=await registerMarket(documents,me,i,Date.now(),plot.config.id);
+   res.status(201).json({id:prediction,status:'pending_chain',chain:await advance(me.twitch.id,prediction)});
   }));
   app.post('/api/plot/manage/action',route(async(req,res)=>{
    const me=await streamer(req,res),i=z.object({prediction:z.string().regex(/^plot-[a-f0-9]{64}$/),action:z.enum(['lock','resolve','cancel']),winner:z.string().max(128).optional(),requestId:z.string().uuid()}).strict().parse(req.body);
-   const market=await documents.pool.query('SELECT wallet,phase,outcomes FROM plot_private.plot_twitch_markets WHERE namespace=$1 AND broadcaster=$2 AND prediction=$3',[documents.namespace,me.twitch.id,i.prediction]);
-   const m=market.rows[0];if(!m||m.wallet!==me.wallet)throw new Error('Market not allowed');if(i.action==='resolve'&&(m.phase!=='locked'||!i.winner||!m.outcomes.includes(i.winner)))throw new Error('Close the market and pick a valid option');
+   const market=await documents.pool.query('SELECT wallet,phase,outcomes,operator_managed FROM plot_private.plot_twitch_markets WHERE namespace=$1 AND broadcaster=$2 AND prediction=$3',[documents.namespace,me.twitch.id,i.prediction]);
+   const m=market.rows[0];if(!m||m.operator_managed||m.wallet!==me.wallet)throw new Error('Market not allowed');if(i.action==='resolve'&&(m.phase!=='locked'||!i.winner||!m.outcomes.includes(i.winner)))throw new Error('Close the market and pick a valid option');
    await projection.ingest({id:`streamer:${me.id}:${i.requestId}`,broadcaster:me.twitch.id,prediction:i.prediction,kind:i.action,...(i.action==='resolve'?{winner:i.winner}:{}),source:'streamer'});res.json({status:'pending_chain',chain:await advance(me.twitch.id,i.prediction)});
   }));
+ }
+ if(plot&&env.PLOT_LOL_CREATION_ENABLED==='true'&&env.PLOT_LOL_OPERATOR_PASSWORD){
+  app.use('/api/lol',lolOperatorRouter(documents,env.PLOT_LOL_OPERATOR_PASSWORD,options.lolSources,new URL(config.origin).protocol==='https:',env,plot.config.id));
  }
  app.get('/api/channels',route(async(_req,res)=>res.json({channels:await accounts.channels(),details:[],sourceError:null})));
  app.post('/api/channels',route(async(req,res)=>{await accounts.me(bearer(req));const channel=z.string().regex(/^[a-zA-Z0-9_]{1,40}$/).parse(req.body.channel);res.json({channels:await accounts.watch(channel)});}));
@@ -218,6 +221,7 @@ export function cloudApp(documents:Database,env:NodeJS.ProcessEnv=process.env,ma
    if(platform.toLowerCase()!=='twitch'||!/^[a-zA-Z0-9_]{1,40}$/.test(login)){res.sendStatus(404);return;}
    res.redirect(302,`/app?channel=${encodeURIComponent(login.toLowerCase())}#markets`);
   });
+  app.get(['/operador/lol','/operador/lol/'],(_req,res)=>res.sendFile('operador/lol/index.html',{root:webRoot}));
   app.get('/overlay/:platform/:login',(_req,res)=>res.sendFile('streamer.html',{root:webRoot}));
   app.get(['/','/landing','/landing.html'],(_req,res)=>{res.set('Referrer-Policy','same-origin');res.sendFile('landing.html',{root:webRoot});});
   app.get('/wallet.html',(_req,res)=>res.redirect('/app#balance'));

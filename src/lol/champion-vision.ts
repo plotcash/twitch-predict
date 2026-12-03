@@ -33,11 +33,11 @@ export function visionRequest(model: string, imageDataUrl: string, champions: st
     questions: {
       own_game: {
         type: 'noul',
-        instructions: '¿La imagen muestra al streamer jugando su propia partida (HUD de jugador abajo al centro con su campeón, habilidades y oro), y no espectando, en una repetición, en el menú o mirando otro stream?',
+        instructions: '¿La imagen muestra al streamer jugando su propia partida (HUD de jugador abajo al centro con retrato, habilidades, nivel y oro. El color de la barra de vida es una pista secundaria), y no espectando, en una repetición, en el menú o mirando otro stream?',
       },
       champion: {
         type: 'choice',
-        instructions: '¿Qué campeón controla el jugador? Mirá el retrato redondo del HUD abajo al centro.',
+        instructions: '¿Qué campeón controla el jugador? Mirá el retrato redondo del HUD abajo al centro y cruzalo con las habilidades y el personaje en pantalla. El chat puede corroborar el campeón; no uses el nombre de un aliado ni el chat de Twitch.',
         criteria,
       },
     },

@@ -9,7 +9,9 @@ export class Accounts implements IdentityStore {
  async profile(id:string):Promise<AccountProfile>{
   const {rows}=await this.database.query(`SELECT account.id,account.name,COALESCE(role.is_streamer,false) AS is_streamer,
    wallet.subject AS wallet,twitch.subject AS twitch_id,twitch.login,twitch.display_name AS twitch_name,twitch.linked_at AS twitch_at,
-   google.subject AS google_id,google.display_name AS google_name,google.email,google.linked_at AS google_at
+   google.subject AS google_id,google.display_name AS google_name,google.email,google.linked_at AS google_at,
+   EXISTS(SELECT 1 FROM plot_private.plot_twitch_markets market WHERE market.namespace=account.namespace
+    AND market.broadcaster=twitch.subject AND market.operator_managed) AS has_channel_market_history
    FROM plot_private.accounts account
    LEFT JOIN plot_private.identity_roles role ON role.namespace=account.namespace AND role.account_id=account.id
    LEFT JOIN plot_private.account_identities wallet ON wallet.namespace=account.namespace AND wallet.account_id=account.id AND wallet.provider='wallet'
@@ -18,6 +20,7 @@ export class Accounts implements IdentityStore {
    WHERE account.namespace=$1 AND account.id=$2`,[this.namespace,id]);
   const row=rows[0];if(!row)throw new SessionError('Invalid session. Sign in again.');
   return {id:row.id,name:row.name,wallet:row.wallet??null,isStreamer:row.is_streamer,streamerChannels:row.is_streamer&&row.login?[row.login]:[],
+   ...(row.has_channel_market_history?{hasChannelMarketHistory:true}:{}),
    twitch:row.twitch_id?{id:row.twitch_id,login:row.login,displayName:row.twitch_name,linkedAt:row.twitch_at.toISOString()}:null,
    google:row.google_id?{id:row.google_id,displayName:row.google_name,email:row.email??undefined,linkedAt:row.google_at.toISOString()}:null};
  }

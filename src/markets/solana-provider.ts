@@ -8,7 +8,7 @@ import type {Database} from '../cloud/database.js';
 import {createPlotRuntimeFromEnv} from '../cloud/plot/runtime.js';
 import {twitchMarketHash} from '../cloud/plot/identity.js';
 import {SolPreflightRejectedError} from '../cloud/plot/sol-payment.js';
-import {createOnrampOrder,usdcBalanceUnits} from '../cloud/plot/onramp.js';
+import {createOnrampOrder,createUsdcTopUpOrder,usdcBalanceUnits} from '../cloud/plot/onramp.js';
 import {crossmintConfig} from '../crossmint-session.js';
 import {PLOT_PACKAGES,type NewPlotPackageId} from '../plot/packages.js';
 import {ProviderError,type MarketProvider,type MarketActor,type ProviderAction,type ProviderInput} from './provider.js';
@@ -106,6 +106,10 @@ export function solanaProviderFromRuntime(database:Database,env:NodeJS.ProcessEn
   account:(wallet,markets)=>chain.account(wallet,markets),marketView:(broadcaster,prediction)=>chain.marketView(broadcaster,prediction),marketIdentity:twitchMarketHash,lifecycle:chain,invoke,
   managedWalletConfig:()=>{if(!crossmint)throw new ProviderError('Crossmint is not configured',503);return {provider:'crossmint',clientApiKey:crossmint.clientApiKey,environment:crossmint.environment,chain:'solana',network:'devnet'};},
   paymentBalance:async wallet=>String(await usdcBalanceUnits(runtime.connection,wallet)),blockhash:()=>runtime.connection.getLatestBlockhash('confirmed'),
+  topUpUsdc:async(wallet,receiptEmail,requiredUnits)=>{
+   if(!crossmint)throw new ProviderError('Crossmint is not configured',503);
+   return createUsdcTopUpOrder(crossmint,{wallet,receiptEmail,requiredUnits,balanceUnits:await usdcBalanceUnits(runtime.connection,wallet)});
+  },
   onramp:async(wallet,input)=>{if(!crossmint)throw new ProviderError('Crossmint is not configured',503);const pack=z.enum(Object.keys(PLOT_PACKAGES) as [NewPlotPackageId,...NewPlotPackageId[]]).parse(input.package);return createOnrampOrder(crossmint,{wallet,package:pack,receiptEmail:input.receiptEmail,balanceUnits:await usdcBalanceUnits(runtime.connection,wallet)});},close:runtime.close,
  };
 }

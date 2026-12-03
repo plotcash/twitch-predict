@@ -17,10 +17,14 @@ import {CloudTwitchAuth} from './twitch-auth.js';
 import {CloudTwitchBot} from './twitch-bot.js';
 import {cloudConfig} from './config.js';
 import {providerRouter} from './provider-router.js';
+import {MarketProviders} from '../markets/registry.js';
 import type {MarketProvider} from '../markets/provider.js';
 import {EventSubAdapter} from './plot/twitch-adapter.js';
 import {TwitchProjection,advanceTwitchMarket} from './plot/twitch.js';
-export function cloudApp(documents:Database,env:NodeJS.ProcessEnv=process.env,plot?:MarketProvider){
+export function cloudApp(documents:Database,env:NodeJS.ProcessEnv=process.env,markets?:MarketProvider|MarketProviders){
+ const providers=markets instanceof MarketProviders?markets:markets?new MarketProviders(markets):undefined;
+ const plot=providers?.current;
+ const walletProvider=providers?.plot??plot;
  const config=cloudConfig(env),app=express(),channelSearch=new TwitchChannelSearch(),accounts=new Accounts(documents);app.disable('x-powered-by');app.set('trust proxy',false);
  // Built once per app: the verifier caches Crossmint's JWKS across requests.
  const crossmint=crossmintConfig(env),crossmintVerifier=crossmint?createCrossmintSessionVerifier(crossmint):undefined;
@@ -97,17 +101,17 @@ export function cloudApp(documents:Database,env:NodeJS.ProcessEnv=process.env,pl
   if(!limited||staticConfig){next();return;}
   try{const name=req.path.startsWith('/api/auth/')||req.path.startsWith('/auth/')?'auth':'public';if(!await documents.allowRequest(name,name==='auth'?120:1200)){res.set('Retry-After','60').status(429).json({error:'Too many requests. Try again in a minute.'});return;}next();}catch{res.status(503).json({error:'Database unavailable'});}
  });
- if(plot)app.use('/api/plot/v1',providerRouter(plot,documents,accounts));
+ if(providers)app.use('/api/plot/v1',providerRouter(providers,documents,accounts));
  const context=(_res:express.Response)=>({points:accounts,auth,twitch,google});
  const isTrustedOriginHeader=(req:express.Request)=>{const o=req.get('origin');return !!o&&allowedOrigins.has(o);};
  app.get('/api/auth/config',(_req,res)=>res.json({origin:activeOrigin()}));
  app.post('/api/auth/challenge',route(async(req,res)=>{const i=z.object({address:z.string().min(32).max(44)}).parse(req.body);res.json(await context(res).auth.challenge(i.address,activeOrigin(),bearer(req)||undefined));}));
  app.post('/api/auth/verify',route(async(req,res)=>{const i=z.object({challengeId:z.string().regex(/^[a-f0-9]{64}$/),signature:z.string().max(128)}).parse(req.body);res.json(await context(res).auth.authenticate(i.challengeId,i.signature,activeOrigin()));}));
  app.post('/api/auth/crossmint/session',route(async(req,res)=>{const i=z.object({jwt:z.string().min(20).max(8192)}).parse(req.body);res.json(await context(res).auth.crossmintSession(i.jwt));}));
- app.post('/api/onramp/orders',route(async(req,res)=>{if(!plot)throw new Error('Provider unavailable');const input=z.object({package:z.string(),receiptEmail:z.string().max(254)}).parse(req.body),account=await accounts.me(bearer(req));if(!account.wallet)throw new Error('Wallet required');res.json(await plot.onramp(account.wallet,input));}));
- app.get('/api/managed-wallet/usdc-balance',route(async(req,res)=>{const account=await accounts.me(bearer(req));if(!plot||!account.wallet)throw new Error('Wallet required');res.json({units:await plot.paymentBalance(account.wallet)});}));
- app.get('/api/managed-wallet/blockhash',route(async(_req,res)=>{if(!plot)throw new Error('Provider unavailable');res.json(await plot.blockhash());}));
- app.get('/api/managed-wallet/config',route((_req,res)=>{if(!plot){res.status(503).json({error:'Provider unavailable'});return;}res.json(plot.managedWalletConfig());}));
+ app.post('/api/onramp/orders',route(async(req,res)=>{if(!walletProvider)throw new Error('Provider unavailable');const input=z.object({package:z.string(),receiptEmail:z.string().max(254)}).parse(req.body),account=await accounts.me(bearer(req));if(!account.wallet)throw new Error('Wallet required');res.json(await walletProvider.onramp(account.wallet,input));}));
+ app.get('/api/managed-wallet/usdc-balance',route(async(req,res)=>{const account=await accounts.me(bearer(req));if(!walletProvider||!account.wallet)throw new Error('Wallet required');res.json({units:await walletProvider.paymentBalance(account.wallet)});}));
+ app.get('/api/managed-wallet/blockhash',route(async(_req,res)=>{if(!walletProvider)throw new Error('Provider unavailable');res.json(await walletProvider.blockhash());}));
+ app.get('/api/managed-wallet/config',route((_req,res)=>{if(!walletProvider){res.status(503).json({error:'Provider unavailable'});return;}res.json(walletProvider.managedWalletConfig());}));
  const cookieSecure=new URL(config.origin).protocol==='https:';
  const cookieName='twitch_link',cookieOptions={httpOnly:true,secure:cookieSecure,sameSite:'lax' as const,path:'/',maxAge:600000};
  const cookie=(req:express.Request)=>{const value=req.get('cookie')?.split(';').map(v=>v.trim()).find(v=>v.startsWith(cookieName+'='))?.slice(cookieName.length+1)??'';return /^[a-f0-9]{64}$/.test(value)?value:'';};
@@ -176,13 +180,13 @@ export function cloudApp(documents:Database,env:NodeJS.ProcessEnv=process.env,pl
  app.post('/api/twitch/complete',route(async(req,res)=>{const i=z.object({ticket:z.string().regex(/^[a-f0-9]{64}$/)}).parse(req.body);const r=await context(res).twitch.complete(bearer(req)||undefined,i.ticket,cookie(req));res.clearCookie(cookieName,{...cookieOptions,maxAge:undefined}).json(r);}));
  app.post('/api/twitch/disconnect',route(async(req,res)=>res.json(await context(res).points.unlinkTwitch(bearer(req)))));
  app.get(['/api/account/me','/api/points/me'],route(async(req,res)=>res.json(await accounts.me(bearer(req)))));
- if(plot){
-  const projection=new TwitchProjection(documents.pool,documents.namespace);
+ if(plot&&providers){
+  const projection=new TwitchProjection(documents.pool,documents.namespace,plot.config.id);
   // Send the market's next chain operation within the request instead of waiting for the worker's next cycle.
   // A failure or a slow RPC only falls back to the worker, which retries from the same durable reservation.
   const advance=async(broadcaster:string,prediction:string)=>{
    let timer:NodeJS.Timeout|undefined;
-   try{return await Promise.race([advanceTwitchMarket(documents.pool,documents.namespace,plot.lifecycle,broadcaster,prediction),new Promise<'waiting'>(resolve=>{timer=setTimeout(()=>resolve('waiting'),10_000);})]);}
+   try{return await Promise.race([advanceTwitchMarket(documents.pool,documents.namespace,id=>providers.get(id).lifecycle,broadcaster,prediction),new Promise<'waiting'>(resolve=>{timer=setTimeout(()=>resolve('waiting'),10_000);})]);}
    catch{console.error('PLOT market advance unavailable; the worker retries');return 'waiting' as const;}
    finally{clearTimeout(timer);}
   };

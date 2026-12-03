@@ -12,7 +12,12 @@ export const MIN_TOPUP_UNITS=1_000_000n;
 const decimal=(units:bigint)=>{const whole=units/1_000_000n,fraction=(units%1_000_000n).toString().padStart(6,'0').replace(/0+$/,'');return fraction?`${whole}.${fraction}`:`${whole}`;};
 /** What the wallet is missing for the package, raised to Crossmint's minimum; null when it can already pay. */
 export function topUpUnits(pack:NewPlotPackageId,balanceUnits:bigint){
-  const missing=BigInt(PLOT_PACKAGES[pack].usdc)-balanceUnits;
+  return missingUsdcUnits(BigInt(PLOT_PACKAGES[pack].usdc),balanceUnits);
+}
+
+function missingUsdcUnits(requiredUnits:bigint,balanceUnits:bigint){
+  if(requiredUnits<=0n||balanceUnits<0n)throw new Error('Invalid USDC amount.');
+  const missing=requiredUnits-balanceUnits;
   return missing<=0n?null:missing<MIN_TOPUP_UNITS?MIN_TOPUP_UNITS:missing;
 }
 /** Finalized-enough (confirmed) devnet USDC held by the wallet's token accounts, in base units. */
@@ -21,21 +26,34 @@ export async function usdcBalanceUnits(connection:Pick<Connection,'getParsedToke
   return value.reduce((sum,account)=>{const raw=(account.account.data as {parsed?:{info?:{tokenAmount?:{amount?:string}}}}).parsed?.info?.tokenAmount?.amount;return sum+(raw&&/^[0-9]+$/.test(raw)?BigInt(raw):0n);},0n);
 }
 
-export class EnoughUsdcError extends Error{constructor(){super('You already have enough USDC for this package.');this.name='EnoughUsdcError';}}
+export class EnoughUsdcError extends Error{constructor(){super('You already have enough USDC.');this.name='EnoughUsdcError';}}
+
+type WalletFunding = {wallet:string;receiptEmail:string;balanceUnits:bigint};
+
+export async function createOnrampOrder(
+  config:CrossmintConfig,
+  input:WalletFunding & {package:NewPlotPackageId},
+  request:typeof fetch=fetch,
+):Promise<OnrampOrder>{
+  if(!Object.hasOwn(PLOT_PACKAGES,input.package))throw new Error('Paquete desconocido.');
+  return createUsdcTopUpOrder(config,{...input,requiredUnits:BigInt(PLOT_PACKAGES[input.package].usdc)},request);
+}
 
 /**
- * Creates a Crossmint card on-ramp order that delivers devnet USDC to the account's own wallet:
- * only what the wallet lacks for the package (at least Crossmint's $1 minimum).
+ * Creates a Crossmint card order for the USDC missing from a server-validated operation.
  * The wallet comes from the authenticated Plot account, never from the request body. Funding is
- * only a convenience: PLOT is still credited by the separate, on-chain-verified purchase.
- * `exact-out` delivers exactly the package's USDC and charges card fees on top (`exact-in`
- * would deliver less than the package costs). The returned `amountUsd` is Crossmint's total.
+ * completed independently from the operation that requested it.
+ * `exact-out` charges card fees on top of the USDC amount.
  * Crossmint requires a receipt email for card orders.
  */
-export async function createOnrampOrder(config:CrossmintConfig,input:{wallet:string;package:NewPlotPackageId;receiptEmail:string;balanceUnits:bigint},request:typeof fetch=fetch):Promise<OnrampOrder>{
+export async function createUsdcTopUpOrder(
+  config:CrossmintConfig,
+  input:WalletFunding & {requiredUnits:bigint},
+  request:typeof fetch=fetch,
+):Promise<OnrampOrder>{
   new PublicKey(input.wallet);
-  if(!(input.package in PLOT_PACKAGES))throw new Error('Paquete desconocido.');
-  const units=topUpUnits(input.package,input.balanceUnits);if(units===null)throw new EnoughUsdcError();
+  const units=missingUsdcUnits(input.requiredUnits,input.balanceUnits);
+  if(units===null)throw new EnoughUsdcError();
   if(typeof input.receiptEmail!=='string'||!/^[^\s@]{1,64}@[^\s@]{1,190}\.[^\s@]{2,}$/.test(input.receiptEmail))throw new Error('Invalid email for the receipt.');
   const response=await request(`${crossmintBaseUrl(config.environment)}/api/2022-06-09/orders`,{
     method:'POST',

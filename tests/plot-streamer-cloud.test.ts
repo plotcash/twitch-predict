@@ -12,7 +12,7 @@ test('streamer creates and resolves only their own PLOT market in PostgreSQL',sq
  const owner=await points.walletLogin('owner-wallet');
  await points.linkTwitch(owner.token,{id:'123',login:'streamer',displayName:'Streamer',linkedAt:new Date().toISOString()});
  const other=await points.walletLogin('other-wallet');const projection=new TwitchProjection(docs.pool,docs.namespace);
- const plot=fixtureProvider();
+ const plot=fixtureProvider({config:{...fixtureProvider().config,id:'solana-devnet'}});
  const app=cloudApp(docs,{AUTH_ORIGIN:'https://plot.example',DATABASE_URL:database,PLOT_NAMESPACE:docs.namespace,PLOT_ONCHAIN_ENABLED:'true',PLOT_ONCHAIN_TWITCH_ENABLED:'true',PLOT_TWITCH_EVENTSUB_SECRET:'streamer-test-secret-only'},plot);
  const server=app.listen(0,'127.0.0.1');
  await new Promise<void>(r=>server.once('listening',r));const base=`http://127.0.0.1:${(server.address() as AddressInfo).port}`;

@@ -5,11 +5,11 @@ import {Database} from './database.js';
 import {CloudTwitchBot} from './twitch-bot.js';
 import {HelixPredictionSource,ensurePredictionSubscriptions} from './plot/twitch-adapter.js';
 import {TwitchProjection,reconcileTwitchMarkets} from './plot/twitch.js';
-import {createMarketProvider} from '../markets/factory.js';
+import {createMarketProviders} from '../markets/factory.js';
 import {readMarkets} from '../markets/read.js';
 const config=cloudConfig(),database=new Database(config.database,config.namespace,{directUrl:config.directDatabase}),owner=randomUUID();
 await database.migrate();
-const provider=await createMarketProvider(database,process.env),projection=new TwitchProjection(database.pool,database.namespace);
+const providers=await createMarketProviders(database,process.env),projection=new TwitchProjection(database.pool,database.namespace);
 const bot=new CloudTwitchBot(database,{clientId:process.env.TWITCH_CLIENT_ID??'',clientSecret:process.env.TWITCH_CLIENT_SECRET??'',origin:config.origin});
 let stopping=false,lastSubscriptionCheck=0;
 process.on('SIGTERM',()=>{stopping=true;});process.on('SIGINT',()=>{stopping=true;});
@@ -26,7 +26,7 @@ async function loop(name:string,work:(canRun:()=>Promise<boolean>)=>Promise<void
 }
 await Promise.all([
  loop('twitch-chat-worker',canRun=>bot.sync(async channel=>{
-  const markets=await readMarkets(database,provider,channel);
+  const markets=await readMarkets(database,providers,channel);
   return markets.filter(market=>market.chainStatus==='open'&&Date.parse(market.closesAt)>Date.now()).map(market=>({id:market.id,title:market.title??'Prediction'}));
  },canRun)),
  loop('twitch-worker',async canRun=>{
@@ -36,8 +36,8 @@ await Promise.all([
    const source=new HelixPredictionSource(database.pool,database.namespace,process.env.TWITCH_CLIENT_ID??'',process.env.PLOT_TWITCH_USER_TOKEN??'');
    for(const event of await source.poll()){if(!await canRun())break;await projection.ingest(event);}
   }catch{error='Twitch verification unavailable';}
-  if(await canRun())try{await reconcileTwitchMarkets(database.pool,database.namespace,provider.lifecycle,Date.now(),canRun);}catch{error='Market reconciliation unavailable';}
+  if(await canRun())try{await reconcileTwitchMarkets(database.pool,database.namespace,id=>providers.get(id).lifecycle,Date.now(),canRun);}catch{error='Market reconciliation unavailable';}
   if(await canRun())await database.workerStatus(error);
  }),
 ]);
-await Promise.all([database.close(),provider.close()]);
+await Promise.all([database.close(),providers.close()]);

@@ -1,7 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {Keypair} from '@solana/web3.js';
-import {createOnrampOrder,packageUsd,topUpUnits,usdcBalanceUnits} from '../src/cloud/plot/onramp.js';
+import {createOnrampOrder,createUsdcTopUpOrder,packageUsd,topUpUnits,usdcBalanceUnits} from '../src/cloud/plot/onramp.js';
 import type {CrossmintConfig} from '../src/crossmint-session.js';
 
 const config:CrossmintConfig={clientApiKey:'ck_staging_x',serverApiKey:'sk_staging_x',projectId:'p',environment:'staging'};
@@ -43,4 +43,21 @@ test('the top-up covers only what the wallet lacks, at least Crossmint\'s $1 min
 test('the wallet USDC balance adds up its devnet USDC token accounts',async()=>{
   const connection={getParsedTokenAccountsByOwner:async()=>({context:{slot:1},value:[{account:{data:{parsed:{info:{tokenAmount:{amount:'700000'}}}}}},{account:{data:{parsed:{info:{tokenAmount:{amount:'300000'}}}}}}]})} as never;
   assert.equal(await usdcBalanceUnits(connection,wallet),1_000_000n);
+});
+
+test('USDC checkout can fund a server-calculated target independently of PLOT packages',async()=>{
+  let delivered:string|undefined;
+  const request:typeof fetch=async(_url,init)=>{
+    const body=JSON.parse(String(init?.body));
+    assert.equal(body.recipient.walletAddress,wallet);
+    delivered=body.lineItems[0].executionParameters.amount;
+    return Response.json({order:{orderId:'byte-funding',quote:{totalPrice:{amount:'2.78',currency:'usd'}}},clientSecret:'secret'});
+  };
+  const funding={wallet,receiptEmail:'buyer@example.com',balanceUnits:125_000n,requiredUnits:2_625_001n};
+  const result=await createUsdcTopUpOrder(config,funding,request);
+  assert.equal(result.amountUsdc,'2.500001');
+  assert.equal(delivered,'2.500001');
+  await assert.rejects(createUsdcTopUpOrder(config,{...funding,balanceUnits:funding.requiredUnits},async()=>{
+    assert.fail('A funded wallet must not create a checkout order');
+  }),/enough/);
 });

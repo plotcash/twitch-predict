@@ -8,7 +8,8 @@ const base=(process.env.PLOT_LIVE_URL??'https://plot.cash').replace(/\/$/,'');
 const streamerCdp=process.env.PLOT_STREAMER_CDP,viewerCdp=process.env.PLOT_VIEWER_CDP;
 const runs=Math.max(1,Number(process.env.PLOT_LIVE_RUNS??1));
 const amount=process.env.PLOT_LIVE_AMOUNT??'10';
-const windowSeconds=process.env.PLOT_LIVE_WINDOW??'600';
+// Short window: the program only resolves a market once its close time has passed, even if bets were closed early.
+const windowSeconds=process.env.PLOT_LIVE_WINDOW??'120';
 
 
 const opened:{browser?:Browser,context?:BrowserContext}[]=[];
@@ -61,6 +62,7 @@ for(let run=1;run<=runs;run++)test(`market lifecycle #${run}: create, bet ${amou
  const title=`Live e2e ${new Date().toISOString().slice(0,19)} #${run}`;
  const panel=streamer.getByRole('region',{name:'Streamer console'});
  const managed=panel.locator('.phone-manager-chain-market',{hasText:title});
+ let closesAt=0;
 
  await step('streamer creates the market',async()=>{
   if(await panel.getByRole('button',{name:'Create market'}).isVisible())await panel.getByRole('button',{name:'Create market'}).click();
@@ -68,6 +70,7 @@ for(let run=1;run<=runs;run++)test(`market lifecycle #${run}: create, bet ${amou
   await streamer.getByLabel('Option 1').fill('Sí');await streamer.getByLabel('Option 2').fill('No');
   await streamer.getByLabel('Betting window (seconds)').fill(windowSeconds);
   await streamer.locator('#plot-market-composer').getByRole('button',{name:'Create market'}).click();
+  closesAt=Date.now()+Number(windowSeconds)*1000;
   await expect(managed.locator('.phone-status')).toHaveText('Bets open',{timeout:90_000});
  });
 
@@ -93,8 +96,9 @@ for(let run=1;run<=runs;run++)test(`market lifecycle #${run}: create, bet ${amou
 
  await step('the bet appears in My bets',async()=>{
   await viewer.getByRole('group',{name:'View bets'}).getByRole('button',{name:'My bets'}).click();
-  await expect(viewer.locator('.phone-market',{hasText:title})).toBeVisible({timeout:60_000});
-  await expect(viewer.locator('.phone-market',{hasText:title}).getByText(`${amount} PLOT`,{exact:true}).first()).toBeVisible();
+  const receipt=viewer.getByRole('group',{name:`Your bet on ${title}`});
+  await expect(receipt).toBeVisible({timeout:60_000});
+  await expect(receipt.getByText(`${amount} PLOT`,{exact:true})).toBeVisible();
  });
 
  await step('streamer closes bets and resolves Sí',async()=>{
@@ -102,11 +106,12 @@ for(let run=1;run<=runs;run++)test(`market lifecycle #${run}: create, bet ${amou
   await expect(managed.locator('.phone-status')).toHaveText('Awaiting result',{timeout:90_000});
   await managed.getByRole('radio',{name:'Sí'}).check();
   await managed.getByRole('button',{name:'Confirm winner'}).click();
-  await expect(managed.locator('.phone-status')).toHaveText('Resolved',{timeout:90_000});
+  // Resolution lands on-chain only after the close time, then the worker needs a cycle or two.
+  await expect(managed.locator('.phone-status')).toHaveText('Resolved',{timeout:Math.max(0,closesAt-Date.now())+120_000});
  });
 
  await step('viewer claims the payout',async()=>{
-  const own=viewer.locator('.phone-market',{hasText:title});
+  const own=viewer.getByRole('article',{name:`Resolution of ${title}`});
   await expect(async()=>{await viewer.reload();await viewer.getByRole('group',{name:'View bets'}).getByRole('button',{name:'My bets'}).click();await expect(own.getByText('Total payout (includes stake)')).toBeVisible({timeout:15_000});}).toPass({timeout:90_000});
   await own.getByRole('button',{name:'Prepare claim'}).click();
   await expect(own.getByRole('button',{name:'Claimed'})).toBeDisabled({timeout:120_000});

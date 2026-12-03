@@ -63,6 +63,7 @@ test('on-chain bet recovers a lost registration response without signing twice',
  await expect(page.getByRole('status').filter({hasText:'Confirming your last transaction…'})).toBeVisible();await expect(page.getByRole('button',{name:'Check transaction'})).toHaveCount(0);
  await expect(page.getByText('Confirming your last transaction…')).toHaveCount(0,{timeout:15000});
  await expect(page.getByRole('button',{name:'My bets'})).toBeVisible();await page.getByRole('button',{name:'My bets'}).click();
+ await expect(page.getByRole('group',{name:'Your bet on ¿Gana?'}).getByRole('heading',{name:'¿Gana?'})).toBeVisible();
  await expect(page.getByText('100 PLOT',{exact:true})).toBeVisible();expect(submits).toBe(2);expect(await page.evaluate(()=>(window as unknown as {plotTestCalls:number}).plotTestCalls)).toBe(1);
  resolved=true;await expect(page.getByText('Total payout (includes stake)')).toBeVisible({timeout:15000});
  await expect(page.getByLabel('Net +90 PLOT')).toBeVisible();await page.getByRole('button',{name:'Prepare claim'}).click();

@@ -31,14 +31,17 @@ async function plotPage(role:'streamer'|'viewer',cdp:string|undefined){
 }
 
 function timeline(page:Page){
- const rows:string[]=[];const started=Date.now();
+ const rows:string[]=[];const started=Date.now(),marks:Record<string,number>={};
  const track=async(r:Request)=>{
   const url=r.url();if(!/\/api\/plot\/|crossmint/.test(url)||r.method()==='OPTIONS'||r.method()==='GET'&&!/managed-intents/.test(url))return;
   const res=await r.response().catch(()=>null);const t=r.timing();
   rows.push(`${String(Date.now()-started).padStart(6)}ms  ${r.method()} ${res?.status()??'—'} ${Math.round(t.responseEnd)}ms  ${url.replace(base,'').split('?')[0]}`);
+  // First time each stage completes, measured from the click on the option.
+  const stage=/\/approvals$/.test(url)?'signed':/\/managed-intents\/[^/]+\/submit$/.test(url)?'submitted':/\/managed-intents$/.test(url)?'prepared':null;
+  if(stage&&!(stage in marks))marks[stage]=Date.now()-started;
  };
  page.on('requestfinished',track);page.on('requestfailed',track);
- return {rows,stop:()=>{page.off('requestfinished',track);page.off('requestfailed',track);}};
+ return {rows,marks,started,stop:()=>{page.off('requestfinished',track);page.off('requestfailed',track);}};
 }
 
 async function step<T>(name:string,fn:()=>Promise<T>):Promise<T>{
@@ -91,8 +94,12 @@ for(let run=1;run<=runs;run++)test(`market lifecycle #${run}: create, bet ${amou
     await expect(viewer.locator('dialog[open]')).toHaveCount(0);
     await expect(viewer.getByText(/^Confirming your (last transaction|bet)/)).toHaveCount(0);
    }).toPass({timeout:120_000});
+   bet.marks.confirmed=Date.now()-bet.started;
   });
- }finally{bet.stop();await test.info().attach('bet-requests.txt',{body:bet.rows.join('\n'),contentType:'text/plain'});}
+ }finally{bet.stop();
+  // The agreed targets: click → signed ≤ 5 s and click → confirmed ≤ 7 s (median of 3 runs).
+  for(const [stage,ms] of Object.entries(bet.marks))test.info().annotations.push({type:'bet-stage',description:`click → ${stage}: ${ms} ms`});
+ await test.info().attach('bet-requests.txt',{body:bet.rows.join('\n'),contentType:'text/plain'});}
 
  await step('the bet appears in My bets',async()=>{
   await viewer.getByRole('group',{name:'View bets'}).getByRole('button',{name:'My bets'}).click();

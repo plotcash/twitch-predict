@@ -54,6 +54,14 @@ export function solanaProviderFromRuntime(database:Database,env:NodeJS.ProcessEn
   const wallet=await requireWallet(actor),body=input.body;
   if(action.startsWith('intent.')){
    const service=input.managed?runtime.managed:runtime.service,table=input.managed?'plot_managed_intents':'plot_sponsor_intents';
+   if(action==='intent.warm'){
+    // Fire-and-forget from the bet sheet: pays the position rent early so prepare does not wait for it.
+    if(!input.managed)throw new ProviderError('Not found',404);
+    const parsed=z.object({wallet:z.string(),marketIdentity:z.string().regex(/^[0-9a-f]{64}$/)}).strict().parse(body);
+    if(parsed.wallet!==wallet)throw new ProviderError('Wallet mismatch',403);
+    if(actor.isStreamer)throw new ProviderError('Streamer accounts cannot bet',403);
+    return runtime.managed.warm({userId:actor.id,wallet,marketIdentity:parsed.marketIdentity});
+   }
    if(action==='intent.prepare'){
     const parsed=intent.parse(body);if(parsed.wallet!==wallet)throw new ProviderError('Wallet mismatch',403);
     if(actor.isStreamer&&parsed.operation==='place_prediction')throw new ProviderError('Streamer accounts cannot bet',403);
@@ -64,7 +72,7 @@ export function solanaProviderFromRuntime(database:Database,env:NodeJS.ProcessEn
    if(!previous)throw new ProviderError('Intent not found',404);
    if(action==='intent.get'||action==='intent.recover')return service.getIntent(previous.user_id,id);
    if(action==='intent.submit'){
-    if(input.managed){const signature=await runtime.managed.submit(previous.user_id,id,z.string().min(64).max(90).parse(body.signature));return {signature,status:'confirmed'};}
+    if(input.managed)return runtime.managed.submit(previous.user_id,id,z.string().min(64).max(90).parse(body.signature));
     const signature=await runtime.rawService.submit(previous.user_id,id,z.string().min(1).max(2000).parse(body.transaction));return {signature,status:(await runtime.service.getIntent(previous.user_id,id)).status};
    }
    if(input.managed)return runtime.managed.reconcile(previous.user_id,id);

@@ -7,7 +7,9 @@ import type {Database} from '../database.js';
 import {Accounts} from '../accounts.js';
 import {PlotSponsor,type SponsorPolicy} from '../../plot/sponsor.js';
 import {createPlotSponsorBuilder} from '../../plot/sponsor-builder.js';
-import {ManagedIntents,initializeManagedIntents} from './managed-intents.js';
+import {ManagedIntents,initializeManagedIntents,type ManagedIntentRecovery} from './managed-intents.js';
+import {createCrossmintIntentRecovery} from './crossmint-recovery.js';
+import {crossmintConfig} from '../../crossmint-session.js';
 import {sponsorRpc} from '../../plot/sponsor-rpc.js';
 import type {PlotIdl} from '../../plot/instructions.js';
 import {PostgresMockPaymentProvider} from './payment.js';
@@ -19,7 +21,7 @@ import {SolanaPlotAdapter,verifiedTestConnection,testRpcTransport} from './solan
 import {verifyTestProgramBinary} from './program-verification.js';
 import {PLOT_PACKAGES} from '../../plot/packages.js';
 
-type RuntimeOptions={connection:Connection;genesis:string;program:PublicKey;mint:PublicKey;payment:Keypair;resolver:Keypair;sponsor:Keypair;idl:PlotIdl;sponsorPool:Pool;policy:SponsorPolicy;chain:SolanaPlotAdapter;allowMockConfirmation:boolean;solConfig?:{recipient:string;prices:Record<string,number>};usdcConfig?:{recipient:string;prices:Record<string,string>;mint?:string}};
+type RuntimeOptions={connection:Connection;genesis:string;program:PublicKey;mint:PublicKey;payment:Keypair;resolver:Keypair;sponsor:Keypair;idl:PlotIdl;sponsorPool:Pool;policy:SponsorPolicy;chain:SolanaPlotAdapter;allowMockConfirmation:boolean;managedRecovery?:ManagedIntentRecovery;solConfig?:{recipient:string;prices:Record<string,number>};usdcConfig?:{recipient:string;prices:Record<string,string>;mint?:string}};
 const discriminator=(name:string)=>createHash('sha256').update(`global:${name}`).digest().subarray(0,8);
 /** RPC and keys are injected only after network, IDL and configuration checks. */
 export async function createPlotRuntime(documents:Database,options:RuntimeOptions){
@@ -44,7 +46,7 @@ export async function createPlotRuntime(documents:Database,options:RuntimeOption
  };
  await initializeManagedIntents(sponsorPool);
  const mock=new PostgresMockPaymentProvider(documents.pool,documents.namespace);
- const managed=new ManagedIntents(sponsorPool,buildManaged,connection,program);
+ const managed=new ManagedIntents(sponsorPool,buildManaged,connection,program,undefined,{payer:sponsor,policy},options.managedRecovery);
  const sol=options.solConfig?new SolPaymentProvider(documents.pool,documents.namespace,connection,options.solConfig.recipient,options.solConfig.prices):undefined;
  const usdc=options.usdcConfig?new UsdcPaymentProvider(documents.pool,documents.namespace,connection,options.usdcConfig.recipient,options.usdcConfig.prices,options.usdcConfig.mint):undefined;
  const usdcPayments=usdc?new PaymentReconciler(documents.pool,documents.namespace,usdc,chain,false):undefined;
@@ -83,7 +85,8 @@ export async function createPlotRuntimeFromEnv(documents:Database,env:NodeJS.Pro
   const solConfig=network==='devnet'?{recipient:required(env,'PLOT_SOL_RECIPIENT'),prices:{'600':baseSol,'400':count(env,'PLOT_SOL_PRICE_400_LAMPORTS'),...Object.fromEntries(Object.values(PLOT_PACKAGES).map(p=>[p.plot,Math.ceil(baseSol*Number(p.plot)/600)]))}}:undefined;
   const legacyUsdcPrices:Record<string,string>=env.PLOT_USDC_PRICE_600_UNITS&&env.PLOT_USDC_PRICE_400_UNITS?{'600':env.PLOT_USDC_PRICE_600_UNITS,'400':env.PLOT_USDC_PRICE_400_UNITS}:{};
   const usdcConfig=network==='devnet'&&env.PLOT_USDC_RECIPIENT?{recipient:env.PLOT_USDC_RECIPIENT,prices:{...legacyUsdcPrices,...Object.fromEntries(Object.values(PLOT_PACKAGES).map(p=>[p.plot,p.usdc]))},mint:devnetUsdcMint(env.PLOT_USDC_MINT)}:undefined;
-  const runtime=await createPlotRuntime(documents,{connection,genesis,program,mint,payment,resolver,sponsor,idl,sponsorPool,policy,chain,allowMockConfirmation:network==='localnet'&&env.PLOT_MOCK_CONFIRM_ENABLED==='true',solConfig,usdcConfig});
+  const managedConfig=crossmintConfig(env);
+  const runtime=await createPlotRuntime(documents,{connection,genesis,program,mint,payment,resolver,sponsor,idl,sponsorPool,policy,chain,allowMockConfirmation:network==='localnet'&&env.PLOT_MOCK_CONFIRM_ENABLED==='true',managedRecovery:managedConfig?createCrossmintIntentRecovery(managedConfig):undefined,solConfig,usdcConfig});
   return {...runtime,close:()=>sponsorPool.end()};
  }catch(error){await sponsorPool.end();throw error;}
 }

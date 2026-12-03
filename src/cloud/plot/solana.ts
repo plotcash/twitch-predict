@@ -44,7 +44,7 @@ function checkedAccount(account:AccountInfo<Buffer>|null,program:PublicKey,name:
 export type MarketBinding={identity:string; optionHashes:Record<string,string>};
 class MarketNotInitializedError extends Error {}
 /** No network or key is selected here. The integrator supplies a verified RPC and authority-specific sender. */
-export interface PlotSolanaTransport { account(address:PublicKey):Promise<AccountInfo<Buffer>|null>; send(instruction:TransactionInstruction,authority:'payment'|'resolver'):Promise<string>; sendMany?(instructions:TransactionInstruction[],authority:'payment'|'resolver'):Promise<string> }
+export interface PlotSolanaTransport { account(address:PublicKey):Promise<AccountInfo<Buffer>|null>; accounts?(addresses:PublicKey[]):Promise<(AccountInfo<Buffer>|null)[]>; send(instruction:TransactionInstruction,authority:'payment'|'resolver'):Promise<string>; sendMany?(instructions:TransactionInstruction[],authority:'payment'|'resolver'):Promise<string> }
 export class SolanaPlotAdapter implements PlotChain,ReconciledPlotMarketChain {
  constructor(private transport:PlotSolanaTransport,private config:{program:PublicKey;mint:PublicKey;paymentAuthority:PublicKey;resolver:PublicKey;binding:(broadcaster:string,prediction:string)=>Promise<MarketBinding>}){}
  private configVerifiedAt=0;
@@ -69,14 +69,19 @@ export class SolanaPlotAdapter implements PlotChain,ReconciledPlotMarketChain {
  }
  private async market(broadcaster:string,prediction:string,readOnly=false){
   if(readOnly)await this.assertConfigForRead();else await this.assertConfig();
-  const binding=await this.config.binding(broadcaster,prediction),a=plotAddresses(this.config.program),data=checkedAccount(await this.transport.account(a.market(binding.identity)),this.config.program,'Market',449);
+  const binding=await this.config.binding(broadcaster,prediction),a=plotAddresses(this.config.program);
   if(binding.identity!==twitchMarketHash(broadcaster,prediction))throw new Error('Market identity mapping mismatch');
+  return this.parseMarket(binding,await this.transport.account(a.market(binding.identity)));
+ }
+ private parseMarket(binding:MarketBinding,account:AccountInfo<Buffer>|null){
+  const a=plotAddresses(this.config.program),data=checkedAccount(account,this.config.program,'Market',449);
   if(!data)throw new MarketNotInitializedError('Market not initialized');
   if(!data.subarray(8,40).equals(a.config.toBuffer())||data[40]!==1||!data.subarray(41,73).equals(seed(binding.identity)))throw new Error('Market account mismatch');
   const count=data[297];if(count<2||count>6)throw new Error('Invalid option count');
   const state=data[446],winner=data[447];if(state>3||state===2&&winner>=count)throw new Error('Invalid market state');
   return {binding,data,count,state,winner};
  }
+ private many(addresses:PublicKey[]){return this.transport.accounts?this.transport.accounts(addresses):Promise.all(addresses.map(address=>this.transport.account(address)));}
  async exists(broadcaster:string,prediction:string){
   await this.assertConfig();const binding=await this.config.binding(broadcaster,prediction);
   if(binding.identity!==twitchMarketHash(broadcaster,prediction))throw new Error('Market identity mapping mismatch');
@@ -111,15 +116,19 @@ export class SolanaPlotAdapter implements PlotChain,ReconciledPlotMarketChain {
   return {chainStatus:phase,options,treasuryBps:Number(treasuryBps),streamerBps:Number(streamerBps),streamerFee:phase==='resolved'?(gross*streamerBps/10000n).toString():phase==='canceled'?'0':null,treasuryFee:phase==='resolved'?(gross*treasuryBps/10000n).toString():phase==='canceled'?'0':null};
  }
  async account(wallet:string,markets:{broadcaster:string;prediction:string}[]){
-  await this.assertConfig();const owner=new PublicKey(wallet),addresses=plotAddresses(this.config.program);
-  const token=await this.transport.account(token2022Ata(owner,this.config.mint));let balance='0';
+  // Read-only: a verified config is reused for a minute, and every account comes from one batched read.
+  await this.assertConfigForRead();const owner=new PublicKey(wallet),addresses=plotAddresses(this.config.program);
+  const bindings=await Promise.all(markets.map(async item=>{const binding=await this.config.binding(item.broadcaster,item.prediction);if(binding.identity!==twitchMarketHash(item.broadcaster,item.prediction))throw new Error('Market identity mapping mismatch');return binding;}));
+  const marketAddresses=bindings.map(binding=>addresses.market(binding.identity));
+  const [token,...rest]=await this.many([token2022Ata(owner,this.config.mint),...marketAddresses,...marketAddresses.map(address=>addresses.position(address,owner))]);
+  let balance='0';
   if(token){if(!token.owner.equals(TOKEN_2022)||token.data.length<165||!token.data.subarray(0,32).equals(this.config.mint.toBuffer())||!token.data.subarray(32,64).equals(owner.toBuffer())||![1,2].includes(token.data[108]))throw new Error('Invalid PLOT token account');balance=token.data.readBigUInt64LE(64).toString();}
   const positions:{marketId:string;optionId:string;optionIndex:number;sequence:string;stake:string;payout:string|null;claimed:boolean;chainStatus:ChainMarketState['phase']}[]=[];
-  for(const item of markets){
-   let m:Awaited<ReturnType<SolanaPlotAdapter['market']>>;
-   try{m=await this.market(item.broadcaster,item.prediction);}catch(error){if(error instanceof MarketNotInitializedError)continue;throw error;}
-   const marketAddress=addresses.market(m.binding.identity);
-   const data=checkedAccount(await this.transport.account(addresses.position(marketAddress,owner)),this.config.program,'Position',92);if(!data)continue;
+  for(const [index,item] of markets.entries()){
+   let m:ReturnType<SolanaPlotAdapter['parseMarket']>;
+   try{m=this.parseMarket(bindings[index],rest[index]);}catch(error){if(error instanceof MarketNotInitializedError)continue;throw error;}
+   const marketAddress=marketAddresses[index];
+   const data=checkedAccount(rest[markets.length+index],this.config.program,'Position',92);if(!data)continue;
    if(data[8]!==1||!data.subarray(9,41).equals(marketAddress.toBuffer())||!data.subarray(41,73).equals(owner.toBuffer())||data[73]>=m.count||![0,1].includes(data[90]))throw new Error('Invalid position');
    const optionHash=m.data.subarray(105+data[73]*32,137+data[73]*32).toString('hex'),optionId=Object.entries(m.binding.optionHashes).find(([,value])=>value===optionHash)?.[0];
    if(!optionId)throw new Error('Position option mapping missing');
@@ -156,7 +165,12 @@ export async function verifiedTestConnection(url:string,network:'localnet'|'devn
 
 /** Connect this only to a connection returned by verifiedTestConnection. */
 export function finalizedRpcTransport(connection:Connection,send:PlotSolanaTransport['send']):PlotSolanaTransport{
- return {account:address=>connection.getAccountInfo(address,'finalized'),send};
+ return {
+  account:address=>connection.getAccountInfo(address,'finalized'),
+  // getMultipleAccounts accepts up to 100 keys per call.
+  accounts:async addresses=>{const out:(AccountInfo<Buffer>|null)[]=[];for(let i=0;i<addresses.length;i+=100)out.push(...await connection.getMultipleAccountsInfo(addresses.slice(i,i+100),'finalized'));return out;},
+  send,
+ };
 }
 
 /** Opens only an explicitly selected and genesis-verified test cluster; callers supply test-only keys. */

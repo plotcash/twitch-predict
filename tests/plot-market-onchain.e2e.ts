@@ -4,6 +4,39 @@ import {readFileSync} from 'node:fs';
 import {Keypair,PublicKey} from '@solana/web3.js';
 import {buildIdlPlotInstruction,type PlotIdl} from '../src/plot/instructions.js';
 
+test('a legacy failed operation unlocks the market after server recovery without another wallet submission',async({page})=>{
+ const bundle=await build({entryPoints:['tests/fixtures/plot-market-harness.tsx'],bundle:true,platform:'browser',format:'esm',write:false,alias:{crypto:'./src/ui/shims/node-crypto.ts'},define:{'process.env.NODE_ENV':'"production"'}});
+ const wallet=Keypair.generate().publicKey.toBase58(),identity='d'.repeat(64);
+ let recoveryRequests=0;
+ let release!:()=>void;
+ const recovery=new Promise<void>(resolve=>{release=resolve;});
+ await page.addInitScript(({wallet,identity})=>{
+  const scope=btoa(`${location.origin}|${wallet}`).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');
+  localStorage.setItem(`plot.managed.intent.v1.${scope}`,JSON.stringify({key:'legacy-key',id:'legacy-intent',stage:'submitting',request:{wallet,operation:'place_prediction',parameters:{marketIdentity:identity,option:0,amount:'100',sequence:'0'}}}));
+ },{wallet,identity});
+ await page.route('**/plot-test-harness.js',route=>route.fulfill({contentType:'application/javascript',body:bundle.outputFiles[0].text}));
+ await page.route('**/plot-test-harness?*',route=>route.fulfill({contentType:'text/html',body:'<div id="root"></div><script type="module" src="/plot-test-harness.js"></script>'}));
+ await page.route('**/api/plot/v1/**',async route=>{
+  const path=new URL(route.request().url()).pathname;
+  if(path.endsWith('/reconcile')){recoveryRequests++;await recovery;await route.fulfill({json:{status:'failed'}});return;}
+  if(path.endsWith('/account')){await route.fulfill({json:{wallet,balance:'3000',readStatus:'finalized',positions:[]}});return;}
+  const market={id:'channel:recovery',broadcasterId:'channel',predictionId:'recovery',marketIdentity:identity,title:'Recovered market',options:[{id:'yes',label:'Yes',optionIndex:0,stake:'0'},{id:'no',label:'No',optionIndex:1,stake:'0'}],twitchStatus:'open',chainStatus:'open',winnerId:null,treasuryBps:200,streamerBps:200,streamerFee:null,treasuryFee:null,closesAt:'2100-01-01T00:00:00Z',timeoutAt:'2100-01-02T00:00:00Z'};
+  await route.fulfill({json:path.endsWith('/markets')?{markets:[market]}:{packages:[]}});
+ });
+ await page.goto(`/plot-test-harness?wallet=${wallet}`);
+ try{
+  await expect.poll(()=>recoveryRequests).toBe(1);
+  await expect(page.getByRole('button',{name:/Yes/})).toBeDisabled();
+  release();
+  await expect(page.getByText('Confirming your last transaction…')).toHaveCount(0);
+  await expect(page.getByRole('button',{name:/Yes/})).toBeEnabled();
+  await page.getByRole('button',{name:/Yes/}).click();
+  await page.getByLabel('PLOT to bet').fill('10');
+  await expect(page.getByRole('button',{name:'Confirm bet'})).toBeEnabled();
+  expect(await page.evaluate(()=>(window as unknown as {plotTestCalls?:number}).plotTestCalls??0)).toBe(0);
+ }finally{release();}
+});
+
 test('on-chain bet recovers a lost registration response without signing twice',async({page})=>{
  const bundle=await build({entryPoints:['tests/fixtures/plot-market-harness.tsx'],bundle:true,platform:'browser',format:'esm',write:false,alias:{crypto:'./src/ui/shims/node-crypto.ts'},define:{'process.env.NODE_ENV':'"production"'}});
  const wallet=Keypair.generate().publicKey,program=new PublicKey('6sj6Mq8obPN8yBbsU2fd68aNoVpjjXF8UPhsT3QQxr3C'),mint=new PublicKey('BTvdvF5UUeL7Et8VDH9WfaWfrAcAVSoKkD6rfZNPpVQE');

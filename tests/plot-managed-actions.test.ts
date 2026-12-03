@@ -165,13 +165,99 @@ test('managed intent validates legacy Solana messages whose instruction data is 
  assert.throws(()=>verifyManagedIntent(tx as unknown as VersionedTransactionResponse,proof),/The arguments do not match\./);
 });
 
+function unsignedIntent(options:{lookup?:(ref:string)=>Promise<{sent:false}|{sent:true;hash?:string}>;expiresAt:number;state?:Record<string,unknown>}){
+ return (async()=>{
+  const {ManagedIntentClient}=await import('../src/plot/managed-wallet.js');const values=new Map<string,string>();
+  const store={getItem:async(k:string)=>values.get(k)??null,setItem:async(k:string,v:string)=>{values.set(k,v);},deleteItem:async(k:string)=>{values.delete(k);}};
+  values.set('plot.managed.intent.v1.test',JSON.stringify({key:'k',request:{wallet,operation:'claim',parameters:{marketIdentity:'a'.repeat(64)}},id:'intent',stage:'submitting',...options.state}));
+  let submitted=false;
+  const api={request:async(path:string)=>{if(path.endsWith('/submit')){submitted=true;return {status:'confirmed'};}return submitted?{status:'confirmed',signature:'4'.repeat(88),expiresAt:new Date(options.expiresAt).toISOString()}:{status:'prepared',signature:null,expiresAt:new Date(options.expiresAt).toISOString()};}};
+  const client={...managed({solana:{callProgram:async()=>({hash:'x'})}}),lookup:options.lookup};
+  return new ManagedIntentClient(store,api as never,'test',wallet,client,()=>{});
+ })();
+}
+
+test('an unsigned intent the wallet provider never sent is marked failed instead of waiting forever',async()=>{
+ const intent=await unsignedIntent({lookup:async()=>({sent:false}),expiresAt:Date.now()+60_000,state:{providerRef:'tx-1'}});
+ assert.equal((await intent.reconcile()).stage,'failed');
+});
+
+test('an intent with an unknown submission outcome stays pending even after expiry',async()=>{
+ const old=await unsignedIntent({expiresAt:Date.now()-10*60_000});assert.equal((await old.reconcile()).stage,'submitting');
+ const recent=await unsignedIntent({expiresAt:Date.now()-30_000});assert.equal((await recent.reconcile()).stage,'submitting');
+});
+
+test('a provider lookup that finds the landed transaction registers its signature',async()=>{
+ const intent=await unsignedIntent({lookup:async()=>({sent:true,hash:'4'.repeat(88)}),expiresAt:Date.now()+60_000,state:{providerRef:'tx-1'}});
+ const state=await intent.reconcile();assert.equal(state.signature,'4'.repeat(88));assert.equal(state.stage,'confirmed');
+});
+
+async function rentHarness(options:{balance:number;floor?:number;grants?:{personal:string;global:string;grantsPersonal:number;grantsGlobal:number}}){
+ const {ManagedIntents}=await import('../src/cloud/plot/managed-intents.js');
+ const {Keypair,PublicKey,TransactionInstruction,Transaction}=await import('@solana/web3.js');
+ const owner=Keypair.generate().publicKey.toBase58(),programKey=new PublicKey(program),payer=Keypair.generate();
+ const sent:bigint[]=[],inserted:unknown[][]=[];
+ let grant:Record<string,unknown>|undefined, failConfirmation=false, failBroadcast=false, landed=false;
+ const query=async(sql:string,params:unknown[]=[])=>{
+  if(sql.includes('FROM plot_managed_intents WHERE user_id'))return {rowCount:0,rows:[]};
+  if(sql.startsWith('SELECT * FROM plot_managed_rent_grants'))return {rowCount:grant?1:0,rows:grant?[grant]:[]};
+  if(sql.includes('FROM plot_managed_rent_grants')){const g=options.grants??{personal:'0',global:'0',grantsPersonal:0,grantsGlobal:0};return {rows:[{personal:g.personal,global:g.global,grants_personal:g.grantsPersonal,grants_global:g.grantsGlobal}]};}
+  if(sql.startsWith('INSERT INTO plot_managed_rent_grants')){inserted.push(params);grant={wallet:params[1],lamports:params[2],signature:params[3],request_hash:params[5],transaction_bytes:params[6],blockhash:params[7],last_valid_block_height:params[8],status:'reserved'};return {rows:[grant]};}
+  if(sql.startsWith('UPDATE plot_managed_rent_grants')){if(grant)grant.status='confirmed';return {rows:[]};}
+  if(sql.includes('INSERT INTO plot_managed_intents'))return {rows:[{id:'intent',instruction:'AQ==',accounts:[],status:'prepared',expires_at:new Date(Date.now()+60000),program_id:program}]};
+  return {rows:[]};
+ };
+ const pool={query,connect:async()=>({query,release:()=>{}})};
+ const connection={
+  getBalance:async()=>options.balance,getMinimumBalanceForRentExemption:async()=>options.floor??329600,
+  getLatestBlockhash:async()=>({blockhash:'11111111111111111111111111111111',lastValidBlockHeight:1}),
+  getSignatureStatuses:async()=>({value:[landed?{err:null,confirmationStatus:'confirmed'}:null]}),getBlockHeight:async()=>0,
+  sendRawTransaction:async(raw:Buffer)=>{if(failBroadcast){failBroadcast=false;throw new Error('broadcast unavailable');}const tx=Transaction.from(raw);sent.push(tx.instructions[0].data.readBigUInt64LE(4));return '5'.repeat(88);},
+  confirmTransaction:async()=>{landed=true;if(failConfirmation){failConfirmation=false;throw new Error('connection lost');}return {value:{err:null}};},
+ };
+ const build=async()=>({transaction:{instructions:[new TransactionInstruction({programId:programKey,keys:[{pubkey:new PublicKey(owner),isSigner:true,isWritable:true}],data:Buffer.from([1])})]},rentLamports:566500n,newAccounts:1,lastValidBlockHeight:1});
+ const policy={maxRent:2_000_000n,maxPerUser:5_000_000n,maxGlobal:50_000_000n,maxAccountsPerUser:5,maxAccountsGlobal:50};
+ const service=new ManagedIntents(pool as never,build as never,connection as never,programKey,undefined,{payer,policy});
+ const prepare=()=>service.prepare({userId:'user',idempotencyKey:'key',wallet:owner,operation:'place_prediction',parameters:{marketIdentity:'a'.repeat(64),option:0,amount:'1',sequence:'0'}});
+ return {prepare,sent,inserted,failNextConfirmation:()=>{failConfirmation=true;},failNextBroadcast:()=>{failBroadcast=true;}};
+}
+
+test('an empty managed wallet gets exactly the position rent plus the rent-exempt floor',async()=>{
+ const h=await rentHarness({balance:0});await h.prepare();
+ assert.deepEqual(h.sent,[566500n+329600n]);assert.equal(h.inserted.length,1);assert.equal(h.inserted[0][2],'896100');
+});
+
+test('a wallet that already covers the rent is not topped up, and a partial balance only gets the difference',async()=>{
+ const covered=await rentHarness({balance:566500+329600});await covered.prepare();assert.deepEqual(covered.sent,[]);
+ const partial=await rentHarness({balance:400000});await partial.prepare();assert.deepEqual(partial.sent,[566500n+329600n-400000n]);
+});
+
+test('rent top-ups stop at the sponsor per-user limit and nothing is sent',async()=>{
+ const h=await rentHarness({balance:0,grants:{personal:'4800000',global:'4800000',grantsPersonal:1,grantsGlobal:1}});
+ await assert.rejects(h.prepare(),/Sponsor rent limit reached/);assert.deepEqual(h.sent,[]);
+});
+
+test('a confirmed top-up is recovered after the confirmation response is lost',async()=>{
+ const h=await rentHarness({balance:0});h.failNextConfirmation();
+ await assert.rejects(h.prepare(),/connection lost/);
+ await h.prepare();
+ assert.equal(h.sent.length,1);assert.equal(h.inserted.length,1);
+});
+
+test('a reserved top-up is reused if broadcast fails',async()=>{
+ const h=await rentHarness({balance:0});h.failNextBroadcast();
+ await assert.rejects(h.prepare(),/broadcast unavailable/);
+ await h.prepare();
+ assert.equal(h.sent.length,1);assert.equal(h.inserted.length,1);
+});
+
 test('managed intent schema is installed transactionally in the sponsor pool',async()=>{
  const {initializeManagedIntents}=await import('../src/cloud/plot/managed-intents.js');
  const statements:string[]=[];let released=false;
  const client={query:async(sql:string)=>{statements.push(sql);},release:()=>{released=true;}};
  await initializeManagedIntents({connect:async()=>client} as never);
  assert.equal(statements[0],'BEGIN');assert.match(statements[1],/pg_advisory_xact_lock/);
- assert.match(statements[2],/CREATE TABLE IF NOT EXISTS plot_managed_intents/);assert.equal(statements[3],'COMMIT');assert.equal(released,true);
+ assert.match(statements[2],/CREATE TABLE IF NOT EXISTS plot_managed_intents/);assert.match(statements[3],/CREATE TABLE IF NOT EXISTS plot_managed_rent_grants/);assert.equal(statements[4],'COMMIT');assert.equal(released,true);
 });
 
 test('sponsor schema failure rolls back and prevents a partial initialization',async()=>{

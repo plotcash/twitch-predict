@@ -59,7 +59,7 @@
       "headers": [
         {
           "key": "Content-Security-Policy",
-          "value": "default-src 'self'; script-src 'self'; style-src 'self' 'sha256-bcX2M6hOeEgeI9Ttj3KtXWZuoRsKenyQAlXswSnLakA=' 'sha256-47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU='; img-src 'self' data: https://*.crossmint.com https://lh3.googleusercontent.com; connect-src 'self' https://staging.crossmint.com https://www.crossmint.com https://*.crossmint.com wss://*.crossmint.com https://staging.devicekey.store https://devicekey.store; frame-src 'self' https://staging.crossmint.com https://www.crossmint.com https://*.crossmint.com https://staging.devicekey.store https://devicekey.store https://accounts.google.com; frame-ancestors 'none'"
+          "value": "default-src 'self'; script-src 'self' https://static.cloudflareinsights.com; style-src 'self' 'sha256-bcX2M6hOeEgeI9Ttj3KtXWZuoRsKenyQAlXswSnLakA=' 'sha256-47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU='; img-src 'self' data: https://*.crossmint.com https://lh3.googleusercontent.com; connect-src 'self' https://cloudflareinsights.com https://staging.crossmint.com https://www.crossmint.com https://*.crossmint.com wss://*.crossmint.com https://staging.devicekey.store https://devicekey.store; frame-src 'self' https://staging.crossmint.com https://www.crossmint.com https://*.crossmint.com https://staging.devicekey.store https://devicekey.store https://accounts.google.com; frame-ancestors 'none'"
         }
       ]
     },

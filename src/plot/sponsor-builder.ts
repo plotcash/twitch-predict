@@ -20,8 +20,14 @@ function integer(value: unknown): bigint {
 export function createPlotSponsorBuilder(options: {connection:Connection; expectedGenesis:string; idl:PlotIdl; program:PublicKey; mint:PublicKey; sponsor:PublicKey; managed?:boolean; ownsWallet:(userId:string,wallet:PublicKey)=>Promise<boolean>; authorizeMarket:(userId:string,identity:Buffer,operation:SponsorRequest['operation'])=>Promise<boolean>}): SponsorDependencies['build'] {
   const {connection,expectedGenesis,idl,program,mint,sponsor,managed,ownsWallet,authorizeMarket} = options;
   if (!expectedGenesis) throw new Error('Expected genesis is required');
+  // A cluster's genesis never changes, and position rent only moves with a runtime upgrade: check once.
+  let genesisVerified = false; let positionRent: number | undefined;
   return async (request: SponsorRequest) => {
-    if (await connection.getGenesisHash() !== expectedGenesis) throw new Error('Unexpected network genesis');
+    if (!genesisVerified) { if (await connection.getGenesisHash() !== expectedGenesis) throw new Error('Unexpected network genesis'); genesisVerified = true; }
+    // Independent of the accounts below; started now so they run in parallel with the account read.
+    const clock = connection.getSlot('confirmed').then(slot => connection.getBlockTime(slot));
+    const latest = connection.getLatestBlockhash('confirmed');
+    clock.catch(() => {}); latest.catch(() => {});
     const owner = new PublicKey(request.wallet);
     if (!await ownsWallet(request.userId,owner)) throw new Error('Wallet not linked to session');
     if (!request.parameters || typeof request.parameters !== 'object' || Array.isArray(request.parameters)) throw new Error('Invalid parameters');
@@ -44,16 +50,16 @@ export function createPlotSponsorBuilder(options: {connection:Connection; expect
     if (request.operation === 'place_prediction') {
       option = params.option as number; amount = integer(params.amount); sequence = integer(params.sequence);
       if (mkt.data[297] < 2 || mkt.data[297] > 6 || !Number.isInteger(option) || option < 0 || option >= mkt.data[297] || amount === 0n || token.data.readBigUInt64LE(64) < amount || mkt.data[446] !== 0) throw new Error('Prediction unavailable');
-      const now = await connection.getBlockTime(await connection.getSlot('confirmed'));
+      const now = await clock;
       if (now === null || BigInt(now) >= mkt.data.readBigInt64LE(298)) throw new Error('Market closed');
       if (pos ? (pos.data[73] !== option || pos.data.readBigUInt64LE(82) !== sequence || pos.data[90] !== 0) : sequence !== 0n) throw new Error('Invalid position sequence');
       if (sequence === MAX || (pos && pos.data.readBigUInt64LE(74) > MAX-amount) || mkt.data.readBigUInt64LE(362) > MAX-amount || mkt.data.readBigUInt64LE(314+option*8) > MAX-amount) throw new Error('Prediction overflow');
     } else if (!pos || pos.data[90] !== 0 || ![2,3].includes(mkt.data[446])) throw new Error('Claim unavailable');
     const payer = managed ? owner : sponsor;
     const instruction = buildIdlPlotInstruction(idl,program,{operation:request.operation,owner,payer,mint,marketIdentity:identity,existingPosition:!!pos,option,amount,sequence,...(managed?{allowOwnerPayer:true}:{})});
-    const lifetime = await connection.getLatestBlockhash('confirmed');
+    const lifetime = await latest;
     const transaction = new Transaction({feePayer:managed ? owner : sponsor,recentBlockhash:lifetime.blockhash}).add(instruction);
-    const rent = !pos ? await connection.getMinimumBalanceForRentExemption(POSITION_SPACE,'confirmed') : 0;
+    const rent = !pos ? (positionRent ??= await connection.getMinimumBalanceForRentExemption(POSITION_SPACE,'confirmed')) : 0;
     if (!Number.isSafeInteger(rent) || rent < 0) throw new Error('Invalid rent estimate');
     return {transaction,lastValidBlockHeight:lifetime.lastValidBlockHeight,rentLamports:BigInt(rent),newAccounts:pos ? 0 : 1};
   };

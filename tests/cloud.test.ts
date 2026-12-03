@@ -66,6 +66,10 @@ test('generic HTTP uses the selected provider, scoped SQL identity and no legacy
   const challenge=await fetch(base+'/api/auth/challenge',{method:'POST',headers:{'content-type':'application/json','x-forwarded-host':'evil.example'},body:JSON.stringify({address:'11111111111111111111111111111111'})}).then(r=>r.json());assert.ok(challenge.message.startsWith('plot.example wants'));
   const watch=(channel:string)=>fetch(base+'/api/channels',{method:'POST',headers,body:JSON.stringify({channel})});
   assert.equal((await watch('https://invalid.example')).status,400);await Promise.all([watch('NEW_STREAMER'),watch('new_streamer')]);assert.deepEqual(await accounts.channels(),['new_streamer']);
+  // Logging out ends this session and leaves the other devices signed in.
+  const other=await accounts.walletLogin('service-wallet'),me=(token:string)=>fetch(base+'/api/account/me',{headers:{authorization:`Bearer ${token}`}}).then(response=>response.status);
+  assert.equal((await fetch(base+'/api/account/logout',{method:'POST',headers,body:'{}'})).status,200);
+  assert.deepEqual([await me(login.token),await me(other.token)],[401,200]);
  });
  db.query=originalQuery;
 }));

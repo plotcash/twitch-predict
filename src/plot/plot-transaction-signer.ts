@@ -12,7 +12,7 @@ export class PlotWalletSigner implements PlotTransactionSigner {
     const expected = new PublicKey(expectedWallet);
     if (this.policy) { if (!request || request.wallet !== expectedWallet) throw new Error('Missing the verified PLOT request.'); validatePlotTransaction(tx, request, this.policy); }
     const account = await this.wallet.connect();
-    if (!account.publicKey.equals(expected)) throw new Error('The wallet changed.');
+    if (!account.publicKey.equals(expected)) throw new Error(`Switch your wallet to ${expectedWallet.slice(0,4)}…${expectedWallet.slice(-4)}, the one you signed in with, and try again.`);
     const message = Buffer.from(tx.serializeMessage());
     const required = tx.compileMessage().accountKeys.slice(0, tx.compileMessage().header.numRequiredSignatures);
     if (!required.some(key => key.equals(expected))) throw new Error('La wallet no es firmante requerida.');

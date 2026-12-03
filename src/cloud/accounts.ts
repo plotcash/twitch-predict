@@ -29,6 +29,8 @@ export class Accounts implements IdentityStore {
   const {rows}=await this.database.query('SELECT account_id FROM plot_private.account_sessions WHERE namespace=$1 AND token_hash=$2',[this.namespace,tokenHash(token)]);
   if(!rows[0])throw new SessionError('Invalid session. Sign in again.');return this.profile(rows[0].account_id);
  }
+ /** Ends this session only; the account stays signed in on other devices. */
+ async logout(token:string){await this.database.query('DELETE FROM plot_private.account_sessions WHERE namespace=$1 AND token_hash=$2',[this.namespace,tokenHash(token)]);}
  private async putIdentity(accountId:string,provider:string,identity:Identity){
   const {rows}=await this.database.query('SELECT subject FROM plot_private.account_identities WHERE namespace=$1 AND account_id=$2 AND provider=$3',[this.namespace,accountId,provider]);
   if(rows[0]&&rows[0].subject!==identity.id)throw new Error(`Disconnect the existing ${provider} identity first.`);

@@ -1,5 +1,6 @@
 import { build } from 'esbuild';
-import { cp, mkdir, readFile, rm } from 'node:fs/promises';
+import { cp, mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import {createHash} from 'node:crypto';
 import {execFileSync} from 'node:child_process';
 // Lazy screens (the Crossmint SDK) land in public/chunks; it is rebuilt from scratch each time.
 await rm('public/chunks',{recursive:true,force:true});
@@ -36,3 +37,13 @@ const privacyPolicy=await readFile('dist/web/privacy.html','utf8');
 if(!privacyPolicy.includes('<h1>Privacidad de plot BETA</h1>'))throw new Error('Missing privacy policy in web release');
 await cp('public/index.html','dist/web/app.html');
 await cp('public/landing.html','dist/web/index.html');
+
+// Scripts and styles are cached for hours, so each page asks for them by content: a deploy is seen at once.
+const versions=new Map<string,string>();
+for(const tree of ['dist/web','dist/public'])for(const name of (await readdir(tree)).filter(file=>file.endsWith('.html'))){
+ const html=await readFile(`${tree}/${name}`,'utf8');
+ for(const [,asset] of html.matchAll(/(?:href|src)="\/([\w./-]+\.(?:css|js))(?:\?v=[^"]*)?"/g)){
+  if(!versions.has(asset))versions.set(asset,await readFile(`dist/web/${asset}`).then(bytes=>createHash('sha256').update(bytes).digest('hex').slice(0,12),()=>''));
+ }
+ await writeFile(`${tree}/${name}`,html.replace(/((?:href|src)="\/)([\w./-]+\.(?:css|js))(?:\?v=[^"]*)?"/g,(link,start:string,asset:string)=>versions.get(asset)?`${start}${asset}?v=${versions.get(asset)}"`:link));
+}

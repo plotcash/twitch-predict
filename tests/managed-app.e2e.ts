@@ -55,10 +55,12 @@ test('the saldo screen shows one purchase card with three packages and a payment
 });
 
 test('the app displays only finalized PLOT balance and never the legacy points balance',async({page})=>{
- await page.addInitScript(()=>localStorage.setItem('pointsToken','fixture'));
+ await page.addInitScript(()=>localStorage.setItem('pointsToken','a'.repeat(64)));
  const wallet='11111111111111111111111111111111';
  await page.route('**/api/account/me',route=>route.fulfill({json:{id:'fixture',wallet,name:'Fixture',balance:999999,bets:[],streamerChannels:[]}}));
  await page.route('**/api/channels',route=>route.fulfill({json:{channels:[]}}));
+ await page.route('**/api/plot/v1/config',route=>route.fulfill({json:{id:'solana-devnet',network:'devnet',execution:'solana',asset:{id:'PLOT',symbol:'PLOT',decimals:0},program:wallet,mint:wallet}}));
+ await page.route('**/api/plot/v1/markets',route=>route.fulfill({json:{markets:[]}}));
  await page.route('**/api/plot/v1/account',route=>route.fulfill({json:{wallet,balance:'7',readStatus:'finalized',positions:[]}}));
  let legacyBets=0;
  await page.route('**/api/points/bet',route=>{legacyBets++;return route.fulfill({status:500});});
@@ -67,6 +69,18 @@ test('the app displays only finalized PLOT balance and never the legacy points b
  await expect(page.locator('#own-balance')).toContainText('PLOT');
  await expect(page.locator('#own-balance')).not.toContainText('999');
  expect(legacyBets).toBe(0);
+});
+
+test('logging out ends the session on the server and clears it from the browser even offline',async({page})=>{
+ await page.goto('/app');
+ await page.evaluate(()=>{localStorage.setItem('pointsToken','a'.repeat(64));localStorage.setItem('plotLoginMethod','phantom');localStorage.setItem('plot.managed.intent.v1.x','pending');});
+ await page.route('**/api/account/me',route=>route.fulfill({json:{id:'fixture',wallet:null,name:'Fixture',twitch:{id:'1',login:'viewer',displayName:'Viewer'},balance:0,bets:[],streamerChannels:[]}}));
+ let logouts=0;await page.route('**/api/account/logout',route=>{logouts++;expect(route.request().headers().authorization).toBe(`Bearer ${'a'.repeat(64)}`);return route.abort();});
+ await page.setViewportSize({width:320,height:640});await page.goto('/app#profile');await page.reload();
+ const button=page.getByRole('button',{name:'Log out'});expect((await button.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+ await button.click();
+ await expect(page.getByRole('region',{name:'Sign in'})).toBeVisible();expect(logouts).toBe(1);
+ expect(await page.evaluate(()=>Object.keys(localStorage))).toEqual(['plot.managed.intent.v1.x']);
 });
 
 test('streamer controls send lock and resolution to PLOT endpoints',async({page})=>{

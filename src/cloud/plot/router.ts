@@ -101,7 +101,7 @@ export function plotRouter(deps:PlotRouterDependencies){
  if(deps.read)router.get('/markets',marketReadHandler(deps.read.pool,deps.read.namespace,deps.chainMarketRead,undefined,{cacheMs:deps.marketsCacheMs}));
  router.post('/markets',async(req,res)=>{try{
   if(!deps.twitch){res.sendStatus(503);return;}
-  const actor=await deps.actor(req),body=z.object({broadcaster:z.string().min(1).max(128),prediction:z.string().min(1).max(128),outcomes:z.array(z.string().min(1).max(128)).min(2).max(6),closesAt:z.iso.datetime(),timeoutAt:z.iso.datetime()}).strict().parse(req.body);
+  const actor=await deps.actor(req),body=z.object({broadcaster:z.string().min(1).max(128),prediction:z.string().min(1).max(128),outcomes:z.array(z.string().min(1).max(128)).length(2),closesAt:z.iso.datetime(),timeoutAt:z.iso.datetime()}).strict().parse(req.body);
   if(!actor.isStreamer)throw new Error('Streamer approval required');
   await deps.twitch.register(actor,body);res.status(201).json({status:'registered'});
  }catch{res.status(400).json({error:'Could not register the market'});}});

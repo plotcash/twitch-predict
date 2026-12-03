@@ -79,7 +79,7 @@ test('streamer controls send lock and resolution to PLOT endpoints',async({page}
  const actions:string[]=[];await page.route('**/api/plot/manage/action',async route=>{const body=route.request().postDataJSON();actions.push(body.action);phase=body.action==='lock'?'locked':'resolved';await route.fulfill({json:{status:'pending_chain'}});});
  await page.goto('/app');await expect(page.getByRole('heading',{name:'Your channel'})).toBeVisible();
  await page.getByRole('button',{name:'Close bets'}).click();await page.getByRole('radio',{name:'Sí'}).check();await page.getByRole('button',{name:'Confirm winner'}).click();
- expect(actions).toEqual(['lock','resolve']);
+ await expect.poll(()=>actions).toEqual(['lock','resolve']);
 });
 test('streamer console names the winner of settled markets and explains what is pending',async({page})=>{
  await page.addInitScript(()=>localStorage.setItem('pointsToken','fixture'));

@@ -109,7 +109,7 @@ El tema se elige con `?theme=` (`appThemes` en `mobile-app-data.ts`). **Ember es
 
 ## 4. Forma, espacio y superficies
 
-- **Radios:** panel/tarjeta `--panel-radius` (24 px en Ember) · sheet 28 px · input de monto 16 px · campos y cajas de resumen 14–16 px · controles (botones, chips, pills) `999px`.
+- **Radios:** panel/tarjeta `--panel-radius` (24 px en Ember) · sheet 28 px · input de monto 16 px · campos y cajas de resumen 14–16 px · botones de opción 8 px · demás controles (botones, chips, pills) `999px`.
 - **Espaciado:** base de 4 px. Separaciones habituales: 8 (chips), 10 (entre opciones), 12–16 (bloques internos), 18 (padding de tarjeta), 24 (padding de sheet).
 - **Vidrio (`PhoneGlass`):** capas `backdrop` (blur 8 px, saturate 1.8), `tint` (`--surface`) y `rim` (`inset 0 1px 0 rgb(255 255 255 / .1)`). Sombra `--glass-shadow: 0 10px 30px #0004`.
 - **Sheets:** `<dialog>` nativo, anclado abajo y separado 12 px de los bordes (`max(12px, env(safe-area-inset-bottom))`), con fondo difuminado (`::backdrop` `#0009` + blur 6 px).
@@ -128,7 +128,7 @@ Orden fijo, de arriba a abajo:
 3. **Meta** (`.phone-market-meta`): `3,200 pts at stake` · `18 people`.
 4. **Reparto** (`.phone-pool-split`): barra de 5 px, verde | rojo.
 5. *(opcional, en desarrollo)* **Incentivo optimista** (ver §6).
-6. **Opciones** (`.phone-outcomes`): grilla de 2 columnas con botones liquid metal; nombre + porcentaje y, si apostaste, `you bet 250 pts`.
+6. **Opciones** (`.phone-outcomes`): los mercados nuevos tienen siempre 2 (los anteriores con más se siguen mostrando). Grilla de 2 columnas con botones liquid metal; nombre + porcentaje y, si apostaste, `you bet 250 pts`.
 7. `children` (acciones de gestión del streamer).
 
 La tarjeta entera es clickeable hacia el detalle; los botones internos frenan la propagación del click.

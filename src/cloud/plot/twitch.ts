@@ -11,7 +11,8 @@ export class TwitchProjection {
  async register(actor:{wallet:string|null;twitch:{id:string;login?:string;displayName?:string}|null},input:{broadcaster:string;prediction:string;outcomes:string[];closesAt:string;timeoutAt:string;title?:string;labels?:Record<string,string>;operatorManaged?:boolean}){
   if(!actor.wallet||actor.twitch?.id!==input.broadcaster)throw new Error('Broadcaster and wallet verification required');
   const close=Date.parse(input.closesAt),timeout=Date.parse(input.timeoutAt);
-  if(!input.prediction||input.outcomes.length<2||input.outcomes.length>6||new Set(input.outcomes).size!==input.outcomes.length||input.outcomes.some(x=>!x)||!Number.isFinite(close)||!Number.isFinite(timeout)||close>=timeout)throw new Error('Invalid market');
+  // New markets have two options. Larger ones created before this rule still run and are paid.
+  if(!input.prediction||input.outcomes.length!==2||new Set(input.outcomes).size!==input.outcomes.length||input.outcomes.some(x=>!x)||!Number.isFinite(close)||!Number.isFinite(timeout)||close>=timeout)throw new Error('Invalid market');
   // The Twitch id is the identity; login and display name are a label snapshot for readers and search.
   const login=actor.twitch?.login?.trim().toLowerCase()||null,name=actor.twitch?.displayName?.trim()||null;
   const result=await this.writer.query(`INSERT INTO plot_private.plot_twitch_markets(namespace,broadcaster,prediction,wallet,outcomes,closes_at,timeout_at,title,outcome_labels,broadcaster_login,broadcaster_name,operator_managed,provider_id)

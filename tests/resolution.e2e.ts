@@ -6,18 +6,18 @@ test('resolution variants distinguish outcome, personal profit, payout and refun
  await page.goto('/components.html');await page.getByRole('link',{name:'Resolución ↗'}).click();
  const cards=page.locator('.plot-resolution');await expect(cards).toHaveCount(3);
  for(const card of await cards.all()){
-  await expect(card.locator('.winner')).toContainText('Lo baja');await expect(card.locator('.winner')).toContainText('Ganó');
-  await expect(card.locator('.loser')).toContainText('Perdió');await expect(card.locator('.resolution-net')).toHaveText('+220 pts');
+  await expect(card.locator('.winner')).toContainText('Lo baja');await expect(card.locator('.winner')).toContainText('Won');
+  await expect(card.locator('.loser')).toContainText('Lost');await expect(card.locator('.resolution-net')).toHaveText('+220 pts');
   await expect(card.locator('.resolution-receipt')).toContainText('320 pts');
  }
  await expect(page.locator('.resolution-detail-toggle,.resolution-detail')).toHaveCount(0);
  await page.getByRole('button',{name:'Perdiste',exact:true}).click();
  for(const card of await cards.all()){
-  await expect(card.locator('.resolution-net')).toHaveText('−100 pts');await expect(card.locator('.resolution-receipt>div').last()).toHaveText('Cobro total0 pts');await expect(card.locator('.winner')).toContainText('Lo baja');
+  await expect(card.locator('.resolution-net')).toHaveText('−100 pts');await expect(card.locator('.resolution-receipt>div').last()).toHaveText('Total payout0 pts');await expect(card.locator('.winner')).toContainText('Lo baja');
  }
- await page.getByRole('button',{name:'Sin apuesta',exact:true}).click();await expect(page.locator('.resolution-receipt')).toHaveCount(0);await expect(page.getByText('No participaste',{exact:true})).toHaveCount(3);
+ await page.getByRole('button',{name:'Sin apuesta',exact:true}).click();await expect(page.locator('.resolution-receipt')).toHaveCount(0);await expect(page.getByText('You did not take part',{exact:true})).toHaveCount(3);
  await page.getByRole('button',{name:'Anulada',exact:true}).click();await expect(page.locator('.winner,.loser')).toHaveCount(0);
- for(const card of await cards.all()){await expect(card.locator('.resolution-net')).toHaveText('0 pts');await expect(card.locator('.resolution-receipt>div').last()).toHaveText('Reembolso total100 pts');}
+ for(const card of await cards.all()){await expect(card.locator('.resolution-net')).toHaveText('0 pts');await expect(card.locator('.resolution-receipt>div').last()).toHaveText('Full refund100 pts');}
  await page.getByRole('button',{name:'Pausar animación'}).click();expect(await page.locator('.liquid').evaluate(el=>getComputedStyle(el,'::before').animationPlayState)).toBe('paused');
  await page.emulateMedia({reducedMotion:'reduce'});expect(await page.locator('.liquid').evaluate(el=>getComputedStyle(el,'::before').animationName)).toBe('none');
  expect(writes).toEqual([]);expect(errors).toEqual([]);

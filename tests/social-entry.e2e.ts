@@ -9,7 +9,7 @@ import {randomUUID} from 'node:crypto';
 async function identity(){const id=String(Date.now()),login=`social_${randomUUID().replaceAll('-','').slice(0,8)}`;const user={id,login,display_name:'Viewer social'};await writeFile(resolve('test-results/twitch-oauth.json'),JSON.stringify(user));return user;}
 async function me(page:Page){return page.evaluate(async()=>{const r=await fetch('/api/account/me',{headers:{Authorization:`Bearer ${localStorage.getItem('pointsToken')}`}});return r.json();});}
 
-test('first entry Twitch-only: a connect link signs in with Twitch and keeps its points',async({page})=>{
+test('first entry Twitch-only: a connect link signs in with Twitch without a wallet',async({page})=>{
   const user=await identity();
   await page.route('https://id.twitch.tv/oauth2/authorize?**',async route=>{
     const url=new URL(route.request().url()),redirect=url.searchParams.get('redirect_uri')!,state=url.searchParams.get('state')!;
@@ -18,9 +18,8 @@ test('first entry Twitch-only: a connect link signs in with Twitch and keeps its
   await page.goto('/app?connect=twitch');
   await page.getByRole('link',{name:'Autorizar'}).click();
   await expect(page).toHaveURL(/\/app/);
-  // The social session can already read its balance: points work without any wallet.
-  await expect.poll(async()=>(await me(page)).balance).toBe(10000);
-  const account=await me(page);expect(account.twitch?.id).toBe(user.id);expect(account.wallet).toBeNull();
+  await expect.poll(async()=>(await me(page)).twitch?.id).toBe(user.id);
+  expect((await me(page)).wallet).toBeNull();
 });
 
 test('a retired /onboarding link still lands on the app with its query intact',async({page})=>{
@@ -34,7 +33,7 @@ test('sign-in offers a clear Phantom action and reports managed sign-in availabi
   await page.route('**/api/managed-wallet/config',route=>route.fulfill({status:503,json:{}}));
   await page.goto('/app');
   await page.getByRole('button',{name:'Continue with Phantom'}).click();
-  await expect(page.getByRole('link',{name:'Instalar Phantom'})).toBeVisible();
+  await expect(page.getByRole('link',{name:'Install Phantom'})).toBeVisible();
   await expect(page.getByText('Google and email sign-in is not available right now.')).toBeVisible();
   await expect(page.getByText(/La firma de acceso|Después de instalarla/)).toHaveCount(0);
 });

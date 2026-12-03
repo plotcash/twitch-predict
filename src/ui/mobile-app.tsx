@@ -16,6 +16,8 @@ import {TwitchIcon,GoogleIcon,PhantomIcon} from './brand-icons.js';
 import {LiquidGlass} from './vendor/opaline/liquid-glass.js';
 import {PhoneGlass as Glass} from './components/phone-glass.js';
 import {useActiveIndicator} from './vendor/opaline/use-active-indicator.js';
+import {apiRequest,sessionToken} from './lib/session.js';
+import {poll} from './lib/poll.js';
 import {createAccountClient,number} from './account-client.js';
 import {enhancePointerGlow} from '@/components/ui/spotlight-card';
 import {isAppTheme,type AppAccount,type AppTheme} from './mobile-app-data.js';
@@ -35,7 +37,7 @@ function useSnapshot(){
   catch(e){if(mounted.current)setError(e instanceof Error?e.message:'We could not refresh.');}
   finally{busy.current=false;if(mounted.current){setLoading(false);if(queued.current){queued.current=false;void refresh();}}}
  },[]);
- useEffect(()=>{mounted.current=true;void refresh();const timer=setInterval(()=>void refresh(),10000);return()=>{mounted.current=false;clearInterval(timer);};},[refresh]);
+ useEffect(()=>{mounted.current=true;const stop=poll(refresh,()=>10000);return()=>{mounted.current=false;stop();};},[refresh]);
  return {snapshot,loading,error,refresh};
 }
 function Profile({snapshot,onRefresh,chainAccount,asset}:{snapshot:AppSnapshot;onRefresh:()=>Promise<void>|void;chainAccount:PlotAccount|null;asset:Asset}){
@@ -71,9 +73,7 @@ function Profile({snapshot,onRefresh,chainAccount,asset}:{snapshot:AppSnapshot;o
  const disconnectTwitch=async()=>{
   setDisconnecting(true);setDisconnectError('');
   try{
-   const r=await fetch('/api/twitch/disconnect',{method:'POST',headers:{'content-type':'application/json',Authorization:`Bearer ${localStorage.getItem('pointsToken')??''}`}});
-   const data=await r.json().catch(()=>({}));
-   if(!r.ok)throw new Error((data as {error?:string}).error??'Could not disconnect Twitch.');
+   await apiRequest('/api/twitch/disconnect',{},{fallback:'Could not disconnect Twitch.'});
    await onRefresh();
   }catch(e){setDisconnectError((e as Error).message);}finally{setDisconnecting(false);}
  };
@@ -102,28 +102,19 @@ export function PhoneApp({theme='ember'}:{theme?:AppTheme}){
  const asset=config?.asset??plotAsset;
  const [chainAccount,setChainAccount]=useState<PlotAccount|null>(null);
  useEffect(()=>{
-  let active=true,timer:ReturnType<typeof setTimeout>;
   const wallet=snapshot.account?.wallet;
   if(!wallet){setChainAccount(null);return;}
   // The viewer's market panel shares its account read with the header.
   if(page==='bets'&&!snapshot.account?.streamerChannels?.length)return;
-  const abort=new AbortController();
-  let requestId=0;
+  let active=true,requestId=0;
   const load=async()=>{
    const current=++requestId;
-   clearTimeout(timer);
-   try{
-    const response=await fetch('/api/plot/v1/account',{headers:{Authorization:`Bearer ${localStorage.getItem('pointsToken')??''}`},signal:abort.signal});
-    if(!response.ok)throw new Error('PLOT account unavailable');
-    const account=parsePlotAccount(await response.json(),wallet);
-    if(active&&current===requestId)setChainAccount(account.readStatus==='finalized'?account:null);
-   }catch{if(active&&current===requestId)setChainAccount(null);}
-   finally{if(active&&current===requestId)timer=setTimeout(()=>void load(),5000);}
+   const account=await apiRequest('/api/plot/v1/account').then(value=>parsePlotAccount(value,wallet)).catch(()=>null);
+   if(active&&current===requestId)setChainAccount(account?.readStatus==='finalized'?account:null);
   };
-  const reload=()=>void load();
+  const reload=()=>void load(),stop=poll(load,()=>page==='wallet'?5000:10000);
   window.addEventListener('market-account-changed',reload);
-  void load();
-  return()=>{active=false;abort.abort();clearTimeout(timer);window.removeEventListener('market-account-changed',reload);};
+  return()=>{active=false;stop();window.removeEventListener('market-account-changed',reload);};
  },[snapshot.account?.wallet,snapshot.account?.streamerChannels?.length,page]);
  const [phantomSignUrl,setPhantomSignUrl]=useState('');
  const isStreamer=!!snapshot.account?.streamerChannels?.length;
@@ -148,7 +139,7 @@ export function PhoneApp({theme='ember'}:{theme?:AppTheme}){
   }).catch(error=>{if(active)setAuthError(error instanceof Error?error.message:'Could not complete the connection.');});return()=>{active=false;};
  },[refresh]);
  const go=(next:Page)=>{setPage(next);setMessage('');content.current?.scrollTo({top:0});history.replaceState(null,'',`${location.pathname}${location.search}#${next==='bets'?'markets':next==='wallet'?'balance':'profile'}`);};
- const follow=async(channel:string)=>{await client.request('/api/channels',{channel},localStorage.getItem('pointsToken')??'');await refresh();};
+ const follow=async(channel:string)=>{await client.request('/api/channels',{channel},sessionToken());await refresh();};
  const followedShared=useRef('');
  useEffect(()=>{if(!initialChannel||!hasPointsIdentity(snapshot.account)||followedShared.current===initialChannel)return;followedShared.current=initialChannel;void follow(initialChannel).then(()=>{sessionStorage.removeItem('plotSharedChannel');}).catch(problem=>{followedShared.current='';setMessage(`Could not follow @${initialChannel}: ${(problem as Error).message}`);});},[initialChannel,snapshot.account?.id]);
  const signedIn=hasPointsIdentity(snapshot.account);

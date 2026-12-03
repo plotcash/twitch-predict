@@ -1,5 +1,6 @@
 import nacl from 'tweetnacl';
 import bs58 from 'bs58';
+import {apiRequest} from './session.js';
 
 const storageKey='plotPhantomMobile';
 type Pending={state:string;secret:string;publicKey:string;accountId:string|null;expires:number;phase:'connect'|'sign';shared?:string;address?:string;challengeId?:string};
@@ -14,7 +15,7 @@ export function startPhantomMobile(accountId:string|null){
  const url=new URL('https://phantom.com/ul/v1/connect');url.search=new URLSearchParams({app_url:location.origin,dapp_encryption_public_key:pending.publicKey,redirect_link:callback(pending.state,'connect')}).toString();location.assign(url.href);
 }
 function unpack(data:string,nonce:string,shared:Uint8Array){const result=nacl.box.open.after(decode(data),decode(nonce),shared);if(!result)throw new Error('Could not verify the Phantom response.');return JSON.parse(new TextDecoder().decode(result)) as Record<string,string>;}
-async function request<T>(path:string,body:unknown){const token=localStorage.getItem('pointsToken');const response=await fetch(path,{method:'POST',headers:{'Content-Type':'application/json',...(token?{Authorization:`Bearer ${token}`}:{})},body:JSON.stringify(body)});const result=await response.json();if(!response.ok)throw new Error(result.error||'Could not connect Phantom.');return result as T;}
+const request=<T,>(path:string,body:unknown)=>apiRequest<T>(path,body,{fallback:'Could not connect Phantom.'});
 export async function finishPhantomMobile(params:URLSearchParams):Promise<string> {
  try{
   const pending=read();if(params.get('phantom_state')!==pending.state||params.get('phantom_phase')!==pending.phase)throw new Error('The response does not match this connection.');

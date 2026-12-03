@@ -17,7 +17,10 @@
     "check": "npm run typecheck && npm run lint && npm test && npm run build",
     "setup": "tsx scripts/setup.ts",
     "localnet": "bash scripts/localnet.sh",
-    "test:cloud": "tsx --test tests/cloud.test.ts"
+    "test:cloud": "tsx --test tests/cloud.test.ts",
+    "test:live": "playwright test -c playwright.live.config.ts",
+    "test:live:login": "tsx scripts/plot-live-login.ts",
+    "cdp:relay": "tsx scripts/cdp-relay.ts"
   },
   "keywords": [],
   "author": "",
@@ -63,6 +66,7 @@
     "@types/pg": "^8.23.1",
     "@types/react": "^18.3.31",
     "@types/react-dom": "^18.3.7",
+    "@types/ws": "^8.18.2",
     "esbuild": "^0.28.2",
     "eslint": "^10.13.0",
     "globals": "^17.13.0",
@@ -70,7 +74,8 @@
     "tailwindcss": "^4.3.3",
     "tsx": "^4.23.15",
     "typescript": "^6.0.3",
-    "typescript-eslint": "^8.72.0"
+    "typescript-eslint": "^8.72.0",
+    "ws": "^8.23.1"
   },
   "private": true
 }

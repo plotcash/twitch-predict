@@ -1,4 +1,5 @@
 import {type ReactNode,useState} from 'react';
+import {marketPastClose} from '../../plot/plot-action-guards.js';
 import {Check} from 'lucide-react';
 import {plotChannelLabel,type PlotReadMarket} from '../../plot/plot-read-client.js';
 import {formatAssetAmount,plotAsset} from '../../markets/amount.js';
@@ -29,7 +30,7 @@ export function PlotMarketCard({
  children?:ReactNode;
 }){
  const [hovered,setHovered]=useState<string>(),[focused,setFocused]=useState<string>();
- const ready=market.twitchStatus==='open'&&market.chainStatus==='open';
+ const ready=market.twitchStatus==='open'&&market.chainStatus==='open'&&!marketPastClose(market);
  const stakes=market.options.map(o=>o.stake===null?null:BigInt(o.stake));
  const total=stakes.every(v=>v!==null)?stakes.reduce<bigint>((sum,v)=>sum+v!,0n):null;
  const active=hovered??focused??selected??chosenOutcome;

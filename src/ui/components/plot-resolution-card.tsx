@@ -47,7 +47,9 @@ export function PlotResolutionCard({
  const canClaim=claimAvailable(account,market)&&!busy&&!pending;
 
  if(!ended){
-  return <div className="phone-position-receipt">
+  return <div className="phone-position-receipt" role="group" aria-label={`Your bet on ${title}`}>
+   <div className="resolution-meta"><span>@{plotChannelLabel(market)}</span></div>
+   <h3>{title}</h3>
    <dl className="phone-receipt">
     <div><dt>Your choice</dt><dd>{chosenLabel}</dd></div>
     <div><dt>Bet</dt><dd>{format(position.stake)} {asset.symbol}</dd></div>

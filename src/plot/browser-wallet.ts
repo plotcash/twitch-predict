@@ -11,6 +11,9 @@ export class PlotBrowserWallet {
  private account?:WalletAccount;
  constructor(private wallet:Wallet){}
  async connect(){
+  // After switching accounts in the wallet, ask again instead of insisting on the old one.
+  const current=this.account?.address;
+  if(current&&this.wallet.accounts.length&&!this.wallet.accounts.some(account=>account.address===current))this.account=undefined;
   if(!this.account){const feature=(this.wallet.features as StandardConnectFeature)['standard:connect'];const response=await feature.connect();this.account=response.accounts.find(account=>account.chains.includes('solana:devnet'));}
   if(!this.account)throw new Error('The wallet did not offer a Devnet account.');return {publicKey:new PublicKey(this.account.address)};
  }

@@ -30,7 +30,6 @@ export async function connectProvider(provider:'twitch'|'google'|'phantom',optio
  if(signed.publicKey&&signed.publicKey.toString()!==address)throw new Error('You switched wallets while signing in. Connect again.');
  const signature=btoa(String.fromCharCode(...new Uint8Array(signed.signature)));
  const result=await request<Login>('/api/auth/verify',{challengeId:challenge.challengeId,signature});
- const previous=localStorage.getItem('pointsToken');if(previous&&previous!==result.token)localStorage.setItem('previousPointsToken',previous);
  localStorage.setItem('pointsToken',result.token);
 }
 /** The one sign-in surface. It used to live on /onboarding; the app renders it inline. */
@@ -60,8 +59,7 @@ export function AuthGate({onSignedIn}:{onSignedIn:()=>Promise<void>|void}){
    if(signed.publicKey&&signed.publicKey.toString()!==address)throw new Error('You switched wallets while signing in. Connect again.');
    const signature=btoa(String.fromCharCode(...new Uint8Array(signed.signature)));
    const result=await request<Login>('/api/auth/verify',{challengeId:challenge.challengeId,signature});
-   const previous=localStorage.getItem('pointsToken');if(previous&&previous!==result.token)localStorage.setItem('previousPointsToken',previous);
-   localStorage.setItem('pointsToken',result.token);localStorage.setItem('plotLoginMethod','phantom');await finish();
+     localStorage.setItem('pointsToken',result.token);localStorage.setItem('plotLoginMethod','phantom');await finish();
   }catch(problem){const failure=problem as Error&{code?:number};setError(failure.code===4001?'You canceled the connection or signature. You can try again.':failure.message);setPhase('ready');}
  };
  // Deep links from the profile land straight on the provider, so a connect row is one click.
@@ -85,7 +83,7 @@ export function AuthGate({onSignedIn}:{onSignedIn:()=>Promise<void>|void}){
    {/* Mobile browsers have no injected wallet: hand off to the Phantom app and return via deep link. */}
    <button type="button" disabled={busy} onClick={()=>{if(!installed&&!phantomWallet()?.isPhantom&&mobileBrowser()){startPhantomMobile(null);return;}void connect();}}>{busy?'Connecting…':'Continue with Phantom'}</button>
    {!installed&&missingPhantom&&<PhantomHandoff className="auth-phantom" allowMobile={false} showIcon/>}
-   <ManagedLoginButton busy={busy} onSession={async session=>{const previous=localStorage.getItem('pointsToken');if(previous&&previous!==session.token)localStorage.setItem('previousPointsToken',previous);localStorage.setItem('pointsToken',session.token);localStorage.setItem('plotLoginMethod','crossmint');await finish();}}/>
+   <ManagedLoginButton busy={busy} onSession={async session=>{localStorage.setItem('pointsToken',session.token);localStorage.setItem('plotLoginMethod','crossmint');await finish();}}/>
   </div>
   {error&&<p className="auth-error" role="alert">{error}</p>}
  </section>;

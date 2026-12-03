@@ -90,6 +90,7 @@ export class PlotClientController {
  private intentCache:IntentState|null=null;
  private lastRead=0;
  private appliedRead=0;
+ private lastLogin=0;
  private readonly warmed=new Set<string>();
 
  constructor(
@@ -142,6 +143,10 @@ export class PlotClientController {
   return this.snapshot();
  }
 
+ private transactionSigner(adapter:PlotUnifiedWallet){
+  return {sign:(tx:string,expected:string,request:Parameters<PlotWalletSigner['sign']>[2])=>new PlotWalletSigner(adapter,this.signingPolicy()).sign(tx,expected,request)};
+ }
+
  async login(adapter:PlotUnifiedWallet):Promise<PlotControllerSnapshot> {
   if(!this.options.base)throw new Error('Configure the server under Connection first.');
   await this.configuration();
@@ -149,7 +154,7 @@ export class PlotClientController {
   const {wallet}=await session.login();
   const transport=plotTransport(this.options.base,()=>session.token(wallet),(url,init)=>this.fetcher(url,init));
   const scope=encodeScope(this.options.base,wallet);
-  const signer={sign:(tx:string,expected:string,request:Parameters<PlotWalletSigner['sign']>[2])=>new PlotWalletSigner(adapter,this.signingPolicy()).sign(tx,expected,request)};
+  const signer=this.transactionSigner(adapter);
   const broadcaster=this.options.broadcaster??apiSolBroadcaster(this.options.base,()=>session.token(wallet),(url,init)=>this.fetcher(url,init));
   this.readOnly=false;
   const solPurchase=new SolPurchaseClient(this.options.stateStore,transport,scope,wallet,adapter,broadcaster);
@@ -157,30 +162,41 @@ export class PlotClientController {
   return this.refresh();
  }
 
- async loginWithSession(input:{wallet:string;token:string;client?:ManagedWalletClient;refresh?:boolean}):Promise<PlotControllerSnapshot> {
+ /**
+  * Opens a session the server already issued. With a managed `client` or a browser `signer` it can bet;
+  * with neither it only reads. Opening it never prompts the wallet: that happens when signing.
+  */
+ async loginWithSession(input:{wallet:string;token:string;client?:ManagedWalletClient;signer?:PlotUnifiedWallet;refresh?:boolean}):Promise<PlotControllerSnapshot> {
   if(!this.options.base)throw new Error('Configure the server under Connection first.');
+  const login=++this.lastLogin;
   const config=await this.configuration();
   if(config.execution==='solana'&&!/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(input.wallet)||!/^[a-f0-9]{64}$/.test(input.token))throw new Error('The managed wallet session is invalid.');
-  const {wallet,token,client}=input;
-  const adapter={
+  const {wallet,token,client,signer}=input;
+  const adapter=signer??{
    connect:async()=>({publicKey:new PublicKey(wallet)}),
    signMessage:async()=>{throw new Error('La wallet gestionada no firma mensajes.');},
    signTransaction:async()=>{throw new Error('The managed wallet does not sign transactions; use its actions.');},
   } as unknown as PlotUnifiedWallet;
   const transport=plotTransport(this.options.base,()=>Promise.resolve(token),(url,init)=>this.fetcher(url,init));
   const scope=encodeScope(this.options.base,wallet);
-  this.readOnly=config.execution==='solana'&&!client;
-  const solPurchase=client?new ManagedPurchaseClient(this.options.stateStore,transport,scope,wallet,client):new SolPurchaseClient(this.options.stateStore,transport,scope,wallet,adapter,{send:async():Promise<string>=>{throw new Error('Session has no signer.');},expiredAbsent:async():Promise<boolean>=>{throw new Error('Session has no signer.');}});
+  const solPurchase=client?new ManagedPurchaseClient(this.options.stateStore,transport,scope,wallet,client):new SolPurchaseClient(this.options.stateStore,transport,scope,wallet,adapter,signer?this.options.broadcaster??apiSolBroadcaster(this.options.base,()=>Promise.resolve(token),(url,init)=>this.fetcher(url,init)):{send:async():Promise<string>=>{throw new Error('Session has no signer.');},expiredAbsent:async():Promise<boolean>=>{throw new Error('Session has no signer.');}});
   const usdcPurchase=client?new ManagedPurchaseClient(this.options.stateStore,transport,scope,wallet,client,'USDC','4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU'):null;
   const pendingUsdc=await usdcPurchase?.state();
   const purchase=pendingUsdc&&!['finalized','expired_absent'].includes(pendingUsdc.stage)?usdcPurchase!:solPurchase;
-  this.active={wallet,transport,adapter,account:new PlotAccountClient(transport,wallet),intents:config.execution!=='solana'?new ServiceIntentClient(transport,this.options.stateStore,scope,config):client?new ManagedIntentClient(this.options.stateStore,transport,scope,wallet,client,(ix,request)=>validateManagedInstruction(ix,request,this.signingPolicy())):new PlotIntentController(this.options.stateStore,new PlotHttpIntentApi(transport),{sign:async():Promise<string>=>{throw new Error('Session has no signer.');}},scope),solPurchase,usdcPurchase,purchase};
+  const intents=config.execution!=='solana'?new ServiceIntentClient(transport,this.options.stateStore,scope,config):client?new ManagedIntentClient(this.options.stateStore,transport,scope,wallet,client,(ix,request)=>validateManagedInstruction(ix,request,this.signingPolicy())):new PlotIntentController(this.options.stateStore,new PlotHttpIntentApi(transport),signer?this.transactionSigner(signer):{sign:async():Promise<string>=>{throw new Error('Session has no signer.');}},scope);
+  const intent=await intents.state();
+  // A later login, such as the wallet becoming ready, replaces this one.
+  if(login!==this.lastLogin)return this.snapshot();
+  this.readOnly=config.execution==='solana'&&!client&&!signer;
+  this.intentCache=intent;
+  this.active={wallet,transport,adapter,account:new PlotAccountClient(transport,wallet),intents,solPurchase,usdcPurchase,purchase};
   if(input.refresh===false)return this.snapshot();
   // The session is already valid; a failing read must not undo the login.
   try{return await this.refresh();}catch{return this.snapshot();}
  }
  async disconnect():Promise<PlotControllerSnapshot> {
   const current=this.active;
+  this.lastLogin++;
   this.active=null;
   this.readOnly=false;
   this.accountCache=null;
@@ -203,12 +219,12 @@ export class PlotClientController {
    this.readPackages(),
   ]);
   // A read that started earlier may finish later; it must not undo a newer one.
-  if(this.active!==current||read<this.appliedRead)return this.snapshot();
+  if(this.active?.wallet!==current.wallet||read<this.appliedRead)return this.snapshot();
   this.appliedRead=read;
   this.accountCache=account;
   this.marketsCache=markets;
-  this.intentCache=intent;
-  this.purchaseCache=purchase;
+  // The wallet may have become ready meanwhile; its own operations are the ones that count.
+  if(this.active===current){this.intentCache=intent;this.purchaseCache=purchase;}
   this.packagesCache=packages;
   return this.snapshot();
  }

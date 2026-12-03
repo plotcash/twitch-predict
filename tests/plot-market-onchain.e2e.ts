@@ -113,14 +113,52 @@ for(const serverConfirms of [true,false])test(`a bet needs few requests and show
 
 test('a restored managed wallet does not hijack a Phantom session',async({page})=>{
  const bundle=await build({entryPoints:['tests/fixtures/plot-market-harness.tsx'],bundle:true,platform:'browser',format:'esm',write:false,alias:{crypto:'./src/ui/shims/node-crypto.ts'},define:{'process.env.NODE_ENV':'"production"'}});
- const wallet=Keypair.generate().publicKey.toBase58(),other=Keypair.generate().publicKey.toBase58();let calls=0;
+ const wallet=Keypair.generate().publicKey.toBase58(),other=Keypair.generate().publicKey.toBase58();
+ const market={id:'channel:read',broadcasterId:'channel',broadcasterLogin:'reader',predictionId:'read',marketIdentity:'8'.repeat(64),title:'Readable market',options:[{id:'yes',label:'Yes',optionIndex:0,stake:'100'},{id:'no',label:'No',optionIndex:1,stake:'0'}],twitchStatus:'open',chainStatus:'open',winnerId:null,treasuryBps:200,streamerBps:200,streamerFee:null,treasuryFee:null,closesAt:'2100-01-01T00:00:00Z',timeoutAt:'2100-01-02T00:00:00Z'};
  await page.route('**/plot-test-harness.js',route=>route.fulfill({contentType:'application/javascript',body:bundle.outputFiles[0].text}));
  await page.route('**/plot-test-harness?*',route=>route.fulfill({contentType:'text/html',body:'<div id="root"></div><script type="module" src="/plot-test-harness.js"></script>'}));
- await page.route('**/api/plot/v1/**',async route=>{if(new URL(route.request().url()).pathname.endsWith('/account'))calls++;await route.fulfill({json:{markets:[],packages:[]}});});
+ await page.route('**/api/plot/v1/**',async route=>{await route.fulfill({json:new URL(route.request().url()).pathname.endsWith('/account')?{wallet,balance:'900',readStatus:'finalized',positions:[{marketId:market.id,optionId:'yes',optionIndex:0,sequence:'1',stake:'100',payout:null,claimed:false,chainStatus:'open'}]}:{markets:[market]}});});
  await page.goto(`/plot-test-harness?wallet=${wallet}&managedWallet=${other}&method=phantom`);
- await expect(page.getByRole('button',{name:'Connect Phantom to bet'})).toBeVisible();
+ // Without Phantom the bets are still readable; only betting needs it.
+ await expect(page.getByText('To bet with this wallet, install Phantom and enable Solana Devnet.')).toBeVisible();
+ await expect(page.getByRole('button',{name:/Yes/})).toBeDisabled();await expect(page.getByRole('button',{name:/Yes/})).toContainText('you bet 100 PLOT');
+ await page.getByRole('button',{name:'My bets'}).click();await expect(page.getByRole('group',{name:'Your bet on Readable market'})).toBeVisible();
  await expect(page.getByText(/no coincide|does not match/i)).toHaveCount(0);
- expect(calls).toBe(0);
+});
+
+test('an installed Phantom can bet after a reload without connecting or signing in again',async({page})=>{
+ const bundle=await build({entryPoints:['tests/fixtures/plot-market-harness.tsx'],bundle:true,platform:'browser',format:'esm',write:false,alias:{crypto:'./src/ui/shims/node-crypto.ts'},define:{'process.env.NODE_ENV':'"production"'}});
+ const key=Keypair.generate().publicKey,wallet=key.toBase58();
+ await page.addInitScript(({address,publicKey})=>{
+  const calls:string[]=[];(window as unknown as {phantomCalls:string[]}).phantomCalls=calls;
+  const account={address,publicKey:new Uint8Array(publicKey),chains:['solana:devnet'],features:['solana:signMessage','solana:signTransaction']};
+  const note=(name:string)=>async()=>{calls.push(name);return {accounts:[account]};};
+  const phantom={version:'1.0.0',name:'Phantom',icon:'data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg"/>',chains:['solana:devnet'],accounts:[account],features:{'standard:connect':{version:'1.0.0',connect:note('connect')},'solana:signMessage':{version:'1.0.0',signMessage:note('signMessage')},'solana:signTransaction':{version:'1.0.0',supportedTransactionVersions:['legacy'],signTransaction:note('signTransaction')}}};
+  const register=(api:{register(wallet:unknown):void})=>api.register(phantom);
+  window.addEventListener('wallet-standard:app-ready',event=>register((event as CustomEvent).detail));
+ },{address:wallet,publicKey:[...key.toBytes()]});
+ await page.route('**/plot-test-harness.js',route=>route.fulfill({contentType:'application/javascript',body:bundle.outputFiles[0].text}));
+ await page.route('**/plot-test-harness?*',route=>route.fulfill({contentType:'text/html',body:'<div id="root"></div><script type="module" src="/plot-test-harness.js"></script>'}));
+ const market=(id:string,login:string)=>({id:`${login}:${id}`,broadcasterId:login,broadcasterLogin:login,predictionId:id,marketIdentity:id.repeat(64),title:`Market of ${login}`,options:[{id:'yes',label:'Yes',optionIndex:0,stake:'0'},{id:'no',label:'No',optionIndex:1,stake:'0'}],twitchStatus:'open',chainStatus:'open',winnerId:null,treasuryBps:200,streamerBps:200,streamerFee:null,treasuryFee:null,closesAt:'2100-01-01T00:00:00Z',timeoutAt:'2100-01-02T00:00:00Z'});
+ await page.route('**/api/plot/v1/**',route=>route.fulfill({json:new URL(route.request().url()).pathname.endsWith('/account')?{wallet,balance:'1000',readStatus:'finalized',positions:[]}:{markets:[market('1','alpha'),market('2','beta')]}}));
+ // A shared channel link opens the feed on that channel, and the viewer can leave it.
+ await page.goto(`/plot-test-harness?wallet=${wallet}&method=phantom&channel=alpha`);
+ await expect(page.getByRole('button',{name:/Yes/})).toHaveCount(1);await expect(page.getByRole('button',{name:/Yes/})).toBeEnabled();
+ await page.getByRole('textbox',{name:'Search streamers'}).fill('gamma');
+ await page.getByRole('button',{name:'See all markets'}).click();await expect(page.getByText('Market of beta')).toBeVisible();
+ expect(await page.evaluate(()=>(window as unknown as {phantomCalls:string[]}).phantomCalls)).toEqual([]);
+});
+
+for(const [status,text,action] of [['logged-out','Your wallet session ended. Sign in again to bet.','Sign in again'],['disabled','Your Plot wallet did not load','Reload']])test(`a Google session whose wallet is ${status} shows the bets and a way out`,async({page})=>{
+ const bundle=await build({entryPoints:['tests/fixtures/plot-market-harness.tsx'],bundle:true,platform:'browser',format:'esm',write:false,alias:{crypto:'./src/ui/shims/node-crypto.ts'},define:{'process.env.NODE_ENV':'"production"'}});
+ const wallet=Keypair.generate().publicKey.toBase58();
+ await page.route('**/plot-test-harness.js',route=>route.fulfill({contentType:'application/javascript',body:bundle.outputFiles[0].text}));
+ await page.route('**/plot-test-harness?*',route=>route.fulfill({contentType:'text/html',body:'<div id="root"></div><script type="module" src="/plot-test-harness.js"></script>'}));
+ await page.route('**/api/plot/v1/**',route=>route.fulfill({json:new URL(route.request().url()).pathname.endsWith('/account')?{wallet,balance:'1000',readStatus:'finalized',positions:[]}:{markets:[]}}));
+ await page.goto(`/plot-test-harness?wallet=${wallet}&status=${status}`);
+ await expect(page.getByText(text)).toBeVisible();await expect(page.getByRole('button',{name:action})).toBeVisible();
+ await expect(page.getByText('Connecting your Plot wallet…')).toHaveCount(0);
+ await page.getByRole('button',{name:'My bets'}).click();await expect(page.getByText('No bets yet.')).toBeVisible();
 });
 
 test('managed sign-in loads the account once and never asks for Phantom',async({page})=>{
@@ -137,7 +175,7 @@ test('managed sign-in loads the account once and never asks for Phantom',async({
  });
  await page.goto(`/plot-test-harness?wallet=${wallet}`);
  await expect(page.getByText('Public market loads')).toBeVisible();
- await expect(page.getByRole('button',{name:'Connect Phantom to bet'})).toHaveCount(0);
+ await expect(page.getByText(/install Phantom/)).toHaveCount(0);
  expect(marketReads).toBe(2);
  expect(accountReads).toBe(1);
 });

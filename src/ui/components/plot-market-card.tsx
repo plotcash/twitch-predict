@@ -87,7 +87,7 @@ export function PlotMarketCard({
      <span className="phone-outcome-name">
       {label}
       {market.winnerId===option.id&&market.chainStatus==='resolved'&&<Check size={14} aria-hidden="true" style={{display:'inline',marginInlineStart:6}}/>}
-      {isChosen&&chosenStake&&BigInt(chosenStake)>0n&&<small className="phone-outcome-stake">apostaste {formatAssetAmount(chosenStake,asset)} {asset.symbol}</small>}
+      {isChosen&&chosenStake&&BigInt(chosenStake)>0n&&<small className="phone-outcome-stake">you bet {formatAssetAmount(chosenStake,asset)} {asset.symbol}</small>}
      </span>
      <span className="phone-percentage">{sharePercent(stakes[index])}</span>
     </Button>;

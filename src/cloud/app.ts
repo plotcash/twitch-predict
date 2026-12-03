@@ -181,6 +181,7 @@ export function cloudApp(documents:Database,env:NodeJS.ProcessEnv=process.env,ma
  });
  app.post('/api/twitch/complete',route(async(req,res)=>{const i=z.object({ticket:z.string().regex(/^[a-f0-9]{64}$/)}).parse(req.body);const r=await context(res).twitch.complete(bearer(req)||undefined,i.ticket,cookie(req));res.clearCookie(cookieName,{...cookieOptions,maxAge:undefined}).json(r);}));
  app.post('/api/twitch/disconnect',route(async(req,res)=>res.json(await context(res).points.unlinkTwitch(bearer(req)))));
+ app.post('/api/account/logout',route(async(req,res)=>{await accounts.logout(bearer(req));res.json({ok:true});}));
  app.get(['/api/account/me','/api/points/me'],route(async(req,res)=>res.json(await accounts.me(bearer(req)))));
  if(plot&&providers){
   const projection=new TwitchProjection(documents.pool,documents.namespace,plot.config.id);

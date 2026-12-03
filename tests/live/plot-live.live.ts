@@ -103,11 +103,12 @@ for(let run=1;run<=runs;run++)test(`market lifecycle #${run}: create, bet ${amou
 
  await step('streamer closes bets and resolves Sí',async()=>{
   await managed.getByRole('button',{name:'Close bets'}).click();
-  await expect(managed.locator('.phone-status')).toHaveText('Awaiting result',{timeout:90_000});
+  await expect(managed.locator('.phone-status')).toHaveText('Bets closed',{timeout:90_000});
   await managed.getByRole('radio',{name:'Sí'}).check();
   await managed.getByRole('button',{name:'Confirm winner'}).click();
   // Resolution lands on-chain only after the close time, then the worker needs a cycle or two.
   await expect(managed.locator('.phone-status')).toHaveText('Resolved',{timeout:Math.max(0,closesAt-Date.now())+120_000});
+  await expect(managed.getByText('Winner: Sí')).toBeVisible();
  });
 
  await step('viewer claims the payout',async()=>{

@@ -6,14 +6,22 @@ import {compiledExecution} from './swig-execution.js';
 import type {Pool} from 'pg';
 import type {SponsorDependencies,SponsorOperation,SponsorPolicy} from '../../plot/sponsor.js';
 
-/** Sponsor that tops up a managed wallet before its first bet in a market; limits reuse the sponsor policy. */
-export type ManagedRentFunding={payer:Keypair;policy:Pick<SponsorPolicy,'maxRent'|'maxPerUser'|'maxGlobal'|'maxAccountsPerUser'|'maxAccountsGlobal'>};
+/**
+ * Sponsor that tops up a managed wallet before its first bet in a market. The per-user and global limits apply to
+ * a rolling window (24 h by default) so they renew; `maxTotal` caps everything ever granted (defaults to maxGlobal).
+ */
+export type ManagedRentFunding={payer:Keypair;policy:Pick<SponsorPolicy,'maxRent'|'maxPerUser'|'maxGlobal'|'maxAccountsPerUser'|'maxAccountsGlobal'>;windowMs?:number;maxTotal?:bigint};
+export type ManagedWarmResult={status:'funded'|'not_needed'};
+/** One top-up per wallet and market, shared by /warm and prepare so they never pay the same position twice. */
+const rentKey=(wallet:string,identity:string)=>`rent:${wallet}:${identity}`;
 
 export type ManagedInstruction={programId:string;accounts:{pubkey:string;isSigner:boolean;isWritable:boolean}[];data:string};
 export type ManagedIntentRequest={userId:string;idempotencyKey:string;wallet:string;operation:SponsorOperation;parameters:unknown};
 export type ManagedIntentProof={programId:string;accounts:{pubkey:string;isSigner:boolean}[];data:string;wallet:string;createdAt:number;expiresAt:number};
 export type ManagedIntentRecovery=(proof:ManagedIntentProof)=>Promise<{status:'failed'}|{signature:string}|null>;
 export type ManagedIntent={id:string;instruction:ManagedInstruction;expiresAt:string;status:string};
+/** `submitted`: executed and verified at confirmed commitment; reconcile moves it to `confirmed` once finalized. */
+export type ManagedSubmission={signature:string;status:'submitted'|'confirmed'};
 
 /** Managed intents live in the separate sponsor database, not the app database. */
 export async function initializeManagedIntents(pool:Pool):Promise<void>{
@@ -29,6 +37,11 @@ export async function initializeManagedIntents(pool:Pool):Promise<void>{
 }
 
 const hash=(value:string)=>createHash('sha256').update(value).digest('hex');
+function marketIdentity(parameters:unknown):string{
+  const identity=(parameters as {marketIdentity?:unknown}|null)?.marketIdentity;
+  if(typeof identity!=='string'||!/^[0-9a-f]{64}$/.test(identity))throw new Error('Invalid parameters');
+  return identity;
+}
 function canonical(value:unknown):string{
   if(value===null||typeof value==='string'||typeof value==='boolean')return JSON.stringify(value);
   if(typeof value==='number'&&Number.isSafeInteger(value))return JSON.stringify(value);
@@ -74,35 +87,53 @@ export class ManagedIntents {
     if(!instruction.programId.equals(this.program))throw new Error('Program not allowed');
     const accounts=instruction.keys.map(key=>({pubkey:key.pubkey.toBase58(),isSigner:key.isSigner,isWritable:key.isWritable}));
     if(!accounts.some(account=>account.pubkey===wallet&&account.isSigner))throw new Error('Wallet is not a signer');
-    if(request.operation==='place_prediction'&&built.newAccounts>0)await this.fundRent(request.userId,request.idempotencyKey,requestHash,wallet,built.rentLamports);
+    if(request.operation==='place_prediction'&&built.newAccounts>0)await this.fundRent(request.userId,wallet,marketIdentity(request.parameters),built.rentLamports);
     const data=instruction.data.toString('base64'),id=randomUUID();
     const row=await this.pool.query(`INSERT INTO plot_managed_intents(id,user_id,idempotency_key,request_hash,wallet,operation,program_id,instruction,accounts,created_at,expires_at,status)
       VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,now(),now()+($10 * interval '1 millisecond'),'prepared') RETURNING *`,
       [id,request.userId,request.idempotencyKey,requestHash,wallet,request.operation,instruction.programId.toBase58(),data,JSON.stringify(accounts),this.lifetimeMs]);
     return this.intent(row.rows[0]);
   }
-  async submit(userId:string,id:string,signature:string):Promise<string>{
+  async submit(userId:string,id:string,signature:string):Promise<ManagedSubmission>{
     if(!/^[1-9A-HJ-NP-Za-km-z]{64,90}$/.test(signature))throw new Error('Invalid signature');
-    const result=await this.locked(async client=>{
+    return this.locked(async client=>{
       const found=await client.query('SELECT * FROM plot_managed_intents WHERE id=$1 AND user_id=$2 FOR UPDATE',[id,userId]);
       if(!found.rowCount)throw new Error('Intent not found');
       const row=found.rows[0];
-      if(row.signature){if(row.signature!==signature)throw new Error('Intent already submitted');return row.signature as string;}
+      if(row.signature){if(row.signature!==signature)throw new Error('Intent already submitted');return {signature,status:row.status==='confirmed'?'confirmed':'submitted'};}
       // A transaction may finalize after a client reconnects. Its on-chain block
       // time must fall within the original window, even when this retry is later.
       if(row.status!=='prepared')throw new Error('Intent is not open');
       const used=await client.query('SELECT id FROM plot_managed_intents WHERE signature=$1 AND id<>$2',[signature,id]);
       if(used.rowCount)throw new Error('Signature already used');
-      const tx=await this.connection.getTransaction(signature,{commitment:'finalized',maxSupportedTransactionVersion:0});
+      // Crossmint returns once the transaction executed, usually a second before it finalizes. A confirmed,
+      // verified transaction is recorded as `submitted`; only a finalized one counts as `confirmed`.
+      let tx=await this.connection.getTransaction(signature,{commitment:'finalized',maxSupportedTransactionVersion:0}),status:ManagedSubmission['status']='confirmed';
+      if(!tx){tx=await this.connection.getTransaction(signature,{commitment:'confirmed',maxSupportedTransactionVersion:0});status='submitted';}
       verifyManagedIntent(tx,{
         programId:row.program_id,data:row.instruction,wallet:row.wallet,
         accounts:(row.accounts as {pubkey:string;isSigner:boolean}[]).map(account=>({pubkey:account.pubkey,isSigner:account.isSigner})),
         createdAt:new Date(row.created_at).getTime(),expiresAt:new Date(row.expires_at).getTime(),
       });
-      await client.query("UPDATE plot_managed_intents SET status='confirmed',signature=$1 WHERE id=$2",[signature,id]);
-      return signature;
+      await client.query('UPDATE plot_managed_intents SET status=$1,signature=$2 WHERE id=$3',[status,signature,id]);
+      return {signature,status};
     });
-    return result;
+  }
+  /**
+   * Pays the position rent ahead of the bet, when the bet sheet opens, so prepare finds the wallet funded.
+   * Idempotent per wallet and market: no transfer when the wallet already has the position or enough SOL.
+   */
+  async warm(request:{userId:string;wallet:string;marketIdentity:string}):Promise<ManagedWarmResult>{
+    if(!request.userId||request.userId.length>256||!/^[0-9a-f]{64}$/.test(request.marketIdentity))throw new Error('Invalid request');
+    const wallet=new PublicKey(request.wallet).toBase58(),identity=Buffer.from(request.marketIdentity,'hex');
+    const config=PublicKey.findProgramAddressSync([Buffer.from('config')],this.program)[0];
+    const market=PublicKey.findProgramAddressSync([Buffer.from('market'),config.toBuffer(),identity],this.program)[0];
+    const position=PublicKey.findProgramAddressSync([Buffer.from('position'),market.toBuffer(),new PublicKey(wallet).toBuffer()],this.program)[0];
+    if(await this.connection.getAccountInfo(position,'confirmed'))return {status:'not_needed'};
+    // The builder applies every bet check (linked wallet, open market, PLOT balance) to a minimal first bet.
+    const built=await this.build({userId:request.userId,idempotencyKey:rentKey(wallet,request.marketIdentity),wallet,operation:'place_prediction',parameters:{amount:'1',marketIdentity:request.marketIdentity,option:0,sequence:'0'}});
+    if(built.newAccounts===0)return {status:'not_needed'};
+    return {status:await this.fundRent(request.userId,wallet,request.marketIdentity,built.rentLamports)?'funded':'not_needed'};
   }
   async getIntent(userId:string,id:string):Promise<{id:string;status:string;signature:string|null;expiresAt:string}>{
     const found=await this.pool.query('SELECT id,status,signature,expires_at FROM plot_managed_intents WHERE id=$1 AND user_id=$2',[id,userId]);
@@ -120,12 +151,12 @@ export class ManagedIntents {
       else if(recovered?.status==='failed')await this.pool.query("UPDATE plot_managed_intents SET status='failed' WHERE id=$1 AND user_id=$2 AND status='prepared' AND signature IS NULL",[id,userId]);
       return this.getIntent(userId,id);
     }
-    if(row.status==='confirmed'||!row.signature)return row;
+    if(row.status==='confirmed'||row.status==='failed'||!row.signature)return row;
+    // A `submitted` intent becomes `confirmed` only once its transaction finalizes.
     const tx=await this.connection.getTransaction(row.signature,{commitment:'finalized',maxSupportedTransactionVersion:0});
     if(!tx)return row;
     const status=tx.meta?.err?'failed':'confirmed';
-    if(status!=='confirmed')await this.pool.query('UPDATE plot_managed_intents SET status=$1 WHERE id=$2',[status,id]);
-    else await this.pool.query("UPDATE plot_managed_intents SET status='confirmed' WHERE id=$1",[id]);
+    await this.pool.query('UPDATE plot_managed_intents SET status=$1 WHERE id=$2',[status,id]);
     return {...row,status};
   }
   private intent(row:{id:string;instruction:string;accounts:{pubkey:string;isSigner:boolean;isWritable:boolean}[];status:string;expires_at:Date;program_id:string}):ManagedIntent{
@@ -134,38 +165,34 @@ export class ManagedIntents {
   /**
    * The position is created inside the managed wallet's own transaction, so the wallet pays its rent.
    * Crossmint wallets start with 0 SOL: send exactly what leaves the wallet rent-exempt (or empty)
-   * after the position is paid, within the sponsor's per-user and global limits.
+   * after the position is paid, within the sponsor's limits. Returns whether a transfer was needed.
    */
-  private async fundRent(userId:string,key:string,requestHash:string,wallet:string,rent:bigint){
-    if(rent<=0n)return;
+  private async fundRent(userId:string,wallet:string,identity:string,rent:bigint):Promise<boolean>{
+    if(rent<=0n)return false;
     const funding=this.rentFunding;if(!funding)throw new Error('Managed rent funding is not configured');
     if(rent>funding.policy.maxRent)throw new Error('Position rent above sponsor policy');
-    const owner=new PublicKey(wallet);
+    const owner=new PublicKey(wallet),key=rentKey(wallet,identity),requestHash=hash(canonical({wallet,identity}));
     const client=await this.pool.connect();
     try{
-      // Keep the lock across reservation, broadcast and confirmation. The reservation
-      // commits before broadcast so a crash can never erase a transfer from the limits.
-      await client.query('SELECT pg_advisory_lock(173918, 3)');
-      let existing=await client.query('SELECT * FROM plot_managed_rent_grants WHERE user_id=$1 AND idempotency_key=$2',[userId,key]);
+      // Per wallet: /warm and prepare for the same wallet wait for each other, other wallets do not.
+      await client.query('SELECT pg_advisory_lock(hashtextextended($1,173918))',[wallet]);
+      let existing=await client.query('SELECT * FROM plot_managed_rent_grants WHERE idempotency_key=$1 AND wallet=$2',[key,wallet]);
       if(existing.rowCount){
         const row=existing.rows[0];
-        if(row.request_hash!==requestHash||row.wallet!==wallet)throw new Error('Idempotency conflict');
-        if(row.status==='confirmed')return;
+        if(row.request_hash!==requestHash)throw new Error('Idempotency conflict');
+        if(row.status==='confirmed')return true;
       }else{
         const [balance,floor]=await Promise.all([this.connection.getBalance(owner,'confirmed'),this.connection.getMinimumBalanceForRentExemption(0,'confirmed')]);
         const have=BigInt(balance),min=BigInt(floor),left=have-rent;
-        if(have>=rent&&(left===0n||left>=min))return;
+        if(have>=rent&&(left===0n||left>=min))return false;
         const grant=rent+min-have;
-        const usage=await client.query(`SELECT COALESCE(SUM(lamports),0)::text AS global,COALESCE(SUM(lamports) FILTER (WHERE user_id=$1),0)::text AS personal,
-          COUNT(*)::int AS grants_global,(COUNT(*) FILTER (WHERE user_id=$1))::int AS grants_personal FROM plot_managed_rent_grants`,[userId]);
-        const row=usage.rows[0];
-        if(BigInt(row.personal)+grant>funding.policy.maxPerUser||BigInt(row.global)+grant>funding.policy.maxGlobal||row.grants_personal+1>funding.policy.maxAccountsPerUser||row.grants_global+1>funding.policy.maxAccountsGlobal)throw new Error('Sponsor rent limit reached');
         const lifetime=await this.connection.getLatestBlockhash('confirmed');
         const transfer=new Transaction({feePayer:funding.payer.publicKey,recentBlockhash:lifetime.blockhash}).add(SystemProgram.transfer({fromPubkey:funding.payer.publicKey,toPubkey:owner,lamports:grant}));
         transfer.sign(funding.payer);
         const signature=bs58.encode(transfer.signature!);
-        existing=await client.query(`INSERT INTO plot_managed_rent_grants(user_id,wallet,lamports,signature,idempotency_key,request_hash,transaction_bytes,blockhash,last_valid_block_height,status)
-          VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,'reserved') RETURNING *`,[userId,wallet,grant.toString(),signature,key,requestHash,transfer.serialize().toString('base64'),lifetime.blockhash,lifetime.lastValidBlockHeight]);
+        // The global lock covers only the limit check and the reservation, which commits before broadcast so a
+        // crash can never erase a transfer from the limits. Broadcast and confirmation run under the wallet lock.
+        existing=await this.reserve(client,userId,grant,funding,[userId,wallet,grant.toString(),signature,key,requestHash,transfer.serialize().toString('base64'),lifetime.blockhash,lifetime.lastValidBlockHeight]);
       }
       const row=existing.rows[0];
       const found=await this.connection.getSignatureStatuses([row.signature],{searchTransactionHistory:true});
@@ -178,10 +205,29 @@ export class ManagedIntents {
         if(confirmed.value.err)throw new Error('Rent top-up failed');
       }
       await client.query("UPDATE plot_managed_rent_grants SET status='confirmed' WHERE signature=$1",[row.signature]);
+      return true;
     }finally{
-      await client.query('SELECT pg_advisory_unlock(173918, 3)').catch(()=>{});
+      await client.query('SELECT pg_advisory_unlock(hashtextextended($1,173918))',[wallet]).catch(()=>{});
       client.release();
     }
+  }
+  private async reserve(client:import('pg').PoolClient,userId:string,grant:bigint,funding:ManagedRentFunding,values:unknown[]){
+    await client.query('BEGIN');
+    try{
+      await client.query('SELECT pg_advisory_xact_lock(173918, 3)');
+      const window=`${Math.max(1,Math.floor((funding.windowMs??86_400_000)/1000))} seconds`;
+      const usage=await client.query(`SELECT COALESCE(SUM(lamports) FILTER (WHERE created_at>now()-$2::interval),0)::text AS global,
+        COALESCE(SUM(lamports) FILTER (WHERE user_id=$1 AND created_at>now()-$2::interval),0)::text AS personal,
+        (COUNT(*) FILTER (WHERE created_at>now()-$2::interval))::int AS grants_global,
+        (COUNT(*) FILTER (WHERE user_id=$1 AND created_at>now()-$2::interval))::int AS grants_personal,
+        COALESCE(SUM(lamports),0)::text AS total FROM plot_managed_rent_grants`,[userId,window]);
+      const row=usage.rows[0],policy=funding.policy,total=funding.maxTotal??policy.maxGlobal;
+      if(BigInt(row.personal)+grant>policy.maxPerUser||BigInt(row.global)+grant>policy.maxGlobal||row.grants_personal+1>policy.maxAccountsPerUser||row.grants_global+1>policy.maxAccountsGlobal||BigInt(row.total??'0')+grant>total)throw new Error('Sponsor rent limit reached');
+      const inserted=await client.query(`INSERT INTO plot_managed_rent_grants(user_id,wallet,lamports,signature,idempotency_key,request_hash,transaction_bytes,blockhash,last_valid_block_height,status)
+        VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,'reserved') RETURNING *`,values);
+      await client.query('COMMIT');
+      return inserted;
+    }catch(error){await client.query('ROLLBACK').catch(()=>{});throw error;}
   }
   private async locked<T>(work:(client:import('pg').PoolClient)=>Promise<T>):Promise<T>{
     const client=await this.pool.connect();

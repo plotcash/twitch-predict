@@ -123,7 +123,7 @@ El tema se elige con `?theme=` (`appThemes` en `mobile-app-data.ts`). **Ember es
 
 Orden fijo, de arriba a abajo:
 
-1. **Cabecera** (`.phone-market-top`): avatar con inicial + `@canal` · código `#id` (si existe) · estado (`• Open`, `Closed`, `Betting open`, `Resolved`…).
+1. **Cabecera** (`MarketHead`): avatar con inicial + `@canal` · código `#id` (si existe) · estado (`• Open`, `Closed`, `Betting open`, `Resolved`…).
 2. **Pregunta** (`h2`, enlace al detalle).
 3. **Meta** (`.phone-market-meta`): `3,200 pts at stake` · `18 people`.
 4. **Reparto** (`.phone-pool-split`): barra de 5 px, verde | rojo.
@@ -133,7 +133,9 @@ Orden fijo, de arriba a abajo:
 
 La tarjeta entera es clickeable hacia el detalle; los botones internos frenan la propagación del click.
 
-### Sheet de acción (`BetSheet`, `IncentiveSheet`)
+### Sheet de acción (`Sheet`, `BetSheet`, `AmountField`)
+
+Toda hoja usa `Sheet` (cabecera, cerrar de 44 px, `Escape` salvo mientras se envía; la × siempre cierra) y todo monto usa `AmountField` (monto grande, montos rápidos, saldo).
 
 1. Cabecera: título (nombre de la opción o de la acción) + botón cerrar de 44 px.
 2. Contexto en una línea (pregunta del mercado).
@@ -158,7 +160,7 @@ Todos: mínimo **44 × 44 px**, estado `:focus-visible` con contorno de 2 px y `
 
 Header de vidrio con wordmark y saldo (`9,750 pts`); pestañas "My bets / My profile" con un indicador de 2 px en el color de acento. Debajo del buscador van las pestañas de feed ("Active / My bets"), con el mismo indicador.
 
-### Estados de lista
+### Estados de lista (`LoadingState`, `EmptyState`, `ErrorState` en `components/list-state.tsx`)
 
 - **Cargando:** `Loader2` girando + "Loading…" (`role="status"`).
 - **Vacío:** icono de 24 px + una frase + acción si corresponde (`.phone-empty`).

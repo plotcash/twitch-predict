@@ -12,9 +12,10 @@ import {PlotMarketCard} from './components/plot-market-card.js';
 import {PlotResolutionCard} from './components/plot-resolution-card.js';
 import {PhoneGlass as Glass} from './components/phone-glass.js';
 import {Button} from './components/button.js';
-import {plotEstimate} from '../plot/plot-estimate.js';
+import {BetSheet} from './components/bet-sheet.js';
+import {EmptyState,ErrorState,LoadingState} from './components/list-state.js';
 import {plotChannelMatches} from '../plot/plot-read-client.js';
-import {decimalAmount,formatAssetAmount,parseAssetAmount,plotAsset} from '../markets/amount.js';
+import {formatAssetAmount,plotAsset} from '../markets/amount.js';
 import {useMarketProvider} from './use-market-provider.js';
 import {prefetchingFetch} from './lib/markets-prefetch.js';
 import {poll} from './lib/poll.js';
@@ -58,8 +59,8 @@ export function PlotMarketExperience({wallet,canBet,managed,onAccount,initialQue
  const controller=useMemo(()=>controllerFor(wallet),[wallet]);
  const [snapshot,setSnapshot]=useState<PlotControllerSnapshot>(()=>controller.snapshot());
  const [attempt,setAttempt]=useState(0),[error,setError]=useState(''),[loadError,setLoadError]=useState(''),[busy,setBusy]=useState(false),[query,setQueryState]=useState(initialQuery),[tab,setTab]=useState<'active'|'own'>('active');
- const [selection,setSelection]=useState<{marketId:string;optionId:string}|null>(null),[amount,setAmount]=useState('');
- const working=useRef(false),loaded=useRef(false),dialog=useRef<HTMLDialogElement>(null);
+ const [selection,setSelection]=useState<{marketId:string;optionId:string}|null>(null);
+ const working=useRef(false),loaded=useRef(false);
  const setQuery=(value:string)=>{setQueryState(value);onQuery?.(value);};
  // Reads start right away; the same session gains its signer once the wallet is ready.
  const canSign=!!managedClient||!!signer;
@@ -71,7 +72,6 @@ export function PlotMarketExperience({wallet,canBet,managed,onAccount,initialQue
    .then(result=>{if(active)setSnapshot(result);}).catch(()=>{if(active)setError('Could not connect your account.');});
   return()=>{active=false;};
  },[controller,wallet,canSign,attempt]);
- useEffect(()=>{if(selection&&dialog.current&&!dialog.current.open)dialog.current.showModal();},[selection]);
  // Only a signed operation blocks new bets; it is confirmed in the background, never by the user.
  const pending=intentPending(snapshot.intent);
  const refresh=async()=>{const result=await controller.refresh();setSnapshot(result);setLoadError('');};
@@ -117,10 +117,11 @@ export function PlotMarketExperience({wallet,canBet,managed,onAccount,initialQue
    if(!intentPending(intent)||!intent.signature)setError(e instanceof Error?e.message:'Could not complete the operation.');
   }finally{working.current=false;setBusy(false);}
  };
- const execute=()=>{if(!selection)return;void run(async()=>{try{
-  await controller.preparePrediction({marketId:selection.marketId,optionId:selection.optionId,amount:parseAssetAmount(amount,asset.decimals)?.toString()??''});
+ const selected=selection?snapshot.markets.find(m=>m.id===selection.marketId):undefined;
+ const placeBet=(amount:string)=>{if(!selection)return;void run(async()=>{try{
+  await controller.preparePrediction({...selection,amount});
   // Signed: the bet is on its way, so the sheet closes and the card shows it as pending, not as placed.
-  setSnapshot(await controller.signAndSubmitIntent(signed=>{setSnapshot(signed);setSelection(null);setAmount('');}));
+  setSnapshot(await controller.signAndSubmitIntent(signed=>{setSnapshot(signed);setSelection(null);}));
  }finally{setSelection(null);}});};
  const claim=(marketId:string)=>void run(async()=>{await controller.prepareClaim({marketId});setSnapshot(await controller.signAndSubmitIntent(setSnapshot));});
  const pendingBet=pending&&snapshot.intent?.request.operation==='place_prediction'?snapshot.intent.request.parameters:null;
@@ -130,24 +131,24 @@ export function PlotMarketExperience({wallet,canBet,managed,onAccount,initialQue
   <div className="phone-search-wrap"><Glass className="phone-search"><Search size={18}/><input aria-label="Search streamers" placeholder="Search streamers" value={query} onChange={e=>setQuery(e.target.value)}/></Glass></div>
   <div className="phone-feed-tabs" role="group" aria-label="View bets"><button type="button" aria-pressed={tab==='active'} onClick={()=>setTab('active')}>Active</button><button type="button" aria-pressed={tab==='own'} onClick={()=>setTab('own')}>My bets</button></div>
   {snapshot.wallet&&snapshot.readOnly&&canBet&&!canSign&&<WalletNotice kind={managedSession?'managed':'phantom'} managed={managed}/>}
-  {(error||loadError)&&<div className="phone-error" role="alert">{error||loadError}<button type="button" onClick={()=>{if(!snapshot.wallet)setAttempt(attempt+1);void run(refresh);}}>Retry</button></div>}
-  {tab==='active'?<div className="phone-feed">{pending&&!liveMarkets.some(m=>m.marketIdentity===pendingBet?.marketIdentity)&&<p className="phone-feedback" role="status">Confirming your last transaction…</p>}{liveMarkets.map(m=><PlotMarketCard key={m.id} market={m} asset={asset} enabled={canBet&&!snapshot.readOnly&&!busy&&!pending&&predictionAvailable(snapshot.account,m)} chosenOutcome={snapshot.account?.positions.find(p=>p.marketId===m.id)?.optionId} chosenStake={snapshot.account?.positions.find(p=>p.marketId===m.id)?.stake} onChoose={optionId=>{setSelection({marketId:m.id,optionId});setAmount('');controller.warmPrediction(m.id);}}>{pendingBet?.marketIdentity===m.marketIdentity&&<p className="phone-feedback" role="status">Confirming your bet: {format(pendingBet.amount??'0')} {asset.symbol} on {m.options.find(o=>o.optionIndex===pendingBet.option)?.label??'your option'}…</p>}</PlotMarketCard>)}{snapshot.wallet&&!liveMarkets.length&&!error&&!loadError&&(query?<div className="phone-empty"><p>No open markets for “{query}”.</p><Button type="button" variant="secondary" onClick={()=>setQuery('')}>See all markets</Button></div>:<p className="phone-empty">No markets available.</p>)}</div>:<div className="phone-bets">{snapshot.account?.positions.map(position=>{const market=snapshot.markets.find(m=>m.id===position.marketId);return market?<PlotResolutionCard key={position.marketId} market={market} asset={asset} network={config?.network} account={snapshot.account} position={position} busy={busy||snapshot.readOnly} pending={!!pending} onClaim={()=>claim(position.marketId)}/>:null;})}{!snapshot.account?.positions.length&&<p className="phone-empty" role="status">{snapshot.account?'No bets yet.':loadError?'We could not load your bets.':'Loading your bets…'}</p>}</div>}
-  {selection&&(()=>{const market=snapshot.markets.find(m=>m.id===selection.marketId);const optionIndex=market?.options.findIndex(o=>o.id===selection.optionId)??-1;const label=market?.options[optionIndex]?.label??selection.optionId;const balance=accountFinalized(snapshot.account)?BigInt(snapshot.account.balance):null;const value=parseAssetAmount(amount,asset.decimals)??0n;const overBalance=balance!==null&&value>balance;const tone=optionIndex<0?'neutral':optionIndex===0?'positive':'negative';const position=snapshot.account?.positions.find(p=>p.marketId===selection.marketId&&p.optionId===selection.optionId);const existing=position?BigInt(position.stake):0n;const estimate=market&&value>0n&&!overBalance?plotEstimate(market,selection.optionId,value.toString(),existing.toString()):null;const feePct=market&&market.treasuryBps!==null&&market.streamerBps!==null?(market.treasuryBps+market.streamerBps)/100:null;
-   return <dialog ref={dialog} aria-label="Confirm bet" className="phone-bet-sheet" data-choice-tone={tone} onCancel={e=>{e.preventDefault();if(!busy)setSelection(null);}}><form onSubmit={e=>{e.preventDefault();execute();}}>
-    <div className="phone-sheet-head"><h2>Your bet</h2><button type="button" className="phone-icon-button" aria-label="Close bet" onClick={()=>setSelection(null)}>×</button></div>
-    <p>{market?.title?<>{market.title} · </>:null}<strong className="phone-bet-choice">{label}</strong></p>
-    <label className="phone-amount-big"><input inputMode={asset.decimals?"decimal":"numeric"} maxLength={50} required placeholder="0" aria-label={`${asset.symbol} to bet`} aria-describedby="phone-amount-hint" value={amount} onChange={e=>setAmount(e.target.value)}/><span>{asset.symbol}</span></label>
-    <p id="phone-amount-hint" className="phone-amount-hint">Tap to enter an amount{balance!==null?<> · Balance {format(balance)} {asset.symbol}</>:null}</p>
-    <div className="phone-quick phone-quick-4" role="group" aria-label="Quick amounts">{(['10','50','100'] as const).map(v=><button key={v} type="button" aria-pressed={amount===v} disabled={balance!==null&&(parseAssetAmount(v,asset.decimals)??0n)>balance} onClick={()=>setAmount(v)}>{v}</button>)}<button type="button" aria-pressed={balance!==null&&balance>0n&&amount===decimalAmount(balance,asset.decimals)} disabled={!balance} onClick={()=>balance&&setAmount(decimalAmount(balance,asset.decimals))}>Max</button></div>
-    {estimate&&<div className="phone-bet-estimate" aria-live="polite">
-     <div><span>Your bet</span><b>{format(value.toString())} {asset.symbol}{existing>0n&&<small> · position {format((existing+value).toString())} {asset.symbol}</small>}</b></div>
-     <div><span>If {label} wins, you get</span><b className="phone-estimate-win">{format(estimate.payout)} {asset.symbol} <small>({BigInt(estimate.net)>=0n?'+':'−'}{format((BigInt(estimate.net)<0n?-BigInt(estimate.net):BigInt(estimate.net)).toString())} net)</small></b></div>
-     <div><span>If {label} loses</span><b className="phone-estimate-loss">−{format((existing+value).toString())} {asset.symbol}</b></div>
-     <small>Estimate from the current pool{feePct!==null?`, after ${feePct}% fees`:''}. It changes as others bet.</small>
-    </div>}
-    {overBalance&&<p role="alert">Exceeds your balance of {format(balance!)} {asset.symbol}.</p>}
-    <Button type="submit" className="phone-confirm" tone={tone} disabled={busy||!!pending||!accountFinalized(snapshot.account)||value<1n||overBalance}><span>Confirm bet</span>{value>0n&&!overBalance&&<span>{format(value)} {asset.symbol}</span>}</Button>
-   </form></dialog>;})()}
+  {(error||loadError)&&<ErrorState onRetry={()=>{if(!snapshot.wallet)setAttempt(attempt+1);void run(refresh);}}>{error||loadError}</ErrorState>}
+  {tab==='active'?<div className="phone-feed">
+   {pending&&!liveMarkets.some(m=>m.marketIdentity===pendingBet?.marketIdentity)&&<p className="phone-feedback" role="status">Confirming your last transaction…</p>}
+   {liveMarkets.map(m=>{
+    const position=snapshot.account?.positions.find(p=>p.marketId===m.id);
+    return <PlotMarketCard key={m.id} market={m} asset={asset} enabled={canBet&&!snapshot.readOnly&&!busy&&!pending&&predictionAvailable(snapshot.account,m)} chosenOutcome={position?.optionId} chosenStake={position?.stake} onChoose={optionId=>{setSelection({marketId:m.id,optionId});controller.warmPrediction(m.id);}}>
+     {pendingBet?.marketIdentity===m.marketIdentity&&<p className="phone-feedback" role="status">Confirming your bet: {format(pendingBet.amount??'0')} {asset.symbol} on {m.options.find(o=>o.optionIndex===pendingBet.option)?.label??'your option'}…</p>}
+    </PlotMarketCard>;
+   })}
+   {snapshot.wallet&&!liveMarkets.length&&!error&&!loadError&&(query?<EmptyState action={<Button type="button" variant="secondary" onClick={()=>setQuery('')}>See all markets</Button>}>No open markets for “{query}”.</EmptyState>:<EmptyState>No markets available.</EmptyState>)}
+  </div>:<div className="phone-bets">
+   {snapshot.account?.positions.map(position=>{
+    const market=snapshot.markets.find(m=>m.id===position.marketId);
+    return market&&<PlotResolutionCard key={position.marketId} market={market} asset={asset} network={config?.network} account={snapshot.account} position={position} busy={busy||snapshot.readOnly} pending={pending} onClaim={()=>claim(position.marketId)}/>;
+   })}
+   {!snapshot.account?.positions.length&&(snapshot.account||loadError?<EmptyState>{snapshot.account?'No bets yet.':'We could not load your bets.'}</EmptyState>:<LoadingState>Loading your bets…</LoadingState>)}
+  </div>}
+  {selection&&selected&&<BetSheet key={`${selection.marketId}:${selection.optionId}`} market={selected} optionId={selection.optionId} asset={asset} balance={accountFinalized(snapshot.account)?BigInt(snapshot.account.balance):null} stake={BigInt(snapshot.account?.positions.find(p=>p.marketId===selection.marketId&&p.optionId===selection.optionId)?.stake??'0')} busy={busy} blocked={pending} onClose={()=>setSelection(null)} onConfirm={placeBet}/>}
   {snapshot.account?.positions.some(p=>{const m=snapshot.markets.find(x=>x.id===p.marketId);return m&&claimAvailable(snapshot.account,m);})&&tab==='active'&&<p role="status">You have payouts to claim in My bets.</p>}
  </>;
 }

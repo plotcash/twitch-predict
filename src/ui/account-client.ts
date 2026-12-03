@@ -7,5 +7,7 @@ export function createAccountClient(base:string,storage:{get():Promise<string|nu
   const data=await response.json();if(!response.ok)throw Object.assign(new Error(data.error||`HTTP ${response.status}`),{status:response.status});return data;
  };
  const ensure=async()=>{const token=await storage.get();if(!token)throw Object.assign(new Error('Sign in to continue.'),{status:401});return token;};
- return {request,authRequest:async<T=unknown>(path:string,body?:unknown)=>request<T>(path,body,await ensure()),me:async()=>{try{return sampleProfile(await request<AccountProfile>('/api/account/me',undefined,await ensure()));}catch(error){if((error as {status?:number}).status===401)await storage.clear?.();throw error;}}};
+ return {request,authRequest:async<T=unknown>(path:string,body?:unknown)=>request<T>(path,body,await ensure()),me:async()=>{const token=await ensure();try{return sampleProfile(await request<AccountProfile>('/api/account/me',undefined,token));}catch(error){
+  // A late rejection of an old session must not sign out the one that replaced it.
+  if((error as {status?:number}).status===401&&await storage.get()===token)await storage.clear?.();throw error;}}};
 }

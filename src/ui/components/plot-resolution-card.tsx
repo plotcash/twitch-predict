@@ -17,7 +17,6 @@ export function PlotResolutionCard({
  position,
  busy,
  pending,
- onDetail,
  onClaim,
 }:{
  market:PlotReadMarket;
@@ -27,7 +26,6 @@ export function PlotResolutionCard({
  position:PlotPosition;
  busy:boolean;
  pending:boolean;
- onDetail?:()=>void;
  onClaim:()=>void;
 }){
  const format=(value:bigint|string)=>formatAssetAmount(value,asset);
@@ -65,19 +63,19 @@ export function PlotResolutionCard({
   :canceled
    ?'Bet refunded · No gain or loss'
    :net!>0n
-    ?'Net profit personal'
+    ?'Your net profit'
     :net!<0n
-     ?'Net loss personal'
+     ?'Your net loss'
      :'No gain or loss';
  const personalTone=payout!==null&&!canceled?(net!>0n?'positive':net!<0n?'negative':'neutral'):'neutral';
 
- return <article className={`plot-resolution count${onDetail?' resolution-clickable':''}`} data-state={state} aria-label={`Resolution of ${title}`}>
+ return <article className="plot-resolution count" data-state={state} aria-label={`Resolution of ${title}`}>
   <div className="resolution-content">
    <div className="resolution-meta">
     <span>@{plotChannelLabel(market)}</span>
     <span><ShieldCheck size={13} aria-hidden="true"/>{canceled?'Canceled · Refund':network==='devnet'?'Resolved on Devnet':'Resolved'}</span>
    </div>
-   <h3>{onDetail?<a className="resolution-market-link" href={`?market=${encodeURIComponent(market.id)}`} onClick={event=>{if(!event.metaKey&&!event.ctrlKey&&!event.shiftKey&&!event.altKey&&event.button===0){event.preventDefault();onDetail();}}}>{title}</a>:title}</h3>
+   <h3>{title}</h3>
    <div className="resolution-outcomes" aria-label="Market result">
     {market.options.map(option=>{
      const label=option.label??option.id;
@@ -98,7 +96,7 @@ export function PlotResolutionCard({
       <span className="resolution-net-unit">{asset.symbol}</span>
      </p>
     ):(
-     <p className="resolution-caption">Payout and net: confirming lectura finalizada.</p>
+     <p className="resolution-caption">Confirming your payout on Solana…</p>
     )}
    </section>
    <dl className="resolution-receipt" style={{display:'grid',gridTemplateColumns:'1fr auto',gap:'8px 16px'}}>
@@ -111,9 +109,6 @@ export function PlotResolutionCard({
     <dt>Streamer / treasury fee</dt>
     <dd>{market.streamerFee===null||market.treasuryFee===null?'Confirming':`${format(market.streamerFee)} ${asset.symbol} / ${format(market.treasuryFee)} ${asset.symbol}`}</dd>
    </dl>
-   <p className="resolution-caption" style={{marginTop:10}}>
-    Your choice: {chosenLabel} · Bet: {format(position.stake)} {asset.symbol} · {payout===null||net===null?'Payout and net: confirming':`Total payout: ${format(payout)} ${asset.symbol} · Net: ${signed(payout-stake)} ${asset.symbol}`}
-   </p>
    <Button
     type="button"
     className="points-claim"

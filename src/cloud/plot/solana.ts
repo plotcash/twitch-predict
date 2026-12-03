@@ -83,12 +83,13 @@ export class SolanaPlotAdapter implements PlotChain,ReconciledPlotMarketChain {
  }
  private many(addresses:PublicKey[]){return this.transport.accounts?this.transport.accounts(addresses):Promise.all(addresses.map(address=>this.transport.account(address)));}
  async exists(broadcaster:string,prediction:string){
-  await this.assertConfig();const binding=await this.config.binding(broadcaster,prediction);
+  // Observation only: a command re-checks the config itself before it is sent.
+  await this.assertConfigForRead();const binding=await this.config.binding(broadcaster,prediction);
   if(binding.identity!==twitchMarketHash(broadcaster,prediction))throw new Error('Market identity mapping mismatch');
-  const data=checkedAccount(await this.transport.account(plotAddresses(this.config.program).market(binding.identity)),this.config.program,'Market',449);
-  if(!data)return false;
+  const account=await this.transport.account(plotAddresses(this.config.program).market(binding.identity));
+  if(!checkedAccount(account,this.config.program,'Market',449))return false;
   // An existing PDA must be fully validated before it can be acted upon.
-  await this.market(broadcaster,prediction);return true;
+  this.parseMarket(binding,account);return true;
  }
  async create(input:{broadcaster:string;prediction:string;outcomes:string[];close:number;timeout:number;wallet:string}){
   await this.assertConfig();const binding=await this.config.binding(input.broadcaster,input.prediction);
@@ -97,7 +98,7 @@ export class SolanaPlotAdapter implements PlotChain,ReconciledPlotMarketChain {
   return this.transport.send(createMarketInstruction({program:this.config.program,operator:this.config.resolver,identity:binding.identity,options,close:input.close,timeout:input.timeout,streamer:new PublicKey(input.wallet)}),'resolver');
  }
  async read(broadcaster:string,prediction:string):Promise<ChainMarketState>{
-  const m=await this.market(broadcaster,prediction),phase=(['open','locked','resolved','canceled'] as const)[m.state];
+  const m=await this.market(broadcaster,prediction,true),phase=(['open','locked','resolved','canceled'] as const)[m.state];
   const hashValue=m.data.subarray(105+m.winner*32,137+m.winner*32).toString('hex');
   const winner=Object.entries(m.binding.optionHashes).find(([,value])=>value===hashValue)?.[0];
   if(phase==='resolved'&&!winner)throw new Error('Winner mapping missing');return {phase,pool:m.data.readBigUInt64LE(362),...(phase==='resolved'?{winner}: {})};

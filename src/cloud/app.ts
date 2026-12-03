@@ -19,7 +19,7 @@ import {cloudConfig} from './config.js';
 import {providerRouter} from './provider-router.js';
 import type {MarketProvider} from '../markets/provider.js';
 import {EventSubAdapter} from './plot/twitch-adapter.js';
-import {TwitchProjection} from './plot/twitch.js';
+import {TwitchProjection,advanceTwitchMarket} from './plot/twitch.js';
 export function cloudApp(documents:Database,env:NodeJS.ProcessEnv=process.env,plot?:MarketProvider){
  const config=cloudConfig(env),app=express(),channelSearch=new TwitchChannelSearch(),accounts=new Accounts(documents);app.disable('x-powered-by');app.set('trust proxy',false);
  // Built once per app: the verifier caches Crossmint's JWKS across requests.
@@ -178,19 +178,27 @@ export function cloudApp(documents:Database,env:NodeJS.ProcessEnv=process.env,pl
  app.get(['/api/account/me','/api/points/me'],route(async(req,res)=>res.json(await accounts.me(bearer(req)))));
  if(plot){
   const projection=new TwitchProjection(documents.pool,documents.namespace);
+  // Send the market's next chain operation within the request instead of waiting for the worker's next cycle.
+  // A failure or a slow RPC only falls back to the worker, which retries from the same durable reservation.
+  const advance=async(broadcaster:string,prediction:string)=>{
+   let timer:NodeJS.Timeout|undefined;
+   try{return await Promise.race([advanceTwitchMarket(documents.pool,documents.namespace,plot.lifecycle,broadcaster,prediction),new Promise<'waiting'>(resolve=>{timer=setTimeout(()=>resolve('waiting'),10_000);})]);}
+   catch{console.error('PLOT market advance unavailable; the worker retries');return 'waiting' as const;}
+   finally{clearTimeout(timer);}
+  };
   const streamer=async(req:express.Request,res:express.Response)=>{const {points}=context(res),me=await points.me(bearer(req));if(!me.wallet||!me.twitch||(await points.streamerChannel(me.twitch.id))?.id!==me.twitch.id)throw new Error('A streamer account linked to Twitch and a wallet is required');return me as typeof me&{wallet:string;twitch:NonNullable<typeof me.twitch>};};
   app.post('/api/plot/manage/create',route(async(req,res)=>{
    const me=await streamer(req,res),i=z.object({title:z.string().trim().min(1).max(140),options:z.array(z.string().trim().min(1).max(60)).min(2).max(6),durationSeconds:z.number().int().min(30).max(86400),intentId:z.string().min(8).max(120)}).strict().parse(req.body);
    const prediction='plot-'+createHash('sha256').update(JSON.stringify([me.id,i.intentId])).digest('hex'),outcomes=i.options.map((_,n)=>String(n)),labels=Object.fromEntries(outcomes.map((id,n)=>[id,i.options[n]]));
    const previous=await documents.pool.query('SELECT closes_at,timeout_at FROM plot_private.plot_twitch_markets WHERE namespace=$1 AND broadcaster=$2 AND prediction=$3',[documents.namespace,me.twitch.id,prediction]);
    const close=previous.rows[0]?.closes_at??new Date(Date.now()+i.durationSeconds*1000),timeout=previous.rows[0]?.timeout_at??new Date(close.getTime()+86400000);
-   await projection.register(me,{broadcaster:me.twitch.id,prediction,outcomes,closesAt:close.toISOString(),timeoutAt:timeout.toISOString(),title:i.title,labels});res.status(201).json({id:prediction,status:'pending_chain'});
+   await projection.register(me,{broadcaster:me.twitch.id,prediction,outcomes,closesAt:close.toISOString(),timeoutAt:timeout.toISOString(),title:i.title,labels});res.status(201).json({id:prediction,status:'pending_chain',chain:await advance(me.twitch.id,prediction)});
   }));
   app.post('/api/plot/manage/action',route(async(req,res)=>{
    const me=await streamer(req,res),i=z.object({prediction:z.string().regex(/^plot-[a-f0-9]{64}$/),action:z.enum(['lock','resolve','cancel']),winner:z.string().max(128).optional(),requestId:z.string().uuid()}).strict().parse(req.body);
    const market=await documents.pool.query('SELECT wallet,phase,outcomes FROM plot_private.plot_twitch_markets WHERE namespace=$1 AND broadcaster=$2 AND prediction=$3',[documents.namespace,me.twitch.id,i.prediction]);
    const m=market.rows[0];if(!m||m.wallet!==me.wallet)throw new Error('Market not allowed');if(i.action==='resolve'&&(m.phase!=='locked'||!i.winner||!m.outcomes.includes(i.winner)))throw new Error('Close the market and pick a valid option');
-   await projection.ingest({id:`streamer:${me.id}:${i.requestId}`,broadcaster:me.twitch.id,prediction:i.prediction,kind:i.action,...(i.action==='resolve'?{winner:i.winner}:{}),source:'streamer'});res.json({status:'pending_chain'});
+   await projection.ingest({id:`streamer:${me.id}:${i.requestId}`,broadcaster:me.twitch.id,prediction:i.prediction,kind:i.action,...(i.action==='resolve'?{winner:i.winner}:{}),source:'streamer'});res.json({status:'pending_chain',chain:await advance(me.twitch.id,i.prediction)});
   }));
  }
  app.get('/api/channels',route(async(_req,res)=>res.json({channels:await accounts.channels(),details:[],sourceError:null})));

@@ -57,3 +57,46 @@ test('streamer creates and resolves only their own PLOT market in PostgreSQL',sq
   await new Promise<void>(r=>server.close(()=>r()));
  }
 }));
+
+test('creating and closing a market sends the chain operation within the request, without the worker',sqlOptions,()=>withDatabase(async(docs,points)=>{
+ const owner=await points.walletLogin('owner-wallet');
+ await points.linkTwitch(owner.token,{id:'123',login:'streamer',displayName:'Streamer',linkedAt:new Date().toISOString()});
+ await docs.pool.query('INSERT INTO plot_private.identity_roles(namespace,account_id,is_streamer) VALUES($1,$2,true)',[docs.namespace,(await points.me(owner.token)).id]);
+ const sent:string[]=[];let created=false,phase:'open'|'locked'='open';
+ const plot=fixtureProvider({lifecycle:{exists:async()=>created,create:async()=>{sent.push('create');created=true;return 'sig-create';},read:async()=>({phase,pool:10n}),lock:async()=>{sent.push('lock');phase='locked';return 'sig-lock';},resolve:async()=>{sent.push('resolve');},cancel:async()=>{sent.push('cancel');}}});
+ const app=cloudApp(docs,{AUTH_ORIGIN:'https://plot.example',DATABASE_URL:database,PLOT_NAMESPACE:docs.namespace,PLOT_ONCHAIN_ENABLED:'true',PLOT_ONCHAIN_TWITCH_ENABLED:'true',PLOT_TWITCH_EVENTSUB_SECRET:'streamer-test-secret-only'},plot);
+ const server=app.listen(0,'127.0.0.1');
+ await new Promise<void>(r=>server.once('listening',r));const base=`http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+ const post=(path:string,body:object)=>fetch(base+path,{method:'POST',headers:{authorization:`Bearer ${owner.token}`,'content-type':'application/json'},body:JSON.stringify(body)});
+ try{
+  const create=await post('/api/plot/manage/create',{title:'¿Gana?',options:['Sí','No'],durationSeconds:600,intentId:randomUUID()});
+  assert.equal(create.status,201);const market=await create.json();
+  assert.equal(market.chain,'submitted');assert.deepEqual(sent,['create']);
+  const lock=await post('/api/plot/manage/action',{prediction:market.id,action:'lock',requestId:randomUUID()});
+  assert.equal(lock.status,200);assert.equal((await lock.json()).chain,'submitted');assert.deepEqual(sent,['create','lock']);
+  // Picking the winner before the close time is recorded; the program only resolves once the betting window ends.
+  const resolve=await post('/api/plot/manage/action',{prediction:market.id,action:'resolve',winner:'0',requestId:randomUUID()});
+  assert.equal((await resolve.json()).chain,'waiting');assert.deepEqual(sent,['create','lock']);
+  const {rows}=await docs.pool.query('SELECT operation,signature FROM plot_private.plot_chain_commands WHERE namespace=$1 ORDER BY operation',[docs.namespace]);
+  assert.deepEqual(rows,[{operation:'create',signature:'sig-create'},{operation:'lock',signature:'sig-lock'}]);
+ }finally{
+  await new Promise<void>(r=>server.close(()=>r()));
+ }
+}));
+
+test('a failing chain still records the streamer action and leaves it to the worker',sqlOptions,()=>withDatabase(async(docs,points)=>{
+ const owner=await points.walletLogin('owner-wallet');
+ await points.linkTwitch(owner.token,{id:'123',login:'streamer',displayName:'Streamer',linkedAt:new Date().toISOString()});
+ await docs.pool.query('INSERT INTO plot_private.identity_roles(namespace,account_id,is_streamer) VALUES($1,$2,true)',[docs.namespace,(await points.me(owner.token)).id]);
+ const plot=fixtureProvider({lifecycle:{exists:async()=>{throw new Error('RPC down');},create:async()=>'sig',read:async()=>({phase:'open' as const}),lock:async()=>{},resolve:async()=>{},cancel:async()=>{}}});
+ const app=cloudApp(docs,{AUTH_ORIGIN:'https://plot.example',DATABASE_URL:database,PLOT_NAMESPACE:docs.namespace,PLOT_ONCHAIN_ENABLED:'true',PLOT_ONCHAIN_TWITCH_ENABLED:'true',PLOT_TWITCH_EVENTSUB_SECRET:'streamer-test-secret-only'},plot);
+ const server=app.listen(0,'127.0.0.1');
+ await new Promise<void>(r=>server.once('listening',r));const base=`http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+ try{
+  const create=await fetch(base+'/api/plot/manage/create',{method:'POST',headers:{authorization:`Bearer ${owner.token}`,'content-type':'application/json'},body:JSON.stringify({title:'¿Gana?',options:['Sí','No'],durationSeconds:600,intentId:randomUUID()})});
+  assert.equal(create.status,201);assert.equal((await create.json()).chain,'waiting');
+  const {rows}=await docs.pool.query('SELECT count(*)::int n FROM plot_private.plot_twitch_markets WHERE namespace=$1',[docs.namespace]);assert.equal(rows[0].n,1);
+ }finally{
+  await new Promise<void>(r=>server.close(()=>r()));
+ }
+}));

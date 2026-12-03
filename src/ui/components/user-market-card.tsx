@@ -1,13 +1,11 @@
-import {useState,useRef,useEffect,useId,type FormEvent} from 'react';
-import {ChevronDown,ArrowUpRight,X,Check} from 'lucide-react';
-import {hasPointsIdentity} from '../../points-identity.js';
-import {AuthGate} from './auth-gate.js';
+import {useState} from 'react';
+import {ChevronDown,ArrowUpRight,Check} from 'lucide-react';
 import {StreamerMarketState} from './streamer-market-state.js';
 import {Button} from './button.js';
 import {marketHref,navigateMarket} from './market-navigation.js';
 import {PhoneGlass as Glass} from './phone-glass.js';
 import {number} from '../account-client.js';
-import type {AppMarket,AppAccount,AppTheme} from '../mobile-app-data.js';
+import type {AppMarket,AppTheme} from '../mobile-app-data.js';
 export type Selection={market:AppMarket;outcome:string};
 export function UserMarketCard({market,theme,chosenOutcome,chosenStake=0,onChoose,onDetail,management=false,children}:{market:AppMarket;theme:AppTheme;chosenOutcome?:string;chosenStake?:number;onDetail:()=>void;onChoose:(selection:Selection)=>void;management?:boolean;children?:React.ReactNode}){
  const locked=management?(market.phase!=='locked'||market.source!=='plot'):!market.canBet;const [expanded,setExpanded]=useState(false),[hovered,setHovered]=useState<string>(),[focused,setFocused]=useState<string>();
@@ -23,10 +21,4 @@ export function UserMarketCard({market,theme,chosenOutcome,chosenStake=0,onChoos
  {children}
  {theme==='pearl'&&<button className="phone-market-detail" aria-expanded={expanded} onClick={()=>setExpanded(!expanded)}>{number(market.totalPoints)} pts<ChevronDown size={14}/></button>}{expanded&&<p className="phone-card-detail">{number(market.participants)} people · {number(market.totalBets)} apuestas</p>}
  </Glass>;
-}
-export function BetSheet({selection,account,demo,theme,onClose,onBet}:{selection:Selection;account?:AppAccount;demo:boolean;theme:AppTheme;onClose:()=>void;onBet:(market:AppMarket,outcome:string,amount:number,id:string)=>Promise<void>}){
- const dialog=useRef<HTMLDialogElement>(null),busyLock=useRef(false),requestId=useRef(crypto.randomUUID());const [amount,setAmount]=useState('100'),[busy,setBusy]=useState(false),[error,setError]=useState('');const titleId=useId();const tone=theme==='ember'?(selection.market.outcomes.findIndex(o=>o.id===selection.outcome)===0?'positive':'negative'):'neutral';
- useEffect(()=>{const node=dialog.current;node?.showModal();return()=>node?.close();},[]);
- const submit=async(event:FormEvent)=>{event.preventDefault();if(busyLock.current)return;const value=Number(amount);if(!Number.isSafeInteger(value)||value<1||value>(account?.balance??0)){setError('Enter points within your balance.');return;}busyLock.current=true;setBusy(true);setError('');try{await onBet(selection.market,selection.outcome,value,requestId.current);onClose();}catch(e){setError(e instanceof Error?e.message:'We could not place the bet.');}finally{busyLock.current=false;setBusy(false);}};
- return <dialog ref={dialog} className="phone-bet-sheet" data-choice-tone={tone} aria-labelledby={titleId} onCancel={event=>{event.preventDefault();if(!busyLock.current)onClose();}} onClick={event=>{if(event.target===dialog.current&&!busyLock.current)onClose();}}><form onSubmit={event=>void submit(event)}><div className="phone-sheet-head"><h2 id={titleId}>{selection.market.outcomes.find(o=>o.id===selection.outcome)?.title}</h2><button type="button" className="phone-icon-button" aria-label="Close bet" disabled={busy} onClick={onClose}><X size={20}/></button></div><p>{selection.market.prediction.title}</p>{account&&hasPointsIdentity(account)?<><label className="phone-amount-label">Your bet<div><input autoFocus aria-label="Points to bet" type="number" inputMode="numeric" min={1} max={account.balance} step={1} value={amount} onChange={event=>{setAmount(event.target.value);requestId.current=crypto.randomUUID();}} disabled={busy}/><span>pts</span></div></label><div className="phone-quick">{[100,250,500].map(value=><button key={value} type="button" disabled={busy||value>account.balance} aria-pressed={Number(amount)===value} onClick={()=>{setAmount(String(value));requestId.current=crypto.randomUUID();}}>{value}</button>)}</div><Button type="submit" className="phone-confirm" tone={tone} loading={busy}>{demo?'Simulate bet':'Confirm bet'}<ArrowUpRight size={16}/></Button></>:<AuthGate onSignedIn={()=>{}}/>}{demo&&<small>Sample · No transactions</small>}{error&&<p role="alert">{error}</p>}</form></dialog>;
 }

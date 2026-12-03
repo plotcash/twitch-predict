@@ -4,7 +4,6 @@ const surfaces=[
   ['acceso','/app'],['streamer','/app#profile'],['canal','/s/twitch/demo_streamer'],
   ['componentes','/components.html'],['navegaciones','/navbars.html'],['bot','/bot-setup.html'],
   ['beta','/beta.html'],['privacidad','/privacy.html'],['espera','/waitlist-success.html'],['error','/waitlist-error.html'],
-  ['variantes-app','/app-options.html'],['variantes-detalle','/market-details.html'],['variantes-fondo','/background-options.html'],
   ['resolucion','/resolution.html'],['cobros','/payout-showcase.html'],
 ] as const;
 test('all branded surfaces load the canonical logo without cropping at compact and popup widths',async({page},info)=>{

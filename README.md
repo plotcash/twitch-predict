@@ -39,7 +39,7 @@ npm run build
 npm run dev
 ```
 
-Abrí la URL que imprime Portless. La portada está en `/`, la app en `/app` y el recorrido con datos de ejemplo en `/mobile-preview.html`. Las pantallas de ejemplo no ejecutan transacciones. La configuración de muestra está en [`.env.example`](.env.example); no contiene todo lo necesario para habilitar el stack cloud y on-chain.
+Abrí la URL que imprime Portless. La portada está en `/` y la app en `/app`. La configuración de muestra está en [`.env.example`](.env.example); no contiene todo lo necesario para habilitar el stack cloud y on-chain.
 
 Para habilitar Crossmint se necesitan `CROSSMINT_CLIENT_API_KEY` y `CROSSMINT_SERVER_API_KEY` (staging, mismo proyecto) y autorizar los orígenes en la key cliente. Las compras on-chain requieren además una configuración de devnet, PostgreSQL y claves de servidor. Consultá la [guía de integración on-chain](docs/plot-onchain-integration.md) y la [guía de Crossmint](docs/crossmint-integration.md). Las claves privadas y credenciales deben inyectarse mediante `vault-env` o el gestor de secretos del entorno, sin versionarlas.
 

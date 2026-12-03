@@ -33,7 +33,7 @@ function loadRuntime(){
     });
   return runtimeRequest;
 }
-if(typeof window!=='undefined'&&!document.body?.dataset.mode)void loadRuntime();
+if(typeof window!=='undefined')void loadRuntime();
 
 export function ManagedWalletProvider({children}:{children:ReactNode}){
   const [ready,setReady]=useState<Ready|undefined>(undefined);

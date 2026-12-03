@@ -134,13 +134,35 @@ test('an expired unsigned managed intent is dropped instead of blocking new bets
  const store={getItem:async(k:string)=>values.get(k)??null,setItem:async(k:string,v:string)=>{values.set(k,v);},deleteItem:async(k:string)=>{values.delete(k);}};
  const api={request:async()=>({id:'intent',instruction:{programId:program,accounts:[],data:'AQ=='},expiresAt:new Date(expiresAt).toISOString(),status:'prepared'})};
  const client={solana:{callProgram:async()=>{calls++;return {hash:'signature'};}},sendPayment:async()=>({})};
- const intent=new ManagedIntentClient(store,api as never,'test',wallet,managed(client),()=>{});
+ let intent=new ManagedIntentClient(store,api as never,'test',wallet,managed(client),()=>{});
  await intent.start('key',{wallet,operation:'claim',parameters:{marketIdentity:'a'.repeat(64)}});
  expiresAt=Date.now()-1000;
+ intent=new ManagedIntentClient(store,api as never,'test',wallet,managed(client),()=>{});
  await assert.rejects(intent.signAndSubmit(),/expired before it was signed/);
  assert.equal((await intent.state())?.stage,'expired_absent');assert.equal(calls,0);
  expiresAt=Date.now()+60000;
  assert.equal((await intent.start('next',{wallet,operation:'claim',parameters:{marketIdentity:'a'.repeat(64)}})).state.stage,'prepared');
+});
+
+for(const [status,stage] of [['confirmed','confirmed'],['submitted','submitted'],[undefined,'submitted']] as const)
+ test(`a managed bet is prepared once, announced when signed and ${stage} when the server answers ${status}`,async()=>{
+  const {ManagedIntentClient}=await import('../src/plot/managed-wallet.js');const values=new Map<string,string>(),log:string[]=[];
+  const store={getItem:async(k:string)=>values.get(k)??null,setItem:async(k:string,v:string)=>{values.set(k,v);},deleteItem:async(k:string)=>{values.delete(k);}};
+  const api={request:async(path:string)=>{if(path.endsWith('/submit')){log.push('submit');return {signature:'signature',status};}log.push('prepare');return {id:'intent',instruction:{programId:program,accounts:[],data:'AQ=='},expiresAt:new Date(Date.now()+60000).toISOString()};}};
+  const client={...managed({solana:{callProgram:async()=>{log.push('sign');return {hash:'signature'};}}}),prefetch:()=>{log.push('prefetch');}};
+  const intent=new ManagedIntentClient(store,api as never,'test',wallet,client,()=>{});
+  await intent.start('key',{wallet,operation:'claim',parameters:{marketIdentity:'a'.repeat(64)}});
+  const state=await intent.signAndSubmit(signed=>{log.push(`signed:${signed.stage}`);assert.equal(JSON.parse([...values.values()][0]).signature,'signature');});
+  assert.deepEqual(log,['prefetch','prepare','sign','signed:submitting','submit']);assert.equal(state.stage,stage);
+ });
+
+test('an instruction close to expiring is prepared again before signing',async()=>{
+ const {ManagedIntentClient}=await import('../src/plot/managed-wallet.js');const values=new Map<string,string>();let prepares=0;
+ const store={getItem:async(k:string)=>values.get(k)??null,setItem:async(k:string,v:string)=>{values.set(k,v);},deleteItem:async(k:string)=>{values.delete(k);}};
+ const api={request:async(path:string)=>path.endsWith('/submit')?{status:'confirmed'}:(prepares++,{id:'intent',instruction:{programId:program,accounts:[],data:'AQ=='},expiresAt:new Date(Date.now()+20_000).toISOString()})};
+ const intent=new ManagedIntentClient(store,api as never,'test',wallet,managed({solana:{callProgram:async()=>({hash:'signature'})}}),()=>{});
+ await intent.start('key',{wallet,operation:'claim',parameters:{marketIdentity:'a'.repeat(64)}});await intent.signAndSubmit();
+ assert.equal(prepares,2);
 });
 
 test('an unsigned managed intent is replaced by a new bet, a signed one still blocks',async()=>{

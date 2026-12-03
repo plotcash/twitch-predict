@@ -5,8 +5,10 @@ export type PlotRequest = { wallet: string; operation: PlotOperation; parameters
 export type IntentStatus = 'prepared' | 'submitted' | 'confirmed' | 'failed' | 'expired_absent';
 export type Prepared = { id: string; transaction: string; lastValidBlockHeight: number; status: IntentStatus };
 export type IntentState = { key: string; request: PlotRequest; id?: string; signature?: string; /** Wallet provider's transaction id (managed wallets). */ providerRef?: string; stage: 'preparing' | 'prepared' | 'submitting' | 'submitted' | 'confirmed' | 'failed' | 'expired_absent' };
-export interface PlotIntentApi { prepare(key: string, request: PlotRequest): Promise<Prepared>; submit(id: string, transaction: string): Promise<void>; reconcile(id: string): Promise<IntentStatus> }
+export interface PlotIntentApi { prepare(key: string, request: PlotRequest): Promise<Prepared>; /** Resolves with the server's status when it reports one. */ submit(id: string, transaction: string): Promise<IntentStatus | void>; reconcile(id: string): Promise<IntentStatus> }
 export interface PlotTransactionSigner { sign(transaction: string, expectedWallet: string, request: PlotRequest): Promise<string> }
+/** An operation signed right after it was prepared does not need to be prepared again. */
+export const isJustPrepared = (preparedAt: number) => { const age = Date.now() - preparedAt; return age >= 0 && age < 20_000; };
 const statuses: IntentStatus[] = ['prepared','submitted','confirmed','failed','expired_absent'];
 const record = (x: unknown): x is Record<string, unknown> => !!x && typeof x === 'object' && !Array.isArray(x);
 const u64 = (x: unknown) => typeof x === 'string' && /^(0|[1-9]\d*)$/.test(x) && BigInt(x) <= 18446744073709551615n;
@@ -23,7 +25,10 @@ export class PlotHttpIntentApi implements PlotIntentApi {
     if (!record(x) || typeof x.id !== 'string' || !x.id || typeof x.transaction !== 'string' || !/^[A-Za-z0-9+/]+={0,2}$/.test(x.transaction) || !Number.isSafeInteger(x.lastValidBlockHeight) || Number(x.lastValidBlockHeight) < 1 || !statuses.includes(x.status as IntentStatus)) throw new Error('Invalid intent response.');
     return x as Prepared;
   }
-  async submit(id: string, transaction: string) { await this.transport.request(`${path}/${encodeURIComponent(id)}/submit`, { method: 'POST', body: JSON.stringify({ transaction }) }); }
+  async submit(id: string, transaction: string) {
+    const x = await this.transport.request(`${path}/${encodeURIComponent(id)}/submit`, { method: 'POST', body: JSON.stringify({ transaction }) });
+    if (record(x) && statuses.includes(x.status as IntentStatus)) return x.status as IntentStatus;
+  }
   async get(id: string) {
     const x = await this.transport.request(`${path}/${encodeURIComponent(id)}`, { method: 'GET' });
     if (!record(x) || x.id !== id || !statuses.includes(x.status as IntentStatus)) throw new Error('Invalid intent state.');
@@ -39,6 +44,8 @@ export class PlotHttpIntentApi implements PlotIntentApi {
 export class PlotIntentController {
   private queue: Promise<unknown> = Promise.resolve();
   private readonly storageKey: string;
+  /** The last prepared transaction, usable once by the signature that follows it. Lost on reload. */
+  private fresh: { prepared: Prepared; preparedAt: number } | null = null;
   constructor(private readonly store: PlotStorage, private readonly api: PlotIntentApi, private readonly signer: PlotTransactionSigner, scope: string) { this.storageKey = `plot.intent.v1.${scope}`; }
   private run<T>(fn: () => Promise<T>): Promise<T> { const work = this.queue.then(fn); this.queue = work.catch(() => {}); return work; }
   private async load(): Promise<IntentState | null> { const raw = await this.store.getItem(this.storageKey); return raw ? JSON.parse(raw) as IntentState : null; }
@@ -53,20 +60,26 @@ export class PlotIntentController {
     const state: IntentState = { key, request: snapshot, stage: 'preparing' }; await this.save(state); return this.prepareSaved(state);
   }); }
   private async prepareSaved(state: IntentState) {
+    this.fresh = null;
     const prepared = await this.api.prepare(state.key, state.request);
     if (state.id && state.id !== prepared.id) throw new Error('The intent identity changed.');
-    state.id = prepared.id; state.stage = prepared.status; await this.save(state); return { state, prepared };
+    state.id = prepared.id; state.stage = prepared.status; await this.save(state);
+    this.fresh = { prepared, preparedAt: Date.now() }; return { state, prepared };
   }
   /** Retrying prepare uses the original key and request, including after a lost response. */
   resumePreparation() { return this.run(async () => { const state = await this.load(); if (!state || !['preparing','prepared'].includes(state.stage)) throw new Error('Nothing prepared to resume.'); return this.prepareSaved(state); }); }
-  signAndSubmit() { return this.run(async () => {
+  private takeFresh(id: string) { const fresh = this.fresh; this.fresh = null; return fresh && fresh.prepared.id === id && isJustPrepared(fresh.preparedAt) ? fresh.prepared : null; }
+  /** `onSigned` runs once the signed operation is recorded, before the server has accepted it. */
+  signAndSubmit(onSigned?: (state: IntentState) => void) { return this.run(async () => {
     const state = await this.load(); if (!state || state.stage !== 'prepared' || !state.id) throw new Error('Intent not prepared.');
-    const { prepared } = await this.prepareSaved(state);
+    const reused = this.takeFresh(state.id), prepared = reused ?? (await this.prepareSaved(state)).prepared;
+    this.fresh = null;
     if (prepared.status !== 'prepared') return state;
     const signed = await this.signer.sign(prepared.transaction, state.request.wallet, state.request);
     state.stage = 'submitting'; await this.save(state);
-    await this.api.submit(prepared.id, signed);
-    state.stage = 'submitted'; await this.save(state); return state;
+    onSigned?.({ ...state });
+    const status = await this.api.submit(prepared.id, signed);
+    state.stage = status === 'confirmed' ? 'confirmed' : 'submitted'; await this.save(state); return state;
   }); }
   reconcile() { return this.run(async () => {
     const state = await this.load(); if (!state?.id || !['submitting','submitted'].includes(state.stage)) throw new Error('Nothing sent to reconcile.');

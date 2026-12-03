@@ -50,6 +50,7 @@ function PlotWebRoot(){
   stateStore:browserStore,
   signingPolicy,
   randomId:()=>crypto.randomUUID(),
+  packages:true,
  }),[]);
 
  const [snapshot,setSnapshot]=useState(()=>controller.snapshot());

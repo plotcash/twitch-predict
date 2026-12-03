@@ -5,7 +5,7 @@ import {PlotBrowserWallet,plotBrowserWallets} from '../plot/browser-wallet.js';
 import {PlotClientController,type PlotControllerSnapshot} from '../plot/client-controller.js';
 import {useManagedWallet} from './managed-wallet-provider.js';
 import type {ManagedWalletClient} from '../plot/managed-wallet.js';
-import {accountFinalized,claimAvailable,predictionAvailable} from '../plot/plot-action-guards.js';
+import {accountFinalized,claimAvailable,intentPending,predictionAvailable} from '../plot/plot-action-guards.js';
 import {PlotMarketCard} from './components/plot-market-card.js';
 import {PlotResolutionCard} from './components/plot-resolution-card.js';
 import {PhoneGlass as Glass} from './components/phone-glass.js';
@@ -30,7 +30,7 @@ export function PlotMarketExperience({wallet,canBet,managed,onAccount}:{wallet:s
  const [snapshot,setSnapshot]=useState<PlotControllerSnapshot>(()=>controller.snapshot());
  const [error,setError]=useState(''),[busy,setBusy]=useState(false),[query,setQuery]=useState(''),[tab,setTab]=useState<'active'|'own'>('active');
  const [selection,setSelection]=useState<{marketId:string;optionId:string}|null>(null),[amount,setAmount]=useState('');
- const connected=useRef(''),dialog=useRef<HTMLDialogElement>(null);
+ const connected=useRef(''),working=useRef(false),dialog=useRef<HTMLDialogElement>(null);
  useEffect(()=>{
   if(!external)return;
   const token=localStorage.getItem('pointsToken');
@@ -42,6 +42,8 @@ export function PlotMarketExperience({wallet,canBet,managed,onAccount}:{wallet:s
   return()=>{active=false;};
  },[controller,wallet,external]);
  useEffect(()=>{if(selection&&dialog.current&&!dialog.current.open)dialog.current.showModal();},[selection]);
+ // Only a signed operation blocks new bets; it is confirmed in the background, never by the user.
+ const pending=intentPending(snapshot.intent);
  const refresh=async()=>{const result=await controller.refresh();setSnapshot(result);};
  useEffect(()=>{let active=true;if(external||localStorage.getItem('plotLoginMethod')!=='crossmint'||!ready||!managedClient||!managedWallet||managedWallet!==wallet||connected.current===wallet)return;
   connected.current=wallet;const token=localStorage.getItem('pointsToken');if(!token){connected.current='';return;}
@@ -61,28 +63,57 @@ export function PlotMarketExperience({wallet,canBet,managed,onAccount}:{wallet:s
   return()=>{active=false;clearTimeout(timer);};
  },[controller]);
  useEffect(()=>{
-  if(!snapshot.wallet)return;
+  if(!snapshot.wallet||pending)return;
   let active=true,timer:ReturnType<typeof setTimeout>;
   const load=async()=>{
-   try{
-    let result=await controller.refresh();
-    if(result.intent&&['submitting','submitted'].includes(result.intent.stage))result=await controller.reconcileIntent().catch(()=>result);
-    if(active)setSnapshot(result);
-   }catch(e){if(active)setError(e instanceof Error?e.message:'Could not load your market account.');}
+   try{const result=await controller.refresh();if(active)setSnapshot(result);}
+   catch(e){if(active)setError(e instanceof Error?e.message:'Could not load your market account.');}
    finally{if(active)timer=setTimeout(()=>void load(),10000);}
   };
-  void load();
+  // An operation that just ended already left a new account; the first read is only for the first load.
+  if(controller.snapshot().account)timer=setTimeout(()=>void load(),10000);else void load();
   return()=>{active=false;clearTimeout(timer);};
- },[controller,snapshot.wallet]);
+ },[controller,snapshot.wallet,pending]);
+ // While an operation is pending only its state matters: ask often at first, then at the usual pace.
+ useEffect(()=>{
+  if(!snapshot.wallet||!pending)return;
+  let active=true,checks=0,timer:ReturnType<typeof setTimeout>;
+  const check=async()=>{
+   // The operation in progress reports its own result.
+   if(!working.current){
+    checks++;
+    const result=await controller.reconcileIntent().catch(()=>controller.snapshot());
+    if(!active)return;
+    setSnapshot(result);
+    if(result.intent&&['failed','expired_absent'].includes(result.intent.stage))setError(result.intent.request.operation==='claim'?'Your last claim did not go through. You can try again.':'Your last bet was not placed and your balance was not charged. You can try again.');
+   }
+   if(active)timer=setTimeout(()=>void check(),checks<15?2000:10000);
+  };
+  timer=setTimeout(()=>void check(),1000);
+  return()=>{active=false;clearTimeout(timer);};
+ },[controller,snapshot.wallet,pending]);
  useEffect(()=>{onAccount?.(snapshot.account);},[onAccount,snapshot.account]);
- const run=async(work:()=>Promise<unknown>)=>{if(busy)return;setBusy(true);setError('');try{await work();await refresh();}catch(e){setError(e instanceof Error?e.message:'Could not complete the operation.');await refresh().catch(()=>{});}finally{setBusy(false);}};
+ const run=async(work:()=>Promise<unknown>)=>{
+  if(busy)return;
+  working.current=true;setBusy(true);setError('');
+  try{await work();}
+  catch(e){
+   await refresh().catch(()=>setSnapshot(controller.snapshot()));
+   // Once signed, a lost response is not a failure: the pending state says so and the checks settle it.
+   const intent=controller.snapshot().intent;
+   if(!intentPending(intent)||!intent.signature)setError(e instanceof Error?e.message:'Could not complete the operation.');
+  }finally{working.current=false;setBusy(false);}
+ };
  const connectPhantom=async()=>{if(busy)return;setBusy(true);setError('');try{const found=plotBrowserWallets().find(w=>w.name.toLowerCase().includes('phantom'));if(!found)throw new Error('Open Phantom and switch to Solana Devnet.');const adapter=new PlotBrowserWallet(found);const account=await adapter.connect();if(account.publicKey.toBase58()!==wallet)throw new Error('Connect the same wallet you signed in with.');const next=await controller.login(adapter);localStorage.setItem('plotLoginMethod','phantom');connected.current=wallet;setSnapshot(next);}catch(e){setError(e instanceof Error?e.message:'Could not connect Phantom.');}finally{setBusy(false);}};
  // A Google/email session never falls back to Phantom copy, even while the controller reconnects.
  const managedSession=!!wallet&&localStorage.getItem('plotLoginMethod')==='crossmint';
- // Only a signed operation blocks new bets; it is confirmed in the background, never by the user.
- const pending=!!snapshot.intent&&['submitting','submitted'].includes(snapshot.intent.stage);
- const execute=()=>{if(!selection)return;void run(async()=>{try{await controller.preparePrediction({marketId:selection.marketId,optionId:selection.optionId,amount:parseAssetAmount(amount,asset.decimals)?.toString()??''});await controller.signAndSubmitIntent();await controller.reconcileIntent();setAmount('');}finally{setSelection(null);}});};
- const claim=(marketId:string)=>void run(async()=>{await controller.prepareClaim({marketId});await controller.signAndSubmitIntent();await controller.reconcileIntent();});
+ const execute=()=>{if(!selection)return;void run(async()=>{try{
+  await controller.preparePrediction({marketId:selection.marketId,optionId:selection.optionId,amount:parseAssetAmount(amount,asset.decimals)?.toString()??''});
+  // Signed: the bet is on its way, so the sheet closes and the card shows it as pending, not as placed.
+  setSnapshot(await controller.signAndSubmitIntent(signed=>{setSnapshot(signed);setSelection(null);setAmount('');}));
+ }finally{setSelection(null);}});};
+ const claim=(marketId:string)=>void run(async()=>{await controller.prepareClaim({marketId});setSnapshot(await controller.signAndSubmitIntent(setSnapshot));});
+ const pendingBet=pending&&snapshot.intent?.request.operation==='place_prediction'?snapshot.intent.request.parameters:null;
  const markets=snapshot.markets.filter(m=>!query||plotChannelMatches(m,query)||(m.title??'').toLowerCase().includes(query.toLowerCase()));
  const liveMarkets=markets.filter(m=>m.chainStatus==='open'||m.chainStatus==='locked');
  return <>
@@ -92,7 +123,7 @@ export function PlotMarketExperience({wallet,canBet,managed,onAccount}:{wallet:s
   {!snapshot.wallet&&!managedSession&&!external&&<p role="status">Connect Phantom to trade, or sign in with Google or email.</p>}
   {!snapshot.wallet&&managedSession&&!error&&<p role="status">Connecting your Plot wallet…</p>}
   {error&&<div className="phone-error" role="alert">{error}<button type="button" onClick={()=>void run(refresh)}>Retry</button></div>}
-  {tab==='active'?<div className="phone-feed">{pending&&<p className="phone-feedback" role="status">Confirming your last transaction…</p>}{liveMarkets.map(m=><PlotMarketCard key={m.id} market={m} asset={asset} enabled={canBet&&!busy&&!pending&&predictionAvailable(snapshot.account,m)} chosenOutcome={snapshot.account?.positions.find(p=>p.marketId===m.id)?.optionId} chosenStake={snapshot.account?.positions.find(p=>p.marketId===m.id)?.stake} onChoose={optionId=>{setSelection({marketId:m.id,optionId});setAmount('');}}/>)}{snapshot.wallet&&!liveMarkets.length&&!error&&<p className="phone-empty">No markets available.</p>}</div>:<div className="phone-bets">{snapshot.account?.positions.map(position=>{const market=snapshot.markets.find(m=>m.id===position.marketId);return market?<PlotResolutionCard key={position.marketId} market={market} asset={asset} network={config?.network} account={snapshot.account} position={position} busy={busy} pending={!!pending} onClaim={()=>claim(position.marketId)}/>:null;})}{!snapshot.account?.positions.length&&<p className="phone-empty">No bets yet.</p>}</div>}
+  {tab==='active'?<div className="phone-feed">{pending&&!liveMarkets.some(m=>m.marketIdentity===pendingBet?.marketIdentity)&&<p className="phone-feedback" role="status">Confirming your last transaction…</p>}{liveMarkets.map(m=><PlotMarketCard key={m.id} market={m} asset={asset} enabled={canBet&&!busy&&!pending&&predictionAvailable(snapshot.account,m)} chosenOutcome={snapshot.account?.positions.find(p=>p.marketId===m.id)?.optionId} chosenStake={snapshot.account?.positions.find(p=>p.marketId===m.id)?.stake} onChoose={optionId=>{setSelection({marketId:m.id,optionId});setAmount('');controller.warmPrediction(m.id);}}>{pendingBet?.marketIdentity===m.marketIdentity&&<p className="phone-feedback" role="status">Confirming your bet: {format(pendingBet.amount??'0')} {asset.symbol} on {m.options.find(o=>o.optionIndex===pendingBet.option)?.label??'your option'}…</p>}</PlotMarketCard>)}{snapshot.wallet&&!liveMarkets.length&&!error&&<p className="phone-empty">No markets available.</p>}</div>:<div className="phone-bets">{snapshot.account?.positions.map(position=>{const market=snapshot.markets.find(m=>m.id===position.marketId);return market?<PlotResolutionCard key={position.marketId} market={market} asset={asset} network={config?.network} account={snapshot.account} position={position} busy={busy} pending={!!pending} onClaim={()=>claim(position.marketId)}/>:null;})}{!snapshot.account?.positions.length&&<p className="phone-empty">No bets yet.</p>}</div>}
   {selection&&(()=>{const market=snapshot.markets.find(m=>m.id===selection.marketId);const optionIndex=market?.options.findIndex(o=>o.id===selection.optionId)??-1;const label=market?.options[optionIndex]?.label??selection.optionId;const balance=accountFinalized(snapshot.account)?BigInt(snapshot.account.balance):null;const value=parseAssetAmount(amount,asset.decimals)??0n;const overBalance=balance!==null&&value>balance;const tone=optionIndex<0?'neutral':optionIndex===0?'positive':'negative';const position=snapshot.account?.positions.find(p=>p.marketId===selection.marketId&&p.optionId===selection.optionId);const existing=position?BigInt(position.stake):0n;const estimate=market&&value>0n&&!overBalance?plotEstimate(market,selection.optionId,value.toString(),existing.toString()):null;const feePct=market&&market.treasuryBps!==null&&market.streamerBps!==null?(market.treasuryBps+market.streamerBps)/100:null;
    return <dialog ref={dialog} aria-label="Confirm bet" className="phone-bet-sheet" data-choice-tone={tone} onCancel={e=>{e.preventDefault();if(!busy)setSelection(null);}}><form onSubmit={e=>{e.preventDefault();execute();}}>
     <div className="phone-sheet-head"><h2>Your bet</h2><button type="button" className="phone-icon-button" aria-label="Close bet" onClick={()=>setSelection(null)}>×</button></div>

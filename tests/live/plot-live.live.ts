@@ -89,7 +89,7 @@ for(let run=1;run<=runs;run++)test(`market lifecycle #${run}: create, bet ${amou
    await expect(async()=>{
     if(await failure.count())throw new Error(`bet failed: ${await failure.first().innerText()}`);
     await expect(viewer.locator('dialog[open]')).toHaveCount(0);
-    await expect(viewer.getByText('Confirming your last transaction…')).toHaveCount(0);
+    await expect(viewer.getByText(/^Confirming your (last transaction|bet)/)).toHaveCount(0);
    }).toPass({timeout:120_000});
   });
  }finally{bet.stop();await test.info().attach('bet-requests.txt',{body:bet.rows.join('\n'),contentType:'text/plain'});}

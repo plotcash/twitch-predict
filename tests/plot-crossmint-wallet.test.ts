@@ -53,3 +53,12 @@ test('invalid amounts, unknown mints and paying yourself are refused before sign
   await assert.rejects(async()=>client.pay({destination:wallet,amount:'1'}),/treasury/);
   assert.equal(sent.length,0);
 });
+
+test('a prefetched blockhash is used once, and a failed prefetch asks again',async()=>{
+  const hashes=[0,1,2].map(()=>Keypair.generate().publicKey.toBase58()),used:string[]=[];let reads=0,fail=false;
+  const client=crossmintWallet({address:wallet,sendTransaction:async({serializedTransaction})=>{used.push(VersionedTransaction.deserialize(bs58.decode(serializedTransaction)).message.recentBlockhash);return {transactionId:'tx'};},approve:async()=>({hash:'5'.repeat(88)}),transaction:async()=>({status:'success'})},{blockhash:async()=>{if(fail){fail=false;throw new Error('offline');}return hashes[reads++];}});
+  client.prefetch!();assert.equal(reads,1);
+  await client.pay({destination:treasury,amount:'1'});await client.pay({destination:treasury,amount:'1'});
+  fail=true;client.prefetch!();await client.pay({destination:treasury,amount:'1'});
+  assert.deepEqual(used,hashes);
+});

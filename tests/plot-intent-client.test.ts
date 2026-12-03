@@ -14,7 +14,23 @@ test('ambiguous submission survives restart and blocks a fresh key until reconci
  await assert.rejects(() => first.signAndSubmit());
  const reopened=new PlotIntentController(store,api,signer,'endpoint-wallet'); assert.equal((await reopened.state())?.stage,'submitting');
  await assert.rejects(() => reopened.start('new-key',request)); assert.equal((await reopened.reconcile()).stage,'submitted');
- status='confirmed'; assert.equal((await reopened.reconcile()).stage,'confirmed'); assert.equal(submissions,1); assert.deepEqual(keys,['same-key','same-key']);
+ status='confirmed'; assert.equal((await reopened.reconcile()).stage,'confirmed'); assert.equal(submissions,1); assert.deepEqual(keys,['same-key']);
+});
+test('a prepared transaction is signed as is, and prepared again only after a restart or a pause', async t => {
+ t.mock.timers.enable({apis:['Date'],now:1_000_000});
+ const run=async(reopen:boolean,wait:number)=>{
+  const store=storage(); let prepares=0; const signed:string[]=[];
+  const api:PlotIntentApi={async prepare(){prepares++;return {id:'i',transaction:`tx-${prepares}`,lastValidBlockHeight:4,status:'prepared'};},async submit(){return 'confirmed';},async reconcile(){return 'confirmed';}};
+  const signer={async sign(tx:string){signed.push(tx);return 'c2ln';}};
+  let client=new PlotIntentController(store,api,signer,'fresh'); await client.start('key',request);
+  if(reopen)client=new PlotIntentController(store,api,signer,'fresh');
+  t.mock.timers.tick(wait);
+  assert.equal((await client.signAndSubmit()).stage,'confirmed');
+  return {prepares,signed};
+ };
+ assert.deepEqual(await run(false,1000),{prepares:1,signed:['tx-1']});
+ assert.deepEqual(await run(true,0),{prepares:2,signed:['tx-2']});
+ assert.deepEqual(await run(false,20_000),{prepares:2,signed:['tx-2']});
 });
 test('lost preparation is retried only with the persisted idempotency key', async () => {
  const store=storage(), keys:string[]=[]; let attempts=0;

@@ -1,7 +1,7 @@
 export function cloudConfig(env:NodeJS.ProcessEnv=process.env){
  const validateOrigin=(raw:string,label:string)=>{
   const parsed=new URL(raw);
-  const localTest=env.PLOT_E2E_LOCAL_ORIGIN==='true'&&['localnet','devnet'].includes(env.PLOT_TEST_NETWORK??'')&&parsed.protocol==='http:'&&['127.0.0.1','localhost','[::1]'].includes(parsed.hostname);
+  const localTest=env.PLOT_E2E_LOCAL_ORIGIN==='true'&&['localnet','devnet'].includes(env.PLOT_TEST_NETWORK??'')&&parsed.protocol==='http:'&&(['127.0.0.1','localhost','[::1]'].includes(parsed.hostname)||parsed.hostname.endsWith('.localhost'));
   if((parsed.protocol!=='https:'&&!localTest)||parsed.origin!==raw||parsed.username||parsed.password)throw new Error(`${label} debe ser un origen HTTPS canónico`);
   return parsed.origin;
  };

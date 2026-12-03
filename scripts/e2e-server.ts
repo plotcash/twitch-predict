@@ -1,17 +1,21 @@
-import {mkdtemp,mkdir,writeFile,rm,readFile} from 'node:fs/promises';
-import {tmpdir} from 'node:os';
-import {resolve} from 'node:path';
-import {spawn,execFileSync} from 'node:child_process';
-await mkdir('test-results',{recursive:true});
-await mkdir('.e2e-fixtures',{recursive:true});
-const directory=await mkdtemp(`${tmpdir()}/points-e2e-server-`);
-const pidFile=resolve(directory,'server.pid');
-const fixture=resolve('test-results/twitch-fixture.json');await writeFile(fixture,'[]');
-const byteFixture=resolve('test-results/byte-fixture.json');await writeFile(byteFixture,JSON.stringify({markets:[],signatures:{},broadcasts:0,resolutions:0,invalidations:0,syncs:0}));
-await writeFile(resolve('.e2e-fixtures/twitch-oauth.json'),JSON.stringify({id:'12345',login:'fixture_streamer',display_name:'Fixture Streamer'}));
-const fundingFixture=resolve(directory,'funding-fixture.json');await writeFile(fundingFixture,JSON.stringify({transactions:{},broadcasts:0,finalize:true,fail:false}));
-await writeFile(resolve('test-results/funding-fixture-path'),fundingFixture);
-const server=spawn('portless',['twitch-predict',process.execPath,'--import','tsx','--import',resolve('tests/fixtures/twitch-preload.mjs'),'--import',resolve('tests/fixtures/byte-preload.mjs'),'--import',resolve('tests/fixtures/funding-preload.mjs'),'src/server.ts'],{stdio:'inherit',env:{...process.env,MARKET_MODE:process.env.E2E_MARKET_MODE==='byte'?'byte':'offchain',APP_ENV_FILE:'',FUNDING_FIXTURE_FILE:fundingFixture,BYTE_API_KEY:'byte-e2e-only',BYTE_BASE_URL:'https://app.bytearena.fun',BYTE_RPC_URL:'https://api.devnet.solana.com',BYTE_OPERATOR_WALLETS:'',BYTE_FIXTURE_FILE:byteFixture,TWITCH_CLIENT_ID:'e2e-client',TWITCH_CLIENT_SECRET:'e2e-only-secret',AUTH_ORIGIN:'http://twitch-predict.localhost:1358',TWITCH_OAUTH_FIXTURE:resolve('test-results/twitch-oauth.json'),PORTLESS_STATE_DIR:resolve(directory,'proxy'),PORTLESS_PORT:'1358',PORTLESS_HTTPS:'0',DATA_DIR:directory,TWITCH_FIXTURE_FILE:fixture,E2E_SERVER_PID_FILE:pidFile}});
+import {mkdir,writeFile} from 'node:fs/promises';
+import {randomUUID} from 'node:crypto';
+import {Database} from '../src/cloud/database.js';
+import {cloudApp} from '../src/cloud/app.js';
+import {fixtureProvider} from '../tests/fixtures/provider.js';
+const url=process.env.PLOT_TEST_DATABASE_URL;
+if(!url||!['localhost','127.0.0.1','[::1]'].includes(new URL(url).hostname))throw new Error('Playwright requires PLOT_TEST_DATABASE_URL pointing to disposable local PostgreSQL');
+await mkdir('.e2e-fixtures',{recursive:true});await mkdir('test-results',{recursive:true});
+await writeFile('.e2e-fixtures/twitch-oauth.json',JSON.stringify({id:'12345',login:'fixture_streamer',display_name:'Fixture Streamer'}));
+await writeFile('test-results/twitch-fixture.json','[]');
+process.env.E2E_SERVER_PID_FILE='.e2e-fixtures/server.pid';
+const preload='../tests/fixtures/twitch-preload.mjs';await import(preload);
+const database=new Database(url,`e2e-${randomUUID()}`,{env:{}});await database.migrate();
+await writeFile('.e2e-fixtures/namespace',database.namespace);
+const env={DATABASE_URL:url,AUTH_ORIGIN:'http://twitch-predict.localhost:1358',PLOT_E2E_LOCAL_ORIGIN:'true',PLOT_TEST_NETWORK:'localnet',PLOT_SERVE_WEB:'true',PLOT_WEB_ROOT:'dist/web',TWITCH_CLIENT_ID:'e2e-client',TWITCH_CLIENT_SECRET:'e2e-only-secret'};
+const provider=fixtureProvider({packages:()=>({offers:['1000','3000','5000'].map(amount=>({id:'plot-'+amount,amount,methods:[]})),packages:[],network:'devnet',solEnabled:false,usdcEnabled:false}),config:{id:'solana-devnet',network:'devnet',asset:{id:'BTvdvF5UUeL7Et8VDH9WfaWfrAcAVSoKkD6rfZNPpVQE',symbol:'PLOT',decimals:0},execution:'solana',program:'6sj6Mq8obPN8yBbsU2fd68aNoVpjjXF8UPhsT3QQxr3C',mint:'BTvdvF5UUeL7Et8VDH9WfaWfrAcAVSoKkD6rfZNPpVQE'},account:async wallet=>({wallet,balance:'0',positions:[],readStatus:'finalized'})});
+const server=cloudApp(database,env,provider).listen(1358,'127.0.0.1');
 let stopping=false;
-for(const signal of ['SIGINT','SIGTERM'] as const)process.on(signal,()=>{if(stopping)return;stopping=true;void (async()=>{try{process.kill(Number(await readFile(pidFile,'utf8')),signal);}catch{/* The child may already have exited. */}server.kill(signal);})();});
-server.on('exit',async code=>{try{execFileSync('portless',['proxy','stop'],{env:{...process.env,PORTLESS_STATE_DIR:resolve(directory,'proxy'),PORTLESS_PORT:'1358',PORTLESS_HTTPS:'0'},stdio:'ignore'});}catch{/* The isolated proxy may already be stopped. */}await rm(directory,{recursive:true,force:true});process.exit(code??0);});
+for(const signal of ['SIGINT','SIGTERM'] as const)process.on(signal,()=>{if(stopping)return;stopping=true;server.close(()=>{void (async()=>{
+ try{await database.query('DELETE FROM plot_private.accounts WHERE namespace=$1',[database.namespace]);const tables=await database.query<{table_name:string}>("SELECT table_name FROM information_schema.columns WHERE table_schema='plot_private' AND column_name='namespace'");for(const {table_name} of tables.rows)if(/^[a-z_]+$/.test(table_name))await database.query(`DELETE FROM plot_private.${table_name} WHERE namespace=$1`,[database.namespace]);}finally{await database.close();}
+ })();});});

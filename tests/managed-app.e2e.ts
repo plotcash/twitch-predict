@@ -33,7 +33,7 @@ test('the old market page returns to the main app',async({page})=>{
 
 test('the saldo screen shows one purchase card with three packages and a payment choice',async({page})=>{
  await page.addInitScript(()=>localStorage.setItem('pointsToken','fixture'));
- await page.route('**/api/points/me',route=>route.fulfill({json:{id:'fixture',wallet:'fixture-wallet',name:'Fixture',balance:0,bets:[],streamerChannels:[]}}));
+ await page.route('**/api/account/me',route=>route.fulfill({json:{id:'fixture',wallet:'fixture-wallet',name:'Fixture',balance:0,bets:[],streamerChannels:[]}}));
   await page.route('**/api/managed-wallet/config',route=>route.fulfill(config({},503)));
  await page.route('**/api/markets',route=>route.fulfill({json:[]}));
   await page.route('**/api/channels',route=>route.fulfill({json:{channels:[]}}));
@@ -57,7 +57,7 @@ test('the saldo screen shows one purchase card with three packages and a payment
 test('the app displays only finalized PLOT balance and never the legacy points balance',async({page})=>{
  await page.addInitScript(()=>localStorage.setItem('pointsToken','fixture'));
  const wallet='11111111111111111111111111111111';
- await page.route('**/api/points/me',route=>route.fulfill({json:{id:'fixture',wallet,name:'Fixture',balance:999999,bets:[],streamerChannels:[]}}));
+ await page.route('**/api/account/me',route=>route.fulfill({json:{id:'fixture',wallet,name:'Fixture',balance:999999,bets:[],streamerChannels:[]}}));
  await page.route('**/api/channels',route=>route.fulfill({json:{channels:[]}}));
  await page.route('**/api/plot/v1/account',route=>route.fulfill({json:{wallet,balance:'7',readStatus:'finalized',positions:[]}}));
  let legacyBets=0;
@@ -71,7 +71,7 @@ test('the app displays only finalized PLOT balance and never the legacy points b
 
 test('streamer controls send lock and resolution to PLOT endpoints',async({page})=>{
  await page.addInitScript(()=>localStorage.setItem('pointsToken','fixture'));
- await page.route('**/api/points/me',route=>route.fulfill({json:{id:'owner',wallet:'wallet',name:'Streamer',twitch:{id:'123',login:'streamer'},balance:0,bets:[],streamerChannels:['streamer']}}));
+ await page.route('**/api/account/me',route=>route.fulfill({json:{id:'owner',wallet:'wallet',name:'Streamer',twitch:{id:'123',login:'streamer'},balance:0,bets:[],streamerChannels:['streamer']}}));
  await page.route('**/api/channels',route=>route.fulfill({json:{channels:[]}}));
  await page.route('**/api/plot/v1/account',route=>route.fulfill({json:{wallet:'wallet',balance:'0',readStatus:'finalized',positions:[]}}));
  let phase='open';const prediction='plot-'+'a'.repeat(64);

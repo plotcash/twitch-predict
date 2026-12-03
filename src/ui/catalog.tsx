@@ -9,8 +9,8 @@ import {Input} from './components/input.js';
 import {Badge} from './components/badge.js';
 import {PlotLogo,PlotMascot,Field,Select,Notice,MarketStatus,EmptyState,Skeleton,Segmented,Balance} from './components/plot.js';
 import {Betting} from './points-ui.js';
-import type {Points} from '../points.js';
-type Market=ReturnType<Points['market']>;
+import type {SampleMarket} from './sample-types.js';
+type Market=SampleMarket;
 const stamp=new Date().toISOString();
 const market:Market={key:'catalog',network:'offchain',phase:'open',demo:true,sourceFresh:true,canBet:true,sourceCheckedAt:stamp,createdAt:stamp,updatedAt:stamp,prediction:{id:'catalog',channel:'ramitapai',title:'¿Baja a Margit en este intento?',status:'ACTIVE',createdAt:stamp,predictionWindowSeconds:600,outcomes:[{id:'yes',title:'Lo baja',color:'BLUE',totalPoints:0,totalUsers:0},{id:'no',title:'Se queda cerca',color:'PINK',totalPoints:0,totalUsers:0}]},totalPoints:1200,totalBets:8,participants:8,outcomes:[{id:'yes',title:'Lo baja',color:'BLUE',points:750,bets:5,share:62.5},{id:'no',title:'Se queda cerca',color:'PINK',points:450,bets:3,share:37.5}]};
 function Block({title,children,className=''}:{title:string;description?:string;children:ReactNode;className?:string}){return <section className={`specimen plot-spotlight ${className}`} ref={node=>{if(node)enableSpotlight(node);}}><div className="specimen-heading"><h2>{title}</h2></div>{children}</section>;}

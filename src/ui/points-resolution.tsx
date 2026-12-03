@@ -3,10 +3,10 @@ import {ArrowUpRight} from 'lucide-react';
 import {Button} from './components/button.js';
 import {Resolution} from './components/resolution.js';
 import {marketHref,navigateMarket} from './components/market-navigation.js';
-import type {Points} from '../points.js';
+import type {SampleMarket,SampleAccount} from './sample-types.js';
 
-type Market=ReturnType<Points['market']>;
-type Account=ReturnType<Points['me']>;
+type Market=SampleMarket;
+type Account=SampleAccount;
 /** The settled points card used by the web app. Claiming never changes the original totals. */
 export function PointsResolution({market,account,demo=false,busy=false,message='',failed=false,onClaim,onDetail}:{market:Market;account?:Account;demo?:boolean;busy?:boolean;message?:string;failed?:boolean;onClaim?:()=>unknown;onDetail?:()=>void}){
  const [claiming,setClaiming]=useState(false),[error,setError]=useState('');const lock=useRef(false);

@@ -1,6 +1,6 @@
 import {createHash,randomBytes,timingSafeEqual} from 'node:crypto';
 import {z} from 'zod';
-import type {Points,TwitchIdentity} from './points.js';
+import type {IdentityStore,TwitchIdentity} from './identity.js';
 const nonce=()=>randomBytes(32).toString('hex');
 const hash=(value:string)=>createHash('sha256').update(value).digest('hex');
 const equal=(a:string,b:string)=>{const x=Buffer.from(a),y=Buffer.from(b);return x.length===y.length&&timingSafeEqual(x,y);};
@@ -10,7 +10,7 @@ type Flow={accountId?:string;wallet?:string;cookieHash:string;expires:number};
 type Pending=Flow&{identity:TwitchIdentity};
 export class TwitchAuth {
   private flows=new Map<string,Flow>();private pending=new Map<string,Pending>();
-  constructor(readonly points:Points,private readonly config:Config,private readonly request:typeof fetch=fetch,private readonly clock=()=>Date.now()){}
+  constructor(readonly accounts:IdentityStore,private readonly config:Config,private readonly request:typeof fetch=fetch,private readonly clock=()=>Date.now()){}
   exportState(){return {flows:Object.fromEntries(this.flows),pending:Object.fromEntries(this.pending)};}
   importState(state:ReturnType<TwitchAuth['exportState']>){this.flows=new Map(Object.entries(state.flows));this.pending=new Map(Object.entries(state.pending));}
   get configured(){return !!this.config.clientId&&!!this.config.clientSecret;}
@@ -19,11 +19,11 @@ export class TwitchAuth {
   get callbackUrl(){return `${this.origin}/auth/twitch/callback`;}
   private prune(){for(const map of [this.flows,this.pending])for(const [key,f] of map)if(f.expires<=this.clock())map.delete(key);}
   /** Login (no token) creates the session at complete time; linking keeps the existing account. */
-  start(token?:string){
+  async start(token?:string){
     if(!this.configured)throw new Error('Falta configurar la app de Twitch en el servidor');
     this.prune();if(this.flows.size+this.pending.size>=1000)throw new Error('Too many pending connections');
     let flow:Flow={cookieHash:'',expires:0};
-    if(token){const a=this.points.me(token);if(!a.id)throw new Error('Iniciá sesión en Plot antes de vincular Twitch');flow={accountId:a.id,wallet:a.wallet??undefined,cookieHash:'',expires:0};}
+    if(token){const a=await this.accounts.me(token);if(!a.id)throw new Error('Iniciá sesión en Plot antes de vincular Twitch');flow={accountId:a.id,wallet:a.wallet??undefined,cookieHash:'',expires:0};}
     const state=nonce(),cookie=nonce();this.flows.set(state,{...flow,cookieHash:hash(cookie),expires:this.clock()+10*60_000});
     let url:URL;
     try{url=new URL('https://id.twitch.tv/oauth2/authorize');}catch(e){throw new Error('No se pudo armar la URL de Twitch',{cause:e});}
@@ -70,11 +70,11 @@ export class TwitchAuth {
     // Login flow: the Twitch identity itself opens (or resumes) the Plot account.
     if(!p.accountId){
       this.pending.delete(ticket);
-      const resumed=await this.points.loginWithTwitch(p.identity);
+      const resumed=await this.accounts.loginWithTwitch(p.identity);
       return {token:resumed.token,account:resumed.account,created:resumed.created,twitch:p.identity};
     }
-    const a=this.points.me(token??'');
+    const a=await this.accounts.me(token??'');
     if(a.id!==p.accountId||(p.wallet&&a.wallet!==p.wallet))throw new Error('La cuenta cambió durante la conexión. Volvé a conectar Twitch.');
-    this.pending.delete(ticket);return this.points.linkTwitch(token!,p.identity);
+    this.pending.delete(ticket);return this.accounts.linkTwitch(token!,p.identity);
   }
 }

@@ -6,7 +6,7 @@ import {StreamerMarketState} from './streamer-market-state.js';
 import {Button} from './button.js';
 import {marketHref,navigateMarket} from './market-navigation.js';
 import {PhoneGlass as Glass} from './phone-glass.js';
-import {number} from '../points-ui.js';
+import {number} from '../account-client.js';
 import type {AppMarket,AppAccount,AppTheme} from '../mobile-app-data.js';
 export type Selection={market:AppMarket;outcome:string};
 export function UserMarketCard({market,theme,chosenOutcome,chosenStake=0,onChoose,onDetail,management=false,children}:{market:AppMarket;theme:AppTheme;chosenOutcome?:string;chosenStake?:number;onDetail:()=>void;onChoose:(selection:Selection)=>void;management?:boolean;children?:React.ReactNode}){

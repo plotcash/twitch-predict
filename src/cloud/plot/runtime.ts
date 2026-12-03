@@ -3,43 +3,32 @@ import {readFileSync} from 'node:fs';
 import {execFileSync} from 'node:child_process';
 import {Keypair,PublicKey,type Connection} from '@solana/web3.js';
 import {Pool} from 'pg';
-import type {Request} from 'express';
-import type {Documents} from '../documents.js';
-import {PointsSessionError} from '../../points-identity.js';
+import type {Database} from '../database.js';
+import {Accounts} from '../accounts.js';
 import {PlotSponsor,type SponsorPolicy} from '../../plot/sponsor.js';
 import {createPlotSponsorBuilder} from '../../plot/sponsor-builder.js';
-import {createPlotSponsorRouter} from '../../plot/sponsor-router.js';
 import {ManagedIntents,initializeManagedIntents,type ManagedIntentRecovery} from './managed-intents.js';
 import {createCrossmintIntentRecovery} from './crossmint-recovery.js';
 import {crossmintConfig} from '../../crossmint-session.js';
-import {createManagedIntentsRouter} from './managed-intents-router.js';
 import {sponsorRpc} from '../../plot/sponsor-rpc.js';
 import type {PlotIdl} from '../../plot/instructions.js';
 import {PostgresMockPaymentProvider} from './payment.js';
 import {SolPaymentProvider} from './sol-payment.js';
 import {UsdcPaymentProvider,USDC_DEVNET} from './usdc-payment.js';
 import {PaymentReconciler} from './reconcile.js';
-import {TwitchProjection} from './twitch.js';
 import {twitchMarketHash,twitchOutcomeHash} from './identity.js';
 import {SolanaPlotAdapter,verifiedTestConnection,testRpcTransport} from './solana.js';
-import type {PlotActor,PlotRouterDependencies} from './router.js';
 import {verifyTestProgramBinary} from './program-verification.js';
 import {PLOT_PACKAGES} from '../../plot/packages.js';
 
 type RuntimeOptions={connection:Connection;genesis:string;program:PublicKey;mint:PublicKey;payment:Keypair;resolver:Keypair;sponsor:Keypair;idl:PlotIdl;sponsorPool:Pool;policy:SponsorPolicy;chain:SolanaPlotAdapter;allowMockConfirmation:boolean;managedRecovery?:ManagedIntentRecovery;solConfig?:{recipient:string;prices:Record<string,number>};usdcConfig?:{recipient:string;prices:Record<string,string>;mint?:string}};
 const discriminator=(name:string)=>createHash('sha256').update(`global:${name}`).digest().subarray(0,8);
-/** Real session is resolved afresh from cloudApp middleware; no identity is accepted from the request body. */
-function actor(req:Request):PlotActor {
- const token=req.get('authorization')?.replace(/^Bearer /,'')??'';
- const points=req.res?.locals.context?.points;
- if(!points||!token)throw new PointsSessionError('Unauthorized');
- const user=points.me(token);return {id:user.id,wallet:user.wallet,twitch:user.twitch,isStreamer:!!user.twitch&&points.streamerChannel(user.twitch.id)?.id===user.twitch.id};
-}
 /** RPC and keys are injected only after network, IDL and configuration checks. */
-export async function createPlotRuntime(documents:Documents,options:RuntimeOptions){
+export async function createPlotRuntime(documents:Database,options:RuntimeOptions){
  const {connection,genesis,program,mint,sponsor,idl,sponsorPool,policy,chain}=options;
+ const accounts=new Accounts(documents);
  const allMarkets=async()=>{const {rows}=await documents.pool.query('SELECT broadcaster,prediction,outcomes FROM plot_private.plot_twitch_markets WHERE namespace=$1',[documents.namespace]);return rows as {broadcaster:string;prediction:string;outcomes:string[]}[];};
- const ownsWallet=async(userId:string,wallet:PublicKey)=>{const state=await documents.read('points',()=>({accounts:{} as Record<string,{wallet?:string}>}));return state.accounts[userId]?.wallet===wallet.toBase58();};
+ const ownsWallet=(userId:string,wallet:PublicKey)=>accounts.ownsWallet(userId,wallet.toBase58());
  const authorizeMarket=async(_userId:string,identity:Buffer)=>{
   const market=(await allMarkets()).find(m=>twitchMarketHash(m.broadcaster,m.prediction)===identity.toString('hex'));if(!market)return false;
   try{await chain.marketView(market.broadcaster,market.prediction);return true;}catch{return false;}
@@ -47,7 +36,6 @@ export async function createPlotRuntime(documents:Documents,options:RuntimeOptio
  const build=createPlotSponsorBuilder({connection,expectedGenesis:genesis,idl,program,mint,sponsor:sponsor.publicKey,ownsWallet,authorizeMarket});
  const buildManaged=createPlotSponsorBuilder({connection,expectedGenesis:genesis,idl,program,mint,sponsor:sponsor.publicKey,managed:true,ownsWallet,authorizeMarket});
  const service=new PlotSponsor(sponsorPool,sponsor,policy,{build,...sponsorRpc(connection)});await service.initialize();
- const resolveUser=async(req:Request)=>{try{const a=actor(req);return a.wallet?a.id:null;}catch(error){if(error instanceof PointsSessionError)return null;throw error;}};
  const guardedService={
   prepare:service.prepare.bind(service),getIntent:service.getIntent.bind(service),reconcile:service.reconcile.bind(service),expireUnsigned:service.expireUnsigned.bind(service),
   submit:async(userId:string,id:string,transaction:string)=>{
@@ -57,13 +45,13 @@ export async function createPlotRuntime(documents:Documents,options:RuntimeOptio
   },
  };
  await initializeManagedIntents(sponsorPool);
- const intentsRouter=createPlotSponsorRouter(guardedService,resolveUser),mock=new PostgresMockPaymentProvider(documents.pool,documents.namespace);
- const managedIntentsRouter=createManagedIntentsRouter(new ManagedIntents(sponsorPool,buildManaged,connection,program,undefined,{payer:sponsor,policy},options.managedRecovery),resolveUser);
+ const mock=new PostgresMockPaymentProvider(documents.pool,documents.namespace);
+ const managed=new ManagedIntents(sponsorPool,buildManaged,connection,program,undefined,{payer:sponsor,policy},options.managedRecovery);
  const sol=options.solConfig?new SolPaymentProvider(documents.pool,documents.namespace,connection,options.solConfig.recipient,options.solConfig.prices):undefined;
  const usdc=options.usdcConfig?new UsdcPaymentProvider(documents.pool,documents.namespace,connection,options.usdcConfig.recipient,options.usdcConfig.prices,options.usdcConfig.mint):undefined;
  const usdcPayments=usdc?new PaymentReconciler(documents.pool,documents.namespace,usdc,chain,false):undefined;
- const dependencies:PlotRouterDependencies={marketsCacheMs:Number.parseInt(process.env.PLOT_MARKETS_CACHE_MS??'3000',10)||0,sol,actor:async req=>actor(req),payments:new PaymentReconciler(documents.pool,documents.namespace,sol??mock,chain,options.allowMockConfirmation),mock,intentsRouter,managedIntentsRouter,usdc,usdcPayments,twitch:new TwitchProjection(documents.pool,documents.namespace),read:{pool:documents.pool,namespace:documents.namespace},allowMockConfirmation:options.allowMockConfirmation,chainMarketRead:(b,p)=>chain.marketView(b,p),accountRead:async wallet=>chain.account(wallet,await allMarkets())};
- return {dependencies,chain,service};
+ const dependencies={sol,payments:new PaymentReconciler(documents.pool,documents.namespace,sol??mock,chain,options.allowMockConfirmation),mock,usdc,usdcPayments,allowMockConfirmation:options.allowMockConfirmation};
+ return {dependencies,chain,service:guardedService,rawService:service,managed,sponsorPool,connection,program,mint};
 }
 const required=(env:NodeJS.ProcessEnv,key:string)=>{const value=env[key];if(!value)throw new Error(`Missing ${key}`);return value;};
 const limit=(env:NodeJS.ProcessEnv,key:string)=>{const value=required(env,key);if(!/^(0|[1-9][0-9]*)$/.test(value)||value.length>20)throw new Error(`Invalid ${key}`);return BigInt(value);};
@@ -71,8 +59,8 @@ const count=(env:NodeJS.ProcessEnv,key:string)=>{const n=limit(env,key);if(n>Big
 const secretKey=(env:NodeJS.ProcessEnv,key:string)=>{try{const data:unknown=JSON.parse(required(env,key));if(!Array.isArray(data)||data.length!==64||data.some(n=>!Number.isInteger(n)||n<0||n>255))throw new Error();return Keypair.fromSecretKey(Uint8Array.from(data));}catch{throw new Error(`Invalid ${key}`);}};
 export function devnetUsdcMint(value:string|undefined){if(value&&value!==USDC_DEVNET)throw new Error('PLOT_USDC_MINT must be Circle USDC on devnet');return USDC_DEVNET;}
 /** Fail-closed explicit test mode. Values must arrive through vault-env, never logs or files. */
-export async function createPlotRuntimeFromEnv(documents:Documents,env:NodeJS.ProcessEnv){
- if(env.PLOT_ONCHAIN_ENABLED!=='true')return null;
+export async function createPlotRuntimeFromEnv(documents:Database,env:NodeJS.ProcessEnv){
+
  const network=required(env,'PLOT_TEST_NETWORK');if(network!=='localnet'&&network!=='devnet')throw new Error('PLOT_TEST_NETWORK must be localnet or devnet');
  const rpc=required(env,'PLOT_TEST_RPC_URL'),localGenesis=env.PLOT_TEST_GENESIS,connection=await verifiedTestConnection(rpc,network,localGenesis),genesis=await connection.getGenesisHash();
  const program=new PublicKey(required(env,'PLOT_PROGRAM_ID')),mint=new PublicKey(required(env,'PLOT_MINT'));

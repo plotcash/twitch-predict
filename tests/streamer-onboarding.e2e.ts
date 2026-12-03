@@ -7,7 +7,7 @@ test('a linked Twitch account sees channel tools only with the operator grant',a
  const login=newLogin(),twitch={id:'12345',login,displayName:'Streamer de prueba'};
  const profile={id:'fixture',wallet:'fixture-wallet',twitch,balance:100,bets:[],streamerChannels:[] as string[]};
  await page.addInitScript(()=>localStorage.setItem('pointsToken','fixture'));
- await page.route('**/api/points/me',route=>route.fulfill({json:profile}));
+ await page.route('**/api/account/me',route=>route.fulfill({json:profile}));
  await page.goto('/app#profile');
  const accounts=page.getByRole('region',{name:'Cuentas conectadas'});
  await expect(accounts.getByText(`@${login}`,{exact:true})).toBeVisible();
@@ -39,7 +39,7 @@ test('a wallet sign-in that fails keeps the account signed out and shows the rea
 test('missing Twitch configuration is surfaced instead of a dead connect action',async({page})=>{
  // A server without Twitch credentials must say so, not open a broken provider screen.
  await page.addInitScript(()=>localStorage.setItem('pointsToken','expired-fixture'));
- await page.route('**/api/points/me',route=>route.fulfill({json:{id:'fixture',wallet:'wallet-fixture',twitch:null,balance:100,bets:[],streamerChannels:[]}}));
+ await page.route('**/api/account/me',route=>route.fulfill({json:{id:'fixture',wallet:'wallet-fixture',twitch:null,balance:100,bets:[],streamerChannels:[]}}));
  await page.route('**/api/twitch/start',route=>route.fulfill({status:400,json:{error:'Falta configurar la app de Twitch en el servidor'}}));
  await page.goto('/app#profile');
  await page.getByRole('region',{name:'Cuentas conectadas'}).getByRole('button',{name:'Conectar',exact:true}).first().click();

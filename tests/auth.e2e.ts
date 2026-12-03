@@ -6,15 +6,15 @@ test('Phantom login resolves to the same Plot account in a fresh browser context
     await phantomProvider(entry,wallet);await entry.goto('/app');
     await entry.getByRole('button',{name:'Continue with Phantom',exact:true}).click();await entry.waitForURL('**/app#markets');
     await expect(entry.locator('.phone-app')).toHaveAttribute('data-signed-in','true');
-    return entry.evaluate(async()=>{const r=await fetch('/api/points/me',{headers:{Authorization:`Bearer ${localStorage.getItem('pointsToken')}`}});return r.json();});
+    return entry.evaluate(async()=>{const r=await fetch('/api/account/me',{headers:{Authorization:`Bearer ${localStorage.getItem('pointsToken')}`}});return r.json();});
   };
   const first=await login(page);expect(first.wallet).toBe(wallet.address);
   const other=await browser.newContext({baseURL:new URL(page.url()).origin});
   try{expect((await login(await other.newPage())).id).toBe(first.id);}finally{await other.close();}
 });
 test('missing Phantom and a rejected connection keep the user signed out without creating an account',async({page})=>{
-  await page.goto('/app');await page.getByRole('button',{name:'Continue with Phantom',exact:true}).click();await expect(page.getByRole('link',{name:'Instalar Phantom'})).toBeVisible();expect(await page.evaluate(()=>localStorage.getItem('pointsToken'))).toBeNull();
-  await phantomProvider(page,testWallet(),true);await page.reload();await page.getByRole('button',{name:'Continue with Phantom',exact:true}).click();await expect(page.getByRole('alert')).toContainText('Cancelaste');expect(await page.evaluate(()=>localStorage.getItem('pointsToken'))).toBeNull();
+  await page.goto('/app');await page.getByRole('button',{name:'Continue with Phantom',exact:true}).click();await expect(page.getByRole('link',{name:'Install Phantom'})).toBeVisible();expect(await page.evaluate(()=>localStorage.getItem('pointsToken'))).toBeNull();
+  await phantomProvider(page,testWallet(),true);await page.reload();await page.getByRole('button',{name:'Continue with Phantom',exact:true}).click();await expect(page.getByRole('alert')).toContainText('You canceled');expect(await page.evaluate(()=>localStorage.getItem('pointsToken'))).toBeNull();
   await page.screenshot({path:'test-results/phantom-canceled.png',fullPage:true});
 });
 test('login uses a server challenge; a forged signature cannot create a session or grant points',async({page})=>{

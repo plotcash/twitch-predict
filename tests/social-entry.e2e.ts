@@ -7,7 +7,7 @@ import {randomUUID} from 'node:crypto';
 // points session from a clean browser. Fixtures stub the OAuth authorize screen and the
 // server's identity exchange via TWITCH_OAUTH_FIXTURE.
 async function identity(){const id=String(Date.now()),login=`social_${randomUUID().replaceAll('-','').slice(0,8)}`;const user={id,login,display_name:'Viewer social'};await writeFile(resolve('test-results/twitch-oauth.json'),JSON.stringify(user));return user;}
-async function me(page:Page){return page.evaluate(async()=>{const r=await fetch('/api/points/me',{headers:{Authorization:`Bearer ${localStorage.getItem('pointsToken')}`}});return r.json();});}
+async function me(page:Page){return page.evaluate(async()=>{const r=await fetch('/api/account/me',{headers:{Authorization:`Bearer ${localStorage.getItem('pointsToken')}`}});return r.json();});}
 
 test('first entry Twitch-only: a connect link signs in with Twitch and keeps its points',async({page})=>{
   const user=await identity();

@@ -2,7 +2,7 @@ import type {ReactNode} from 'react';
 import {ArrowLeft,ArrowUpRight,Check} from 'lucide-react';
 import {OutcomeFrame} from './vendor/corsair/outcome-frame.js';
 import {Button} from './components/button.js';
-import {number} from './points-ui.js';
+import {number} from './account-client.js';
 import {PointsResolution} from './points-resolution.js';
 import type {AppMarket,AppAccount} from './mobile-app-data.js';
 

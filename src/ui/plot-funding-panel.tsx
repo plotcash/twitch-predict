@@ -1,3 +1,7 @@
+import {plotAsset} from '../markets/amount.js';
+import type {Asset,PurchaseOffer} from '../markets/provider.js';
+import {useMarketProvider} from './use-market-provider.js';
+import {ProviderPurchasePanel} from './provider-purchase-panel.js';
 import {useEffect,useMemo,useRef,useState,type ReactNode} from 'react';
 import {Button} from './components/button.js';
 import {PhoneGlass as Glass} from './components/phone-glass.js';
@@ -16,7 +20,7 @@ const token=()=>localStorage.getItem('pointsToken');
 const usdc=(id:NewPlotPackageId)=>`${Number(PLOT_PACKAGES[id].usdc)/1_000_000} USDC`;
 type Managed={ready:boolean;wallet?:string;email?:string;client:ManagedWalletClient|null};
 type Method='usdc'|'sol';
-type Offers={usdc:boolean;sol:Record<string,string>};
+type Offers={usdc:boolean;sol:Record<string,string>;catalog?:PurchaseOffer[]};
 
 /** Asks our server for a card top-up of what the wallet lacks for the package (server reads the balance). */
 export async function requestOnrampOrder(pack:NewPlotPackageId,receiptEmail:string|undefined,request:typeof fetch=fetch):Promise<OnrampOrder>{
@@ -166,24 +170,27 @@ function ManagedPurchaseActions({selected,managed,accountWallet,offered,checkout
  * One "Buy points" panel: choose a package, choose how to pay (USDC from the Google/email wallet,
  * or SOL with Phantom), then one primary action. Mobile first: everything stacks in one card.
  */
-export function PlotPurchaseExperience({managed,checkout}:{managed:Managed;checkout:(order:OnrampOrder)=>ReactNode}){
+export function PlotPurchaseExperience({managed,checkout,asset=plotAsset}:{managed:Managed;checkout:(order:OnrampOrder)=>ReactNode;asset?:Asset}){
  const [selected,setSelected]=useState<NewPlotPackageId|null>(null),[chosen,setChosen]=useState<Method|null>(null);
  const [offers,setOffers]=useState<Offers>({usdc:false,sol:{}}),[accountWallet,setAccountWallet]=useState('');
  const [locked,setLocked]=useState<Record<Method,boolean>>({usdc:false,sol:false});
- useEffect(()=>{let live=true;void Promise.all([fetch('/api/plot/v1/packages').then(async r=>r.ok?r.json():null),fetch('/api/points/me',{headers:{Authorization:`Bearer ${token()??''}`}}).then(async r=>r.ok?r.json():null)]).then(([available,account])=>{
+ useEffect(()=>{let live=true;void Promise.all([fetch('/api/plot/v1/packages').then(async r=>r.ok?r.json():null),fetch('/api/account/me',{headers:{Authorization:`Bearer ${token()??''}`}}).then(async r=>r.ok?r.json():null)]).then(([available,account])=>{
   if(!live)return;setAccountWallet(account?.wallet??'');
   const devnet=available?.network==='devnet',packages=(available?.packages??[]) as {id:string;plot?:string;usdc?:string;lamports?:string|null}[];
   const usdcOk=devnet&&available?.usdcEnabled===true&&Object.entries(PLOT_PACKAGES).every(([id,p])=>packages.some(x=>x.id===id&&x.plot===p.plot&&x.usdc===p.usdc));
   const sol=devnet&&available?.solEnabled?Object.fromEntries(packages.filter(p=>p.lamports).map(p=>[p.id,p.lamports as string])):{};
-  setOffers({usdc:usdcOk,sol});
+  setOffers({usdc:usdcOk,sol,catalog:Array.isArray(available?.offers)?available.offers:undefined});
  }).catch(()=>{if(live)setOffers({usdc:false,sol:{}});});return()=>{live=false;};},[]);
  // Until the viewer picks, pay the way they signed in: Google/email → USDC, otherwise Phantom.
  const method:Method=chosen??(managed.ready||managed.wallet||localStorage.getItem('plotLoginMethod')==='crossmint'?'usdc':'sol');
  const busy=locked.usdc||locked.sol;
- const price=(id:NewPlotPackageId)=>method==='usdc'?usdc(id):offers.sol[id]?formatSol(offers.sol[id]):'Price unavailable';
+ const packages=(offers.catalog??Object.entries(PLOT_PACKAGES).map(([id,p])=>({id,amount:p.plot,methods:[]})))
+  .filter(offer=>Object.hasOwn(PLOT_PACKAGES,offer.id)&&PLOT_PACKAGES[offer.id as NewPlotPackageId].plot===offer.amount)
+  .map(offer=>({...offer,id:offer.id as NewPlotPackageId}));
+ const price=(id:NewPlotPackageId)=>packages.find(pack=>pack.id===id)?.methods.find(item=>item.id===method)?.price??(method==='usdc'?usdc(id):offers.sol[id]?formatSol(offers.sol[id]):'Price unavailable');
  const lock=(m:Method)=>(value:boolean)=>setLocked(current=>current[m]===value?current:{...current,[m]:value});
  return <section className="phone-funding funding-page" aria-label="Your points"><h2 className="funding-title">Your points</h2><div className="funding-layout"><Glass className="funding-panel"><h2>Buy points</h2>
-  <FundingPackages name="plot-package" selected={selected} onSelect={setSelected} disabled={busy} price={price}/>
+  <FundingPackages name="plot-package" selected={selected} onSelect={setSelected} disabled={busy} price={price} packages={packages} asset={asset}/>
   <fieldset className="funding-payment" disabled={busy}><legend>Pay with</legend>
    <label><input type="radio" name="plot-payment" value="usdc" checked={method==='usdc'} onChange={()=>setChosen('usdc')}/>USDC · Google or email</label>
    <label><input type="radio" name="plot-payment" value="sol" checked={method==='sol'} onChange={()=>setChosen('sol')}/>SOL · Phantom</label>
@@ -194,7 +201,10 @@ export function PlotPurchaseExperience({managed,checkout}:{managed:Managed;check
  </Glass></div></section>;
 }
 
-export function PlotFundingPanel(){
+export function PlotFundingPanel({wallet}:{wallet:string|null}){
  const managed=useManagedWallet();
- return <PlotPurchaseExperience managed={{ready:managed.status==='ready',wallet:managed.address,email:managed.email,client:managed.client}} checkout={order=>managed.checkout?.(order)??null}/>;
+ const {config,error}=useMarketProvider();
+ if (!config) return <p role={error?'alert':'status'}>{error?'Purchases are unavailable.':'Loading purchase options…'}</p>;
+ if (config.execution!=='solana') return <ProviderPurchasePanel key={JSON.stringify([config.id,config.asset.id,wallet])} config={config} wallet={wallet}/>;
+ return <PlotPurchaseExperience asset={config.asset} managed={{ready:managed.status==='ready',wallet:managed.address,email:managed.email,client:managed.client}} checkout={order=>managed.checkout?.(order)??null}/>;
 }

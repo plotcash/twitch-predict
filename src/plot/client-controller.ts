@@ -1,3 +1,5 @@
+import {ServiceIntentClient,providerConfig} from '../markets/client.js';
+import type {ProviderConfig} from '../markets/provider.js';
 import {Buffer} from 'buffer';
 import {PublicKey} from '@solana/web3.js';
 import type {Transaction} from '@solana/web3.js';
@@ -67,7 +69,7 @@ type ActiveSession={
  wallet:string;
  adapter:PlotUnifiedWallet;
  account:PlotAccountClient;
- intents:PlotIntentController|ManagedIntentClient;
+ intents:PlotIntentController|ManagedIntentClient|ServiceIntentClient;
  solPurchase:SolPurchaseClient|ManagedPurchaseClient;
  usdcPurchase:ManagedPurchaseClient|null;
  purchase:SolPurchaseClient|ManagedPurchaseClient;
@@ -76,6 +78,9 @@ type ActiveSession={
 /** Browser PLOT session, purchase, prediction, and claim coordinator. */
 export class PlotClientController {
  private active:ActiveSession|null=null;
+ private provider:ProviderConfig|null=null;
+ private async configuration(){return this.provider??=await providerConfig(this.options.base,this.fetcher);}
+ private signingPolicy(){const config=this.provider;if(config?.execution!=='solana')return this.options.signingPolicy();if(!config.program||!config.mint)throw new Error('Missing signing configuration');return {program:new PublicKey(config.program),mint:new PublicKey(config.mint)};}
  private readOnly=false;
  private marketsCache:PlotReadMarket[]=[];
  private packagesCache:PlotPackageOffer[]=DEFAULT_PACKAGES;
@@ -128,11 +133,12 @@ export class PlotClientController {
 
  async login(adapter:PlotUnifiedWallet):Promise<PlotControllerSnapshot> {
   if(!this.options.base)throw new Error('Configure the server under Connection first.');
+  await this.configuration();
   const session=new PlotSessionClient(this.options.base,adapter,this.options.sessionStore,(url,init)=>this.fetcher(url,init));
   const {wallet}=await session.login();
   const transport=plotTransport(this.options.base,()=>session.token(wallet),(url,init)=>this.fetcher(url,init));
   const scope=encodeScope(this.options.base,wallet);
-  const signer={sign:(tx:string,expected:string,request:Parameters<PlotWalletSigner['sign']>[2])=>new PlotWalletSigner(adapter,this.options.signingPolicy()).sign(tx,expected,request)};
+  const signer={sign:(tx:string,expected:string,request:Parameters<PlotWalletSigner['sign']>[2])=>new PlotWalletSigner(adapter,this.signingPolicy()).sign(tx,expected,request)};
   const broadcaster=this.options.broadcaster??apiSolBroadcaster(this.options.base,()=>session.token(wallet),(url,init)=>this.fetcher(url,init));
   this.readOnly=false;
   const solPurchase=new SolPurchaseClient(this.options.stateStore,transport,scope,wallet,adapter,broadcaster);
@@ -142,7 +148,8 @@ export class PlotClientController {
 
  async loginWithSession(input:{wallet:string;token:string;client?:ManagedWalletClient;refresh?:boolean}):Promise<PlotControllerSnapshot> {
   if(!this.options.base)throw new Error('Configure the server under Connection first.');
-  if(!/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(input.wallet)||!/^[a-f0-9]{64}$/.test(input.token))throw new Error('The managed wallet session is invalid.');
+  const config=await this.configuration();
+  if(config.execution==='solana'&&!/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(input.wallet)||!/^[a-f0-9]{64}$/.test(input.token))throw new Error('The managed wallet session is invalid.');
   const {wallet,token,client}=input;
   const adapter={
    connect:async()=>({publicKey:new PublicKey(wallet)}),
@@ -151,12 +158,12 @@ export class PlotClientController {
   } as unknown as PlotUnifiedWallet;
   const transport=plotTransport(this.options.base,()=>Promise.resolve(token),(url,init)=>this.fetcher(url,init));
   const scope=encodeScope(this.options.base,wallet);
-  this.readOnly=!client;
+  this.readOnly=config.execution==='solana'&&!client;
   const solPurchase=client?new ManagedPurchaseClient(this.options.stateStore,transport,scope,wallet,client):new SolPurchaseClient(this.options.stateStore,transport,scope,wallet,adapter,{send:async():Promise<string>=>{throw new Error('Session has no signer.');},expiredAbsent:async():Promise<boolean>=>{throw new Error('Session has no signer.');}});
   const usdcPurchase=client?new ManagedPurchaseClient(this.options.stateStore,transport,scope,wallet,client,'USDC','4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU'):null;
   const pendingUsdc=await usdcPurchase?.state();
   const purchase=pendingUsdc&&!['finalized','expired_absent'].includes(pendingUsdc.stage)?usdcPurchase!:solPurchase;
-  this.active={wallet,adapter,account:new PlotAccountClient(transport,wallet),intents:client?new ManagedIntentClient(this.options.stateStore,transport,scope,wallet,client,(ix,request)=>validateManagedInstruction(ix,request,this.options.signingPolicy())):new PlotIntentController(this.options.stateStore,new PlotHttpIntentApi(transport),{sign:async():Promise<string>=>{throw new Error('Session has no signer.');}},scope),solPurchase,usdcPurchase,purchase};
+  this.active={wallet,adapter,account:new PlotAccountClient(transport,wallet),intents:config.execution!=='solana'?new ServiceIntentClient(transport,this.options.stateStore,scope,config):client?new ManagedIntentClient(this.options.stateStore,transport,scope,wallet,client,(ix,request)=>validateManagedInstruction(ix,request,this.signingPolicy())):new PlotIntentController(this.options.stateStore,new PlotHttpIntentApi(transport),{sign:async():Promise<string>=>{throw new Error('Session has no signer.');}},scope),solPurchase,usdcPurchase,purchase};
   if(input.refresh===false)return this.snapshot();
   // The session is already valid; a failing read must not undo the login.
   try{return await this.refresh();}catch{return this.snapshot();}
@@ -252,7 +259,7 @@ export class PlotClientController {
 
  async preparePrediction(rawInput:PlotPredictionInput):Promise<PlotControllerSnapshot> {
   const input=validatePredictionArgs(rawInput);
-  this.options.signingPolicy();
+  if(this.provider?.execution==='solana')this.signingPolicy();
   const current=this.requireActive();
   const market=this.marketsCache.find(m=>m.id===input.marketId);
   if(!market||!this.accountCache||!predictionAvailable(this.accountCache,market))throw new Error('Market not confirmed yet.');
@@ -276,7 +283,7 @@ export class PlotClientController {
 
  async prepareClaim(rawInput:PlotClaimInput):Promise<PlotControllerSnapshot> {
   const input=validateClaimArgs(rawInput);
-  this.options.signingPolicy();
+  if(this.provider?.execution==='solana')this.signingPolicy();
   const current=this.requireActive();
   const market=this.marketsCache.find(m=>m.id===input.marketId);
   if(!market||!this.accountCache||!claimAvailable(this.accountCache,market))throw new Error('No confirmed claim available.');
@@ -294,7 +301,7 @@ export class PlotClientController {
  }
 
  async signAndSubmitIntent():Promise<PlotControllerSnapshot> {
-  this.options.signingPolicy();
+  if(this.provider?.execution==='solana')this.signingPolicy();
   await this.requireActive().intents.signAndSubmit();
   return this.refresh();
  }

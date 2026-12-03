@@ -2,6 +2,7 @@ import {createRoot} from 'react-dom/client';
 import {useEffect,useState} from 'react';
 import {PlotMarketExperience} from '../../src/ui/plot-market-panel.js';
 import type {ManagedWalletClient} from '../../src/plot/managed-wallet.js';
+const originalFetch=window.fetch.bind(window);window.fetch=(input,init)=>String(input).endsWith('/api/plot/v1/config')?Promise.resolve(Response.json({id:'solana-devnet',network:'devnet',execution:'solana',asset:{id:'PLOT',symbol:'PLOT',decimals:0},program:'6sj6Mq8obPN8yBbsU2fd68aNoVpjjXF8UPhsT3QQxr3C',mint:'BTvdvF5UUeL7Et8VDH9WfaWfrAcAVSoKkD6rfZNPpVQE'})):originalFetch(input,init);
 const params=new URLSearchParams(location.search),wallet=params.get('wallet')!;
 localStorage.setItem('pointsToken','a'.repeat(64));
 localStorage.setItem('plotLoginMethod',params.get('method')??'crossmint');

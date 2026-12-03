@@ -59,7 +59,7 @@ test('waitlist saves a real email, accepts duplicates and reports failures witho
   const duplicate=await page.request.post('/api/waitlist',{data:{email:email.toUpperCase()}});expect(duplicate.status()).toBe(200);expect(await duplicate.json()).toEqual({ok:true});
   const invalid=await page.request.post('/api/waitlist',{data:{email:'invalid'}});expect(invalid.status()).toBe(400);
   const crossOrigin=await page.request.post('/api/waitlist',{headers:{Origin:'https://elsewhere.example'},data:{email}});expect(crossOrigin.status()).toBe(403);
-  expect((await page.request.get('/api/waitlist')).status()).toBe(401);
+  expect((await page.request.get('/api/waitlist')).status()).toBe(404);
   await page.reload();
   await page.route('**/api/waitlist',route=>route.fulfill({status:503,contentType:'application/json',body:JSON.stringify({error:'We couldn’t save your email. Please try again.'})}));
   await input.fill(email);await form.getByRole('button',{name:'Join the waitlist'}).click();

@@ -28,7 +28,7 @@ test.describe('public streamer web',()=>{
     await page.getByRole('link',{name:/@eggsterr/}).first().click();
     await expect(page).toHaveURL(new RegExp(`/app\\?channel=${channel}#markets$`));
     // A public search and visit must not create watch registrations.
-    const watched=await page.request.get(`${base}/api/byte/twitch/channels`).then(r=>r.json());
+    const watched=await page.request.get(`${base}/api/channels`).then(r=>r.json());
     expect(JSON.stringify(watched)).not.toContain(`"${channel}"`);
   });
 });
@@ -39,7 +39,7 @@ test('public surfaces fit popup and compact widths with readable QR codes',async
     await page.emulateMedia({reducedMotion:'reduce'});
     for(const route of ['/overlay/twitch/demo_streamer']){
       await page.goto(route);
-      await expect(page.locator('.streamer-identity h1')).toBeVisible();
+      await expect(page.getByRole('heading',{name:'@demo_streamer',exact:true})).toBeVisible();
       expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
       const canvas=page.locator('.streamer-qr canvas');
       if(await canvas.count()){

@@ -9,8 +9,8 @@ test('shared market fixture displays the same disabled example at compact widths
   await expect(card).toContainText('¿Gana la próxima partida?');
   await expect(card).toContainText('3.200');
   await expect(card).toContainText('Cerrada');
-  await expect(card.getByRole('button',{name:'Apostar a Sí'})).toBeDisabled();
-  await expect(card.getByRole('button',{name:'Apostar a No'})).toBeDisabled();
+  await expect(card.getByRole('button',{name:'Bet on Sí'})).toBeDisabled();
+  await expect(card.getByRole('button',{name:'Bet on No'})).toBeDisabled();
   expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
  }
  expect(writes).toEqual([]);

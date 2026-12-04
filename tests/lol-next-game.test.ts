@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { OpggMcpClient, parseOpggCompact, parseRiotId, toMatches, type LolMatch } from '../src/lol/opgg-mcp.js';
-import { decideNextGame, RESULT_GRACE_MS } from '../src/lol/next-game.js';
+import { decideNextGame, OPGG_INDEX_GRACE_MS, RESULT_GRACE_MS } from '../src/lol/next-game.js';
 
 const fixture = () => readFile(new URL('./fixtures/opgg-summoner-matches.txt', import.meta.url), 'utf8');
 const faker = { gameName: 'Hide on bush', tagLine: 'KR1' };
@@ -53,8 +53,19 @@ test('resolves with the first ranked game that starts after betting closes', () 
   assert.equal(decision.status === 'resolved' && decision.match.id, 'g10');
 });
 
-test('voids when the game started while bets were open', () => {
-  assert.deepEqual(decideNextGame(market, [game({ at: 3 })], t(60)), { status: 'void', reason: 'started_while_open', match: game({ at: 3 }) });
+test('accepts games that start within the five-minute close tolerance', () => {
+  const decision = decideNextGame(market, [game({ at: 3 })], t(60));
+  assert.equal(decision.status, 'resolved');
+});
+
+test('voids games that start earlier than the five-minute close tolerance', () => {
+  const longerBettingWindow = { ...market, closesAt: t(10) };
+  assert.deepEqual(decideNextGame(longerBettingWindow, [game({ at: 4 })], t(60)), { status: 'void', reason: 'started_while_open', match: game({ at: 4 }) });
+});
+
+test('waits five minutes after close for OP.GG indexing before resolving', () => {
+  assert.deepEqual(decideNextGame(market, [game({ at: 10 })], new Date(market.closesAt.getTime() + OPGG_INDEX_GRACE_MS - 1)), { status: 'pending', reason: 'waiting_for_opgg' });
+  assert.equal(decideNextGame(market, [game({ at: 10 })], new Date(market.closesAt.getTime() + OPGG_INDEX_GRACE_MS)).status, 'resolved');
 });
 
 test('voids remakes and unknown results', () => {

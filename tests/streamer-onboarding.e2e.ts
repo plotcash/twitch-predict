@@ -28,6 +28,23 @@ test('a linked Twitch account sees channel tools only with the operator grant',a
 
 });
 
+test('the profile never shows a linked wallet and still lets an account without one link it',async({page})=>{
+ const profile={id:'fixture',wallet:'FixtureWa11et' as string|null,twitch:{id:'12345',login:'viewer',displayName:'Viewer'},balance:100,bets:[],streamerChannels:[]};
+ await page.addInitScript(()=>localStorage.setItem('pointsToken','fixture'));
+ await page.route('**/api/account/me',route=>route.fulfill({json:profile}));
+ for(const width of [360,320]){
+  await page.setViewportSize({width,height:740});await page.goto('/app#profile');
+  const accounts=page.getByRole('region',{name:'Connected accounts'});
+  await expect(accounts.getByText('@viewer',{exact:true})).toBeVisible();
+  await expect(accounts.getByText('Phantom')).toHaveCount(0);await expect(page.getByText('Fixt…11et')).toHaveCount(0);
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+  if(width===360)await page.screenshot({path:'test-results/profile-360.png'});
+  await page.goto('about:blank');
+ }
+ profile.wallet=null;await page.goto('/app#profile');
+ await expect(page.locator('.phone-connected-row').filter({hasText:'Phantom'}).getByRole('button',{name:'Connect',exact:true})).toBeVisible();
+});
+
 test('a wallet sign-in that fails keeps the account signed out and shows the reason',async({page})=>{
  await phantomProvider(page,undefined,true);await page.goto('/app');
  await page.getByRole('button',{name:'Continue with Phantom',exact:true}).click();

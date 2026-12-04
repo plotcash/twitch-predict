@@ -30,7 +30,8 @@ test('reads verified receipt and finalized balances and settlement from program 
  const adapter=new SolanaPlotAdapter(transport,{program,mint,paymentAuthority:payment,resolver,binding:async()=>({identity,optionHashes:{yes,no}})});
  assert.deepEqual(await adapter.findPaymentReceipt(key),{key,wallet:owner.toBase58(),amount:'600',signature:null,finalized:true});
  assert.equal(await adapter.submitCredit({key,wallet:owner.toBase58(),amount:'600'}),'credit-signature');assert.equal(sent.shift()?.slice(0,16),'8c2b79f6b050a7b0');
- assert.deepEqual(await adapter.read('b','p'),{phase:'resolved',pool:1000n,winner:'yes'});
+ assert.deepEqual(await adapter.read('b','p'),{phase:'resolved',pool:1000n,sides:2,winner:'yes'});
+ market.writeBigUInt64LE(0n,322);assert.equal((await adapter.read('b','p')).sides,1);market.writeBigUInt64LE(400n,322);
  assert.deepEqual(await adapter.marketView('b','p'),{chainStatus:'resolved',options:[{id:'yes',optionIndex:0,stake:'600'},{id:'no',optionIndex:1,stake:'400'}],treasuryBps:200,streamerBps:200,streamerFee:'20',treasuryFee:'20'});
  const result=await adapter.account(owner.toBase58(),[{broadcaster:'b',prediction:'p'}]);assert.equal(result.balance,'100');assert.equal(result.positions[0].payout,'960');assert.equal(result.positions[0].optionIndex,0);assert.equal(result.positions[0].sequence,'0');
  accounts.delete(marketAddress.toBase58());const beforeCreation=await adapter.account(owner.toBase58(),[{broadcaster:'b',prediction:'p'}]);assert.equal(beforeCreation.balance,'100');assert.deepEqual(beforeCreation.positions,[]);accounts.set(marketAddress.toBase58(),account(program,market));

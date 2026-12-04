@@ -23,9 +23,14 @@ export function BetSheet({market,optionId,asset,balance,stake,busy,blocked,onClo
   <AmountField asset={asset} label={`${asset.symbol} to bet`} value={amount} balance={balance} onChange={setAmount}/>
   {estimate&&<div className="phone-bet-estimate" aria-live="polite">
    <div><span>Your bet</span><b>{format(value)}{stake>0n&&<small> · position {format(stake+value)}</small>}</b></div>
-   <div><span>If {label} wins, you get</span><b className="phone-estimate-win">{format(BigInt(estimate.payout))} <small>({net>=0n?'+':'−'}{formatAssetAmount(net<0n?-net:net,asset)} net)</small></b></div>
-   <div><span>If {label} loses</span><b className="phone-estimate-loss">−{format(stake+value)}</b></div>
-   <small>Estimate from the current pool{feePct!==null?`, after ${feePct}% fees`:''}. It changes as others bet.</small>
+   {estimate.refund?<>
+    <div><span>If nobody bets against you</span><b>{format(BigInt(estimate.payout))} back</b></div>
+    <small>Only {label} has bets so far. If it stays that way, the market is canceled and you get a full refund with no fees. Otherwise you can win from the other side, or lose your bet.</small>
+   </>:<>
+    <div><span>If {label} wins, you get</span><b className="phone-estimate-win">{format(BigInt(estimate.payout))} <small>({net>=0n?'+':'−'}{formatAssetAmount(net<0n?-net:net,asset)} net)</small></b></div>
+    <div><span>If {label} loses</span><b className="phone-estimate-loss">−{format(stake+value)}</b></div>
+    <small>Estimate from the current pool{feePct!==null?`, after ${feePct}% fees`:''}. It changes as others bet.</small>
+   </>}
   </div>}
   {overBalance&&<p role="alert">Exceeds your balance of {format(balance)}.</p>}
   <Button type="submit" className="phone-confirm" tone={tone} loading={busy} disabled={disabled}><span>Confirm bet</span>{value>0n&&!overBalance&&<span>{format(value)}</span>}</Button>

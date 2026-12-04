@@ -39,8 +39,8 @@ export class TwitchProjection {
  }
 }
 
-/** `pool` is the total on-chain stake in base units when the adapter can read it. */
-export type ChainMarketState={phase:'open'|'locked'|'resolved'|'canceled';winner?:string;pool?:bigint};
+/** `pool` is the total on-chain stake in base units and `sides` how many options have any of it, when the adapter can read them. */
+export type ChainMarketState={phase:'open'|'locked'|'resolved'|'canceled';winner?:string;pool?:bigint;sides?:number};
 export interface ReconciledPlotMarketChain extends PlotMarketChain { read(broadcaster:string,prediction:string):Promise<ChainMarketState>;exists?(broadcaster:string,prediction:string):Promise<boolean>;create?(input:{broadcaster:string;prediction:string;outcomes:string[];close:number;timeout:number;wallet:string}):Promise<string>;landed?(signature:string):Promise<boolean>;/** Pays a finished market and returns how many payouts were still owed. Providers that pay on their own omit it. */payOut?(broadcaster:string,prediction:string,options:{single:boolean;canRun:()=>Promise<boolean>}):Promise<number> }
 // A send fetches its blockhash right before signing, and `sent_at` is stamped once the send call returns or fails, so
 // the blockhash is older than `sent_at`. A finalized blockhash is valid for well under this window after that.
@@ -81,7 +81,7 @@ export async function reconcileTwitchMarket(pool:Pool,namespace:string,chain:Rec
  }
  const state=await chain.read(m.broadcaster,m.prediction);
  if(state.phase==='resolved'||state.phase==='canceled'){
-  // Keep the projection in step when the chain ended the market on its own (no bets, timeout).
+  // Keep the projection in step when the chain ended the market on its own (no bets, bets on one side only, timeout).
   if(state.phase==='canceled'&&(m.phase==='open'||m.phase==='locked'))await pool.query(`UPDATE plot_private.plot_twitch_markets SET phase='canceled',source='chain' WHERE namespace=$1 AND broadcaster=$2 AND prediction=$3 AND phase IN ('open','locked')`,[namespace,m.broadcaster,m.prediction]);
   // A settled market has no further chain operation, so the worker stops reading it. `payFinishedMarkets` takes it from here.
   await pool.query('UPDATE plot_private.plot_twitch_markets SET chain_settled_at=now() WHERE namespace=$1 AND broadcaster=$2 AND prediction=$3 AND chain_settled_at IS NULL',[namespace,m.broadcaster,m.prediction]);
@@ -90,7 +90,10 @@ export async function reconcileTwitchMarket(pool:Pool,namespace:string,chain:Rec
  let operation:'lock'|'cancel'|'resolve'|null=null,decision='';
  // A market that closed without a single bet has nothing to resolve: cancel it at close instead of waiting for the timeout.
  const closedEmpty=state.pool===0n&&now>=new Date(m.closes_at).getTime();
- if(closedEmpty||now>=new Date(m.timeout_at).getTime()||m.phase==='canceled'){operation='cancel';decision='cancel';}
+ // With bets on a single option there is nobody to win from: cancel, so every bet is refunded and no fee is charged.
+ // Only a locked market has final stakes; an open one may still receive a bet on the other side that this read misses.
+ const oneSided=state.phase==='locked'&&state.sides===1;
+ if(closedEmpty||oneSided||now>=new Date(m.timeout_at).getTime()||m.phase==='canceled'){operation='cancel';decision='cancel';}
  else if(state.phase==='open'&&(m.phase==='locked'||m.phase==='resolved'||now>=new Date(m.closes_at).getTime())){operation='lock';decision='lock';}
  else if(state.phase==='locked'&&m.phase==='resolved'&&m.winner&&now>=new Date(m.closes_at).getTime()){operation='resolve';decision=m.winner;}
  if(!operation||!await claim(pool,namespace,chain,m,operation,decision))return 'waiting';

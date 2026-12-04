@@ -47,7 +47,7 @@ Carpeta: `.humanlayer/tasks/issue-<N>-<slug>/`. Al terminar cada etapa, actualiz
 7. **PR.** Traé `origin/main` (merge, sin reescribir historia) y, si cambió algo, repetí los tests. Pusheá y abrí la PR contra `main`, no draft:
    - Título en inglés. Cuerpo en español: qué cambia, `Closes #<N>`, enlaces a las specs, tabla CA → test, resultados reales, riesgos, **pasos manuales de despliegue** (variables nuevas, programa on-chain) o "ninguno", y **cómo probarlo**: `npm run try-pr -- <PR>` más los pasos en pantalla.
    - Linkeá la PR al thread. En el issue: `agent:review` y sacá `agent:running`.
-   - `watch_pull_request` y terminá el turno con un resumen corto y las capturas embebidas. Si el CI falla o llega un comentario del dueño, arreglalo y volvé a avisar.
+   - `watch_pull_request` y terminá el turno con un resumen corto y las capturas embebidas. Si el CI falla o llega un comentario del dueño, arreglalo y volvé a avisar. El check `Vercel` falla siempre (cuenta bloqueada): ignoralo.
 8. **OK del usuario.** Solo si lo dice en este thread después de ver la PR: `gh pr edit <PR> --add-label merge:ok`. La merge queue prueba contra el `main` actual, mergea y despliega. Si la PR sale de la cola, arreglá la causa y **pedí el OK de nuevo**.
 9. **Cierre.** Cuando se mergea, dejá de mirar la PR. El aviso de despliegue lo comenta el bot en la PR.
 

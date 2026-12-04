@@ -23,7 +23,7 @@ const comment=(number,body)=>act('gh',['issue','comment',String(number),'--body'
 
 const issues=JSON.parse(gh('issue','list','--state','open','--limit','200','--json','number,title,body,author,labels'));
 const labels=issue=>issue.labels.map(label=>label.name);
-const show=id=>{try{return JSON.parse(run('t3',['thread','show',id,'--messages','1','--json'])).thread;}catch(error){if(/not.?found/i.test(`${error.stderr??''}${error.stdout??''}`))return undefined;throw error;}};
+const show=id=>{try{return JSON.parse(run('t3',['thread','show',id,'--messages','1','--json'])).thread;}catch(error){if(/not.?found|no longer available/i.test(`${error.stderr??''}${error.stdout??''}`))return undefined;throw error;}};
 
 // 1. Threads that stopped halfway (sandbox paused, provider error) go on from their artifacts.
 for(const issue of issues.filter(issue=>labels(issue).includes('agent:running'))){

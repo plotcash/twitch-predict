@@ -129,7 +129,11 @@ export function PlotMarketExperience({wallet,canBet,managed,onAccount,initialQue
  const liveMarkets=markets.filter(m=>m.chainStatus==='open'||m.chainStatus==='locked');
  return <>
   <div className="phone-search-wrap"><Glass className="phone-search"><Search size={18}/><input aria-label="Search streamers" placeholder="Search streamers" value={query} onChange={e=>setQuery(e.target.value)}/></Glass></div>
-  <div className="phone-feed-tabs" role="group" aria-label="View bets"><button type="button" aria-pressed={tab==='active'} onClick={()=>setTab('active')}>Active</button><button type="button" aria-pressed={tab==='own'} onClick={()=>setTab('own')}>My bets</button></div>
+  <div className="phone-feed-tabs" role="group" aria-label="View bets">
+   <span className="phone-feed-indicator" aria-hidden="true" style={{left:tab==='active'?4:'50%',width:'calc(50% - 4px)'}}/>
+   <button type="button" aria-pressed={tab==='active'} onClick={()=>setTab('active')}>Active</button>
+   <button type="button" aria-pressed={tab==='own'} onClick={()=>setTab('own')}>My bets</button>
+  </div>
   {snapshot.wallet&&snapshot.readOnly&&canBet&&!canSign&&<WalletNotice kind={managedSession?'managed':'phantom'} managed={managed}/>}
   {(error||loadError)&&<ErrorState onRetry={()=>{if(!snapshot.wallet)setAttempt(attempt+1);void run(refresh);}}>{error||loadError}</ErrorState>}
   {tab==='active'?<div className="phone-feed">

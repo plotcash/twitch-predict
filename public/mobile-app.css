@@ -318,7 +318,7 @@ html,body{margin:0;min-width:0;background:#080808;color:#f2f2f2}*{box-sizing:bor
 /* Resolution adapts to the width of its container. */
 .phone-app .plot-resolution{container-type:inline-size}
 .phone-app .plot-resolution.count .resolution-net{font-size:clamp(48px,16cqw,80px)}
-.phone-app .plot-resolution .points-claim{width:100%;min-height:44px}
+.phone-app .plot-resolution .resolution-collection{display:flex;align-items:center;gap:6px;margin:14px 0 0;font-size:13px;line-height:1.45;color:#d0d0d0}
 .phone-app .plot-resolution .resolution-detail-toggle{min-height:44px}
 .market-detail .phone-bets{grid-template-columns:minmax(0,1fr)}
 .phone-app .plot-resolution .resolution-net{color:inherit!important}

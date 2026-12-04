@@ -6,7 +6,7 @@
 2. The viewer bets `PLOT_LIVE_AMOUNT` PLOT on Sí with the Crossmint wallet.
 3. The bet appears in My bets.
 4. The streamer closes betting and resolves Sí.
-5. The viewer claims the payout.
+5. The app collects the viewer's payout on its own.
 
 The test spends devnet PLOT and sponsor rent (each new position is about 0.00057 SOL), so it never runs in `npm run test:e2e` or CI.
 

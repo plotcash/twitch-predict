@@ -1,6 +1,7 @@
 import {createHash} from 'node:crypto';
 import {z} from 'zod';
 import type {AccountProfile} from '../identity.js';
+import type {TwitchGame} from '../twitch-stream.js';
 import type {Database} from './database.js';
 import {TwitchProjection} from './plot/twitch.js';
 
@@ -14,17 +15,17 @@ export const createMarketInput = z.object({
 type MarketOwner={id:string;wallet:string;twitch:{id:string;login:string;displayName:string}};
 type MarketInput=z.infer<typeof createMarketInput>;
 
-export function registerMarket(database:Database,actor:AccountProfile,input:MarketInput,now=Date.now(),providerId='solana-devnet'){
+export function registerMarket(database:Database,actor:AccountProfile,input:MarketInput,now=Date.now(),providerId='solana-devnet',game:TwitchGame|null=null){
  if(!actor.isStreamer||!actor.wallet||!actor.twitch)throw new Error('A streamer account linked to Twitch and a wallet is required');
- return reserveMarket(database,{id:actor.id,wallet:actor.wallet,twitch:actor.twitch},input,now,false,providerId);
+ return reserveMarket(database,{id:actor.id,wallet:actor.wallet,twitch:actor.twitch},input,now,false,providerId,game);
 }
 
-export function registerOperatorMarket(database:Database,twitch:MarketOwner['twitch'],wallet:string,input:MarketInput,now:number,providerId:string){
+export function registerOperatorMarket(database:Database,twitch:MarketOwner['twitch'],wallet:string,input:MarketInput,now:number,providerId:string,game:TwitchGame|null=null){
  if(!/^\d{1,40}$/.test(twitch.id))throw new Error('Invalid Twitch broadcaster');
- return reserveMarket(database,{id:`twitch:${twitch.id}`,wallet,twitch},input,now,true,providerId);
+ return reserveMarket(database,{id:`twitch:${twitch.id}`,wallet,twitch},input,now,true,providerId,game);
 }
 
-async function reserveMarket(database:Database,owner:MarketOwner,input:MarketInput,now:number,operatorManaged:boolean,providerId:string){
+async function reserveMarket(database:Database,owner:MarketOwner,input:MarketInput,now:number,operatorManaged:boolean,providerId:string,game:TwitchGame|null){
  const {id:broadcaster}=owner.twitch;
  const prediction='plot-'+createHash('sha256').update(JSON.stringify([owner.id,input.intentId])).digest('hex');
  const outcomes=input.options.map((_,index)=>String(index));
@@ -35,7 +36,7 @@ async function reserveMarket(database:Database,owner:MarketOwner,input:MarketInp
   const close=rows[0]?.closes_at??new Date(now+input.durationSeconds*1000);
   const timeout=rows[0]?.timeout_at??new Date(close.getTime()+86400000);
   await new TwitchProjection(database.pool,database.namespace,providerId,client).register(owner,{
-   broadcaster,prediction,outcomes,labels,operatorManaged,title:input.title,closesAt:close.toISOString(),timeoutAt:timeout.toISOString(),
+   broadcaster,prediction,outcomes,labels,operatorManaged,game,title:input.title,closesAt:close.toISOString(),timeoutAt:timeout.toISOString(),
   });
   return prediction;
  });

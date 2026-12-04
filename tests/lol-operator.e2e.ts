@@ -174,6 +174,7 @@ test('the global LoL operator configures automatic creation in the cloud catalog
    expect(sent.size).toBe(4);
    const markets=(await (await page.request.get(base+'/api/plot/v1/markets?plotBroadcaster=123')).json()).markets;
    expect(markets).toHaveLength(4);
+   for(const market of markets)expect(market).toMatchObject({gameId:'21779',gameName:'League of Legends'});
    expect(markets.map((market:{title:string})=>market.title)).toEqual(expect.arrayContaining([
     'Will Streamer win their next LoL ranked game after close?',
     'Will Streamer record over 5.5 kills in their next ranked game after close?',

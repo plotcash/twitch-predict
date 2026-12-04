@@ -231,11 +231,16 @@ export class LolCreation {
      :undefined;
    if(!register)return {status:'operator_wallet_unavailable'};
    if(live.some(status=>!fresh(status.fetchedAt)))return {status:'observation_expired'};
-   const group=randomUUID(),opened=Date.now();
+   const group=randomUUID(),opened=Date.now(),knownGames=JSON.stringify([...new Set(matches.map(match=>match.id))]);
    const marketIds=[];
    for(const [index,template] of templates.entries()){
     const input={...template,durationSeconds:settings.durationSeconds,intentId:`lol:${group}:${index}`};
-    marketIds.push(await register(input,opened));
+    const prediction=await register(input,opened);
+    marketIds.push(prediction);
+    const metric=(['win','kills','deaths','assists'] as const)[index];
+    const threshold=metric==='win'?null:Number(template.options[0].replace('Over ',''));
+    await this.database.query(`INSERT INTO plot_private.lol_market_resolution(namespace,broadcaster,prediction,accounts,opened_at,metric,threshold,known_games)
+     VALUES($1,$2,$3,$4::jsonb,$5,$6,$7,$8::jsonb)`,[this.database.namespace,profile.id,prediction,JSON.stringify(settings.accounts),new Date(opened),metric,threshold,knownGames]);
    }
    await this.database.query('UPDATE plot_private.lol_market_creation SET last_opened_at=$3,market_ids=$4::jsonb,last_closes_at=$5,twitch_id=$6,display_name=$7 WHERE namespace=$1 AND channel=$2',[this.database.namespace,channel,new Date(opened),JSON.stringify(marketIds),new Date(opened+settings.durationSeconds*1000),profile.id,profile.displayName]);
    return {status:'pending_chain',marketIds};

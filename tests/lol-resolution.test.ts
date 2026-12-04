@@ -5,6 +5,8 @@ import type {Database} from '../src/cloud/database.js';
 import {LolCreation} from '../src/cloud/lol-creation.js';
 import {LolResolution,decideLolMarket} from '../src/cloud/lol-resolution.js';
 import {reconcileTwitchMarkets,type ChainMarketState} from '../src/cloud/plot/twitch.js';
+import {readMarkets} from '../src/markets/read.js';
+import type {MarketProviders} from '../src/markets/registry.js';
 import type {LolMatch} from '../src/lol/opgg-mcp.js';
 import {sqlOptions,withDatabase} from './fixtures/database.js';
 
@@ -82,6 +84,9 @@ test('worker resolves created LoL markets through to the chain once',sqlOptions,
  const rows=await rowsOf(d);
  assert.deepEqual(rows.map(r=>[r.metric,r.threshold,r.phase,r.winner,r.source]),[['assists','8.5','resolved','0','lol'],['deaths','5.5','resolved','1','lol'],['kills','5.5','resolved','0','lol'],['win',null,'resolved','0','lol']]);
  assert.equal(rows[0].evidence.match.id,'next');
+ const providers={get:()=>({config:{asset:{}},marketIdentity:()=>'',marketView:async()=>{throw new Error('offline');}})} as unknown as MarketProviders;
+ const url=`https://op.gg/lol/summoners/euw/Jankos-EUW/matches/next/${played.endedAt.getTime()}`;
+ for(const shown of await readMarkets(d,providers))assert.deepEqual(shown.match,{url,champion:'Viego',result:'WIN',kills:16,deaths:4,assists:9,startedAt:played.startedAt.toISOString()});
  const states=new Map<string,ChainMarketState>(),sent:string[]=[];
  const chain={
   read:async(_:string,p:string):Promise<ChainMarketState>=>states.get(p)??{phase:'open',pool:10n},

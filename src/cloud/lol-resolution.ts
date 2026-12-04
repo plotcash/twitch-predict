@@ -1,5 +1,5 @@
 import {DEFAULT_QUEUES,decideNextGame} from '../lol/next-game.js';
-import {OpggLiveGame} from '../lol/opgg-live.js';
+import {OpggLiveGame,matchUrl} from '../lol/opgg-live.js';
 import {OpggMcpClient,parseRiotId,type LolMatch,type LolRegion} from '../lol/opgg-mcp.js';
 import type {Database} from './database.js';
 
@@ -32,6 +32,13 @@ export function decideLolMarket(market:Market,histories:LolMatch[][],now:Date){
  const threshold=Number(market.threshold),value=first.match[market.metric];
  if(market.threshold===null||!Number.isFinite(threshold)||!Number.isInteger(value)||value<0)return;
  return {phase:'resolved' as const,winner:value>threshold?'0':'1',evidence};
+}
+
+type StoredEvidence={account:Account;match:Omit<LolMatch,'startedAt'|'endedAt'>&{startedAt:string;endedAt:string}};
+/** What the public API shows about the game that decided a market. */
+export function publicMatch({account,match}:StoredEvidence){
+ const {champion,result,kills,deaths,assists,startedAt}=match;
+ return {url:matchUrl(parseRiotId(account.riotId),account.region,{id:match.id,endedAt:new Date(match.endedAt)}),champion,result,kills,deaths,assists,startedAt};
 }
 
 export class LolResolution {

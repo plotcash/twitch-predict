@@ -5,6 +5,7 @@ import {accountFinalized,claimAvailable} from '../../plot/plot-action-guards.js'
 import {formatAssetAmount,plotAsset} from '../../markets/amount.js';
 import type {Asset} from '../../markets/provider.js';
 import {Button} from './button.js';
+import {MatchEvidence} from './match-evidence.js';
 import {IncentiveResult,type MarketIncentive} from './optimistic-incentive.js';
 
 type PlotPosition=PlotAccount['positions'][number];
@@ -92,6 +93,7 @@ export function PlotResolutionCard({
     })}
    </div>
    {winner&&!canceled&&<p className="resolution-result" style={{marginTop:10}}>Official result: <strong>{winner.label??winner.id}</strong>{losers?` · lost ${losers}`:''}</p>}
+   {market.match&&<MatchEvidence match={market.match}/>}
    {incentive&&resolved&&<IncentiveResult incentive={incentive} outcomeTitle={market.options.find(o=>o.id===incentive.outcomeId)?.label??incentive.outcomeId} channel={plotChannelLabel(market)} winnerId={market.winnerId}/>}
    <section className={`resolution-personal ${personalTone}`} aria-label="Your result">
     <div className="resolution-label"><PersonalIcon size={17} aria-hidden="true"/><span>{personalHeading}</span></div>

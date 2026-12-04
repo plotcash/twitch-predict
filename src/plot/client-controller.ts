@@ -29,6 +29,8 @@ export interface PlotControllerSnapshot {
  readOnly:boolean;
  account:PlotAccount|null;
  markets:PlotReadMarket[];
+ /** False until the first market list arrives: an empty `markets` then means loading, not none. */
+ marketsLoaded:boolean;
  intent:IntentState|null;
 }
 
@@ -51,6 +53,7 @@ export class PlotClientController {
  private signingPolicy():PlotSigningPolicy{const config=this.provider;if(config?.execution!=='solana'||!config.program||!config.mint)throw new Error('Missing signing configuration');return {program:new PublicKey(config.program),mint:new PublicKey(config.mint)};}
  private readOnly=false;
  private marketsCache:PlotReadMarket[]=[];
+ private marketsLoaded=false;
  private accountCache:PlotAccount|null=null;
  private intentCache:IntentState|null=null;
  private lastRead=0;
@@ -78,6 +81,7 @@ export class PlotClientController {
    readOnly:this.readOnly,
    account:this.accountCache,
    markets:this.marketsCache,
+   marketsLoaded:this.marketsLoaded,
    intent:this.intentCache,
   };
  }
@@ -93,6 +97,7 @@ export class PlotClientController {
   const read={at:Date.now(),done:Promise.resolve()};
   read.done=new PlotHttpReadClient(this.options.base,(url,init)=>this.fetcher(url,init)).markets().then(markets=>{
    if(!this.marketsRead||read.at>=this.marketsRead.at)this.marketsCache=markets;
+   this.marketsLoaded=true;
   },error=>{if(this.marketsRead===read)this.marketsRead=null;throw error;});
   this.marketsRead=read;
   return read.done;

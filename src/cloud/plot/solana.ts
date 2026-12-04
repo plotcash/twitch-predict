@@ -102,7 +102,9 @@ export class SolanaPlotAdapter implements PlotChain,ReconciledPlotMarketChain {
   const m=await this.market(broadcaster,prediction,true),phase=(['open','locked','resolved','canceled'] as const)[m.state];
   const hashValue=m.data.subarray(105+m.winner*32,137+m.winner*32).toString('hex');
   const winner=Object.entries(m.binding.optionHashes).find(([,value])=>value===hashValue)?.[0];
-  if(phase==='resolved'&&!winner)throw new Error('Winner mapping missing');return {phase,pool:m.data.readBigUInt64LE(362),...(phase==='resolved'?{winner}: {})};
+  if(phase==='resolved'&&!winner)throw new Error('Winner mapping missing');
+  let sides=0;for(let i=0;i<m.count;i++)if(m.data.readBigUInt64LE(314+i*8)>0n)sides++;
+  return {phase,pool:m.data.readBigUInt64LE(362),sides,...(phase==='resolved'?{winner}: {})};
  }
  async marketView(broadcaster:string,prediction:string){
   const m=await this.market(broadcaster,prediction,true),phase=(['open','locked','resolved','canceled'] as const)[m.state],options:{id:string;optionIndex:number;stake:string}[]=[];

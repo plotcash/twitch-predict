@@ -92,6 +92,7 @@ for(let run=1;run<=runs;run++)test(`market lifecycle #${run}: create, bet ${amou
    const failure=viewer.locator('dialog[open] [role="alert"], .phone-error');
    await expect(async()=>{
     if(await failure.count())throw new Error(`bet failed: ${await failure.first().innerText()}`);
+    expect(await viewer.getByText("Confirm it's you").count(),'new device: enter the code Crossmint emailed in the viewer window').toBe(0);
     await expect(viewer.locator('dialog[open]')).toHaveCount(0);
     await expect(viewer.getByText(/^Confirming your (last transaction|bet)/)).toHaveCount(0);
    }).toPass({timeout:120_000});

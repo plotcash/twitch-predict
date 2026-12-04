@@ -3,12 +3,14 @@ import {execFileSync} from 'node:child_process';
 import {profileDir} from './profiles.js';
 
 // Full market lifecycle against a deployed Plot, with two real signed-in browsers:
-// the streamer creates, closes and resolves; the viewer bets and claims through the Crossmint wallet.
+// the streamer creates and closes; the viewer bets and claims through the Crossmint wallet.
+// With a single bettor only one side has bets, so the market must be canceled and refunded without fees.
 const base=(process.env.PLOT_LIVE_URL??'https://plot.cash').replace(/\/$/,'');
 const streamerCdp=process.env.PLOT_STREAMER_CDP,viewerCdp=process.env.PLOT_VIEWER_CDP;
 const runs=Math.max(1,Number(process.env.PLOT_LIVE_RUNS??1));
-const amount=process.env.PLOT_LIVE_AMOUNT??'10';
-// Short window: the program only resolves a market once its close time has passed, even if bets were closed early.
+// Each fee is 2% rounded down, so below 50 PLOT it would be 0 anyway and the refund would prove nothing.
+const amount=process.env.PLOT_LIVE_AMOUNT??'50';
+if(!/^\d+$/.test(amount)||Number(amount)<50)throw new Error('PLOT_LIVE_AMOUNT must be a whole number of at least 50');
 const windowSeconds=process.env.PLOT_LIVE_WINDOW??'120';
 
 
@@ -61,11 +63,10 @@ test.afterAll(async()=>{
  for(const {browser,context} of opened)await (browser??context)?.close().catch(()=>{});
 });
 
-for(let run=1;run<=runs;run++)test(`market lifecycle #${run}: create, bet ${amount} PLOT, close, resolve, claim`,async()=>{
+for(let run=1;run<=runs;run++)test(`market lifecycle #${run}: create, bet ${amount} PLOT, close, void, refund`,async()=>{
  const title=`Live e2e ${new Date().toISOString().slice(0,19)} #${run}`;
  const panel=streamer.getByRole('region',{name:'Streamer console'});
  const managed=panel.locator('.phone-manager-chain-market',{hasText:title});
- let closesAt=0;
 
  await step('streamer creates the market',async()=>{
   if(await panel.getByRole('button',{name:'Create market'}).isVisible())await panel.getByRole('button',{name:'Create market'}).click();
@@ -73,7 +74,6 @@ for(let run=1;run<=runs;run++)test(`market lifecycle #${run}: create, bet ${amou
   await streamer.getByLabel('Option 1').fill('Sí');await streamer.getByLabel('Option 2').fill('No');
   await streamer.getByLabel('Betting window (seconds)').fill(windowSeconds);
   await streamer.locator('#plot-market-composer').getByRole('button',{name:'Create market'}).click();
-  closesAt=Date.now()+Number(windowSeconds)*1000;
   await expect(managed.locator('.phone-status')).toHaveText('Bets open',{timeout:90_000});
  });
 
@@ -87,6 +87,7 @@ for(let run=1;run<=runs;run++)test(`market lifecycle #${run}: create, bet ${amou
   await step(`viewer bets ${amount} PLOT on Sí`,async()=>{
    await card.getByRole('button',{name:/Sí/}).click();
    await viewer.getByLabel('PLOT to bet').fill(amount);
+   await expect(viewer.locator('.phone-bet-estimate')).toContainText(`If nobody bets against you${amount} PLOT back`);
    await viewer.getByRole('button',{name:/Confirm bet/}).click();
    const failure=viewer.locator('dialog[open] [role="alert"], .phone-error');
    await expect(async()=>{
@@ -108,19 +109,19 @@ for(let run=1;run<=runs;run++)test(`market lifecycle #${run}: create, bet ${amou
   await expect(receipt.getByText(`${amount} PLOT`,{exact:true})).toBeVisible();
  });
 
- await step('streamer closes bets and resolves Sí',async()=>{
+ await step('streamer closes bets and the one-sided market is canceled',async()=>{
   await managed.getByRole('button',{name:'Close bets'}).click();
-  await expect(managed.locator('.phone-status')).toHaveText('Bets closed',{timeout:90_000});
-  await managed.getByRole('radio',{name:'Sí'}).check();
-  await managed.getByRole('button',{name:'Confirm winner'}).click();
-  // Resolution lands on-chain only after the close time, then the worker needs a cycle or two.
-  await expect(managed.locator('.phone-status')).toHaveText('Resolved',{timeout:Math.max(0,closesAt-Date.now())+120_000});
-  await expect(managed.getByText('Winner: Sí')).toBeVisible();
+  // Nobody picks a winner: once the lock is final, the worker cancels on its own.
+  await expect(managed.locator('.phone-status')).toHaveText('Canceled',{timeout:150_000});
+  await expect(managed.getByText('Canceled · every bet was refunded')).toBeVisible();
  });
 
- await step('viewer claims the payout',async()=>{
+ await step('viewer claims the full refund, without fees',async()=>{
   const own=viewer.getByRole('article',{name:`Resolution of ${title}`});
-  await expect(async()=>{await viewer.reload();await viewer.getByRole('group',{name:'View bets'}).getByRole('button',{name:'My bets'}).click();await expect(own.getByText('Total payout (includes stake)')).toBeVisible({timeout:15_000});}).toPass({timeout:90_000});
+  const row=(label:string)=>own.locator('dt',{hasText:label}).locator('xpath=following-sibling::dd[1]');
+  await expect(async()=>{await viewer.reload();await viewer.getByRole('group',{name:'View bets'}).getByRole('button',{name:'My bets'}).click();await expect(row('Total payout (refund)')).toHaveText(`${amount} PLOT`,{timeout:15_000});}).toPass({timeout:90_000});
+  await expect(row('Net')).toHaveText('0 PLOT');
+  await expect(row('Streamer / treasury fee')).toHaveText('0 PLOT / 0 PLOT');
   await own.getByRole('button',{name:'Prepare claim'}).click();
   await expect(own.getByRole('button',{name:'Claimed'})).toBeDisabled({timeout:120_000});
  });

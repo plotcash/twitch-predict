@@ -145,7 +145,7 @@ test('an installed Phantom can bet after a reload without connecting or signing 
  // A shared channel link opens the feed on that channel, and the viewer can leave it.
  await page.goto(`/plot-test-harness?wallet=${wallet}&method=phantom&channel=alpha`);
  await expect(page.getByRole('button',{name:/Yes/})).toHaveCount(1);await expect(page.getByRole('button',{name:/Yes/})).toBeEnabled();
- await page.getByRole('textbox',{name:'Search streamers'}).fill('gamma');
+ await page.getByRole('textbox',{name:'Search streamers or games'}).fill('gamma');
  await page.getByRole('button',{name:'See all markets'}).click();await expect(page.getByText('Market of beta')).toBeVisible();
  expect(await page.evaluate(()=>(window as unknown as {phantomCalls:string[]}).phantomCalls)).toEqual([]);
 });

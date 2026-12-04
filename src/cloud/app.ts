@@ -6,6 +6,7 @@ import {Accounts} from './accounts.js';
 import {contentSecurityPolicyForPath} from '../content-security-policy.js';
 import {Waitlist} from '../waitlist.js';
 import {TwitchChannelSearch} from '../twitch-search.js';
+import {TwitchStream} from '../twitch-stream.js';
 import express from 'express';
 import {z} from 'zod';
 import {Database} from './database.js';
@@ -23,11 +24,11 @@ import {TwitchProjection,advanceTwitchMarket} from './plot/twitch.js';
 import {createMarketInput,registerMarket} from './create-market.js';
 import type {LolCreationSources} from './lol-creation.js';
 import {lolOperatorRouter} from './lol-operator-router.js';
-export function cloudApp(documents:Database,env:NodeJS.ProcessEnv=process.env,markets?:MarketProvider|MarketProviders,options:{lolSources?:LolCreationSources}={}){
+export function cloudApp(documents:Database,env:NodeJS.ProcessEnv=process.env,markets?:MarketProvider|MarketProviders,options:{lolSources?:LolCreationSources;stream?:Pick<TwitchStream,'game'>}={}){
  const providers=markets instanceof MarketProviders?markets:markets?new MarketProviders(markets):undefined;
  const plot=providers?.current;
  const walletProvider=providers?.plot??plot;
- const config=cloudConfig(env),app=express(),channelSearch=new TwitchChannelSearch(),accounts=new Accounts(documents);app.disable('x-powered-by');app.set('trust proxy',false);
+ const config=cloudConfig(env),app=express(),channelSearch=new TwitchChannelSearch(),stream=options.stream??new TwitchStream(),accounts=new Accounts(documents);app.disable('x-powered-by');app.set('trust proxy',false);
  // Built once per app: the verifier caches Crossmint's JWKS across requests.
  const crossmint=crossmintConfig(env),crossmintVerifier=crossmint?createCrossmintSessionVerifier(crossmint):undefined;
  const allowedOrigins=new Set(config.origins);
@@ -196,7 +197,7 @@ export function cloudApp(documents:Database,env:NodeJS.ProcessEnv=process.env,ma
   const streamer=async(req:express.Request,res:express.Response)=>{const {points}=context(res),me=await points.me(bearer(req));if(!me.wallet||!me.twitch||(await points.streamerChannel(me.twitch.id))?.id!==me.twitch.id)throw new Error('A streamer account linked to Twitch and a wallet is required');return me as typeof me&{wallet:string;twitch:NonNullable<typeof me.twitch>};};
   app.post('/api/plot/manage/create',route(async(req,res)=>{
    const me=await streamer(req,res),i=createMarketInput.parse(req.body);
-   const prediction=await registerMarket(documents,me,i,Date.now(),plot.config.id);
+   const prediction=await registerMarket(documents,me,i,Date.now(),plot.config.id,await stream.game(me.twitch));
    res.status(201).json({id:prediction,status:'pending_chain',chain:await advance(me.twitch.id,prediction)});
   }));
   app.post('/api/plot/manage/action',route(async(req,res)=>{

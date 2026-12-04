@@ -11,9 +11,10 @@ const prompt='Leé el nombre de la cuenta local de League of Legends. Puede esta
 
 export class RiotNameVision {
  constructor(private readonly apiKey:string,private readonly transport:typeof fetch=fetch){}
- async read(imageDataUrl:string):Promise<{name:string;evidence:string;chat?:string}|null>{
+ async read(imageDataUrl:string,signal?:AbortSignal):Promise<{name:string;evidence:string;chat?:string}|null>{
   const jpeg=imageDataUrl.match(/^data:image\/jpeg;base64,([a-zA-Z0-9+/=]+)$/)?.[1];
   if(!jpeg)return null;
+  const timeout=AbortSignal.timeout(12_000);
   const response=await this.transport('https://opencode.ai/inference/go/anthropic/v1/messages',{
    method:'POST',
    headers:{authorization:`Bearer ${this.apiKey}`,'content-type':'application/json','anthropic-version':'2023-06-01',
@@ -21,7 +22,7 @@ export class RiotNameVision {
    body:JSON.stringify({model:'qwen3.8-flash',max_tokens:850,thinking:{type:'disabled'},messages:[{role:'user',content:[
     {type:'text',text:prompt},{type:'image',source:{type:'base64',media_type:'image/jpeg',data:jpeg}},
    ]}]}),
-   signal:AbortSignal.timeout(12_000),
+   signal:signal?AbortSignal.any([signal,timeout]):timeout,
   });
   if(!response.ok)throw new Error('El lector de nombres no está disponible.');
   const message=await response.json() as {content?:{type:string;text?:string}[]};

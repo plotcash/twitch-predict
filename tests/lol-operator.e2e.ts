@@ -21,6 +21,9 @@ test('the global LoL operator configures automatic creation in the cloud catalog
   const platformWallet='So11111111111111111111111111111111111111112';
   const publishedWallets:string[]=[];
   let downloads=0;
+  const retryAttempts:{at:number;previousFrame?:string}[]=[];
+  let unwantedRetries=0;
+  const freshImage='data:image/jpeg;base64,ZnJlc2g=';
   const searchedRegions:string[]=[];
   const matches:LolMatch[]=Array.from({length:3},(_,index)=>({
    id:String(index),endedAt:new Date(2026,0,1,index),startedAt:new Date(2026,0,1,index-1),
@@ -31,8 +34,14 @@ test('the global LoL operator configures automatic creation in the cloud catalog
     downloads++;
     return {dataUrl:url==='streamer'?'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7':'data:image/gif;base64,R0lGODlhAQABAIABAAAAAP///yH5BAEKAAEALAAAAAABAAEAAAICTAEAOw=='};
    }},
+   frames:{capture:async(login,previousFrame)=>{
+    if(login!=='retry_streamer'){unwantedRetries++;return null;}
+    retryAttempts.push({at:Date.now(),previousFrame});
+    return previousFrame?{id:'b'.repeat(64),dataUrl:freshImage}:{id:'a'.repeat(64),dataUrl:'data:image/jpeg;base64,bWlzcw=='};
+   }},
    nameReader:{read:async image=>{
     images.push(image);
+    if(image===freshImage)return {name:'RetryPlayer',evidence:'En el nuevo fotograma.'};
     return image.includes('AQABAIAA')?{name:'Player',evidence:'Sobre la barra de vida.'}:null;
    }},
    vision:{check:async(image,champions)=>{images.push(image);prompts.push(champions);return {match:true,champion:{value:'Vi',probability:0.9}};}},
@@ -95,8 +104,10 @@ test('the global LoL operator configures automatic creation in the cloud catalog
    await page.getByRole('button',{name:'Buscar streamer'}).click();
    const searchForm=page.getByRole('form',{name:'Buscar y verificar un streamer'});
    const feedback=searchForm.getByRole('status');
-   await expect(feedback).toHaveText('No pudimos leer el nombre de LoL de @other_streamer en la captura. Podés escribirlo a mano.');
+   await expect(feedback).toContainText('Todavía no pudimos leer el nombre de LoL de @other_streamer.');
    await expect(feedback).toBeInViewport();
+   await page.getByRole('button',{name:'Ingresar nombre a mano'}).click();
+   await expect(feedback).toContainText('Búsqueda detenida.');
    await page.getByLabel('Nombre o Riot ID').fill('Missing');
    await page.getByRole('button',{name:'Usar nombre ingresado'}).click();
    await expect(feedback).toHaveText('No encontramos cuentas en OP.GG para ese nombre.');
@@ -110,6 +121,17 @@ test('the global LoL operator configures automatic creation in the cloud catalog
    await expect(page.getByRole('button',{name:'Crear mercados ahora'})).toBeEnabled();
    await page.getByRole('button',{name:'Crear mercados ahora'}).click();
    await expect(page.locator('main > [role=status]')).toContainText('Hay una cuenta en partida');
+   await page.getByLabel('Usuario de Twitch').fill('retry_streamer');
+   const initialRetrySearch=Date.now();
+   await page.getByRole('button',{name:'Buscar streamer'}).click();
+   await expect(feedback).toContainText('Buscando otro fotograma');
+   await expect(page.getByText('Coincidencia con Gemini: RetryPlayer#TAG · Vi')).toBeVisible({timeout:14000});
+   expect(retryAttempts.map(attempt=>attempt.previousFrame)).toEqual([undefined,'a'.repeat(64)]);
+   expect(retryAttempts[0].at-initialRetrySearch).toBeGreaterThanOrEqual(4900);
+   expect(retryAttempts[1].at-retryAttempts[0].at).toBeGreaterThanOrEqual(4900);
+   expect(images.slice(-2)).toEqual([freshImage,freshImage]);
+   expect(unwantedRetries).toBe(0);
+   await expect(page.getByRole('button',{name:'Ingresar nombre a mano'})).toHaveCount(0);
    await page.reload();
    await expect(page.getByRole('option',{name:'Other · @other_streamer'})).toHaveCount(1);
    const framesBefore=downloads;
@@ -152,6 +174,7 @@ test('the global LoL operator configures automatic creation in the cloud catalog
    expect(sent.size).toBe(4);
    const markets=(await (await page.request.get(base+'/api/plot/v1/markets?plotBroadcaster=123')).json()).markets;
    expect(markets).toHaveLength(4);
+   for(const market of markets)expect(market).toMatchObject({gameId:'21779',gameName:'League of Legends'});
    expect(markets.map((market:{title:string})=>market.title)).toEqual(expect.arrayContaining([
     'Will Streamer win their next LoL ranked game after close?',
     'Will Streamer record over 5.5 kills in their next ranked game after close?',
@@ -170,6 +193,7 @@ test('the global LoL operator configures automatic creation in the cloud catalog
    await page.getByLabel('Contraseña maestra').fill('fixture-master-password');
    await page.getByRole('button',{name:'Entrar'}).click();
    await page.getByLabel('Canal de Twitch').selectOption('other_streamer');
+   await page.getByRole('button',{name:'Ingresar nombre a mano'}).click();
    expect(await database.query("SELECT 1 FROM plot_private.account_identities WHERE namespace=$1 AND provider='twitch' AND subject='456'",[database.namespace]).then(result=>result.rowCount)).toBe(0);
    await page.getByRole('checkbox',{name:'Crear mercados automáticamente'}).check();
    await page.getByRole('button',{name:'Guardar configuración'}).click();

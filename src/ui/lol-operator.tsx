@@ -1,4 +1,4 @@
-import {useEffect,useState,type FormEvent} from 'react';
+import {useEffect,useRef,useState,type FormEvent} from 'react';
 import {createRoot} from 'react-dom/client';
 import type {LolRegion} from '../lol/opgg-mcp.js';
 
@@ -6,7 +6,7 @@ type Channel={login:string;displayName:string};
 type RiotAccount={riotId:string;region:LolRegion};
 type Candidate=RiotAccount & {level?:number|null;lookalike?:string};
 type Discovery={candidates:Candidate[];warning?:string;verification?:Verification};
-type StreamDiscovery={status:'no_frame'|'not_visible'|'unavailable'}|{status:'found';name:string;evidence?:string;chat?:string;discovery?:Discovery;warning?:string};
+type StreamDiscovery={status:'no_frame'|'not_visible'|'no_new_frame'|'live_capture_unavailable'|'unavailable';frameId?:string}|{status:'found';name:string;evidence?:string;chat?:string;discovery?:Discovery;warning?:string};
 type Settings={accounts:RiotAccount[];autoOpen:boolean;durationSeconds:number};
 type Verification={
  stream:{live:boolean;gameId?:string};
@@ -16,6 +16,7 @@ type Verification={
  matchedAccount?:RiotAccount;
  ambiguous:boolean;
 };
+const FRAME_INTERVAL_MS=5000;
 const emptySettings:Settings={accounts:[],autoOpen:false,durationSeconds:60};
 const statusText:Record<string,string>={
  pending_chain:'Mercados enviados a creación.',
@@ -39,12 +40,25 @@ const liveStatusText:Record<Verification['accounts'][number]['state'],string>={
 };
 const idOf=(account:RiotAccount)=>`${account.region}:${account.riotId.toLowerCase()}`;
 
-async function request<T>(path:string,body?:unknown,method=body===undefined?'GET':'POST'):Promise<T>{
- const response=await fetch('/api/lol'+path,{method,credentials:'same-origin',...(body===undefined?{}:{headers:{'Content-Type':'application/json'},body:JSON.stringify(body)})});
+async function request<T>(path:string,body?:unknown,method=body===undefined?'GET':'POST',signal?:AbortSignal):Promise<T>{
+ const response=await fetch('/api/lol'+path,{method,signal,credentials:'same-origin',...(body===undefined?{}:{headers:{'Content-Type':'application/json'},body:JSON.stringify(body)})});
  if(response.status===204)return undefined as T;
  const data=await response.json().catch(()=>({}));
  if(!response.ok&&response.status!==409)throw Object.assign(new Error(data.error??'El operador no está disponible.'),{status:response.status});
  return data as T;
+}
+
+function waitForFrame(attemptStarted:number,signal:AbortSignal){
+ return new Promise<void>(resolve=>{
+  const done=()=>{
+   clearTimeout(timer);
+   signal.removeEventListener('abort',done);
+   resolve();
+  };
+  const timer=setTimeout(done,Math.max(0,FRAME_INTERVAL_MS-(Date.now()-attemptStarted)));
+  signal.addEventListener('abort',done,{once:true});
+  if(signal.aborted)done();
+ });
 }
 
 function Operator(){
@@ -52,7 +66,9 @@ function Operator(){
  const [settings,setSettings]=useState<Settings>(emptySettings),[marketIds,setMarketIds]=useState<string[]>([]);
  const [newChannel,setNewChannel]=useState('');
  const [name,setName]=useState<string>(),[candidates,setCandidates]=useState<Candidate[]>([]);
- const [discovering,setDiscovering]=useState(false);
+ const [searchMode,setSearchMode]=useState<'stream'|'manual'>();
+ const discovering=searchMode!==undefined;
+ const searchAbort=useRef<AbortController>();
  const [searchMessage,setSearchMessage]=useState('');
  const [message,setMessage]=useState(''),[error,setError]=useState(''),[busy,setBusy]=useState(false);
  const [password,setPassword]=useState('');
@@ -66,16 +82,19 @@ function Operator(){
   setBusy(true);setError('');setMessage('');
   try{await operation();}catch(failure){report(failure);}finally{setBusy(false);}
  }
- useEffect(()=>{void loadChannels().catch(failure=>{if(failure.status!==401)report(failure);});},[]);
+ useEffect(()=>{
+  void loadChannels().catch(failure=>{if(failure.status!==401)report(failure);});
+  return ()=>searchAbort.current?.abort();
+ },[]);
  const submitLogin=(event:FormEvent)=>{
   event.preventDefault();
   const value=password;setPassword('');
   void run(async()=>{await request('/session',{password:value});await loadChannels();});
  };
- async function loadChannel(login:string){
+ async function loadChannel(login:string,signal?:AbortSignal){
   setChannel('');setVerification(undefined);setCandidates([]);setSettings(emptySettings);setMarketIds([]);
   if(!login)return;
-  const data=await request<{settings:Settings|null;marketIds:string[]}>(`/settings/${login}`);
+  const data=await request<{settings:Settings|null;marketIds:string[]}>(`/settings/${login}`,undefined,'GET',signal);
   setChannels(current=>current?.some(item=>item.login===login)?current:[...(current??[]),{login,displayName:login}]);
   setSettings(data.settings??emptySettings);setMarketIds(data.marketIds);setChannel(login);
  }
@@ -92,40 +111,66 @@ function Operator(){
    return {...previous,accounts:[...previous.accounts,{riotId:match.riotId,region:match.region}]};
   });
  }
+ function useManualName(){
+  searchAbort.current?.abort();
+  setName('');
+  setSearchMessage('Búsqueda detenida. Escribí el nombre de LoL o el Riot ID.');
+ }
  function startDiscovery(login:string,manualName?:string){
+  const abort=new AbortController();
+  searchAbort.current=abort;
   void run(async()=>{
-   setDiscovering(true);setSearchMessage('');
+   setSearchMode(manualName?'manual':'stream');setSearchMessage('');
    setVerification(undefined);setCandidates([]);
    try{
-    if(login!==channel)await loadChannel(login);
+    if(login!==channel)await loadChannel(login,abort.signal);
     if(manualName){
-     const result=await request<Discovery>(`/discover/${login}`,{name:manualName});
+     const result=await request<Discovery>(`/discover/${login}`,{name:manualName},'POST',abort.signal);
+     if(abort.signal.aborted)return;
      applyDiscovery(result);
      setSearchMessage(discoveryMessage(result));
      return;
     }
-    const result=await request<StreamDiscovery>(`/name-from-stream/${login}`,{});
-    if(result.status==='found'){
-     setName(result.discovery?.verification?.matchedAccount?undefined:result.name);
-     applyDiscovery(result.discovery);
-     setSearchMessage([`Nombre detectado: ${result.name}.`,result.evidence,
-      result.chat?`Texto sugerido del chat del juego: ${result.chat}.`:undefined,
-      result.warning??discoveryMessage(result.discovery),
-     ].filter(Boolean).join(' '));
+    let liveFrame=false,previousFrame:string|undefined;
+    while(!abort.signal.aborted){
+     const started=Date.now();
+     const result=await request<StreamDiscovery>(`/name-from-stream/${login}`,{liveFrame,previousFrame},'POST',abort.signal);
+     if(abort.signal.aborted)return;
+     if(result.status==='found'){
+      setName(result.discovery?.verification?.matchedAccount?undefined:result.name);
+      applyDiscovery(result.discovery);
+      setSearchMessage([`Nombre sugerido: ${result.name}.`,result.evidence,
+       result.chat?`Texto sugerido del chat del juego: ${result.chat}.`:undefined,
+       result.warning??discoveryMessage(result.discovery),
+      ].filter(Boolean).join(' '));
+      return;
+     }
+     if(result.status==='not_visible'||result.status==='no_new_frame'||result.status==='live_capture_unavailable'){
+      setSearchMessage(result.status==='live_capture_unavailable'
+       ?'No pudimos obtener otro fotograma del directo. Reintentando…'
+       :`Todavía no pudimos leer el nombre de LoL de @${login}. Buscando otro fotograma…`);
+      liveFrame=true;
+      previousFrame=result.frameId??previousFrame;
+      await waitForFrame(started,abort.signal);
+      continue;
+     }
+     setName('');
+     setSearchMessage({
+      no_frame:`@${login} no está transmitiendo League of Legends. Podés escribir el nombre a mano.`,
+      unavailable:'El lector de nombres no está disponible. Podés escribir el nombre a mano.',
+     }[result.status]??'No pudimos completar la búsqueda. Volvé a intentar o escribí el nombre de LoL.');
      return;
     }
-    setName('');
-    setSearchMessage({
-     no_frame:'No hay una captura de un directo de LoL. Podés escribir el nombre a mano.',
-     not_visible:`No pudimos leer el nombre de LoL de @${login} en la captura. Podés escribirlo a mano.`,
-     unavailable:'El lector de nombres no está disponible. Podés escribir el nombre a mano.',
-    }[result.status]??'No pudimos completar la búsqueda. Volvé a intentar o escribí el nombre de LoL.');
    }catch(failure){
+    if(abort.signal.aborted)return;
     if((failure as {status?:number}).status===401)throw failure;
     setName(manualName??'');
     setSearchMessage(failure instanceof Error&&'status' in failure
      ?failure.message:'No pudimos completar la búsqueda. Volvé a intentar.');
-   }finally{setDiscovering(false);}
+   }finally{
+    setSearchMode(undefined);
+    searchAbort.current=undefined;
+   }
   });
  }
  function discoveryMessage(result?:Discovery){
@@ -162,12 +207,13 @@ function Operator(){
     <h2 id="lol-search-title">Buscar y verificar un streamer</h2>
     <label htmlFor="lol-new-channel">Usuario de Twitch</label>
     <input id="lol-new-channel" autoCapitalize="none" spellCheck={false} value={newChannel} disabled={busy} onChange={event=>{setNewChannel(event.target.value);setName(undefined);setCandidates([]);setVerification(undefined);setSearchMessage('');}} placeholder="@usuario" required/>
-    <p className="lol-search-feedback" role="status">{discovering?'Consultando Twitch y OP.GG…':searchMessage}</p>
+    <p className="lol-search-feedback" role="status">{searchMessage||(discovering?'Consultando Twitch y OP.GG…':'')}</p>
     {name!==undefined&&<>
      <label htmlFor="lol-name">Nombre o Riot ID</label>
      <input id="lol-name" value={name} disabled={busy} onChange={event=>setName(event.target.value)} placeholder="Nombre o Nombre#TAG"/>
     </>}
     <button className="lol-button lol-primary" disabled={busy||!newChannel.trim()}>{discovering?'Buscando y comprobando…':name?.trim()?'Usar nombre ingresado':'Buscar streamer'}</button>
+    {searchMode==='stream'&&<button type="button" className="lol-button" onClick={useManualName}>Ingresar nombre a mano</button>}
     {verification&&<div className="lol-verification" aria-live="polite">
      {verification.matchedAccount?<strong>Coincidencia con Gemini: {verification.matchedAccount.riotId} · {verification.hint?.champion?.value}</strong>:
       verification.ambiguous?<strong>Coincidencia ambigua: varias cuentas juegan con {verification.hint?.champion?.value}.</strong>:

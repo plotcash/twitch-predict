@@ -160,6 +160,8 @@ Todos: mínimo **44 × 44 px**, estado `:focus-visible` con contorno de 2 px y `
 
 Header de vidrio con wordmark y saldo (`9,750 pts`); pestañas "My bets / My profile" con un indicador de 2 px en el color de acento. Debajo del buscador van las pestañas de feed ("Active / My bets"), con el mismo indicador.
 
+**Juegos (`.phone-games`):** el juego de un mercado es la categoría de Twitch del canal al crearlo. El buscador encuentra por streamer, título, juego e iniciales del juego ("lol"). En "Active", una fila de chips de 44 px filtra por juego ("All games" primero, orden alfabético, "Other" al final) con la cantidad de mercados; el activo lleva `aria-pressed="true"` y borde de acento. Sin filtro, el feed se agrupa con un título por juego (`.phone-game-title`), así que nada depende de deslizar la fila. Si ningún mercado tiene juego, no hay chips ni títulos.
+
 ### Estados de lista (`LoadingState`, `EmptyState`, `ErrorState` en `components/list-state.tsx`)
 
 - **Cargando una lista de mercados o apuestas:** `MarketSkeletons`, dos tarjetas con la forma de las reales y el texto "Loading markets…" en la primera.

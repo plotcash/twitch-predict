@@ -144,3 +144,23 @@ test('a market that was never created and is past its close stops being checked'
   await reconcileTwitchMarkets(d.pool,d.namespace,chain);await reconcileTwitchMarkets(d.pool,d.namespace,chain);assert.equal(checks,1);
  }finally{await d.pool.query('DELETE FROM plot_private.plot_chain_commands WHERE namespace=$1',[d.namespace]);await d.pool.query('DELETE FROM plot_private.plot_twitch_markets WHERE namespace=$1',[d.namespace]);await d.close();}
 });
+
+test('finished markets are paid until nothing is owed, and one that fails does not hold back the others', {skip:!url},async()=>{
+ const {payFinishedMarkets}=await import('../src/cloud/plot/twitch.js');const d=new Database(url!,`plot_test_${randomUUID()}`);await d.migrate();try{
+  const p=new TwitchProjection(d.pool,d.namespace);
+  for(const prediction of ['bad','good','live'])await p.register({wallet:'w',twitch:{id:'b'}},{broadcaster:'b',prediction,outcomes:['yes','no'],closesAt:'2020-01-01T00:00:00Z',timeoutAt:'2099-01-01T00:00:00Z'});
+  await d.pool.query("UPDATE plot_private.plot_twitch_markets SET chain_settled_at=now() WHERE namespace=$1 AND prediction<>'live'",[d.namespace]);
+  const owed:Record<string,number>={good:2},calls:string[]=[];
+  const chain={async read(){return {phase:'resolved' as const};},async lock(){},async resolve(){},async cancel(){},async payOut(_b:string,prediction:string,{single}:{single:boolean}){
+   calls.push(`${prediction}:${single}`);if(prediction==='bad')throw new Error('RPC down');const count=owed[prediction];owed[prediction]=0;return count;
+  }};
+  const run=()=>payFinishedMarkets(d.pool,d.namespace,chain),due=()=>d.pool.query('UPDATE plot_private.plot_twitch_markets SET payouts_retry_at=now() WHERE namespace=$1',[d.namespace]);
+  await assert.rejects(run(),/RPC down/);assert.deepEqual(calls.sort(),['bad:false','good:false']);
+  calls.length=0;await run();assert.deepEqual(calls,[],'waits before trying again');
+  await due();await assert.rejects(run());assert.deepEqual(calls.sort(),['bad:true','good:true']);
+  calls.length=0;await due();await assert.rejects(run());assert.deepEqual(calls,['bad:true'],'a paid market is never read again');
+  const {rows}=await d.pool.query("SELECT prediction,payouts_attempts AS attempts,payouts_settled_at IS NOT NULL AS paid FROM plot_private.plot_twitch_markets WHERE namespace=$1 ORDER BY prediction",[d.namespace]);
+  assert.deepEqual(rows,[{prediction:'bad',attempts:3,paid:false},{prediction:'good',attempts:1,paid:true},{prediction:'live',attempts:0,paid:false}]);
+  calls.length=0;await due();await payFinishedMarkets(d.pool,d.namespace,chain,async()=>false);assert.deepEqual(calls,[],'stops when the lease is lost');
+ }finally{await d.pool.query('DELETE FROM plot_private.plot_twitch_markets WHERE namespace=$1',[d.namespace]);await d.close();}
+});

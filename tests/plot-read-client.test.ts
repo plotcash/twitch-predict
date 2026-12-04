@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import { strict as assert } from 'node:assert';
-import { PlotHttpReadClient, parsePlotMarkets, plotChannelLabel, plotChannelMatches } from '../src/plot/plot-read-client.js';
+import { groupByGame, plotGameMatches, PlotHttpReadClient, parsePlotMarkets, plotChannelLabel, plotChannelMatches } from '../src/plot/plot-read-client.js';
 const market = { id: 'm', broadcasterId: 'b', predictionId: 'p', marketIdentity: 'ab'.repeat(32), title: null, options: [{id:'yes',label:'Sí',optionIndex:null,stake:null},{id:'no',label:null,optionIndex:null,stake:null}], twitchStatus:'resolved', winnerId:'yes', chainStatus:null, streamerFee:null, treasuryFee:null, treasuryBps:null, streamerBps:null, closesAt:'2026-11-27T00:00:00Z', timeoutAt:'2026-11-28T00:00:00Z' };
 test('read client requests public projection and preserves unconfirmed chain fields', async () => {
  let path = '', authorization: unknown;
@@ -31,4 +31,19 @@ test('labels markets by the streamer login and finds them by login or display na
  assert.ok(plotChannelMatches(named, '@RAM4')); assert.ok(plotChannelMatches(named, 'ram4dev')); assert.ok(plotChannelMatches(named, '2389'));
  assert.ok(!plotChannelMatches(named, 'otro'));
  assert.throws(() => parsePlotMarkets({ markets:[{...market, broadcasterLogin:'Not A Login'}] }));
+});
+test('keeps a match link only when it points to OP.GG, without hiding the market', () => {
+ const match = {url:'https://op.gg/lol/summoners/euw/G2%20Jankos-unc2/matches/id%3D/1796402123000',champion:'Jayce',result:'WIN',kills:16,deaths:4,assists:9,startedAt:'2026-12-04T16:07:37.000Z'};
+ assert.deepEqual(parsePlotMarkets({markets:[{...market,match}]})[0].match, match);
+ for (const bad of [undefined, null, 'x', {...match,url:'javascript:alert(1)'}, {...match,url:'https://op.gg.evil.test/lol/'}, {...match,kills:'16'}]) assert.equal(parsePlotMarkets({markets:[{...market,match:bad}]})[0].match, null);
+});
+
+test('markets are found and grouped by game, and an incomplete game never hides a market', () => {
+ const game = (gameId: unknown, gameName: unknown) => parsePlotMarkets({markets:[{...market,gameId,gameName}]})[0];
+ const lol = game('21779','League of Legends'), valorant = game('516575','VALORANT'), unknown = game(undefined,undefined);
+ for (const query of ['league','LoL',' legends ']) assert.ok(plotGameMatches(lol, query), query);
+ for (const query of ['valorant','ll','']) assert.ok(!plotGameMatches(lol, query), query);
+ assert.ok(!plotGameMatches(unknown, 'other'));
+ for (const bad of [game('21779',null), game(null,'League of Legends'), game(21779,'League of Legends'), game('21779',' ')]) assert.deepEqual([bad.gameId,bad.gameName],[null,null]);
+ assert.deepEqual(groupByGame([unknown,valorant,lol,valorant]).map(g => [g.id,g.name,g.markets.length]), [['21779','League of Legends',1],['516575','VALORANT',2],['other','Other',1]]);
 });

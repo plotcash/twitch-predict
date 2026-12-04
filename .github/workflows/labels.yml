@@ -1,0 +1,44 @@
+name: Labels
+# Reacts to the labels of the issue workflow (docs/issue-workflow.md). Never checks out pull request code.
+on:
+  pull_request_target:
+    types: [labeled, synchronize]
+  issues:
+    types: [labeled]
+permissions: {}
+jobs:
+  queue:
+    if: github.event_name == 'pull_request_target' && github.event.action == 'labeled' && github.event.label.name == 'merge:ok'
+    runs-on: ubuntu-24.04
+    permissions: {actions: write}
+    steps:
+      - env: {GH_TOKEN: '${{ github.token }}', GH_REPO: '${{ github.repository }}'}
+        run: gh workflow run merge-queue.yml --ref main
+  stale-approval:
+    name: New commits cancel the approval
+    if: github.event.action == 'synchronize' && contains(github.event.pull_request.labels.*.name, 'merge:ok')
+    runs-on: ubuntu-24.04
+    permissions: {pull-requests: write}
+    steps:
+      - env: {GH_TOKEN: '${{ github.token }}', GH_REPO: '${{ github.repository }}', PR: '${{ github.event.pull_request.number }}'}
+        run: |
+          gh pr edit "$PR" --remove-label merge:ok
+          gh pr comment "$PR" --body "Hay commits nuevos después del OK: saqué \`merge:ok\`."
+  notify:
+    # The agents use the owner's account, and GitHub does not notify people of their own actions. The bot does.
+    if: github.event_name == 'issues' && contains(fromJSON('["agent:question","agent:review","agent:failed"]'), github.event.label.name)
+    runs-on: ubuntu-24.04
+    permissions: {issues: write}
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          ISSUE: ${{ github.event.issue.number }}
+          LABEL: ${{ github.event.label.name }}
+        run: |
+          case $LABEL in
+            agent:question) text="el agente tiene una pregunta de diseño. Respondela en su thread de T3 Code." ;;
+            agent:review) text="la PR está lista para que la pruebes. Si está bien, poné \`merge:ok\` en la PR o decile OK al thread." ;;
+            agent:failed) text="el agente no pudo terminar. El motivo está en el último comentario o en su thread." ;;
+          esac
+          gh issue comment "$ISSUE" --body "@$GITHUB_REPOSITORY_OWNER $text"

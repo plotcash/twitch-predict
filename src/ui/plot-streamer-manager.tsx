@@ -35,7 +35,7 @@ function ManagedMarket({market:m,channel,busy,winner,onWinner,onAction,readOnly}
   <div className="phone-manager-chain-options" role={choosing?'radiogroup':'list'} aria-label={choosing?'Pick the winning result':settled?'Market result':'Market options'}>{m.options.map(o=>{
    const label=o.label??o.id,stake=o.stake===null?null:`${formatPlot(o.stake)} PLOT`;
    if(choosing)return <label key={o.id} className="phone-manager-chain-option"><input type="radio" name={m.id} value={o.id} checked={winner===o.id} onChange={()=>onWinner(o.id)}/><span>{label}</span>{stake&&<small>{stake}</small>}</label>;
-   const won=!!m.winnerId&&o.id===m.winnerId,lost=settled&&!!m.winnerId&&!won;
+   const won=m.chainStatus!=='canceled'&&!!m.winnerId&&o.id===m.winnerId,lost=settled&&!!m.winnerId&&!won;
    const tag=won?(settled?'Winner':'Picked'):lost?'Lost':null;
    return <div key={o.id} role="listitem" className="phone-manager-chain-option phone-manager-result" data-result={won?'won':lost?'lost':undefined}>
     <span className="phone-manager-result-name">{won?<Trophy size={16} aria-hidden="true"/>:lost?<X size={16} aria-hidden="true"/>:null}{label}</span>

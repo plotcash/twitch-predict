@@ -30,7 +30,8 @@ test('reads verified receipt and finalized balances and settlement from program 
  const adapter=new SolanaPlotAdapter(transport,{program,mint,paymentAuthority:payment,resolver,binding:async()=>({identity,optionHashes:{yes,no}})});
  assert.deepEqual(await adapter.findPaymentReceipt(key),{key,wallet:owner.toBase58(),amount:'600',signature:null,finalized:true});
  assert.equal(await adapter.submitCredit({key,wallet:owner.toBase58(),amount:'600'}),'credit-signature');assert.equal(sent.shift()?.slice(0,16),'8c2b79f6b050a7b0');
- assert.deepEqual(await adapter.read('b','p'),{phase:'resolved',pool:1000n,winner:'yes'});
+ assert.deepEqual(await adapter.read('b','p'),{phase:'resolved',pool:1000n,sides:2,winner:'yes'});
+ market.writeBigUInt64LE(0n,322);assert.equal((await adapter.read('b','p')).sides,1);market.writeBigUInt64LE(400n,322);
  assert.deepEqual(await adapter.marketView('b','p'),{chainStatus:'resolved',options:[{id:'yes',optionIndex:0,stake:'600'},{id:'no',optionIndex:1,stake:'400'}],treasuryBps:200,streamerBps:200,streamerFee:'20',treasuryFee:'20'});
  const result=await adapter.account(owner.toBase58(),[{broadcaster:'b',prediction:'p'}]);assert.equal(result.balance,'100');assert.equal(result.positions[0].payout,'960');assert.equal(result.positions[0].optionIndex,0);assert.equal(result.positions[0].sequence,'0');
  accounts.delete(marketAddress.toBase58());const beforeCreation=await adapter.account(owner.toBase58(),[{broadcaster:'b',prediction:'p'}]);assert.equal(beforeCreation.balance,'100');assert.deepEqual(beforeCreation.positions,[]);accounts.set(marketAddress.toBase58(),account(program,market));
@@ -82,4 +83,11 @@ test('create_market binds the operator, ordered options, timing and streamer to 
  assert.equal(ix.data.subarray(44,76).toString('hex'),options[0]);assert.equal(ix.data.subarray(76,108).toString('hex'),options[1]);
  assert.equal(ix.data.readBigInt64LE(108),1800000000n);assert.equal(ix.data.readBigInt64LE(116),1800003600n);assert.ok(ix.data.subarray(124).equals(streamer.toBuffer()));
  assert.throws(()=>createMarketInstruction({program,operator,identity,options:[options[0],options[0]],close:1,timeout:2,streamer}));
+});
+
+test('a full payout batch fits in one transaction and asks no owner to sign',async()=>{
+ const {PAYOUTS_PER_TRANSACTION,settlePositionInstruction}=await import('../src/cloud/plot/solana.js');
+ const {Transaction}=await import('@solana/web3.js'),program=k(),mint=k(),resolver=Keypair.generate(),identity='ab'.repeat(32);
+ const tx=new Transaction({feePayer:resolver.publicKey,recentBlockhash:k().toBase58()}).add(...Array.from({length:PAYOUTS_PER_TRANSACTION},()=>settlePositionInstruction({program,identity,mint,owner:k()})));
+ tx.sign(resolver);assert.ok(tx.serialize().length<=1232);assert.equal(tx.signatures.length,1);
 });

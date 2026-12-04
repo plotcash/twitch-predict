@@ -11,7 +11,18 @@ COPY migrations ./migrations
 COPY public ./public
 RUN npm run build
 
+# Static site and reverse proxy: docker build --target web
+FROM caddy:2.11.9-alpine AS web
+ARG RELEASE_SHA=dev
+# Production drops every capability, and a binary with file capabilities would not start there.
+RUN setcap -r /usr/bin/caddy
+COPY deploy/Caddyfile /etc/caddy/Caddyfile
+COPY --from=build /app/dist/web /srv
+RUN printf '{"sha":"%s"}\n' "$RELEASE_SHA" > /srv/release.json
+USER 1000:1000
+
 FROM node:24-bookworm-slim
+RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg && rm -rf /var/lib/apt/lists/*
 ENV NODE_ENV=production
 WORKDIR /app
 COPY cloud/package*.json ./

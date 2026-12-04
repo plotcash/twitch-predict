@@ -9,7 +9,8 @@ import {OpggLiveGame} from '../lol/opgg-live.js';
 import {Lolpros} from '../lol/lolpros.js';
 import {LOL_REGIONS,OpggMcpClient,parseRiotId,type LolMatch} from '../lol/opgg-mcp.js';
 import {OpggSummonerSearch,type LolCandidate} from '../lol/opgg-search.js';
-import {LOL_TWITCH_GAME_ID,TwitchStream,type TwitchStreamInfo} from '../twitch-stream.js';
+import {LOL_TWITCH_GAME,LOL_TWITCH_GAME_ID,TwitchStream,type TwitchStreamInfo} from '../twitch-stream.js';
+import type {TwitchLiveFrames} from '../twitch-live-frame.js';
 import {Accounts} from './accounts.js';
 import {registerMarket,registerOperatorMarket} from './create-market.js';
 import type {Database} from './database.js';
@@ -24,7 +25,7 @@ type Settings=z.infer<typeof settingsInput>;
 const MAX_DISCOVERY_ACCOUNTS=8;
 const MAX_NAME_CANDIDATES=3;
 type Subscription={channel:string;twitch_id:string|null;display_name:string|null;settings:Settings;revision:number;last_opened_at:Date|null;last_closes_at:Date|null;market_ids:string[]};
-export type LolCreationSources={live:Pick<OpggLiveGame,'status'>;history:Pick<OpggMcpClient,'recentMatches'>;stream:Pick<TwitchStream,'info'> & Partial<Pick<TwitchStream,'preview'>>;search?:Pick<OpggSummonerSearch,'accounts'>;pros?:Pick<Lolpros,'accountsForTwitch'>;vision?:Pick<ChampionVision,'check'>;nameReader?:Pick<RiotNameVision,'read'>};
+export type LolCreationSources={live:Pick<OpggLiveGame,'status'>;history:Pick<OpggMcpClient,'recentMatches'>;stream:Pick<TwitchStream,'info'> & Partial<Pick<TwitchStream,'preview'>>;frames?:Pick<TwitchLiveFrames,'capture'>;search?:Pick<OpggSummonerSearch,'accounts'>;pros?:Pick<Lolpros,'accountsForTwitch'>;vision?:Pick<ChampionVision,'check'>;nameReader?:Pick<RiotNameVision,'read'>};
 type StreamFrame={stream:TwitchStreamInfo;preview:Awaited<ReturnType<TwitchStream['preview']>>;downloadedAt:number};
 type Streamer=AccountProfile & {twitch:NonNullable<AccountProfile['twitch']>};
 
@@ -224,17 +225,22 @@ export class LolCreation {
    const owner=await this.streamer(profile.id);
    const operatorWallet=this.operatorWallet;
    const register=owner
-    ?(input:Parameters<typeof registerMarket>[2],opened:number)=>registerMarket(this.database,owner,input,opened,this.providerId)
+    ?(input:Parameters<typeof registerMarket>[2],opened:number)=>registerMarket(this.database,owner,input,opened,this.providerId,LOL_TWITCH_GAME)
     :operatorWallet
-     ?(input:Parameters<typeof registerMarket>[2],opened:number)=>registerOperatorMarket(this.database,profile,operatorWallet,input,opened,this.providerId)
+     ?(input:Parameters<typeof registerMarket>[2],opened:number)=>registerOperatorMarket(this.database,profile,operatorWallet,input,opened,this.providerId,LOL_TWITCH_GAME)
      :undefined;
    if(!register)return {status:'operator_wallet_unavailable'};
    if(live.some(status=>!fresh(status.fetchedAt)))return {status:'observation_expired'};
-   const group=randomUUID(),opened=Date.now();
+   const group=randomUUID(),opened=Date.now(),knownGames=JSON.stringify([...new Set(matches.map(match=>match.id))]);
    const marketIds=[];
    for(const [index,template] of templates.entries()){
     const input={...template,durationSeconds:settings.durationSeconds,intentId:`lol:${group}:${index}`};
-    marketIds.push(await register(input,opened));
+    const prediction=await register(input,opened);
+    marketIds.push(prediction);
+    const metric=(['win','kills','deaths','assists'] as const)[index];
+    const threshold=metric==='win'?null:Number(template.options[0].replace('Over ',''));
+    await this.database.query(`INSERT INTO plot_private.lol_market_resolution(namespace,broadcaster,prediction,accounts,opened_at,metric,threshold,known_games)
+     VALUES($1,$2,$3,$4::jsonb,$5,$6,$7,$8::jsonb)`,[this.database.namespace,profile.id,prediction,JSON.stringify(settings.accounts),new Date(opened),metric,threshold,knownGames]);
    }
    await this.database.query('UPDATE plot_private.lol_market_creation SET last_opened_at=$3,market_ids=$4::jsonb,last_closes_at=$5,twitch_id=$6,display_name=$7 WHERE namespace=$1 AND channel=$2',[this.database.namespace,channel,new Date(opened),JSON.stringify(marketIds),new Date(opened+settings.durationSeconds*1000),profile.id,profile.displayName]);
    return {status:'pending_chain',marketIds};

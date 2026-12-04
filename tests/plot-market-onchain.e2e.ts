@@ -55,7 +55,7 @@ test('on-chain bet recovers a lost registration response without signing twice',
    const operation=(route.request().postDataJSON() as {operation:'place_prediction'|'claim'}).operation;
    const ix=buildIdlPlotInstruction(idl,program,operation==='claim'?{operation,owner:wallet,mint,marketIdentity:Buffer.from(identity,'hex'),existingPosition:true}:{operation,owner:wallet,payer:wallet,allowOwnerPayer:true,mint,marketIdentity:Buffer.from(identity,'hex'),existingPosition:false,option:0,amount:100n,sequence:0n});
    json={id:'intent-id',status:'prepared',expiresAt:new Date(Date.now()+60000).toISOString(),instruction:{programId:program.toBase58(),accounts:ix.keys.map(k=>({pubkey:k.pubkey.toBase58(),isSigner:k.isSigner,isWritable:k.isWritable})),data:ix.data.toString('base64')}};
-  }else if(u.pathname.endsWith('/submit')){submits++;if(submits===1){status=503;json={error:'lost response'};}else{if(resolved)claimed=true;else confirmed=true;json={status:'confirmed'};}}
+  }else if(u.pathname.endsWith('/submit')){submits++;if(submits===1){status=503;json={error:'lost response'};}else{confirmed=true;json={status:'confirmed'};}}
   else if(u.pathname.endsWith('/reconcile'))json={status:'confirmed'};
   await route.fulfill({status,json});
  });
@@ -67,8 +67,10 @@ test('on-chain bet recovers a lost registration response without signing twice',
  await expect(page.getByRole('group',{name:'Your bet on ¿Gana?'}).getByRole('heading',{name:'¿Gana?'})).toBeVisible();
  await expect(page.getByText('100 PLOT',{exact:true})).toBeVisible();expect(submits).toBe(2);expect(await page.evaluate(()=>(window as unknown as {plotTestCalls:number}).plotTestCalls)).toBe(1);
  resolved=true;await expect(page.getByText('Total payout (includes stake)')).toBeVisible({timeout:15000});
- await expect(page.getByLabel('Net +90 PLOT')).toBeVisible();await page.getByRole('button',{name:'Prepare claim'}).click();
- await expect(page.getByRole('button',{name:'Claimed'})).toBeDisabled();expect(submits).toBe(3);expect(await page.evaluate(()=>(window as unknown as {plotTestCalls:number}).plotTestCalls)).toBe(2);
+ await expect(page.getByLabel('Net +90 PLOT')).toBeVisible();await expect(page.getByText('Sending your payout to your balance…')).toBeVisible();
+ // The server pays: the card follows the account and the wallet is never asked to sign again.
+ claimed=true;await expect(page.getByText('Payout added to your balance')).toBeVisible({timeout:15000});await expect(page.getByRole('button',{name:/claim/i})).toHaveCount(0);
+ expect(submits).toBe(2);expect(await page.evaluate(()=>(window as unknown as {plotTestCalls:number}).plotTestCalls)).toBe(1);
 });
 
 for(const serverConfirms of [true,false])test(`a bet needs few requests and shows as pending once signed (${serverConfirms?'submit confirms':'submit only registers'})`,async({page})=>{
@@ -145,7 +147,7 @@ test('an installed Phantom can bet after a reload without connecting or signing 
  // A shared channel link opens the feed on that channel, and the viewer can leave it.
  await page.goto(`/plot-test-harness?wallet=${wallet}&method=phantom&channel=alpha`);
  await expect(page.getByRole('button',{name:/Yes/})).toHaveCount(1);await expect(page.getByRole('button',{name:/Yes/})).toBeEnabled();
- await page.getByRole('textbox',{name:'Search streamers'}).fill('gamma');
+ await page.getByRole('textbox',{name:'Search streamers or games'}).fill('gamma');
  await page.getByRole('button',{name:'See all markets'}).click();await expect(page.getByText('Market of beta')).toBeVisible();
  expect(await page.evaluate(()=>(window as unknown as {phantomCalls:string[]}).phantomCalls)).toEqual([]);
 });
@@ -232,4 +234,29 @@ test('a market past its close time shows Closed and takes no bets while still op
  await expect(expired.getByRole('button',{name:/Sí/})).toBeDisabled();
  await expect(expired.getByRole('button',{name:/No/})).toBeDisabled();
  expect(intents).toBe(0);
+});
+
+test('My bets shows the newest rounds first regardless of account or market response order',async({page})=>{
+ const bundle=await build({entryPoints:['tests/fixtures/plot-market-harness.tsx'],bundle:true,platform:'browser',format:'esm',write:false,alias:{crypto:'./src/ui/shims/node-crypto.ts'},define:{'process.env.NODE_ENV':'"production"'}});
+ const wallet=Keypair.generate().publicKey.toBase58();
+ const markets=['Oldest round','Newest round','Middle round'].map((title,index)=>({
+  id:`channel:${index}`,broadcasterId:'channel',predictionId:String(index),marketIdentity:String(index+1).repeat(64),title,
+  options:[{id:'yes',label:'Yes',optionIndex:0,stake:'100'},{id:'no',label:'No',optionIndex:1,stake:'100'}],
+  twitchStatus:'open',chainStatus:'open',winnerId:null,treasuryBps:200,streamerBps:200,streamerFee:null,treasuryFee:null,
+  closesAt:`2100-01-0${[1,3,2][index]}T00:00:00Z`,timeoutAt:'2100-01-04T00:00:00Z',
+ }));
+ const positions=markets.map(m=>({marketId:m.id,optionId:'yes',optionIndex:0,sequence:'1',stake:'100',payout:null,claimed:false,chainStatus:'open'}));
+ await page.route('**/plot-test-harness.js',route=>route.fulfill({contentType:'application/javascript',body:bundle.outputFiles[0].text}));
+ await page.route('**/plot-test-harness?*',route=>route.fulfill({contentType:'text/html',body:'<div id="root"></div><script type="module" src="/plot-test-harness.js"></script>'}));
+ await page.route('**/api/plot/v1/**',route=>{
+  const path=new URL(route.request().url()).pathname;
+  return route.fulfill({json:path.endsWith('/account')?{wallet,balance:'1000',readStatus:'finalized',positions}:path.endsWith('/markets')?{markets}:{packages:[]}});
+ });
+ await page.goto(`/plot-test-harness?wallet=${wallet}`);
+ await page.getByRole('button',{name:'My bets',exact:true}).click();
+ await expect(page.locator('.phone-bets').getByRole('heading')).toHaveText(['Newest round','Middle round','Oldest round']);
+ await page.getByRole('button',{name:'Active',exact:true}).click();
+ await expect(page.locator('.phone-feed h2')).toHaveText(['Oldest round','Newest round','Middle round']);
+ await page.getByRole('button',{name:'My bets',exact:true}).click();
+ await expect(page.locator('.phone-bets').getByRole('heading')).toHaveText(['Newest round','Middle round','Oldest round']);
 });

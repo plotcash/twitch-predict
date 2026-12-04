@@ -1,5 +1,6 @@
 import {createHash} from 'node:crypto';
 import type {Pool,PoolClient} from 'pg';
+import type {TwitchGame} from '../../twitch-stream.js';
 
 export type TwitchEvent={id:string;broadcaster:string;prediction:string;kind:'lock'|'resolve'|'cancel';winner?:string;source:'eventsub'|'helix'|'streamer'};
 /** Implementations authenticate EventSub/OAuth or query Helix before returning events. */
@@ -8,17 +9,20 @@ export interface VerifiedTwitchSource { poll():Promise<TwitchEvent[]> }
 export interface PlotMarketChain { lock(broadcaster:string,prediction:string):Promise<void|string>; resolve(broadcaster:string,prediction:string,winner:string):Promise<void|string>; cancel(broadcaster:string,prediction:string):Promise<void|string> }
 export class TwitchProjection {
  constructor(private pool:Pool,private namespace:string,private creationProvider='solana-devnet',private writer: Pick<PoolClient,'query'>=pool){}
- async register(actor:{wallet:string|null;twitch:{id:string;login?:string;displayName?:string}|null},input:{broadcaster:string;prediction:string;outcomes:string[];closesAt:string;timeoutAt:string;title?:string;labels?:Record<string,string>;operatorManaged?:boolean}){
+ async register(actor:{wallet:string|null;twitch:{id:string;login?:string;displayName?:string}|null},input:{broadcaster:string;prediction:string;outcomes:string[];closesAt:string;timeoutAt:string;title?:string;labels?:Record<string,string>;operatorManaged?:boolean;game?:TwitchGame|null}){
   if(!actor.wallet||actor.twitch?.id!==input.broadcaster)throw new Error('Broadcaster and wallet verification required');
   const close=Date.parse(input.closesAt),timeout=Date.parse(input.timeoutAt);
   // New markets have two options. Larger ones created before this rule still run and are paid.
   if(!input.prediction||input.outcomes.length!==2||new Set(input.outcomes).size!==input.outcomes.length||input.outcomes.some(x=>!x)||!Number.isFinite(close)||!Number.isFinite(timeout)||close>=timeout)throw new Error('Invalid market');
+  // The game is the one at creation: a retry never moves the market to another category.
   // The Twitch id is the identity; login and display name are a label snapshot for readers and search.
   const login=actor.twitch?.login?.trim().toLowerCase()||null,name=actor.twitch?.displayName?.trim()||null;
-  const result=await this.writer.query(`INSERT INTO plot_private.plot_twitch_markets(namespace,broadcaster,prediction,wallet,outcomes,closes_at,timeout_at,title,outcome_labels,broadcaster_login,broadcaster_name,operator_managed,provider_id)
-   VALUES($1,$2,$3,$4,$5::jsonb,$6,$7,$8,$9::jsonb,$10,$11,$12,$13) ON CONFLICT(namespace,broadcaster,prediction) DO UPDATE SET prediction=excluded.prediction,
+  // Games are added the first time a market needs them; a category Twitch renamed takes its new name.
+  if(input.game)await this.writer.query('INSERT INTO plot_private.games(id,name) VALUES($1,$2) ON CONFLICT(id) DO UPDATE SET name=excluded.name WHERE games.name<>excluded.name',[input.game.id,input.game.name]);
+  const result=await this.writer.query(`INSERT INTO plot_private.plot_twitch_markets(namespace,broadcaster,prediction,wallet,outcomes,closes_at,timeout_at,title,outcome_labels,broadcaster_login,broadcaster_name,operator_managed,provider_id,game_id)
+   VALUES($1,$2,$3,$4,$5::jsonb,$6,$7,$8,$9::jsonb,$10,$11,$12,$13,$14) ON CONFLICT(namespace,broadcaster,prediction) DO UPDATE SET prediction=excluded.prediction,
    broadcaster_login=COALESCE(excluded.broadcaster_login,plot_twitch_markets.broadcaster_login),broadcaster_name=COALESCE(excluded.broadcaster_name,plot_twitch_markets.broadcaster_name)
-   WHERE plot_twitch_markets.wallet=excluded.wallet AND plot_twitch_markets.operator_managed=excluded.operator_managed AND plot_twitch_markets.outcomes=excluded.outcomes AND plot_twitch_markets.closes_at=excluded.closes_at AND plot_twitch_markets.timeout_at=excluded.timeout_at AND plot_twitch_markets.title IS NOT DISTINCT FROM excluded.title AND plot_twitch_markets.outcome_labels IS NOT DISTINCT FROM excluded.outcome_labels RETURNING prediction`,[this.namespace,input.broadcaster,input.prediction,actor.wallet,JSON.stringify(input.outcomes),input.closesAt,input.timeoutAt,input.title??null,JSON.stringify(input.labels??null),login,name,input.operatorManaged??false,this.creationProvider]);
+   WHERE plot_twitch_markets.wallet=excluded.wallet AND plot_twitch_markets.operator_managed=excluded.operator_managed AND plot_twitch_markets.outcomes=excluded.outcomes AND plot_twitch_markets.closes_at=excluded.closes_at AND plot_twitch_markets.timeout_at=excluded.timeout_at AND plot_twitch_markets.title IS NOT DISTINCT FROM excluded.title AND plot_twitch_markets.outcome_labels IS NOT DISTINCT FROM excluded.outcome_labels RETURNING prediction`,[this.namespace,input.broadcaster,input.prediction,actor.wallet,JSON.stringify(input.outcomes),input.closesAt,input.timeoutAt,input.title??null,JSON.stringify(input.labels??null),login,name,input.operatorManaged??false,this.creationProvider,input.game?.id??null]);
   if(!result.rowCount)throw new Error('Market conflict');
  }
  async ingest(event:TwitchEvent){
@@ -39,9 +43,9 @@ export class TwitchProjection {
  }
 }
 
-/** `pool` is the total on-chain stake in base units when the adapter can read it. */
-export type ChainMarketState={phase:'open'|'locked'|'resolved'|'canceled';winner?:string;pool?:bigint};
-export interface ReconciledPlotMarketChain extends PlotMarketChain { read(broadcaster:string,prediction:string):Promise<ChainMarketState>;exists?(broadcaster:string,prediction:string):Promise<boolean>;create?(input:{broadcaster:string;prediction:string;outcomes:string[];close:number;timeout:number;wallet:string}):Promise<string>;landed?(signature:string):Promise<boolean> }
+/** `pool` is the total on-chain stake in base units and `sides` how many options have any of it, when the adapter can read them. */
+export type ChainMarketState={phase:'open'|'locked'|'resolved'|'canceled';winner?:string;pool?:bigint;sides?:number};
+export interface ReconciledPlotMarketChain extends PlotMarketChain { read(broadcaster:string,prediction:string):Promise<ChainMarketState>;exists?(broadcaster:string,prediction:string):Promise<boolean>;create?(input:{broadcaster:string;prediction:string;outcomes:string[];close:number;timeout:number;wallet:string}):Promise<string>;landed?(signature:string):Promise<boolean>;/** Pays a finished market and returns how many payouts were still owed. Providers that pay on their own omit it. */payOut?(broadcaster:string,prediction:string,options:{single:boolean;canRun:()=>Promise<boolean>}):Promise<number> }
 // A send fetches its blockhash right before signing, and `sent_at` is stamped once the send call returns or fails, so
 // the blockhash is older than `sent_at`. A finalized blockhash is valid for well under this window after that.
 export const STALE_COMMAND_SECONDS=120;
@@ -81,16 +85,19 @@ export async function reconcileTwitchMarket(pool:Pool,namespace:string,chain:Rec
  }
  const state=await chain.read(m.broadcaster,m.prediction);
  if(state.phase==='resolved'||state.phase==='canceled'){
-  // Keep the projection in step when the chain ended the market on its own (no bets, timeout).
+  // Keep the projection in step when the chain ended the market on its own (no bets, bets on one side only, timeout).
   if(state.phase==='canceled'&&(m.phase==='open'||m.phase==='locked'))await pool.query(`UPDATE plot_private.plot_twitch_markets SET phase='canceled',source='chain' WHERE namespace=$1 AND broadcaster=$2 AND prediction=$3 AND phase IN ('open','locked')`,[namespace,m.broadcaster,m.prediction]);
-  // A settled market has no further chain operation, so the worker stops reading it. Claims and refunds are per position.
+  // A settled market has no further chain operation, so the worker stops reading it. `payFinishedMarkets` takes it from here.
   await pool.query('UPDATE plot_private.plot_twitch_markets SET chain_settled_at=now() WHERE namespace=$1 AND broadcaster=$2 AND prediction=$3 AND chain_settled_at IS NULL',[namespace,m.broadcaster,m.prediction]);
   return 'settled';
  }
  let operation:'lock'|'cancel'|'resolve'|null=null,decision='';
  // A market that closed without a single bet has nothing to resolve: cancel it at close instead of waiting for the timeout.
  const closedEmpty=state.pool===0n&&now>=new Date(m.closes_at).getTime();
- if(closedEmpty||now>=new Date(m.timeout_at).getTime()||m.phase==='canceled'){operation='cancel';decision='cancel';}
+ // With bets on a single option there is nobody to win from: cancel, so every bet is refunded and no fee is charged.
+ // Only a locked market has final stakes; an open one may still receive a bet on the other side that this read misses.
+ const oneSided=state.phase==='locked'&&state.sides===1;
+ if(closedEmpty||oneSided||now>=new Date(m.timeout_at).getTime()||m.phase==='canceled'){operation='cancel';decision='cancel';}
  else if(state.phase==='open'&&(m.phase==='locked'||m.phase==='resolved'||now>=new Date(m.closes_at).getTime())){operation='lock';decision='lock';}
  else if(state.phase==='locked'&&m.phase==='resolved'&&m.winner&&now>=new Date(m.closes_at).getTime()){operation='resolve';decision=m.winner;}
  if(!operation||!await claim(pool,namespace,chain,m,operation,decision))return 'waiting';
@@ -115,6 +122,29 @@ export async function reconcileTwitchMarkets(pool:Pool,namespace:string,chain:Ma
   if(!await canRun())break;
   // One market failing (RPC hiccup, ambiguous send) must not hold back the others; the first error still surfaces.
   try{await reconcileTwitchMarket(pool,namespace,lifecycleFor(chain,m),m,now);}catch(error){failure??=error;}
+ }
+ if(failure)throw failure;
+}
+/** Long enough for the payouts just sent to finalize, then longer after each try that left some owed. */
+const PAYOUT_RETRY_SECONDS=20,PAYOUT_MAX_RETRY_SECONDS=6*3600;
+/** Sends winners and refunds to their wallets once the market is final. A market is done when a later read owes nothing. */
+export async function payFinishedMarkets(pool:Pool,namespace:string,chain:MarketLifecycle,canRun:()=>Promise<boolean>=async()=>true,limit=20){
+ // Fresh markets go first, so old ones that keep failing never delay a payout.
+ const {rows}=await pool.query<MarketRow&{payouts_attempts:number}>(`SELECT * FROM plot_private.plot_twitch_markets
+  WHERE namespace=$1 AND chain_settled_at IS NOT NULL AND payouts_settled_at IS NULL AND (payouts_retry_at IS NULL OR payouts_retry_at<=now())
+  ORDER BY payouts_attempts,chain_settled_at DESC LIMIT $2`,[namespace,limit]);
+ let failure:unknown;
+ for(const m of rows){
+  if(!await canRun())break;
+  const key=[namespace,m.broadcaster,m.prediction];
+  try{
+   const lifecycle=lifecycleFor(chain,m);
+   // After a first try, one payout per transaction: a single bad position cannot hold back the rest.
+   const owed=lifecycle.payOut?await lifecycle.payOut(m.broadcaster,m.prediction,{single:m.payouts_attempts>0,canRun}):0;
+   if(owed===0){await pool.query('UPDATE plot_private.plot_twitch_markets SET payouts_settled_at=now() WHERE namespace=$1 AND broadcaster=$2 AND prediction=$3',key);continue;}
+  }catch(error){failure??=error;}
+  await pool.query(`UPDATE plot_private.plot_twitch_markets SET payouts_attempts=payouts_attempts+1,payouts_retry_at=now()+$4*interval '1 second'
+   WHERE namespace=$1 AND broadcaster=$2 AND prediction=$3`,[...key,Math.min(PAYOUT_MAX_RETRY_SECONDS,PAYOUT_RETRY_SECONDS*2**Math.min(m.payouts_attempts,20))]);
  }
  if(failure)throw failure;
 }

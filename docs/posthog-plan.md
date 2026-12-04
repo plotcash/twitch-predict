@@ -6,7 +6,7 @@ Estado: fases 1 y 2 implementadas, sin desplegar ni activar. Faltan la fase 0, l
 
 1. De quienes abren un link compartido de canal, ¿cuántos entran, compran PLOT y hacen su primera apuesta?
 2. ¿En qué paso se caen: login, saldo, firma o confirmación en la red?
-3. ¿Vuelven a apostar? ¿Cobran lo que ganaron?
+3. ¿Vuelven a apostar? ¿Los mercados pagan rápido y sin reintentos?
 4. ¿Qué canales y qué tipo de mercado (streamer o LoL automático) generan apuestas?
 
 Todo es devnet: los importes son PLOT de prueba y no se presentan como ingresos.
@@ -56,7 +56,7 @@ Propiedades comunes: `network`, `environment`, `source` (`web` o `server`), `int
 | `bet_confirm_tapped` | Confirma el importe | `market_id`, `channel`, `amount_plot` |
 | `purchase_started` | Toca Buy | `package`, `method` |
 | `card_checkout_opened` | Se abre la carga con tarjeta | `package` |
-| `action_failed` | Falla login, apuesta, compra o cobro | `action`, `stage`, `code` (lista cerrada, nunca el mensaje) |
+| `action_failed` | Falla login, apuesta o compra | `action`, `stage`, `code` (lista cerrada, nunca el mensaje) |
 
 ### Hechos (servidor)
 
@@ -65,7 +65,7 @@ Propiedades comunes: `network`, `environment`, `source` (`web` o `server`), `int
 | `waitlist_joined` | El `INSERT` agregó una fila | — |
 | `account_created` | `Accounts.login` devuelve `created: true` | `method` |
 | `bet_placed` | La transacción de la apuesta está verificada en la red | `market_id`, `channel`, `option`, `amount_plot`, `wallet_kind` |
-| `payout_claimed` | La transacción de cobro está verificada | `market_id`, `channel`, `wallet_kind` |
+| `market_paid_out` | El worker ya no debe ningún cobro ni devolución del mercado | `market_id`, `channel`, `attempts` |
 | `points_purchased` | El recibo del crédito está `finalized` | `amount_plot`, `currency` |
 | `market_created` | Se insertó un mercado nuevo | `market_id`, `channel`, `origin` (`streamer`, `lol`) |
 | `market_settled` | `chain_settled_at` pasa de vacío a tener fecha | `market_id`, `channel`, `result` (`resolved`, `canceled`, `never_created`) |
@@ -118,10 +118,10 @@ La política se publica **en el mismo despliegue o antes**. Tiene que nombrar Po
 
 | Cambio | Archivo |
 | --- | --- |
-| Emitir `bet_placed`, `payout_claimed` y `points_purchased` después de la respuesta del servicio, en un solo lugar | `src/markets/solana-provider.ts` |
+| Emitir `bet_placed` y `points_purchased` después de la respuesta del servicio, en un solo lugar | `src/markets/solana-provider.ts` |
 | Leer opción, importe y mercado desde la instrucción guardada | `src/cloud/plot/operation-analytics.ts` (nuevo) |
 | `market_created`: distinguir inserción de reintento; emitir después del commit | `src/cloud/create-market.ts` |
-| `market_settled`: emitir solo si el `UPDATE` cambió una fila | `src/cloud/plot/twitch.ts` |
+| `market_settled` y `market_paid_out`: emitir solo si el `UPDATE` cambió una fila | `src/cloud/plot/twitch.ts` |
 | Eventos de intención y `action_failed` | `plot-market-panel.tsx`, `plot-funding-panel.tsx`, `phantom-funding.tsx` |
 
 No hay migraciones. Ningún `await` de analítica entra en una transacción ni retrasa una respuesta.

@@ -16,6 +16,12 @@ before calling these instructions. For `place_prediction`, `owner` signs the
 burn and `payer` signs and pays the position rent. Transaction fee payer is set
 by the transaction, not by the program.
 
+`settle_position` pays a resolved or canceled position without its owner's
+signature. Anyone may send it and pays only the network fee: the amount comes
+from the market and the destination must be the owner's own token account. It
+shares its rules with `claim`, which the owner can still sign, and a position is
+paid once by either of them.
+
 Use SHA-256 over the UTF-8 domain `plot:market:v1` followed by the UTF-8
 strings `provider`, `channel ID`, `prediction ID`, each prefixed with its byte
 length as an unsigned four-byte little-endian integer. For payments use domain

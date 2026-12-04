@@ -45,7 +45,7 @@ export class TwitchProjection {
 
 /** `pool` is the total on-chain stake in base units and `sides` how many options have any of it, when the adapter can read them. */
 export type ChainMarketState={phase:'open'|'locked'|'resolved'|'canceled';winner?:string;pool?:bigint;sides?:number};
-export interface ReconciledPlotMarketChain extends PlotMarketChain { read(broadcaster:string,prediction:string):Promise<ChainMarketState>;exists?(broadcaster:string,prediction:string):Promise<boolean>;create?(input:{broadcaster:string;prediction:string;outcomes:string[];close:number;timeout:number;wallet:string}):Promise<string>;landed?(signature:string):Promise<boolean> }
+export interface ReconciledPlotMarketChain extends PlotMarketChain { read(broadcaster:string,prediction:string):Promise<ChainMarketState>;exists?(broadcaster:string,prediction:string):Promise<boolean>;create?(input:{broadcaster:string;prediction:string;outcomes:string[];close:number;timeout:number;wallet:string}):Promise<string>;landed?(signature:string):Promise<boolean>;/** Pays a finished market and returns how many payouts were still owed. Providers that pay on their own omit it. */payOut?(broadcaster:string,prediction:string,options:{single:boolean;canRun:()=>Promise<boolean>}):Promise<number> }
 // A send fetches its blockhash right before signing, and `sent_at` is stamped once the send call returns or fails, so
 // the blockhash is older than `sent_at`. A finalized blockhash is valid for well under this window after that.
 export const STALE_COMMAND_SECONDS=120;
@@ -93,7 +93,7 @@ export async function reconcileTwitchMarket(pool:Pool,namespace:string,chain:Rec
  if(state.phase==='resolved'||state.phase==='canceled'){
   // Keep the projection in step when the chain ended the market on its own (no bets, bets on one side only, timeout).
   if(state.phase==='canceled'&&(m.phase==='open'||m.phase==='locked'))await pool.query(`UPDATE plot_private.plot_twitch_markets SET phase='canceled',source='chain' WHERE namespace=$1 AND broadcaster=$2 AND prediction=$3 AND phase IN ('open','locked')`,[namespace,m.broadcaster,m.prediction]);
-  // A settled market has no further chain operation, so the worker stops reading it. Claims and refunds are per position.
+  // A settled market has no further chain operation, so the worker stops reading it. `payFinishedMarkets` takes it from here.
   await settle(state.phase);
   return 'settled';
  }
@@ -128,6 +128,33 @@ export async function reconcileTwitchMarkets(pool:Pool,namespace:string,chain:Ma
   if(!await canRun())break;
   // One market failing (RPC hiccup, ambiguous send) must not hold back the others; the first error still surfaces.
   try{await reconcileTwitchMarket(pool,namespace,lifecycleFor(chain,m),m,now,onSettled);}catch(error){failure??=error;}
+ }
+ if(failure)throw failure;
+}
+/** Long enough for the payouts just sent to finalize, then longer after each try that left some owed. */
+const PAYOUT_RETRY_SECONDS=20,PAYOUT_MAX_RETRY_SECONDS=6*3600;
+/** Sends winners and refunds to their wallets once the market is final. A market is done when a later read owes nothing. */
+export async function payFinishedMarkets(pool:Pool,namespace:string,chain:MarketLifecycle,canRun:()=>Promise<boolean>=async()=>true,limit=20,onPaid?:(market:Parameters<MarketSettled>[0],attempts:number)=>void){
+ // Fresh markets go first, so old ones that keep failing never delay a payout.
+ const {rows}=await pool.query<MarketRow&{payouts_attempts:number}>(`SELECT * FROM plot_private.plot_twitch_markets
+  WHERE namespace=$1 AND chain_settled_at IS NOT NULL AND payouts_settled_at IS NULL AND (payouts_retry_at IS NULL OR payouts_retry_at<=now())
+  ORDER BY payouts_attempts,chain_settled_at DESC LIMIT $2`,[namespace,limit]);
+ let failure:unknown;
+ for(const m of rows){
+  if(!await canRun())break;
+  const key=[namespace,m.broadcaster,m.prediction];
+  try{
+   const lifecycle=lifecycleFor(chain,m);
+   // After a first try, one payout per transaction: a single bad position cannot hold back the rest.
+   const owed=lifecycle.payOut?await lifecycle.payOut(m.broadcaster,m.prediction,{single:m.payouts_attempts>0,canRun}):0;
+   if(owed===0){
+    const {rowCount}=await pool.query('UPDATE plot_private.plot_twitch_markets SET payouts_settled_at=now() WHERE namespace=$1 AND broadcaster=$2 AND prediction=$3 AND payouts_settled_at IS NULL',key);
+    if(rowCount)onPaid?.(m,m.payouts_attempts);
+    continue;
+   }
+  }catch(error){failure??=error;}
+  await pool.query(`UPDATE plot_private.plot_twitch_markets SET payouts_attempts=payouts_attempts+1,payouts_retry_at=now()+$4*interval '1 second'
+   WHERE namespace=$1 AND broadcaster=$2 AND prediction=$3`,[...key,Math.min(PAYOUT_MAX_RETRY_SECONDS,PAYOUT_RETRY_SECONDS*2**Math.min(m.payouts_attempts,20))]);
  }
  if(failure)throw failure;
 }

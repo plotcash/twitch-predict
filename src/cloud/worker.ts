@@ -4,7 +4,7 @@ import {cloudConfig} from './config.js';
 import {Database} from './database.js';
 import {CloudTwitchBot} from './twitch-bot.js';
 import {HelixPredictionSource,ensurePredictionSubscriptions} from './plot/twitch-adapter.js';
-import {TwitchProjection,reconcileTwitchMarkets} from './plot/twitch.js';
+import {TwitchProjection,payFinishedMarkets,reconcileTwitchMarkets} from './plot/twitch.js';
 import {analyticsFromEnv,marketFact} from './analytics.js';
 import {createMarketProviders} from '../markets/factory.js';
 import {readMarkets} from '../markets/read.js';
@@ -31,6 +31,8 @@ const lol=process.env.PLOT_LOL_CREATION_ENABLED==='true'?new LolCreation(databas
 const lolResolution=new LolResolution(database);
 await Promise.all([
  ...(lol?[loop('lol-creation-worker',canRun=>lol.tick(canRun))]:[]),
+ // Its own loop: paying a large market never delays closing or resolving another.
+ loop('payout-worker',canRun=>payFinishedMarkets(database.pool,database.namespace,id=>providers.get(id).lifecycle,canRun,undefined,(market,attempts)=>analytics.fact('market_paid_out',{...marketFact(market),attempts},{operation:`${market.broadcaster}:${market.prediction}`}))),
  loop('lol-resolution-worker',canRun=>lolResolution.tick(canRun)),
  loop('twitch-chat-worker',canRun=>bot.sync(async channel=>{
   const markets=await readMarkets(database,providers,channel);

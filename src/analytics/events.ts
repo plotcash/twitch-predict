@@ -21,7 +21,7 @@ export const intentSchemas={
  purchase_started:z.object({package:purchasePackage,method:purchaseMethod}).strict(),
  card_checkout_opened:z.object({package:purchasePackage}).strict(),
  action_failed:z.object({
-  action:z.enum(['login','bet','claim','purchase']),
+  action:z.enum(['login','bet','purchase']),
   stage:z.enum(['start','prepare','sign','confirm']),
   code:z.enum(['canceled','network','rejected','unavailable','expired','other']),
  }).strict(),
@@ -33,10 +33,11 @@ export type FactEvents={
  waitlist_joined:Record<string,never>;
  account_created:{method:z.infer<typeof loginMethod>};
  bet_placed:MarketFact&{option:number;amount_plot:number;wallet_kind:'managed'|'phantom'};
- payout_claimed:MarketFact&{wallet_kind:'managed'|'phantom'};
  points_purchased:{amount_plot:number;currency:'USDC'|'SOL'};
  market_created:MarketFact&{origin:'streamer'|'lol'};
  market_settled:MarketFact&{result:'resolved'|'canceled'|'never_created'};
+ /** Nothing is owed any more. `attempts` counts the earlier rounds that left something unpaid. */
+ market_paid_out:MarketFact&{attempts:number};
 };
 
 export type IntentEvent=keyof typeof intentSchemas;

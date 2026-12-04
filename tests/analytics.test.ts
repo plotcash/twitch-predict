@@ -11,7 +11,7 @@ import {initializeManagedIntents} from '../src/cloud/plot/managed-intents.js';
 import {PlotSponsor,type SponsorPolicy,type SponsorDependencies} from '../src/plot/sponsor.js';
 import {buildIdlPlotInstruction,type PlotIdl} from '../src/plot/instructions.js';
 import {twitchMarketHash} from '../src/cloud/plot/identity.js';
-import {TwitchProjection,reconcileTwitchMarkets} from '../src/cloud/plot/twitch.js';
+import {TwitchProjection,payFinishedMarkets,reconcileTwitchMarkets} from '../src/cloud/plot/twitch.js';
 import {cloudApp} from '../src/cloud/app.js';
 import {failureCode} from '../src/ui/lib/analytics.js';
 import type {MarketActor} from '../src/markets/provider.js';
@@ -154,7 +154,7 @@ test('bets and purchases are reported once verified, with a stable id and date',
  }finally{await pool.end();await db.query(`DROP SCHEMA ${schema} CASCADE`);}
 }));
 
-test('a market reports its creation and its end once',sqlOptions,()=>withDatabase(async db=>{
+test('a market reports its creation, its end and its payouts once',sqlOptions,()=>withDatabase(async db=>{
  const {analytics,sent}=recorder();
  await new TwitchProjection(db.pool,db.namespace).register({wallet:'w',twitch:{id:market.broadcaster,login:'streamer'}},{...market,outcomes:['0','1'],closesAt:'2030-01-01T00:00:00Z',timeoutAt:'2030-01-02T00:00:00Z'});
  for(let i=0;i<2;i++)await reportMarketCreated(analytics,db,market.broadcaster,market.prediction,'lol');
@@ -162,6 +162,10 @@ test('a market reports its creation and its end once',sqlOptions,()=>withDatabas
  const cycle=()=>reconcileTwitchMarkets(db.pool,db.namespace,chain,Date.now(),undefined,(row,result)=>ended.push(`${row.prediction}:${result}`));
  await Promise.all([cycle(),cycle()]);await cycle();
  assert.deepEqual(ended,['plot-fixture:canceled']);
+ let owed=2;const paid:number[]=[],pay=()=>payFinishedMarkets(db.pool,db.namespace,{...chain,payOut:async()=>owed},undefined,undefined,(_row,attempts)=>paid.push(attempts));
+ await pay();assert.deepEqual(paid,[],'payouts still owed');
+ owed=0;await db.query('UPDATE plot_private.plot_twitch_markets SET payouts_retry_at=now() WHERE namespace=$1',[db.namespace]);await Promise.all([pay(),pay()]);await pay();
+ assert.deepEqual(paid,[1]);
  await analytics.close();assert.equal(sent.length,1);
  assert.equal(sent[0].properties.distinct_id,'system');assert.equal(sent[0].properties.channel,'streamer');assert.equal(sent[0].properties.origin,'lol');
 }));

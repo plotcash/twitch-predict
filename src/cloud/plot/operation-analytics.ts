@@ -16,7 +16,7 @@ export function placedPrediction(data:Uint8Array){
 }
 
 /**
- * Reports bets, claims and purchases once the server has verified them on chain. The browser asks about the same
+ * Reports bets and purchases once the server has verified them on chain. The browser asks about the same
  * operation many times, so every report carries the operation's stored id and creation date: PostHog keeps one.
  * Amounts come from the stored instruction or order, never from the request. Never throws.
  */
@@ -43,14 +43,13 @@ export function operationReporter(analytics:Analytics,database:Database,sponsorP
   const {rows}=await sponsorPool.query<StoredIntent>(managed
    ?"SELECT operation,created_at,instruction,accounts FROM plot_managed_intents WHERE id=$1 AND wallet=$2 AND status<>'failed'"
    :"SELECT operation,created_at,unsigned_tx FROM plot_sponsor_intents WHERE id=$1 AND wallet=$2 AND status='confirmed'",[id,actor.wallet]);
-  const row=rows[0];if(!row)return;
+  const row=rows[0];
+  // The server pays winners, so a claim left over from an older version says nothing about the viewer.
+  if(row?.operation!=='place_prediction')return;
   const prepared=row.unsigned_tx?Transaction.from(row.unsigned_tx).instructions[0]:undefined;
   const data=prepared?.data??Buffer.from(row.instruction??'','base64');
   const found=await marketAt(prepared?prepared.keys.map(key=>key.pubkey.toBase58()):(row.accounts??[]).map(account=>account.pubkey));
-  const common={...(found?marketFact(found):{}),wallet_kind:managed?'managed' as const:'phantom' as const};
-  const options={person:actor.id,operation:id,at:row.created_at};
-  if(row.operation==='place_prediction')analytics.fact('bet_placed',{...common,...placedPrediction(data)},options);
-  else if(row.operation==='claim')analytics.fact('payout_claimed',common,options);
+  analytics.fact('bet_placed',{...(found?marketFact(found):{}),wallet_kind:managed?'managed':'phantom',...placedPrediction(data)},{person:actor.id,operation:id,at:row.created_at});
  };
  const order=async(actor:MarketActor,key:string,currency:'USDC'|'SOL')=>{
   const {rows}=await database.pool.query<{id:string;amount:string;created_at:Date}>(`SELECT payment.id,payment.amount::text,source.created_at FROM plot_private.plot_payment_orders payment

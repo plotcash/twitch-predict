@@ -291,36 +291,69 @@ pub mod plot {
     }
 
     pub fn claim(ctx: Context<Claim>) -> Result<()> {
-        let m = &ctx.accounts.market;
-        let p = &mut ctx.accounts.position;
-        require!(!p.claimed, PlotError::AlreadyClaimed);
-        let amount = match m.state {
-            3 => p.stake,
-            2 if p.option == m.winner => {
-                ((p.stake as u128) * (m.net as u128) / (m.totals[m.winner as usize] as u128)) as u64
-            }
-            2 => 0,
-            _ => return err!(PlotError::InvalidState),
-        };
-        p.claimed = true;
-        if amount > 0 {
-            let bump = ctx.bumps.mint_authority;
-            let seeds: &[&[u8]] = &[b"mint_authority", &[bump]];
-            token_2022::mint_to(
-                CpiContext::new_with_signer(
-                    ctx.accounts.token_program.to_account_info(),
-                    MintTo {
-                        mint: ctx.accounts.mint.to_account_info(),
-                        to: ctx.accounts.destination.to_account_info(),
-                        authority: ctx.accounts.mint_authority.to_account_info(),
-                    },
-                    &[seeds],
-                ),
-                amount,
-            )?;
-        }
-        Ok(())
+        let a = ctx.accounts;
+        pay_position(
+            &a.market,
+            &mut a.position,
+            &a.mint,
+            &a.destination,
+            &a.mint_authority,
+            &a.token_program,
+            ctx.bumps.mint_authority,
+        )
     }
+
+    /// Pays a finished position without its owner's signature. Anyone may send it: the
+    /// amount comes from the market and the only destination is the owner's own account.
+    pub fn settle_position(ctx: Context<SettlePosition>) -> Result<()> {
+        let a = ctx.accounts;
+        pay_position(
+            &a.market,
+            &mut a.position,
+            &a.mint,
+            &a.destination,
+            &a.mint_authority,
+            &a.token_program,
+            ctx.bumps.mint_authority,
+        )
+    }
+}
+
+fn pay_position<'info>(
+    m: &Market,
+    p: &mut Position,
+    mint: &InterfaceAccount<'info, Mint>,
+    destination: &InterfaceAccount<'info, TokenAccount>,
+    mint_authority: &UncheckedAccount<'info>,
+    token_program: &Program<'info, Token2022>,
+    bump: u8,
+) -> Result<()> {
+    require!(!p.claimed, PlotError::AlreadyClaimed);
+    let amount = match m.state {
+        3 => p.stake,
+        2 if p.option == m.winner => {
+            ((p.stake as u128) * (m.net as u128) / (m.totals[m.winner as usize] as u128)) as u64
+        }
+        2 => 0,
+        _ => return err!(PlotError::InvalidState),
+    };
+    p.claimed = true;
+    if amount > 0 {
+        let seeds: &[&[u8]] = &[b"mint_authority", &[bump]];
+        token_2022::mint_to(
+            CpiContext::new_with_signer(
+                token_program.to_account_info(),
+                MintTo {
+                    mint: mint.to_account_info(),
+                    to: destination.to_account_info(),
+                    authority: mint_authority.to_account_info(),
+                },
+                &[seeds],
+            ),
+            amount,
+        )?;
+    }
+    Ok(())
 }
 
 #[derive(Accounts)]
@@ -442,6 +475,26 @@ pub struct ResolveMarket<'info> {
 #[derive(Accounts)]
 pub struct Claim<'info> {
     pub owner: Signer<'info>,
+    #[account(seeds = [b"config"], bump = config.bump)]
+    pub config: Account<'info, Config>,
+    #[account(has_one = config, seeds = [b"market", config.key().as_ref(), market.identity.as_ref()], bump = market.bump)]
+    pub market: Account<'info, Market>,
+    #[account(mut, has_one = market, has_one = owner, seeds = [b"position", market.key().as_ref(), owner.key().as_ref()], bump = position.bump)]
+    pub position: Account<'info, Position>,
+    #[account(mut, address = config.mint, mint::token_program = token_program)]
+    pub mint: InterfaceAccount<'info, Mint>,
+    #[account(mut, associated_token::mint = mint, associated_token::authority = owner, associated_token::token_program = token_program)]
+    pub destination: InterfaceAccount<'info, TokenAccount>,
+    /// CHECK: PDA for token mint authority.
+    #[account(seeds = [b"mint_authority"], bump)]
+    pub mint_authority: UncheckedAccount<'info>,
+    pub token_program: Program<'info, Token2022>,
+}
+
+#[derive(Accounts)]
+pub struct SettlePosition<'info> {
+    /// CHECK: bound to the position by has_one and its seeds; the payout can only go to its token account.
+    pub owner: UncheckedAccount<'info>,
     #[account(seeds = [b"config"], bump = config.bump)]
     pub config: Account<'info, Config>,
     #[account(has_one = config, seeds = [b"market", config.key().as_ref(), market.identity.as_ref()], bump = market.bump)]

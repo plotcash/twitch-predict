@@ -9,12 +9,10 @@ import {PlotHttpIntentApi,PlotIntentController,type IntentState,type PlotRequest
 import {PlotWalletSigner} from './plot-transaction-signer.js';
 import type {PlotSigningPolicy} from './plot-transaction-policy.js';
 import type {PlotStorage} from './storage.js';
-import {accountFinalized,claimAvailable,intentFinished,predictionAvailable} from './plot-action-guards.js';
+import {accountFinalized,intentFinished,predictionAvailable} from './plot-action-guards.js';
 import {MANAGED_INTENTS_PATH,ManagedIntentClient,validateManagedInstruction,type ManagedWalletClient} from './managed-wallet.js';
 import {
- validateClaimArgs,
  validatePredictionArgs,
- type PlotClaimInput,
  type PlotPredictionInput,
 } from './ui-bridge.js';
 
@@ -43,7 +41,7 @@ type ActiveSession={
  intents:PlotIntentController|ManagedIntentClient|ServiceIntentClient;
 };
 
-/** Browser PLOT session, prediction and claim coordinator. */
+/** Browser PLOT session, and prediction coordinator. */
 export class PlotClientController {
  private active:ActiveSession|null=null;
  private provider:ProviderConfig|null=null;
@@ -194,15 +192,6 @@ export class PlotClientController {
    },
   };
   return this.startIntent(current,request);
- }
-
- async prepareClaim(rawInput:PlotClaimInput):Promise<PlotControllerSnapshot> {
-  const input=validateClaimArgs(rawInput);
-  if(this.provider?.execution==='solana')this.signingPolicy();
-  const current=this.requireActive();
-  const market=this.marketsCache.find(m=>m.id===input.marketId);
-  if(!market||!this.accountCache||!claimAvailable(this.accountCache,market))throw new Error('No confirmed claim available.');
-  return this.startIntent(current,{wallet:current.wallet,operation:'claim',parameters:{marketIdentity:market.marketIdentity}});
  }
 
  private async startIntent(current:ActiveSession,request:PlotRequest):Promise<PlotControllerSnapshot> {

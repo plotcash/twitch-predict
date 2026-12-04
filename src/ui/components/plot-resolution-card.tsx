@@ -1,7 +1,6 @@
 import {Check,Minus,RotateCcw,ShieldCheck,Trophy,X} from 'lucide-react';
 import type {PlotAccount} from '../../plot/plot-account-client.js';
 import {plotChannelLabel,type PlotReadMarket} from '../../plot/plot-read-client.js';
-import type {ClaimProgress} from '../../plot/auto-claim.js';
 import {accountFinalized} from '../../plot/plot-action-guards.js';
 import {formatAssetAmount,plotAsset} from '../../markets/amount.js';
 import type {Asset} from '../../markets/provider.js';
@@ -17,7 +16,6 @@ export function PlotResolutionCard({
  network='devnet',
  account,
  position,
- collection,
  incentive,
 }:{
  market:PlotReadMarket;
@@ -25,8 +23,6 @@ export function PlotResolutionCard({
  network?:string;
  account:PlotAccount|null;
  position:PlotPosition;
- /** How collecting this payout is going; `waiting` until the wallet can sign. */
- collection:ClaimProgress|'waiting';
  /** USDC bounty on the optimistic option, when the server sends it. Shown apart from the personal result. */
  incentive?:MarketIncentive;
 }){
@@ -45,12 +41,8 @@ export function PlotResolutionCard({
  const hit=resolved&&(market.winnerId?position.optionId===market.winnerId:payout!==null&&payout>0n);
  const title=market.title??'Untitled market';
  const money=canceled?'Refund':'Payout';
- const collected=payout===null||payout===0n?null
-  :position.claimed?`${money} added to your balance`
-  :collection==='waiting'?`${money} will be collected when your wallet connects`
-  :collection==='declined'?`${money} not collected: your wallet did not approve it`
-  :collection==='retrying'?`${money} not collected yet. We will keep trying`
-  :`Collecting your ${money.toLowerCase()}…`;
+ // The server sends it once the result is final; the viewer never has to claim.
+ const delivery=payout===null||payout===0n?null:position.claimed?`${money} added to your balance`:`Sending your ${money.toLowerCase()} to your balance…`;
 
  if(!ended){
   return <div className="phone-position-receipt" role="group" aria-label={`Your bet on ${title}`}>
@@ -119,7 +111,7 @@ export function PlotResolutionCard({
     <dt>Streamer / treasury fee</dt>
     <dd>{market.streamerFee===null||market.treasuryFee===null?'Confirming':`${format(market.streamerFee)} ${asset.symbol} / ${format(market.treasuryFee)} ${asset.symbol}`}</dd>
    </dl>
-   {collected&&<p className="resolution-collection" role="status">{position.claimed&&<Check size={15} aria-hidden="true"/>}{collected}</p>}
+   {delivery&&<p className="resolution-delivery" role="status">{position.claimed&&<Check size={15} aria-hidden="true"/>}{delivery}</p>}
   </div>
  </article>;
 }

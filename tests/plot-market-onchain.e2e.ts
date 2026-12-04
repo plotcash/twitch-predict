@@ -55,7 +55,7 @@ test('on-chain bet recovers a lost registration response without signing twice',
    const operation=(route.request().postDataJSON() as {operation:'place_prediction'|'claim'}).operation;
    const ix=buildIdlPlotInstruction(idl,program,operation==='claim'?{operation,owner:wallet,mint,marketIdentity:Buffer.from(identity,'hex'),existingPosition:true}:{operation,owner:wallet,payer:wallet,allowOwnerPayer:true,mint,marketIdentity:Buffer.from(identity,'hex'),existingPosition:false,option:0,amount:100n,sequence:0n});
    json={id:'intent-id',status:'prepared',expiresAt:new Date(Date.now()+60000).toISOString(),instruction:{programId:program.toBase58(),accounts:ix.keys.map(k=>({pubkey:k.pubkey.toBase58(),isSigner:k.isSigner,isWritable:k.isWritable})),data:ix.data.toString('base64')}};
-  }else if(u.pathname.endsWith('/submit')){submits++;if(submits===1){status=503;json={error:'lost response'};}else{if(resolved)claimed=true;else confirmed=true;json={status:'confirmed'};}}
+  }else if(u.pathname.endsWith('/submit')){submits++;if(submits===1){status=503;json={error:'lost response'};}else{confirmed=true;json={status:'confirmed'};}}
   else if(u.pathname.endsWith('/reconcile'))json={status:'confirmed'};
   await route.fulfill({status,json});
  });
@@ -67,7 +67,10 @@ test('on-chain bet recovers a lost registration response without signing twice',
  await expect(page.getByRole('group',{name:'Your bet on ¿Gana?'}).getByRole('heading',{name:'¿Gana?'})).toBeVisible();
  await expect(page.getByText('100 PLOT',{exact:true})).toBeVisible();expect(submits).toBe(2);expect(await page.evaluate(()=>(window as unknown as {plotTestCalls:number}).plotTestCalls)).toBe(1);
  resolved=true;await expect(page.getByText('Total payout (includes stake)')).toBeVisible({timeout:15000});
- await expect(page.getByLabel('Net +90 PLOT')).toBeVisible();await expect(page.getByText('Payout added to your balance')).toBeVisible({timeout:15000});await expect(page.getByRole('button',{name:/claim/i})).toHaveCount(0);expect(submits).toBe(3);expect(await page.evaluate(()=>(window as unknown as {plotTestCalls:number}).plotTestCalls)).toBe(2);
+ await expect(page.getByLabel('Net +90 PLOT')).toBeVisible();await expect(page.getByText('Sending your payout to your balance…')).toBeVisible();
+ // The server pays: the card follows the account and the wallet is never asked to sign again.
+ claimed=true;await expect(page.getByText('Payout added to your balance')).toBeVisible({timeout:15000});await expect(page.getByRole('button',{name:/claim/i})).toHaveCount(0);
+ expect(submits).toBe(2);expect(await page.evaluate(()=>(window as unknown as {plotTestCalls:number}).plotTestCalls)).toBe(1);
 });
 
 for(const serverConfirms of [true,false])test(`a bet needs few requests and shows as pending once signed (${serverConfirms?'submit confirms':'submit only registers'})`,async({page})=>{
@@ -256,41 +259,4 @@ test('My bets shows the newest rounds first regardless of account or market resp
  await expect(page.locator('.phone-feed h2')).toHaveText(['Oldest round','Newest round','Middle round']);
  await page.getByRole('button',{name:'My bets',exact:true}).click();
  await expect(page.locator('.phone-bets').getByRole('heading')).toHaveText(['Newest round','Middle round','Oldest round']);
-});
-
-test('payouts are collected one at a time, and a declined one waits for the viewer',async({page})=>{
- const bundle=await build({entryPoints:['tests/fixtures/plot-market-harness.tsx'],bundle:true,platform:'browser',format:'esm',write:false,alias:{crypto:'./src/ui/shims/node-crypto.ts'},define:{'process.env.NODE_ENV':'"production"'}});
- const wallet=Keypair.generate().publicKey,program=new PublicKey('6sj6Mq8obPN8yBbsU2fd68aNoVpjjXF8UPhsT3QQxr3C'),mint=new PublicKey('BTvdvF5UUeL7Et8VDH9WfaWfrAcAVSoKkD6rfZNPpVQE');
- const idl=JSON.parse(readFileSync('tests/fixtures/plot/idl-ae18a73.json','utf8')) as PlotIdl;idl.address=program.toBase58();
- const rounds=[{name:'won',identity:'1'.repeat(64),chainStatus:'resolved',payout:'190'},{name:'void',identity:'2'.repeat(64),chainStatus:'canceled',payout:'100'},{name:'lost',identity:'3'.repeat(64),chainStatus:'resolved',payout:'0'}];
- const markets=rounds.map(r=>({id:`channel:${r.name}`,broadcasterId:'channel',predictionId:r.name,marketIdentity:r.identity,title:`Round ${r.name}`,options:[{id:'yes',label:'Yes',optionIndex:0,stake:'100'},{id:'no',label:'No',optionIndex:1,stake:'100'}],twitchStatus:r.chainStatus,chainStatus:r.chainStatus,winnerId:r.chainStatus==='canceled'?null:r.name==='won'?'yes':'no',treasuryBps:200,streamerBps:200,streamerFee:'5',treasuryFee:'5',closesAt:'2026-01-01T00:00:00Z',timeoutAt:'2026-01-02T00:00:00Z'}));
- const claimed=new Set<string>(),prepared:string[]=[];let last='';
- await page.setViewportSize({width:360,height:780});
- await page.route('**/plot-test-harness.js',route=>route.fulfill({contentType:'application/javascript',body:bundle.outputFiles[0].text}));
- await page.route('**/plot-test-harness?*',route=>route.fulfill({contentType:'text/html',body:'<meta name="viewport" content="width=device-width"><link rel="stylesheet" href="/points-ui.css"><link rel="stylesheet" href="/resolution-card.css"><link rel="stylesheet" href="/mobile-app.css"><div id="root" class="phone-app theme-ember"></div><script type="module" src="/plot-test-harness.js"></script>'}));
- await page.route('**/api/plot/v1/**',async route=>{
-  const path=new URL(route.request().url()).pathname;
-  if(path.endsWith('/markets'))return route.fulfill({json:{markets}});
-  if(path.endsWith('/account'))return route.fulfill({json:{wallet:wallet.toBase58(),balance:'1000',readStatus:'finalized',positions:rounds.map(r=>({marketId:`channel:${r.name}`,optionId:'yes',optionIndex:0,sequence:'1',stake:'100',payout:r.payout,claimed:claimed.has(r.identity),chainStatus:r.chainStatus}))}});
-  if(path.endsWith('/submit')){claimed.add(last);return route.fulfill({json:{status:'confirmed'}});}
-  if(path.endsWith('/managed-intents')){
-   const body=route.request().postDataJSON() as {operation:string;parameters:{marketIdentity:string}};
-   expect(body.operation).toBe('claim');last=body.parameters.marketIdentity;prepared.push(last);
-   const ix=buildIdlPlotInstruction(idl,program,{operation:'claim',owner:wallet,mint,marketIdentity:Buffer.from(last,'hex'),existingPosition:true});
-   return route.fulfill({json:{id:`intent-${prepared.length}`,status:'prepared',expiresAt:new Date(Date.now()+60000).toISOString(),instruction:{programId:program.toBase58(),accounts:ix.keys.map(k=>({pubkey:k.pubkey.toBase58(),isSigner:k.isSigner,isWritable:k.isWritable})),data:ix.data.toString('base64')}}});
-  }
-  return route.fulfill({status:404,json:{}});
- });
- await page.goto(`/plot-test-harness?wallet=${wallet.toBase58()}&decline=1`);
- await page.getByRole('button',{name:'My bets'}).click();
- // The wallet declines the first one; the next is still collected and the lost round is never claimed.
- await expect(page.getByText('Refund added to your balance')).toBeVisible();
- await expect(page.getByText('Payout not collected: your wallet did not approve it')).toBeVisible();
- expect(prepared).toEqual([rounds[0].identity,rounds[1].identity]);
- expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(360);
- await page.getByRole('alert').getByRole('button',{name:'Retry'}).click();
- await expect(page.getByText('Payout added to your balance')).toBeVisible();
- await expect(page.getByRole('alert')).toHaveCount(0);
- await page.screenshot({path:test.info().outputPath('collected.png'),fullPage:true});
- expect(prepared).toEqual([rounds[0].identity,rounds[1].identity,rounds[0].identity]);
 });

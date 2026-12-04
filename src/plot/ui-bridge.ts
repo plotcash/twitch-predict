@@ -4,10 +4,6 @@ export interface PlotPredictionInput {
  amount:string;
 }
 
-export interface PlotClaimInput {
- marketId:string;
-}
-
 const MAX_U64=18446744073709551615n;
 
 export function isDecimalU64(value:unknown,allowZero=true):value is string {
@@ -31,11 +27,4 @@ export function validatePredictionArgs(value:unknown):PlotPredictionInput {
  const record=value as Record<string,unknown>;
  if(typeof record.marketId!=='string'||!record.marketId||record.marketId.length>260||typeof record.optionId!=='string'||!record.optionId||record.optionId.length>128||!isDecimalU64(record.amount,false))throw new Error('Invalid prediction data.');
  return {marketId:record.marketId,optionId:record.optionId,amount:record.amount};
-}
-
-export function validateClaimArgs(value:unknown):PlotClaimInput {
- if(!value||typeof value!=='object'||Array.isArray(value))throw new Error('Invalid claim request.');
- const record=value as Record<string,unknown>;
- if(typeof record.marketId!=='string'||!record.marketId||record.marketId.length>260)throw new Error('Invalid claim market.');
- return {marketId:record.marketId};
 }

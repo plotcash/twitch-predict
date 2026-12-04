@@ -118,7 +118,7 @@ for(let run=1;run<=runs;run++)test(`market lifecycle #${run}: create, bet ${amou
   await expect(managed.getByText('Winner: Sí')).toBeVisible();
  });
 
- await step('the payout is collected on its own',async()=>{
+ await step('the payout arrives on its own',async()=>{
   const own=viewer.getByRole('article',{name:`Resolution of ${title}`});
   await expect(async()=>{await viewer.reload();await viewer.getByRole('group',{name:'View bets'}).getByRole('button',{name:'My bets'}).click();await expect(own.getByText('Total payout (includes stake)')).toBeVisible({timeout:15_000});}).toPass({timeout:90_000});
   await expect(own.getByText('Payout added to your balance')).toBeVisible({timeout:120_000});

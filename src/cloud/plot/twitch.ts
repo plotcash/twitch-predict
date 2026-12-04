@@ -45,7 +45,9 @@ export interface ReconciledPlotMarketChain extends PlotMarketChain { read(broadc
 // A send fetches its blockhash right before signing, and `sent_at` is stamped once the send call returns or fails, so
 // the blockhash is older than `sent_at`. A finalized blockhash is valid for well under this window after that.
 export const STALE_COMMAND_SECONDS=120;
-type MarketRow={provider_id:string;broadcaster:string;prediction:string;outcomes:string[];wallet:string;phase:string;winner:string|null;closes_at:Date;timeout_at:Date};
+type MarketRow={provider_id:string;broadcaster_login?:string|null;broadcaster:string;prediction:string;outcomes:string[];wallet:string;phase:string;winner:string|null;closes_at:Date;timeout_at:Date};
+/** Told once per market, by the process that recorded the end of its chain life. Must not throw. */
+export type MarketSettled=(market:{broadcaster:string;prediction:string;broadcaster_login?:string|null},result:'resolved'|'canceled'|'never_created')=>void;
 type Command={signature:string|null;sent:string|null;age:number|null};
 async function claim(pool:Pool,namespace:string,chain:ReconciledPlotMarketChain,m:MarketRow,operation:string,decision:string){
  const key=[namespace,m.broadcaster,m.prediction,operation];
@@ -69,11 +71,15 @@ async function send(pool:Pool,namespace:string,m:MarketRow,operation:string,subm
  finally{await pool.query('UPDATE plot_private.plot_chain_commands SET signature=COALESCE($5,signature),sent_at=now() WHERE namespace=$1 AND broadcaster=$2 AND prediction=$3 AND operation=$4',[namespace,m.broadcaster,m.prediction,operation,signature??null]);}
 }
 /** Observes one market on-chain and submits at most its next operation. Shared by the API (right after a streamer acts) and the worker. */
-export async function reconcileTwitchMarket(pool:Pool,namespace:string,chain:ReconciledPlotMarketChain,m:MarketRow,now=Date.now()):Promise<'settled'|'submitted'|'waiting'>{
+export async function reconcileTwitchMarket(pool:Pool,namespace:string,chain:ReconciledPlotMarketChain,m:MarketRow,now=Date.now(),onSettled?:MarketSettled):Promise<'settled'|'submitted'|'waiting'>{
+ const settle=async(result:Parameters<MarketSettled>[1])=>{
+  const {rowCount}=await pool.query('UPDATE plot_private.plot_twitch_markets SET chain_settled_at=now() WHERE namespace=$1 AND broadcaster=$2 AND prediction=$3 AND chain_settled_at IS NULL',[namespace,m.broadcaster,m.prediction]);
+  if(rowCount)onSettled?.(m,result);
+ };
  if(chain.exists&&chain.create&&!await chain.exists(m.broadcaster,m.prediction)){
   const close=Math.floor(new Date(m.closes_at).getTime()/1000),timeout=Math.floor(new Date(m.timeout_at).getTime()/1000);
   // Never created and already past its close (plus margin for a create still finalizing): nothing can happen to it any more.
-  if(now>=close*1000+60_000){await pool.query('UPDATE plot_private.plot_twitch_markets SET chain_settled_at=now() WHERE namespace=$1 AND broadcaster=$2 AND prediction=$3 AND chain_settled_at IS NULL',[namespace,m.broadcaster,m.prediction]);return 'settled';}
+  if(now>=close*1000+60_000){await settle('never_created');return 'settled';}
   if(m.phase!=='open'||close<=Math.floor(now/1000)+15||timeout<=close)return 'waiting';
   if(!await claim(pool,namespace,chain,m,'create','create'))return 'waiting';
   await send(pool,namespace,m,'create',()=>chain.create!({broadcaster:m.broadcaster,prediction:m.prediction,outcomes:m.outcomes,close,timeout,wallet:m.wallet}));
@@ -84,7 +90,7 @@ export async function reconcileTwitchMarket(pool:Pool,namespace:string,chain:Rec
   // Keep the projection in step when the chain ended the market on its own (no bets, bets on one side only, timeout).
   if(state.phase==='canceled'&&(m.phase==='open'||m.phase==='locked'))await pool.query(`UPDATE plot_private.plot_twitch_markets SET phase='canceled',source='chain' WHERE namespace=$1 AND broadcaster=$2 AND prediction=$3 AND phase IN ('open','locked')`,[namespace,m.broadcaster,m.prediction]);
   // A settled market has no further chain operation, so the worker stops reading it. Claims and refunds are per position.
-  await pool.query('UPDATE plot_private.plot_twitch_markets SET chain_settled_at=now() WHERE namespace=$1 AND broadcaster=$2 AND prediction=$3 AND chain_settled_at IS NULL',[namespace,m.broadcaster,m.prediction]);
+  await settle(state.phase);
   return 'settled';
  }
  let operation:'lock'|'cancel'|'resolve'|null=null,decision='';
@@ -105,19 +111,19 @@ type MarketLifecycle = ReconciledPlotMarketChain | ((providerId:string)=>Reconci
 const lifecycleFor=(chain:MarketLifecycle,market:MarketRow)=>typeof chain==='function'?chain(market.provider_id):chain;
 
 /** Advances one market right away, e.g. after the streamer creates, closes or resolves it, instead of waiting for the worker. */
-export async function advanceTwitchMarket(pool:Pool,namespace:string,chain:MarketLifecycle,broadcaster:string,prediction:string,now=Date.now()){
+export async function advanceTwitchMarket(pool:Pool,namespace:string,chain:MarketLifecycle,broadcaster:string,prediction:string,now=Date.now(),onSettled?:MarketSettled){
  const {rows}=await pool.query('SELECT * FROM plot_private.plot_twitch_markets WHERE namespace=$1 AND broadcaster=$2 AND prediction=$3 AND chain_settled_at IS NULL',[namespace,broadcaster,prediction]);
- return rows[0]?reconcileTwitchMarket(pool,namespace,lifecycleFor(chain,rows[0]),rows[0],now):'settled';
+ return rows[0]?reconcileTwitchMarket(pool,namespace,lifecycleFor(chain,rows[0]),rows[0],now,onSettled):'settled';
 }
 /** A cycle only submits the next operation after observing chain state; adapters reconcile ambiguous submissions. */
-export async function reconcileTwitchMarkets(pool:Pool,namespace:string,chain:MarketLifecycle,now=Date.now(),canRun:()=>Promise<boolean>=async()=>true){
+export async function reconcileTwitchMarkets(pool:Pool,namespace:string,chain:MarketLifecycle,now=Date.now(),canRun:()=>Promise<boolean>=async()=>true,onSettled?:MarketSettled){
  // Settled markets are never read again: the cycle costs the live markets, not the whole history.
  const {rows}=await pool.query('SELECT * FROM plot_private.plot_twitch_markets WHERE namespace=$1 AND chain_settled_at IS NULL ORDER BY closes_at',[namespace]);
  let failure:unknown;
  for(const m of rows){
   if(!await canRun())break;
   // One market failing (RPC hiccup, ambiguous send) must not hold back the others; the first error still surfaces.
-  try{await reconcileTwitchMarket(pool,namespace,lifecycleFor(chain,m),m,now);}catch(error){failure??=error;}
+  try{await reconcileTwitchMarket(pool,namespace,lifecycleFor(chain,m),m,now,onSettled);}catch(error){failure??=error;}
  }
  if(failure)throw failure;
 }

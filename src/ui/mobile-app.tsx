@@ -19,6 +19,7 @@ import {PhoneGlass as Glass} from './components/phone-glass.js';
 import {useActiveIndicator} from './vendor/opaline/use-active-indicator.js';
 import {apiRequest,sessionToken} from './lib/session.js';
 import {poll} from './lib/poll.js';
+import {forgetVisit,track,trackFailure} from './lib/analytics.js';
 import {createAccountClient,number} from './account-client.js';
 import {enhancePointerGlow} from '@/components/ui/spotlight-card';
 import {isAppTheme,type AppAccount,type AppTheme} from './mobile-app-data.js';
@@ -68,7 +69,7 @@ function Profile({snapshot,onRefresh,chainAccount,asset}:{snapshot:AppSnapshot;o
   // Leaving this device must work offline too; pending operations stay saved per wallet.
   await Promise.allSettled([client.authRequest('/api/account/logout',{}),managed.logout()]);
   for(const key of Object.keys(localStorage))if(['pointsToken','previousPointsToken','plotLoginMethod'].includes(key)||key.startsWith('plot.session.v1.'))localStorage.removeItem(key);
-  sessionStorage.removeItem('plotSharedChannel');
+  sessionStorage.removeItem('plotSharedChannel');forgetVisit();
   location.replace('/app');
  };
  const disconnectTwitch=async()=>{
@@ -120,7 +121,7 @@ export function PhoneApp({theme='ember'}:{theme?:AppTheme}){
  },[snapshot.account?.wallet,snapshot.account?.streamerChannels?.length,page]);
  const [phantomSignUrl,setPhantomSignUrl]=useState('');
  const isStreamer=!!snapshot.account?.streamerChannels?.length;
- useEffect(()=>{const params=new URLSearchParams(location.search);if(!params.has('phantom_state'))return;history.replaceState(null,'',`${location.pathname}#profile`);setPage('profile');void finishPhantomMobile(params).then(result=>{if(result==='connected')void refresh();else setPhantomSignUrl(result);}).catch(problem=>setAuthError((problem as Error).message));},[refresh]);
+ useEffect(()=>{const params=new URLSearchParams(location.search);if(!params.has('phantom_state'))return;history.replaceState(null,'',`${location.pathname}#profile`);setPage('profile');const joining=!sessionToken();void finishPhantomMobile(params).then(result=>{if(result==='connected'){if(joining)track('signed_in',{method:'phantom'});void refresh();}else setPhantomSignUrl(result);}).catch(problem=>{if(joining)trackFailure('login','sign',problem);setAuthError((problem as Error).message);});},[refresh]);
 
  useEffect(()=>{if(validChannel(requestedChannel))sessionStorage.setItem('plotSharedChannel',requestedChannel);},[requestedChannel]);
  useEffect(()=>{if(!app.current||theme==='ember')return;return enhancePointerGlow(app.current);},[theme]);
@@ -131,12 +132,12 @@ export function PhoneApp({theme='ember'}:{theme?:AppTheme}){
  const googleTicket=params.get('google_ticket'),googleError=params.get('google_error');
   const ticket=params.get('twitch_ticket'),cancelled=params.get('twitch_error')==='canceled';params.delete('twitch_ticket');params.delete('twitch_error');params.delete('google_ticket');params.delete('google_error');const query=params.toString();history.replaceState(null,'',`${location.pathname}${initialChannel?`?channel=${encodeURIComponent(initialChannel)}`:query?'?'+query:''}${initialChannel?'#markets':'#profile'}`);setPage(initialChannel?'bets':'profile');
  if(googleError){setAuthError(googleError==='canceled'?'You canceled the Google connection.':'Could not complete the Google connection.');return;}
- if(googleTicket){let activeG=true;void client.request<{token:string}>('/api/google/complete',{ticket:googleTicket}).then(result=>{if(!activeG)return;if(result?.token)localStorage.setItem('pointsToken',result.token);void refresh();}).catch(error=>{if(activeG)setAuthError(error instanceof Error?error.message:'Could not complete the Google connection.');});return()=>{activeG=false;};}
+ if(googleTicket){let activeG=true;void client.request<{token:string}>('/api/google/complete',{ticket:googleTicket}).then(result=>{if(!activeG)return;if(result?.token){const joining=!sessionToken();localStorage.setItem('pointsToken',result.token);if(joining)track('signed_in',{method:'google'});}void refresh();}).catch(error=>{if(activeG)setAuthError(error instanceof Error?error.message:'Could not complete the Google connection.');});return()=>{activeG=false;};}
   if(!ticket){setAuthError(cancelled?'You canceled the Twitch connection.':'Could not complete the connection.');return;}
   // Link completion carries the session bearer when one exists (link flow); the login flow completes without one.
   let active=true;void client.request<{token:string}>('/api/twitch/complete',{ticket},localStorage.getItem('pointsToken')??undefined).then(result=>{if(!active)return;
    // Social-first logins create a brand-new session: persist the returned token before refreshing.
-   if(result?.token)localStorage.setItem('pointsToken',result.token);
+   if(result?.token){const joining=!sessionToken();localStorage.setItem('pointsToken',result.token);if(joining)track('signed_in',{method:'twitch'});}
    void refresh();
   }).catch(error=>{if(active)setAuthError(error instanceof Error?error.message:'Could not complete the connection.');});return()=>{active=false;};
  },[refresh]);
@@ -145,6 +146,10 @@ export function PhoneApp({theme='ember'}:{theme?:AppTheme}){
  const followedShared=useRef('');
  useEffect(()=>{if(!initialChannel||!hasPointsIdentity(snapshot.account)||followedShared.current===initialChannel)return;followedShared.current=initialChannel;void follow(initialChannel).then(()=>{sessionStorage.removeItem('plotSharedChannel');}).catch(problem=>{followedShared.current='';setMessage(`Could not follow @${initialChannel}: ${(problem as Error).message}`);});},[initialChannel,snapshot.account?.id]);
  const signedIn=hasPointsIdentity(snapshot.account);
+ // Coming back from a provider is the same visit, not a new one.
+ const [returning]=useState(()=>['twitch_ticket','twitch_error','google_ticket','google_error','bot_ticket','bot_error','phantom_state'].some(name=>new URLSearchParams(location.search).has(name)));
+ const opened=useRef(returning);
+ useEffect(()=>{if(loading||opened.current)return;opened.current=true;track('app_opened',{entry:initialChannel?'shared_channel':'direct',...(initialChannel?{channel:initialChannel}:{}),signed_in:signedIn});},[loading,signedIn,initialChannel]);
  const screen=()=>{
   if(loading)return <LoadingState/>;
   // A failed first read is not a signed-out session.

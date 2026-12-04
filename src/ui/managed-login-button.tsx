@@ -2,6 +2,7 @@ import {useEffect,useRef,useState} from 'react';
 import type {ManagedWalletClient} from '../plot/managed-wallet.js';
 import {Button} from './components/button.js';
 import {useManagedWallet} from './managed-wallet-provider.js';
+import {trackFailure} from './lib/analytics.js';
 
 export type ManagedSession={wallet:string;token:string;client:ManagedWalletClient};
 type SessionResponse={token?:unknown;account?:{wallet?:unknown}};
@@ -27,7 +28,7 @@ export function ManagedLoginButton({onSession,busy=false}:{onSession:(session:Ma
     if(!wanted||managed.status!=='ready'||!managed.jwt||!managed.address||!managed.client||done.current===managed.address)return;
     done.current=managed.address;setWorking(true);setError('');
     const {jwt,address,client}=managed;
-    void crossmintPlotSession(jwt,address).then(session=>onSession({...session,client})).catch(problem=>{done.current='';setError(problem instanceof Error?problem.message:'Could not sign in.');}).finally(()=>setWorking(false));
+    void crossmintPlotSession(jwt,address).then(session=>onSession({...session,client})).catch(problem=>{done.current='';trackFailure('login','confirm',problem);setError(problem instanceof Error?problem.message:'Could not sign in.');}).finally(()=>setWorking(false));
   },[wanted,managed.status,managed.jwt,managed.address,managed.client]);
   if(!managed.enabled)return managed.status==='loading'?null:<p role="status">Google and email sign-in is not available right now.</p>;
   const pending=working||['logging-in','creating-wallet'].includes(managed.status)&&wanted;

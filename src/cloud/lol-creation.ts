@@ -13,6 +13,7 @@ import {LOL_TWITCH_GAME_ID,TwitchStream,type TwitchStreamInfo} from '../twitch-s
 import type {TwitchLiveFrames} from '../twitch-live-frame.js';
 import {Accounts} from './accounts.js';
 import {registerMarket,registerOperatorMarket} from './create-market.js';
+import {reportMarketCreated,type Analytics} from './analytics.js';
 import type {Database} from './database.js';
 
 const accountInput=z.object({riotId:z.string().trim().min(5).max(40),region:z.enum(LOL_REGIONS)});
@@ -66,7 +67,7 @@ export class LolCreation {
  private readonly pros=new Lolpros();
  constructor(private readonly database:Database, private readonly sources:LolCreationSources={
   live:new OpggLiveGame(),history:new OpggMcpClient({clientApp:'plot-lol-cloud/1.0'}),stream:new TwitchStream(),
- },private readonly vision?:Pick<ChampionVision,'check'>,private readonly operatorWallet?:string,private readonly providerId='solana-devnet'){this.accounts=new Accounts(database);}
+ },private readonly vision?:Pick<ChampionVision,'check'>,private readonly operatorWallet?:string,private readonly providerId='solana-devnet',private readonly analytics?:Analytics){this.accounts=new Accounts(database);}
 
  async channels(){
   const {rows}=await this.database.query<{login:string;display_name:string|null}>(`SELECT candidates.login,max(candidates.display_name) AS display_name FROM (
@@ -217,7 +218,8 @@ export class LolCreation {
   if(live.some(status=>!fresh(status.fetchedAt))||!await canRun())return {status:'observation_expired'};
 
   const templates=rankedTemplates(profile.displayName.slice(0,45),matches);
-  return this.database.transaction(async()=>{
+  const created:string[]=[];
+  const result=await this.database.transaction(async()=>{
    await this.database.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))',[JSON.stringify(['lol',this.database.namespace,channel])]);
    const latest=await this.config(channel);
    if(latest?.revision!==subscription.revision||latest.last_opened_at?.getTime()!==lastOpened?.getTime())return {status:'changed'};
@@ -243,8 +245,11 @@ export class LolCreation {
      VALUES($1,$2,$3,$4::jsonb,$5,$6,$7,$8::jsonb)`,[this.database.namespace,profile.id,prediction,JSON.stringify(settings.accounts),new Date(opened),metric,threshold,knownGames]);
    }
    await this.database.query('UPDATE plot_private.lol_market_creation SET last_opened_at=$3,market_ids=$4::jsonb,last_closes_at=$5,twitch_id=$6,display_name=$7 WHERE namespace=$1 AND channel=$2',[this.database.namespace,channel,new Date(opened),JSON.stringify(marketIds),new Date(opened+settings.durationSeconds*1000),profile.id,profile.displayName]);
+   created.push(...marketIds);
    return {status:'pending_chain',marketIds};
   });
+  if(this.analytics)for(const prediction of created)void reportMarketCreated(this.analytics,this.database,profile.id,prediction,'lol');
+  return result;
  }
 
  async tick(canRun:()=>Promise<boolean>){

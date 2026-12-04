@@ -8,6 +8,7 @@ import {TwitchStream,LOL_TWITCH_GAME_ID} from '../twitch-stream.js';
 import {TwitchLiveFrames} from '../twitch-live-frame.js';
 import {ChampionVision} from '../lol/champion-vision.js';
 import type {Database} from './database.js';
+import type {Analytics} from './analytics.js';
 
 const COOKIE='plot_lol_operator';
 const SESSION_MS=8*60*60_000;
@@ -15,9 +16,9 @@ const passwordInput=z.object({password:z.string().min(1).max(1024)}).strict();
 const channelInput=z.string().trim().toLowerCase().regex(/^[a-z0-9_]{1,40}$/);
 const digest=(value:string)=>createHash('sha256').update(value).digest();
 
-export function lolOperatorRouter(database:Database,password:string,sources:LolCreationSources|undefined,secure:boolean,env:NodeJS.ProcessEnv,providerId:string){
+export function lolOperatorRouter(database:Database,password:string,sources:LolCreationSources|undefined,secure:boolean,env:NodeJS.ProcessEnv,providerId:string,analytics?:Analytics){
  const vision=env.OPENCODE_API_KEY?new ChampionVision({apiKey:env.OPENCODE_API_KEY,model:env.LOL_VISION_MODEL||undefined}):undefined;
- const router=Router(),operator=new LolCreation(database,sources,vision,lolMarketWallet(env),providerId);
+ const router=Router(),operator=new LolCreation(database,sources,vision,lolMarketWallet(env),providerId,analytics);
  const nameReader=sources?.nameReader??((env.PLOT_LOL_NAME_READ_ENABLED==='true'||!secure&&env.PLOT_LOL_NAME_READ_DEV==='true')&&env.OPENCODE_API_KEY?new RiotNameVision(env.OPENCODE_API_KEY):undefined);
  const twitch=sources?.stream??new TwitchStream();
  const frames=sources?.frames??new TwitchLiveFrames();

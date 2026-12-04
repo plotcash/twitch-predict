@@ -2,6 +2,7 @@ import {test,expect} from '@playwright/test';
 import {build} from 'esbuild';
 import {readFileSync} from 'node:fs';
 import {Keypair,PublicKey} from '@solana/web3.js';
+import {parseIntentEvent} from '../src/analytics/events.js';
 import {buildIdlPlotInstruction,type PlotIdl} from '../src/plot/instructions.js';
 
 test('a legacy failed operation unlocks the market after server recovery without another wallet submission',async({page})=>{
@@ -59,6 +60,7 @@ test('on-chain bet recovers a lost registration response without signing twice',
   else if(u.pathname.endsWith('/reconcile'))json={status:'confirmed'};
   await route.fulfill({status,json});
  });
+ const events:ReturnType<typeof parseIntentEvent>[]=[];page.on('request',request=>{if(new URL(request.url()).pathname==='/api/events')events.push(parseIntentEvent(request.postDataJSON()));});
  await page.goto(`/plot-test-harness?wallet=${wallet.toBase58()}`);
  await page.getByRole('button',{name:/Sí/}).click();await page.getByLabel('PLOT to bet').fill('100');await page.getByRole('button',{name:'Confirm bet'}).click();
  const card=page.locator('.phone-market',{hasText:'¿Gana?'});await expect(card.getByRole('status')).toHaveText('Confirming your bet: 100 PLOT on Sí…');await expect(page.getByRole('dialog')).toHaveCount(0);await expect(page.getByRole('alert')).toHaveCount(0);await expect(page.getByRole('button',{name:'Check transaction'})).toHaveCount(0);
@@ -69,6 +71,8 @@ test('on-chain bet recovers a lost registration response without signing twice',
  resolved=true;await expect(page.getByText('Total payout (includes stake)')).toBeVisible({timeout:15000});
  await expect(page.getByLabel('Net +90 PLOT')).toBeVisible();await page.getByRole('button',{name:'Prepare claim'}).click();
  await expect(page.getByRole('button',{name:'Claimed'})).toBeDisabled();expect(submits).toBe(3);expect(await page.evaluate(()=>(window as unknown as {plotTestCalls:number}).plotTestCalls)).toBe(2);
+ // A lost response is not a failure, so only the two intents are reported.
+ expect(events.map(({event,properties})=>({event,properties}))).toEqual([{event:'bet_sheet_opened',properties:{market_id:market.id}},{event:'bet_confirm_tapped',properties:{market_id:market.id,amount_plot:100}}]);
 });
 
 for(const serverConfirms of [true,false])test(`a bet needs few requests and shows as pending once signed (${serverConfirms?'submit confirms':'submit only registers'})`,async({page})=>{

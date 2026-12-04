@@ -23,7 +23,10 @@ import {TwitchProjection,advanceTwitchMarket} from './plot/twitch.js';
 import {createMarketInput,registerMarket} from './create-market.js';
 import type {LolCreationSources} from './lol-creation.js';
 import {lolOperatorRouter} from './lol-operator-router.js';
-export function cloudApp(documents:Database,env:NodeJS.ProcessEnv=process.env,markets?:MarketProvider|MarketProviders,options:{lolSources?:LolCreationSources}={}){
+import {Analytics,marketFact,reportMarketCreated} from './analytics.js';
+import {anonymousIdSchema,parseIntentEvent,type FactEvents} from '../analytics/events.js';
+export function cloudApp(documents:Database,env:NodeJS.ProcessEnv=process.env,markets?:MarketProvider|MarketProviders,options:{lolSources?:LolCreationSources;analytics?:Analytics}={}){
+ const analytics=options.analytics??new Analytics();
  const providers=markets instanceof MarketProviders?markets:markets?new MarketProviders(markets):undefined;
  const plot=providers?.current;
  const walletProvider=providers?.plot??plot;
@@ -85,7 +88,8 @@ export function cloudApp(documents:Database,env:NodeJS.ProcessEnv=process.env,ma
   const origin=activeOrigin();
   try{
    if(!await documents.allowRequest('waitlist',120)){res.status(429).json({error:'Too many sign-ups. Try again in a minute.'});return;}
-   await waitlist.join(req.body?.email);
+   const joined=await waitlist.join(req.body?.email),visitor=anonymousIdSchema.safeParse(req.body?.anonymousId);
+   if(joined)analytics.fact('waitlist_joined',{},{person:visitor.success?visitor.data:undefined});
    if(native){res.redirect(303,`${origin}/waitlist-success.html`);return;}
    res.json({ok:true});
   }catch(error){
@@ -93,6 +97,18 @@ export function cloudApp(documents:Database,env:NodeJS.ProcessEnv=process.env,ma
    if(native){res.redirect(303,`${origin}/waitlist-error.html`);return;}
    res.status(status).json({error:status===400?'Enter a valid email.':'We could not save your email. Try again.'});
   }
+ });
+ // Before the shared request limit: product events have their own, so they can never use up the app's.
+ app.post('/api/events',async(req,res)=>{
+  let input;
+  try{input=parseIntentEvent(req.body);}catch{res.status(400).json({error:'Invalid event'});return;}
+  if(analytics.enabled)try{
+   if(await documents.allowRequest('events',1200)){
+    const token=bearer(req),account=token?await accounts.me(token).catch(()=>undefined):undefined;
+    analytics.intent(input.event,input.properties,{anonymousId:input.anonymousId,account});
+   }
+  }catch{/* A lost event is never the viewer's problem. */}
+  res.sendStatus(204);
  });
  app.get('/live',(_req,res)=>res.json({ok:true}));
  app.get('/api/health',route(async(_req,res)=>{const heartbeat=await documents.heartbeat(),{rows}=await documents.query("SELECT checked_at,source_error FROM plot_private.worker_status WHERE namespace=$1 AND worker='markets'",[documents.namespace]);res.json({ok:true,service:'plot-mobile',marketMode:'plot',network:'devnet',protocol:'PLOT',worker:heartbeat?.active?'active':'idle',sourceError:rows[0]?.source_error??null,sourceCheckedAt:rows[0]?.checked_at??null});}));
@@ -105,11 +121,17 @@ export function cloudApp(documents:Database,env:NodeJS.ProcessEnv=process.env,ma
  });
  if(providers)app.use('/api/plot/v1',providerRouter(providers,documents,accounts));
  const context=(_res:express.Response)=>({points:accounts,auth,twitch,google});
+ /** Records the first sign-in of an account; linking a provider to an existing one is not a new account. */
+ const signedIn=<T,>(result:T,method:FactEvents['account_created']['method'])=>{
+  const login=result as {created?:boolean;account?:{id:string}};
+  if(login.created&&login.account)analytics.fact('account_created',{method},{person:login.account.id,operation:login.account.id});
+  return result;
+ };
  const isTrustedOriginHeader=(req:express.Request)=>{const o=req.get('origin');return !!o&&allowedOrigins.has(o);};
  app.get('/api/auth/config',(_req,res)=>res.json({origin:activeOrigin()}));
  app.post('/api/auth/challenge',route(async(req,res)=>{const i=z.object({address:z.string().min(32).max(44)}).parse(req.body);res.json(await context(res).auth.challenge(i.address,activeOrigin(),bearer(req)||undefined));}));
- app.post('/api/auth/verify',route(async(req,res)=>{const i=z.object({challengeId:z.string().regex(/^[a-f0-9]{64}$/),signature:z.string().max(128)}).parse(req.body);res.json(await context(res).auth.authenticate(i.challengeId,i.signature,activeOrigin()));}));
- app.post('/api/auth/crossmint/session',route(async(req,res)=>{const i=z.object({jwt:z.string().min(20).max(8192)}).parse(req.body);res.json(await context(res).auth.crossmintSession(i.jwt));}));
+ app.post('/api/auth/verify',route(async(req,res)=>{const i=z.object({challengeId:z.string().regex(/^[a-f0-9]{64}$/),signature:z.string().max(128)}).parse(req.body);res.json(signedIn(await context(res).auth.authenticate(i.challengeId,i.signature,activeOrigin()),'phantom'));}));
+ app.post('/api/auth/crossmint/session',route(async(req,res)=>{const i=z.object({jwt:z.string().min(20).max(8192)}).parse(req.body);res.json(signedIn(await context(res).auth.crossmintSession(i.jwt),'crossmint'));}));
  app.post('/api/onramp/orders',route(async(req,res)=>{if(!walletProvider)throw new Error('Provider unavailable');const input=z.object({package:z.string(),receiptEmail:z.string().max(254)}).parse(req.body),account=await accounts.me(bearer(req));if(!account.wallet)throw new Error('Wallet required');res.json(await walletProvider.onramp(account.wallet,input));}));
  app.get('/api/managed-wallet/usdc-balance',route(async(req,res)=>{const account=await accounts.me(bearer(req));if(!walletProvider||!account.wallet)throw new Error('Wallet required');res.json({units:await walletProvider.paymentBalance(account.wallet)});}));
  app.get('/api/managed-wallet/blockhash',route(async(_req,res)=>{if(!walletProvider)throw new Error('Provider unavailable');res.json(await walletProvider.blockhash());}));
@@ -138,7 +160,7 @@ export function cloudApp(documents:Database,env:NodeJS.ProcessEnv=process.env,ma
  });
  app.post('/api/google/complete',route(async(req,res)=>{
   const i=z.object({ticket:z.string().regex(/^[a-f0-9]{64}$/)}).parse(req.body);
-  const r=await context(res).google.complete(bearer(req)||undefined,i.ticket,googleCookie(req));
+  const r=signedIn(await context(res).google.complete(bearer(req)||undefined,i.ticket,googleCookie(req)),'google');
   res.clearCookie(googleCookieName,{...cookieOptions,maxAge:undefined}).json(r);
  }));
  app.post('/api/google/disconnect',route(async(req,res)=>res.json(await context(res).points.unlinkGoogle(bearer(req)))));
@@ -179,7 +201,7 @@ export function cloudApp(documents:Database,env:NodeJS.ProcessEnv=process.env,ma
   try{const ticket=await context(res).twitch.callback(typeof req.query.state==='string'?req.query.state:'',cookie(req),typeof req.query.code==='string'?req.query.code:undefined,!!req.query.error);res.redirect(`${origin}/app?twitch_ticket=${encodeURIComponent(ticket)}#profile`);}
   catch{res.clearCookie(cookieName,{...cookieOptions,maxAge:undefined}).redirect(`${origin}/app?twitch_error=${req.query.error==='access_denied'?'canceled':'failed'}#profile`);}
  });
- app.post('/api/twitch/complete',route(async(req,res)=>{const i=z.object({ticket:z.string().regex(/^[a-f0-9]{64}$/)}).parse(req.body);const r=await context(res).twitch.complete(bearer(req)||undefined,i.ticket,cookie(req));res.clearCookie(cookieName,{...cookieOptions,maxAge:undefined}).json(r);}));
+ app.post('/api/twitch/complete',route(async(req,res)=>{const i=z.object({ticket:z.string().regex(/^[a-f0-9]{64}$/)}).parse(req.body);const r=signedIn(await context(res).twitch.complete(bearer(req)||undefined,i.ticket,cookie(req)),'twitch');res.clearCookie(cookieName,{...cookieOptions,maxAge:undefined}).json(r);}));
  app.post('/api/twitch/disconnect',route(async(req,res)=>res.json(await context(res).points.unlinkTwitch(bearer(req)))));
  app.post('/api/account/logout',route(async(req,res)=>{await accounts.logout(bearer(req));res.json({ok:true});}));
  app.get(['/api/account/me','/api/points/me'],route(async(req,res)=>res.json(await accounts.me(bearer(req)))));
@@ -189,7 +211,7 @@ export function cloudApp(documents:Database,env:NodeJS.ProcessEnv=process.env,ma
   // A failure or a slow RPC only falls back to the worker, which retries from the same durable reservation.
   const advance=async(broadcaster:string,prediction:string)=>{
    let timer:NodeJS.Timeout|undefined;
-   try{return await Promise.race([advanceTwitchMarket(documents.pool,documents.namespace,id=>providers.get(id).lifecycle,broadcaster,prediction),new Promise<'waiting'>(resolve=>{timer=setTimeout(()=>resolve('waiting'),10_000);})]);}
+   try{return await Promise.race([advanceTwitchMarket(documents.pool,documents.namespace,id=>providers.get(id).lifecycle,broadcaster,prediction,Date.now(),(market,result)=>analytics.fact('market_settled',{...marketFact(market),result},{operation:`${market.broadcaster}:${market.prediction}`})),new Promise<'waiting'>(resolve=>{timer=setTimeout(()=>resolve('waiting'),10_000);})]);}
    catch{console.error('PLOT market advance unavailable; the worker retries');return 'waiting' as const;}
    finally{clearTimeout(timer);}
   };
@@ -197,6 +219,7 @@ export function cloudApp(documents:Database,env:NodeJS.ProcessEnv=process.env,ma
   app.post('/api/plot/manage/create',route(async(req,res)=>{
    const me=await streamer(req,res),i=createMarketInput.parse(req.body);
    const prediction=await registerMarket(documents,me,i,Date.now(),plot.config.id);
+   void reportMarketCreated(analytics,documents,me.twitch.id,prediction,'streamer');
    res.status(201).json({id:prediction,status:'pending_chain',chain:await advance(me.twitch.id,prediction)});
   }));
   app.post('/api/plot/manage/action',route(async(req,res)=>{
@@ -207,7 +230,7 @@ export function cloudApp(documents:Database,env:NodeJS.ProcessEnv=process.env,ma
   }));
  }
  if(plot&&env.PLOT_LOL_CREATION_ENABLED==='true'&&env.PLOT_LOL_OPERATOR_PASSWORD){
-  app.use('/api/lol',lolOperatorRouter(documents,env.PLOT_LOL_OPERATOR_PASSWORD,options.lolSources,new URL(config.origin).protocol==='https:',env,plot.config.id));
+  app.use('/api/lol',lolOperatorRouter(documents,env.PLOT_LOL_OPERATOR_PASSWORD,options.lolSources,new URL(config.origin).protocol==='https:',env,plot.config.id,analytics));
  }
  app.get('/api/channels',route(async(_req,res)=>res.json({channels:await accounts.channels(),details:[],sourceError:null})));
  app.post('/api/channels',route(async(req,res)=>{await accounts.me(bearer(req));const channel=z.string().regex(/^[a-zA-Z0-9_]{1,40}$/).parse(req.body.channel);res.json({channels:await accounts.watch(channel)});}));

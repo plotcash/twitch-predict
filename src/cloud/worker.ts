@@ -5,11 +5,12 @@ import {Database} from './database.js';
 import {CloudTwitchBot} from './twitch-bot.js';
 import {HelixPredictionSource,ensurePredictionSubscriptions} from './plot/twitch-adapter.js';
 import {TwitchProjection,reconcileTwitchMarkets} from './plot/twitch.js';
+import {analyticsFromEnv,marketFact} from './analytics.js';
 import {createMarketProviders} from '../markets/factory.js';
 import {readMarkets} from '../markets/read.js';
 import {LolCreation,lolMarketWallet} from './lol-creation.js';
 import {LolResolution} from './lol-resolution.js';
-const config=cloudConfig(),database=new Database(config.database,config.namespace,{directUrl:config.directDatabase}),owner=randomUUID();
+const config=cloudConfig(),database=new Database(config.database,config.namespace,{directUrl:config.directDatabase}),owner=randomUUID(),analytics=analyticsFromEnv();
 await database.migrate();
 const providers=await createMarketProviders(database,process.env),projection=new TwitchProjection(database.pool,database.namespace);
 const bot=new CloudTwitchBot(database,{clientId:process.env.TWITCH_CLIENT_ID??'',clientSecret:process.env.TWITCH_CLIENT_SECRET??'',origin:config.origin});
@@ -26,7 +27,7 @@ async function loop(name:string,work:(canRun:()=>Promise<boolean>)=>Promise<void
  }
  await database.release(name,owner).catch(()=>{});
 }
-const lol=process.env.PLOT_LOL_CREATION_ENABLED==='true'?new LolCreation(database,undefined,undefined,lolMarketWallet(process.env),providers.current.config.id):undefined;
+const lol=process.env.PLOT_LOL_CREATION_ENABLED==='true'?new LolCreation(database,undefined,undefined,lolMarketWallet(process.env),providers.current.config.id,analytics):undefined;
 const lolResolution=new LolResolution(database);
 await Promise.all([
  ...(lol?[loop('lol-creation-worker',canRun=>lol.tick(canRun))]:[]),
@@ -42,8 +43,8 @@ await Promise.all([
    const source=new HelixPredictionSource(database.pool,database.namespace,process.env.TWITCH_CLIENT_ID??'',process.env.PLOT_TWITCH_USER_TOKEN??'');
    for(const event of await source.poll()){if(!await canRun())break;await projection.ingest(event);}
   }catch{error='Twitch verification unavailable';}
-  if(await canRun())try{await reconcileTwitchMarkets(database.pool,database.namespace,id=>providers.get(id).lifecycle,Date.now(),canRun);}catch{error='Market reconciliation unavailable';}
+  if(await canRun())try{await reconcileTwitchMarkets(database.pool,database.namespace,id=>providers.get(id).lifecycle,Date.now(),canRun,(market,result)=>analytics.fact('market_settled',{...marketFact(market),result},{operation:`${market.broadcaster}:${market.prediction}`}));}catch{error='Market reconciliation unavailable';}
   if(await canRun())await database.workerStatus(error);
  }),
 ]);
-await Promise.all([database.close(),providers.close()]);
+await Promise.all([database.close(),providers.close(),analytics.close()]);

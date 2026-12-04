@@ -7,6 +7,9 @@
 import {TWITCH_CLIENT_ID} from './prediction.js';
 
 export const LOL_TWITCH_GAME_ID='21779';
+/** Twitch category a market belongs to. */
+export type TwitchGame={id:string;name:string};
+export const LOL_TWITCH_GAME:TwitchGame={id:LOL_TWITCH_GAME_ID,name:'League of Legends'};
 export type TwitchStreamInfo={login:string;id?:string;displayName?:string;live:boolean;title?:string;gameId?:string;gameName?:string;previewImageUrl?:string};
 const QUERY='query PlotStreamInfo($login:String!){user(login:$login){id login displayName stream{id title game{id name} previewImageURL(width:1280,height:720)}}}';
 
@@ -33,6 +36,17 @@ export class TwitchStream {
    ...(typeof stream.previewImageURL==='string'&&/^https:\/\/static-cdn\.jtvnw\.net\//.test(stream.previewImageURL)?{previewImageUrl:stream.previewImageURL}:{})}:{...channel,live:false};
   if(this.cache.size>=200)this.cache.delete(this.cache.keys().next().value!);
   this.cache.set(login,{expires:now+this.ttlMs,info});return {...info};
+ }
+ /** What the channel is playing now. Only a label: an offline channel, an error or a slow Twitch means unknown. */
+ async game(channel:{id:string;login:string},timeoutMs=3000):Promise<TwitchGame|null>{
+  let timer:NodeJS.Timeout|undefined;
+  try{
+   const info=await Promise.race([this.info(channel.login),new Promise<null>(resolve=>{timer=setTimeout(()=>resolve(null),timeoutMs);})]);
+   // A renamed channel can leave its old login to someone else.
+   if(!info?.live||info.id!==channel.id||!info.gameId||!/^\d{1,40}$/.test(info.gameId)||!info.gameName?.trim())return null;
+   return {id:info.gameId,name:info.gameName.trim().slice(0,100)};
+  }catch{return null;}
+  finally{clearTimeout(timer);}
  }
  /** Downloads the preview as a data URL (≤ 1.5 MB), with its CDN age in seconds when known. */
  async preview(url:string):Promise<{dataUrl:string;ageSeconds?:number}>{

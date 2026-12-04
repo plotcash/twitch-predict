@@ -9,7 +9,7 @@ import {OpggLiveGame} from '../lol/opgg-live.js';
 import {Lolpros} from '../lol/lolpros.js';
 import {LOL_REGIONS,OpggMcpClient,parseRiotId,type LolMatch} from '../lol/opgg-mcp.js';
 import {OpggSummonerSearch,type LolCandidate} from '../lol/opgg-search.js';
-import {LOL_TWITCH_GAME_ID,TwitchStream,type TwitchStreamInfo} from '../twitch-stream.js';
+import {LOL_TWITCH_GAME,LOL_TWITCH_GAME_ID,TwitchStream,type TwitchStreamInfo} from '../twitch-stream.js';
 import type {TwitchLiveFrames} from '../twitch-live-frame.js';
 import {Accounts} from './accounts.js';
 import {registerMarket,registerOperatorMarket} from './create-market.js';
@@ -227,9 +227,9 @@ export class LolCreation {
    const owner=await this.streamer(profile.id);
    const operatorWallet=this.operatorWallet;
    const register=owner
-    ?(input:Parameters<typeof registerMarket>[2],opened:number)=>registerMarket(this.database,owner,input,opened,this.providerId)
+    ?(input:Parameters<typeof registerMarket>[2],opened:number)=>registerMarket(this.database,owner,input,opened,this.providerId,LOL_TWITCH_GAME)
     :operatorWallet
-     ?(input:Parameters<typeof registerMarket>[2],opened:number)=>registerOperatorMarket(this.database,profile,operatorWallet,input,opened,this.providerId)
+     ?(input:Parameters<typeof registerMarket>[2],opened:number)=>registerOperatorMarket(this.database,profile,operatorWallet,input,opened,this.providerId,LOL_TWITCH_GAME)
      :undefined;
    if(!register)return {status:'operator_wallet_unavailable'};
    if(live.some(status=>!fresh(status.fetchedAt)))return {status:'observation_expired'};

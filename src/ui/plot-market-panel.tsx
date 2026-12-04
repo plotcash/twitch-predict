@@ -1,4 +1,4 @@
-import {useEffect,useMemo,useRef,useState} from 'react';
+import {Fragment,useEffect,useMemo,useRef,useState} from 'react';
 import type {PlotAccount} from '../plot/plot-account-client.js';
 import {Search} from 'lucide-react';
 import {PlotBrowserWallet,plotBrowserWallets} from '../plot/browser-wallet.js';
@@ -14,7 +14,7 @@ import {PhoneGlass as Glass} from './components/phone-glass.js';
 import {Button} from './components/button.js';
 import {BetSheet} from './components/bet-sheet.js';
 import {EmptyState,ErrorState,LoadingState} from './components/list-state.js';
-import {plotChannelMatches} from '../plot/plot-read-client.js';
+import {groupByGame,plotChannelMatches,plotGameMatches} from '../plot/plot-read-client.js';
 import {formatAssetAmount,plotAsset} from '../markets/amount.js';
 import {useMarketProvider} from './use-market-provider.js';
 import {prefetchingFetch} from './lib/markets-prefetch.js';
@@ -47,6 +47,9 @@ function WalletNotice({kind,managed}:{kind:'phantom'|'managed';managed:ManagedSe
  return <p role="status">Connecting your Plot wallet…</p>;
 }
 
+/** The game filter also survives leaving the section. */
+let lastGame:{id:string;name:string}|null=null;
+
 export function PlotMarketExperience({wallet,canBet,managed,onAccount,initialQuery='',onQuery}:{wallet:string;canBet:boolean;managed:ManagedSession;onAccount?:(account:PlotAccount|null)=>void;/** Channel the viewer arrived for. */initialQuery?:string;onQuery?:(query:string)=>void}){
  const {config}=useMarketProvider();
  const asset=config?.asset??plotAsset;
@@ -60,6 +63,8 @@ export function PlotMarketExperience({wallet,canBet,managed,onAccount,initialQue
  const controller=useMemo(()=>controllerFor(wallet),[wallet]);
  const [snapshot,setSnapshot]=useState<PlotControllerSnapshot>(()=>controller.snapshot());
  const [attempt,setAttempt]=useState(0),[error,setError]=useState(''),[loadError,setLoadError]=useState(''),[busy,setBusy]=useState(false),[query,setQueryState]=useState(initialQuery),[tab,setTab]=useState<'active'|'own'>('active');
+ const [game,setGameState]=useState(lastGame);
+ const setGame=(value:typeof lastGame)=>{lastGame=value;setGameState(value);};
  const [selection,setSelection]=useState<{marketId:string;optionId:string}|null>(null);
  const working=useRef(false),loaded=useRef(false);
  const setQuery=(value:string)=>{setQueryState(value);onQuery?.(value);};
@@ -133,12 +138,18 @@ export function PlotMarketExperience({wallet,canBet,managed,onAccount,initialQue
  }finally{setSelection(null);}},'bet');};
  const claim=(marketId:string)=>void run(async()=>{await controller.prepareClaim({marketId});setSnapshot(await controller.signAndSubmitIntent(setSnapshot));},'claim');
  const pendingBet=pending&&snapshot.intent?.request.operation==='place_prediction'?snapshot.intent.request.parameters:null;
- const markets=snapshot.markets.filter(m=>!query||plotChannelMatches(m,query)||(m.title??'').toLowerCase().includes(query.toLowerCase()));
- const liveMarkets=markets.filter(m=>m.chainStatus==='open'||m.chainStatus==='locked');
+ const search=query.trim();
+ const foundMarkets=snapshot.markets.filter(m=>(m.chainStatus==='open'||m.chainStatus==='locked')&&(!search||plotChannelMatches(m,search)||plotGameMatches(m,search)||(m.title??'').toLowerCase().includes(search.toLowerCase())));
+ const games=groupByGame(foundMarkets);
+ // The chosen game stays in the list without markets, so the viewer can see why the feed is empty.
+ const gameOptions=game&&!games.some(g=>g.id===game.id)?[...games,{...game,markets:[]}]:games;
+ const shownGames=game?games.filter(g=>g.id===game.id):games;
+ const liveMarkets=shownGames.flatMap(g=>g.markets);
+ const segmented=gameOptions.some(g=>g.id!=='other');
  const marketDates=new Map(snapshot.markets.map(m=>[m.id,Date.parse(m.closesAt)||0]));
  const ownPositions=[...(snapshot.account?.positions??[])].sort((a,b)=>(marketDates.get(b.marketId)??0)-(marketDates.get(a.marketId)??0));
  return <>
-  <div className="phone-search-wrap"><Glass className="phone-search"><Search size={18}/><input aria-label="Search streamers" placeholder="Search streamers" value={query} onChange={e=>setQuery(e.target.value)}/></Glass></div>
+  <div className="phone-search-wrap"><Glass className="phone-search"><Search size={18}/><input aria-label="Search streamers or games" placeholder="Search streamers or games" value={query} onChange={e=>setQuery(e.target.value)}/></Glass></div>
   <div className="phone-feed-tabs" role="group" aria-label="View bets">
    <span className="phone-feed-indicator" aria-hidden="true" style={{left:tab==='active'?4:'50%',width:'calc(50% - 4px)'}}/>
    <button type="button" aria-pressed={tab==='active'} onClick={()=>setTab('active')}>Active</button>
@@ -146,15 +157,19 @@ export function PlotMarketExperience({wallet,canBet,managed,onAccount,initialQue
   </div>
   {snapshot.wallet&&snapshot.readOnly&&canBet&&!canSign&&<WalletNotice kind={managedSession?'managed':'phantom'} managed={managed}/>}
   {(error||loadError)&&<ErrorState onRetry={()=>{if(!snapshot.wallet)setAttempt(attempt+1);void run(refresh);}}>{error||loadError}</ErrorState>}
+  {tab==='active'&&segmented&&<div className="phone-games" role="group" aria-label="Filter by game">
+   <button type="button" aria-pressed={!game} onClick={()=>setGame(null)}>All games <small>{foundMarkets.length}</small></button>
+   {gameOptions.map(g=><button type="button" key={g.id} aria-pressed={game?.id===g.id} onClick={()=>setGame({id:g.id,name:g.name})}>{g.name} <small>{g.markets.length}</small></button>)}
+  </div>}
   {tab==='active'?<div className="phone-feed">
    {pending&&!liveMarkets.some(m=>m.marketIdentity===pendingBet?.marketIdentity)&&<p className="phone-feedback" role="status">Confirming your last transaction…</p>}
-   {liveMarkets.map(m=>{
+   {shownGames.map(g=><Fragment key={g.id}>{segmented&&!game&&<h2 className="phone-game-title">{g.name}</h2>}{g.markets.map(m=>{
     const position=snapshot.account?.positions.find(p=>p.marketId===m.id);
     return <PlotMarketCard key={m.id} market={m} asset={asset} enabled={canBet&&!snapshot.readOnly&&!busy&&!pending&&predictionAvailable(snapshot.account,m)} chosenOutcome={position?.optionId} chosenStake={position?.stake} onChoose={optionId=>{setSelection({marketId:m.id,optionId});track('bet_sheet_opened',marketFact(m.id));controller.warmPrediction(m.id);}}>
      {pendingBet?.marketIdentity===m.marketIdentity&&<p className="phone-feedback" role="status">Confirming your bet: {format(pendingBet.amount??'0')} {asset.symbol} on {m.options.find(o=>o.optionIndex===pendingBet.option)?.label??'your option'}…</p>}
     </PlotMarketCard>;
-   })}
-   {snapshot.wallet&&!liveMarkets.length&&!error&&!loadError&&(query?<EmptyState action={<Button type="button" variant="secondary" onClick={()=>setQuery('')}>See all markets</Button>}>No open markets for “{query}”.</EmptyState>:<EmptyState>No markets available.</EmptyState>)}
+   })}</Fragment>)}
+   {snapshot.wallet&&!liveMarkets.length&&!error&&!loadError&&(search||game?<EmptyState action={<Button type="button" variant="secondary" onClick={()=>{setQuery('');setGame(null);}}>See all markets</Button>}>No open markets{search?` for “${search}”`:''}{game?` in ${game.name}`:''}.</EmptyState>:<EmptyState>No markets available.</EmptyState>)}
   </div>:<div className="phone-bets">
    {ownPositions.map(position=>{
     const market=snapshot.markets.find(m=>m.id===position.marketId);

@@ -1,6 +1,6 @@
 # Plan: analítica de producto con PostHog
 
-Estado: fases 1 y 2 implementadas en el código, sin desplegar ni activar. Faltan la fase 0, la fase 3 y la salida a producción. Base: `main` en `ff7aab4` (4 de diciembre de 2026).
+Estado: fases 1 y 2 implementadas, sin desplegar ni activar. Faltan la fase 0, la fase 3 y la salida a producción. Base: `main` en `ff7aab4` (4 de diciembre de 2026).
 
 ## Qué queremos responder
 

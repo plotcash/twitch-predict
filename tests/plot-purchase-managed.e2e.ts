@@ -1,6 +1,7 @@
 import {test,expect} from '@playwright/test';
 import {build} from 'esbuild';
 import {Keypair} from '@solana/web3.js';
+import {parseIntentEvent} from '../src/analytics/events.js';
 import {PLOT_PACKAGES} from '../src/plot/packages.js';
 
 test('purchase binds the selected package to USDC and confirms mint finality on its own',async({page})=>{
@@ -40,11 +41,13 @@ test('a changed USDC quote cannot trigger a payment',async({page})=>{
   const json=path.endsWith('/packages')?{network:'devnet',usdcEnabled:true,packages:Object.entries(PLOT_PACKAGES).map(([id,p])=>({id,...p}))}:path.endsWith('/orders')?{id:'a'.repeat(64),wallet,amount:'1000'}:{recipient,units:'1000001',expiresAt:new Date(Date.now()+60000).toISOString()};
   await route.fulfill({json});
  });
+ const events:ReturnType<typeof parseIntentEvent>[]=[];page.on('request',request=>{if(new URL(request.url()).pathname==='/api/events')events.push(parseIntentEvent(request.postDataJSON()));});
  await page.goto(`/plot-purchase-harness?wallet=${wallet}`);await page.getByRole('radio',{name:/1,000 PLOT/}).check();
  await page.getByRole('button',{name:'Buy 1000 PLOT · 1 USDC'}).click();
  await expect(page.getByRole('alert')).toContainText('The received price does not match');
  expect(await page.evaluate(()=>(window as unknown as {plotPayments:unknown[]}).plotPayments)).toEqual([]);
  await expect(page.getByRole('button',{name:'Cancel unsigned purchase'})).toBeVisible();
+ expect(events.map(({event,properties})=>({event,properties}))).toEqual([{event:'purchase_started',properties:{package:'plot-1000',method:'usdc'}},{event:'action_failed',properties:{action:'purchase',stage:'prepare',code:'other'}}]);
 });
 
 test('a short wallet is sent to the Crossmint card checkout and the same purchase continues when USDC lands',async({page})=>{

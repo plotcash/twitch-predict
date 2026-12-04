@@ -5,6 +5,8 @@ import {z} from 'zod';
 import type {Pool} from 'pg';
 import {Accounts} from '../cloud/accounts.js';
 import type {Database} from '../cloud/database.js';
+import type {Analytics} from '../cloud/analytics.js';
+import {operationReporter} from '../cloud/plot/operation-analytics.js';
 import {createPlotRuntimeFromEnv} from '../cloud/plot/runtime.js';
 import {twitchMarketHash} from '../cloud/plot/identity.js';
 import {SolPreflightRejectedError} from '../cloud/plot/sol-payment.js';
@@ -29,10 +31,10 @@ export async function recoverPaymentId(database:Database,wallet:string,id:string
  const {rows}=await database.query('SELECT id FROM plot_private.plot_payment_orders WHERE namespace=$1 AND wallet=$2 AND id=ANY($3::text[])',[database.namespace,wallet,[id,hash(userId,id)]]);
  if(rows.length!==1)throw new ProviderError('Order not found for this wallet',404);return rows[0].id as string;
 }
-export async function createSolanaProvider(database:Database,env:NodeJS.ProcessEnv):Promise<MarketProvider>{
- return solanaProviderFromRuntime(database,env,await createPlotRuntimeFromEnv(database,env));
+export async function createSolanaProvider(database:Database,env:NodeJS.ProcessEnv,analytics?:Analytics):Promise<MarketProvider>{
+ return solanaProviderFromRuntime(database,env,await createPlotRuntimeFromEnv(database,env),analytics);
 }
-export function solanaProviderFromRuntime(database:Database,env:NodeJS.ProcessEnv,runtime:Awaited<ReturnType<typeof createPlotRuntimeFromEnv>>):MarketProvider{
+export function solanaProviderFromRuntime(database:Database,env:NodeJS.ProcessEnv,runtime:Awaited<ReturnType<typeof createPlotRuntimeFromEnv>>,analytics?:Analytics):MarketProvider{
  const accounts=new Accounts(database),crossmint=crossmintConfig(env);
  const {dependencies,chain,sponsorPool}=runtime;
  const offers=()=>{
@@ -50,7 +52,7 @@ export function solanaProviderFromRuntime(database:Database,env:NodeJS.ProcessEn
   };
  };
  const requireWallet=async(actor:MarketActor)=>{if(!actor.wallet||!await accounts.ownsWallet(actor.id,actor.wallet))throw new ProviderError('Wallet no longer linked',403);return actor.wallet;};
- const invoke=async(action:ProviderAction,actor:MarketActor,input:ProviderInput):Promise<unknown>=>{
+ const perform=async(action:ProviderAction,actor:MarketActor,input:ProviderInput):Promise<unknown>=>{
   const wallet=await requireWallet(actor),body=input.body;
   if(action.startsWith('intent.')){
    const service=input.managed?runtime.managed:runtime.service,table=input.managed?'plot_managed_intents':'plot_sponsor_intents';
@@ -108,6 +110,12 @@ export function solanaProviderFromRuntime(database:Database,env:NodeJS.ProcessEn
    return {expiredAbsent:await dependencies.sol.expiredAbsent(z.string().min(80).max(90).parse(body.signature),z.string().min(32).max(48).parse(body.blockhash))};
   }
   throw new ProviderError('This provider requires Solana signing',400);
+ };
+ const report=analytics?.enabled?operationReporter(analytics,database,sponsorPool,runtime.program):undefined;
+ const invoke=async(action:ProviderAction,actor:MarketActor,input:ProviderInput)=>{
+  const result=await perform(action,actor,input);
+  void report?.(action,actor,input,result);
+  return result;
  };
  return {
   config:{id:'solana-devnet',network:env.PLOT_TEST_NETWORK??'devnet',asset:{id:runtime.mint.toBase58(),symbol:'PLOT',decimals:0},execution:'solana',program:runtime.program.toBase58(),mint:runtime.mint.toBase58()},packages:offers,

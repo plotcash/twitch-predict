@@ -4,7 +4,7 @@ import {randomUUID} from 'node:crypto';
 test('landing uses current balloon artwork and previews a prediction locally',async({page})=>{
   const errors:string[]=[];const writes:string[]=[];
   page.on('pageerror',error=>errors.push(error.message));
-  page.on('request',request=>{if(request.method()==='POST')writes.push(request.url());});
+  page.on('request',request=>{if(request.method()==='POST'&&new URL(request.url()).pathname!=='/api/events')writes.push(request.url());});
   await page.goto('/');
   await expect(page.getByRole('heading',{level:1})).toHaveText('The stream plays.You pick.');
   await expect(page.locator('.plot-balloon-wordmark')).toHaveAttribute('data-renderer','balloon');

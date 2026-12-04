@@ -19,6 +19,7 @@ import {formatAssetAmount,plotAsset} from '../markets/amount.js';
 import {useMarketProvider} from './use-market-provider.js';
 import {prefetchingFetch} from './lib/markets-prefetch.js';
 import {poll} from './lib/poll.js';
+import {track,trackFailure} from './lib/analytics.js';
 import {browserStore,sessionToken} from './lib/session.js';
 
 
@@ -106,13 +107,16 @@ export function PlotMarketExperience({wallet,canBet,managed,onAccount,initialQue
    if(!active)return;
    setSnapshot(result);
    // A claim left over from an older version needs nothing from the viewer: the server pays it.
-   if(result.intent&&result.intent.request.operation!=='claim'&&['failed','expired_absent'].includes(result.intent.stage))setError('Your last bet was not placed and your balance was not charged. You can try again.');
+   if(result.intent&&result.intent.request.operation!=='claim'&&['failed','expired_absent'].includes(result.intent.stage)){
+    track('action_failed',{action:'bet',stage:'confirm',code:result.intent.stage==='failed'?'rejected':'expired'});
+    setError('Your last bet was not placed and your balance was not charged. You can try again.');
+   }
   };
   const stop=poll(check,()=>checks<15?2000:10000,1000);
   return()=>{active=false;stop();};
  },[controller,snapshot.wallet,pending]);
  useEffect(()=>{onAccount?.(snapshot.account);},[onAccount,snapshot.account]);
- const run=async(work:()=>Promise<unknown>)=>{
+ const run=async(work:()=>Promise<unknown>,action?:'bet')=>{
   if(busy)return;
   working.current=true;setBusy(true);setError('');
   try{await work();}
@@ -120,15 +124,19 @@ export function PlotMarketExperience({wallet,canBet,managed,onAccount,initialQue
    await refresh().catch(()=>setSnapshot(controller.snapshot()));
    // Once signed, a lost response is not a failure: the pending state says so and the checks settle it.
    const intent=controller.snapshot().intent;
-   if(!intentPending(intent)||!intent.signature)setError(e instanceof Error?e.message:'Could not complete the operation.');
+   if(!intentPending(intent)||!intent.signature){
+    if(action)trackFailure(action,intentPending(intent)?'sign':'prepare',e);
+    setError(e instanceof Error?e.message:'Could not complete the operation.');
+   }
   }finally{working.current=false;setBusy(false);}
  };
  const selected=selection?snapshot.markets.find(m=>m.id===selection.marketId):undefined;
- const placeBet=(amount:string)=>{if(!selection)return;void run(async()=>{try{
+ const marketFact=(marketId:string)=>{const channel=snapshot.markets.find(m=>m.id===marketId)?.broadcasterLogin;return {market_id:marketId,...(channel?{channel}:{})};};
+ const placeBet=(amount:string)=>{if(!selection)return;track('bet_confirm_tapped',{...marketFact(selection.marketId),amount_plot:Number(amount)});void run(async()=>{try{
   await controller.preparePrediction({...selection,amount});
   // Signed: the bet is on its way, so the sheet closes and the card shows it as pending, not as placed.
   setSnapshot(await controller.signAndSubmitIntent(signed=>{setSnapshot(signed);setSelection(null);}));
- }finally{setSelection(null);}});};
+ }finally{setSelection(null);}},'bet');};
  const pendingBet=pending&&snapshot.intent?.request.operation==='place_prediction'?snapshot.intent.request.parameters:null;
  const search=query.trim();
  const foundMarkets=snapshot.markets.filter(m=>(m.chainStatus==='open'||m.chainStatus==='locked')&&(!search||plotChannelMatches(m,search)||plotGameMatches(m,search)||(m.title??'').toLowerCase().includes(search.toLowerCase())));
@@ -157,7 +165,7 @@ export function PlotMarketExperience({wallet,canBet,managed,onAccount,initialQue
    {pending&&!liveMarkets.some(m=>m.marketIdentity===pendingBet?.marketIdentity)&&<p className="phone-feedback" role="status">Confirming your last transaction…</p>}
    {shownGames.map(g=><Fragment key={g.id}>{segmented&&!game&&<h2 className="phone-game-title">{g.name}</h2>}{g.markets.map(m=>{
     const position=snapshot.account?.positions.find(p=>p.marketId===m.id);
-    return <PlotMarketCard key={m.id} market={m} asset={asset} enabled={canBet&&!snapshot.readOnly&&!busy&&!pending&&predictionAvailable(snapshot.account,m)} chosenOutcome={position?.optionId} chosenStake={position?.stake} onChoose={optionId=>{setSelection({marketId:m.id,optionId});controller.warmPrediction(m.id);}}>
+    return <PlotMarketCard key={m.id} market={m} asset={asset} enabled={canBet&&!snapshot.readOnly&&!busy&&!pending&&predictionAvailable(snapshot.account,m)} chosenOutcome={position?.optionId} chosenStake={position?.stake} onChoose={optionId=>{setSelection({marketId:m.id,optionId});track('bet_sheet_opened',marketFact(m.id));controller.warmPrediction(m.id);}}>
      {pendingBet?.marketIdentity===m.marketIdentity&&<p className="phone-feedback" role="status">Confirming your bet: {format(pendingBet.amount??'0')} {asset.symbol} on {m.options.find(o=>o.optionIndex===pendingBet.option)?.label??'your option'}…</p>}
     </PlotMarketCard>;
    })}</Fragment>)}

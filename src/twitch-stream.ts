@@ -43,7 +43,7 @@ export class TwitchStream {
   try{
    const info=await Promise.race([this.info(channel.login),new Promise<null>(resolve=>{timer=setTimeout(()=>resolve(null),timeoutMs);})]);
    // A renamed channel can leave its old login to someone else.
-   if(!info?.live||info.id!==channel.id||!info.gameId||!info.gameName?.trim())return null;
+   if(!info?.live||info.id!==channel.id||!info.gameId||!/^\d{1,40}$/.test(info.gameId)||!info.gameName?.trim())return null;
    return {id:info.gameId,name:info.gameName.trim().slice(0,100)};
   }catch{return null;}
   finally{clearTimeout(timer);}

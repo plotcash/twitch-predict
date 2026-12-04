@@ -45,6 +45,11 @@ test('streamer creates and resolves only their own PLOT market in PostgreSQL',sq
   // New markets store the login; the legacy row is labelled from the linked streamer account.
   assert.deepEqual(listed.map(m=>[m.broadcasterLogin,m.broadcasterName]),[['streamer','Streamer'],['streamer','Streamer'],['streamer',null]]);
   assert.deepEqual(listed.map(m=>[m.gameId,m.gameName]),[['33214','Fortnite'],['33214','Fortnite'],[null,null]]);
+  // The name lives once in the catalog: a renamed category is updated for every market of that game.
+  await projection.register({wallet:'owner-wallet',twitch:{id:'123'}},{...register,prediction:'renamed',game:{id:'33214',name:'Fortnite 2'}});
+  const {rows:named}=await docs.pool.query('SELECT DISTINCT game.name FROM plot_private.plot_twitch_markets market JOIN plot_private.games game ON game.id=market.game_id WHERE market.namespace=$1',[docs.namespace]);
+  assert.deepEqual(named,[{name:'Fortnite 2'}]);
+  await docs.pool.query("DELETE FROM plot_private.plot_twitch_markets WHERE namespace=$1 AND prediction='renamed'",[docs.namespace]);
   await docs.pool.query(`INSERT INTO plot_private.plot_twitch_markets
    (namespace,broadcaster,prediction,wallet,outcomes,closes_at,timeout_at)
    SELECT $1,'456','plot-other-'||n,'other','["0","1"]'::jsonb,now()+interval '1 hour',now()+interval '2 hours'

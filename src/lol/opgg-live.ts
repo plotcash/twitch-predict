@@ -23,9 +23,11 @@ export type LiveStatus = { inGame: false; fetchedAt: Date } | { inGame: true; fe
 
 const USER_AGENT = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36';
 
-export function liveGameUrl(player: RiotId, region: LolRegion) {
-  return `https://op.gg/lol/summoners/${region.toLowerCase()}/${encodeURIComponent(`${player.gameName}-${player.tagLine}`)}/ingame`;
-}
+const summonerUrl = (player: RiotId, region: LolRegion) => `https://op.gg/lol/summoners/${region.toLowerCase()}/${encodeURIComponent(`${player.gameName}-${player.tagLine}`)}`;
+export const liveGameUrl = (player: RiotId, region: LolRegion) => `${summonerUrl(player, region)}/ingame`;
+/** Public page of one finished game. OP.GG needs the end time (its `created_at`) next to the id. */
+export const matchUrl = (player: RiotId, region: LolRegion, match: { id: string; endedAt: Date }) =>
+  `${summonerUrl(player, region)}/matches/${encodeURIComponent(match.id)}/${match.endedAt.getTime()}`;
 
 /** Returns the JSON value that starts at `start` (an object or array), honoring strings. */
 function jsonValueAt(source: string, start: number): string {

@@ -32,3 +32,8 @@ test('labels markets by the streamer login and finds them by login or display na
  assert.ok(!plotChannelMatches(named, 'otro'));
  assert.throws(() => parsePlotMarkets({ markets:[{...market, broadcasterLogin:'Not A Login'}] }));
 });
+test('keeps a match link only when it points to OP.GG, without hiding the market', () => {
+ const match = {url:'https://op.gg/lol/summoners/euw/G2%20Jankos-unc2/matches/id%3D/1796402123000',champion:'Jayce',result:'WIN',kills:16,deaths:4,assists:9,startedAt:'2026-12-04T16:07:37.000Z'};
+ assert.deepEqual(parsePlotMarkets({markets:[{...market,match}]})[0].match, match);
+ for (const bad of [undefined, null, 'x', {...match,url:'javascript:alert(1)'}, {...match,url:'https://op.gg.evil.test/lol/'}, {...match,kills:'16'}]) assert.equal(parsePlotMarkets({markets:[{...market,match:bad}]})[0].match, null);
+});

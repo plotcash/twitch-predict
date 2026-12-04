@@ -94,3 +94,17 @@ test('opposite outcomes use green and red animated rims and matching pool segmen
  }
  await page.emulateMedia({reducedMotion:'reduce'});expect(await page.locator('.dia-market [data-tone=positive] .liquid-metal-surface').evaluate(el=>getComputedStyle(el).animationName)).toBe('none');
 });
+
+test('the wordmark stays still when reduced motion starts while its image is loading',async({page})=>{
+ let release=()=>{};const held=new Promise<void>(resolve=>{release=resolve;});
+ await page.route('**/brand/plot-wordmark.jpg',async route=>{await held;await route.continue();});
+ await page.goto('/components.html',{waitUntil:'domcontentloaded'});
+ const wordmark=page.locator('.plot-balloon-wordmark');await expect(wordmark).toBeAttached();
+ await page.evaluate(()=>new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(done))));
+ await page.emulateMedia({reducedMotion:'reduce'});
+ const loaded=page.waitForResponse('**/brand/plot-wordmark.jpg');release();await (await loaded).finished();
+ await page.waitForFunction(()=>document.querySelector<HTMLImageElement>('.plot-balloon-wordmark img')?.complete);
+ // Long enough for the renderer's own copy of the image to load and wrongly start.
+ await page.waitForTimeout(500);
+ await expect(wordmark).toHaveAttribute('data-renderer','image');await expect(wordmark.locator('canvas')).toBeHidden();
+});

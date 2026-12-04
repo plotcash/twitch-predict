@@ -127,6 +127,8 @@ export function PlotMarketExperience({wallet,canBet,managed,onAccount,initialQue
  const pendingBet=pending&&snapshot.intent?.request.operation==='place_prediction'?snapshot.intent.request.parameters:null;
  const markets=snapshot.markets.filter(m=>!query||plotChannelMatches(m,query)||(m.title??'').toLowerCase().includes(query.toLowerCase()));
  const liveMarkets=markets.filter(m=>m.chainStatus==='open'||m.chainStatus==='locked');
+ const marketDates=new Map(snapshot.markets.map(m=>[m.id,Date.parse(m.closesAt)||0]));
+ const ownPositions=[...(snapshot.account?.positions??[])].sort((a,b)=>(marketDates.get(b.marketId)??0)-(marketDates.get(a.marketId)??0));
  return <>
   <div className="phone-search-wrap"><Glass className="phone-search"><Search size={18}/><input aria-label="Search streamers" placeholder="Search streamers" value={query} onChange={e=>setQuery(e.target.value)}/></Glass></div>
   <div className="phone-feed-tabs" role="group" aria-label="View bets">
@@ -146,7 +148,7 @@ export function PlotMarketExperience({wallet,canBet,managed,onAccount,initialQue
    })}
    {snapshot.wallet&&!liveMarkets.length&&!error&&!loadError&&(query?<EmptyState action={<Button type="button" variant="secondary" onClick={()=>setQuery('')}>See all markets</Button>}>No open markets for “{query}”.</EmptyState>:<EmptyState>No markets available.</EmptyState>)}
   </div>:<div className="phone-bets">
-   {snapshot.account?.positions.map(position=>{
+   {ownPositions.map(position=>{
     const market=snapshot.markets.find(m=>m.id===position.marketId);
     return market&&<PlotResolutionCard key={position.marketId} market={market} asset={asset} network={config?.network} account={snapshot.account} position={position} busy={busy||snapshot.readOnly} pending={pending} onClaim={()=>claim(position.marketId)}/>;
    })}

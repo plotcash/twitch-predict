@@ -6,7 +6,7 @@
 2. The viewer bets `PLOT_LIVE_AMOUNT` PLOT on Sí with the Crossmint wallet.
 3. The bet appears in My bets.
 4. The streamer closes betting. Only Sí has bets, so the market is canceled without picking a winner.
-5. The viewer claims the full refund; both fees are 0.
+5. The worker sends the viewer's full refund, with no action in the app; both fees are 0.
 
 Resolving with a winner needs a second bettor on No, so this suite does not cover it.
 

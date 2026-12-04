@@ -3,7 +3,7 @@ import {execFileSync} from 'node:child_process';
 import {profileDir} from './profiles.js';
 
 // Full market lifecycle against a deployed Plot, with two real signed-in browsers:
-// the streamer creates and closes; the viewer bets and claims through the Crossmint wallet.
+// the streamer creates and closes; the viewer bets through the Crossmint wallet and is paid by the worker.
 // With a single bettor only one side has bets, so the market must be canceled and refunded without fees.
 const base=(process.env.PLOT_LIVE_URL??'https://plot.cash').replace(/\/$/,'');
 const streamerCdp=process.env.PLOT_STREAMER_CDP,viewerCdp=process.env.PLOT_VIEWER_CDP;
@@ -116,13 +116,12 @@ for(let run=1;run<=runs;run++)test(`market lifecycle #${run}: create, bet ${amou
   await expect(managed.getByText('Canceled · every bet was refunded')).toBeVisible();
  });
 
- await step('viewer claims the full refund, without fees',async()=>{
+ await step('the full refund arrives on its own, without fees',async()=>{
   const own=viewer.getByRole('article',{name:`Resolution of ${title}`});
   const row=(label:string)=>own.locator('dt',{hasText:label}).locator('xpath=following-sibling::dd[1]');
   await expect(async()=>{await viewer.reload();await viewer.getByRole('group',{name:'View bets'}).getByRole('button',{name:'My bets'}).click();await expect(row('Total payout (refund)')).toHaveText(`${amount} PLOT`,{timeout:15_000});}).toPass({timeout:90_000});
   await expect(row('Net')).toHaveText('0 PLOT');
   await expect(row('Streamer / treasury fee')).toHaveText('0 PLOT / 0 PLOT');
-  await own.getByRole('button',{name:'Prepare claim'}).click();
-  await expect(own.getByRole('button',{name:'Claimed'})).toBeDisabled({timeout:120_000});
+  await expect(own.getByText('Refund added to your balance')).toBeVisible({timeout:120_000});
  });
 });

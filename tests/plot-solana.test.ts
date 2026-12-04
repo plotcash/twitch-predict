@@ -84,3 +84,10 @@ test('create_market binds the operator, ordered options, timing and streamer to 
  assert.equal(ix.data.readBigInt64LE(108),1800000000n);assert.equal(ix.data.readBigInt64LE(116),1800003600n);assert.ok(ix.data.subarray(124).equals(streamer.toBuffer()));
  assert.throws(()=>createMarketInstruction({program,operator,identity,options:[options[0],options[0]],close:1,timeout:2,streamer}));
 });
+
+test('a full payout batch fits in one transaction and asks no owner to sign',async()=>{
+ const {PAYOUTS_PER_TRANSACTION,settlePositionInstruction}=await import('../src/cloud/plot/solana.js');
+ const {Transaction}=await import('@solana/web3.js'),program=k(),mint=k(),resolver=Keypair.generate(),identity='ab'.repeat(32);
+ const tx=new Transaction({feePayer:resolver.publicKey,recentBlockhash:k().toBase58()}).add(...Array.from({length:PAYOUTS_PER_TRANSACTION},()=>settlePositionInstruction({program,identity,mint,owner:k()})));
+ tx.sign(resolver);assert.ok(tx.serialize().length<=1232);assert.equal(tx.signatures.length,1);
+});

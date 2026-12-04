@@ -1,5 +1,6 @@
 /** Compatibility layer for Anchor program commit f6bb39d. Verify against generated IDL before deployment. */
 import {createHash} from 'node:crypto';
+import bs58 from 'bs58';
 import {Connection,PublicKey,SystemProgram,Transaction,TransactionInstruction,type AccountInfo,type Keypair} from '@solana/web3.js';
 import type {CreditReceipt,PlotChain} from './chain.js';
 import {twitchMarketHash,twitchOutcomeHash} from './identity.js';
@@ -38,13 +39,20 @@ export function resolveInstruction(args:{program:PublicKey;resolver:PublicKey;id
  if(!Number.isInteger(args.winner)||args.winner<0||args.winner>5)throw new Error('Invalid option');
  const a=plotAddresses(args.program);return new TransactionInstruction({programId:args.program,keys:[meta(args.resolver,true),meta(a.config),meta(a.market(args.identity),false,true),meta(args.mint,false,true),meta(args.treasury),meta(args.streamer),meta(token2022Ata(args.treasury,args.mint),false,true),meta(token2022Ata(args.streamer,args.mint),false,true),meta(a.mintAuthority),meta(TOKEN_2022)],data:Buffer.concat([hash('global:resolve_market'),Buffer.from([args.winner])])});
 }
+/** Pays a finished position to its owner's PLOT account. It needs no signature from the owner. */
+export function settlePositionInstruction(args:{program:PublicKey;identity:string;mint:PublicKey;owner:PublicKey}){
+ const {program,identity,mint,owner}=args,a=plotAddresses(program),market=a.market(identity);
+ return new TransactionInstruction({programId:program,keys:[meta(owner),meta(a.config),meta(market),meta(a.position(market,owner),false,true),meta(mint,false,true),meta(token2022Ata(owner,mint),false,true),meta(a.mintAuthority),meta(TOKEN_2022)],data:hash('global:settle_position')});
+}
+/** What fits in one transaction next to the accounts every payout shares. */
+export const PAYOUTS_PER_TRANSACTION=6;
 function checkedAccount(account:AccountInfo<Buffer>|null,program:PublicKey,name:string,minLength:number){
  if(!account)return null;if(!account.owner.equals(program)||account.data.length<minLength||!account.data.subarray(0,8).equals(hash(`account:${name}`)))throw new Error(`Invalid ${name} account`);return account.data;
 }
 export type MarketBinding={identity:string; optionHashes:Record<string,string>};
 class MarketNotInitializedError extends Error {}
 /** No network or key is selected here. The integrator supplies a verified RPC and authority-specific sender. */
-export interface PlotSolanaTransport { account(address:PublicKey):Promise<AccountInfo<Buffer>|null>; accounts?(addresses:PublicKey[]):Promise<(AccountInfo<Buffer>|null)[]>; send(instruction:TransactionInstruction,authority:'payment'|'resolver'):Promise<string>; landed?(signature:string):Promise<boolean>; sendMany?(instructions:TransactionInstruction[],authority:'payment'|'resolver'):Promise<string> }
+export interface PlotSolanaTransport { account(address:PublicKey):Promise<AccountInfo<Buffer>|null>; accounts?(addresses:PublicKey[]):Promise<(AccountInfo<Buffer>|null)[]>; send(instruction:TransactionInstruction,authority:'payment'|'resolver'):Promise<string>; landed?(signature:string):Promise<boolean>; sendMany?(instructions:TransactionInstruction[],authority:'payment'|'resolver'):Promise<string>; /** Unclaimed position accounts of a market. */unclaimed?(program:PublicKey,market:PublicKey):Promise<AccountInfo<Buffer>[]> }
 export class SolanaPlotAdapter implements PlotChain,ReconciledPlotMarketChain {
  constructor(private transport:PlotSolanaTransport,private config:{program:PublicKey;mint:PublicKey;paymentAuthority:PublicKey;resolver:PublicKey;binding:(broadcaster:string,prediction:string)=>Promise<MarketBinding>}){}
  private configVerifiedAt=0;
@@ -136,15 +144,46 @@ export class SolanaPlotAdapter implements PlotChain,ReconciledPlotMarketChain {
    if(data[8]!==1||!data.subarray(9,41).equals(marketAddress.toBuffer())||!data.subarray(41,73).equals(owner.toBuffer())||data[73]>=m.count||![0,1].includes(data[90]))throw new Error('Invalid position');
    const optionHash=m.data.subarray(105+data[73]*32,137+data[73]*32).toString('hex'),optionId=Object.entries(m.binding.optionHashes).find(([,value])=>value===optionHash)?.[0];
    if(!optionId)throw new Error('Position option mapping missing');
-   const stake=data.readBigUInt64LE(74),phase=(['open','locked','resolved','canceled'] as const)[m.state];let payout:string|null=null;
-   if(phase==='canceled')payout=stake.toString();
-   if(phase==='resolved'){
-    const total=m.data.readBigUInt64LE(314+m.winner*8),net=m.data.readBigUInt64LE(370);
-    if(total===0n)throw new Error('Invalid winning total');payout=(data[73]===m.winner?stake*net/total:0n).toString();
-   }
+   const stake=data.readBigUInt64LE(74),phase=(['open','locked','resolved','canceled'] as const)[m.state],payout=this.payout(m,data)?.toString()??null;
    positions.push({marketId:`${item.broadcaster}:${item.prediction}`,optionId,optionIndex:data[73],sequence:data.readBigUInt64LE(82).toString(),stake:stake.toString(),payout,claimed:data[90]===1,chainStatus:phase});
   }
   return {wallet:owner.toBase58(),balance,positions,readStatus:'finalized' as const};
+ }
+ /** A finished market's payout for one position: the refund if it was canceled, its share if it won, or zero. */
+ private payout(m:ReturnType<SolanaPlotAdapter['parseMarket']>,position:Buffer):bigint|null{
+  const stake=position.readBigUInt64LE(74);
+  if(m.state===3)return stake;
+  if(m.state!==2)return null;
+  const total=m.data.readBigUInt64LE(314+m.winner*8),net=m.data.readBigUInt64LE(370);
+  if(total===0n)throw new Error('Invalid winning total');
+  return position[73]===m.winner?stake*net/total:0n;
+ }
+ /**
+  * Sends every payout still owed in a finished market and returns how many were owed. The program marks each position
+  * as claimed, so sending one twice cannot pay twice; zero here, read from finalized state, means everyone was paid.
+  */
+ async payOut(broadcaster:string,prediction:string,options:{single:boolean;canRun:()=>Promise<boolean>}):Promise<number>{
+  const {unclaimed,sendMany}=this.transport;if(!unclaimed||!sendMany)throw new Error('Payout transport required');
+  let m:ReturnType<SolanaPlotAdapter['parseMarket']>;
+  // A market that never reached the chain has no positions.
+  try{m=await this.market(broadcaster,prediction);}catch(error){if(error instanceof MarketNotInitializedError)return 0;throw error;}
+  if(m.state!==2&&m.state!==3)throw new Error('Market not finished');
+  const market=plotAddresses(this.config.program).market(m.binding.identity),owners:PublicKey[]=[];
+  for(const account of await unclaimed(this.config.program,market)){
+   const data=checkedAccount(account,this.config.program,'Position',92);
+   if(!data||data[8]!==1||!data.subarray(9,41).equals(market.toBuffer())||data[73]>=m.count||data[90]!==0)throw new Error('Invalid position');
+   if(this.payout(m,data)!==0n)owners.push(new PublicKey(data.subarray(41,73)));
+  }
+  // Creating a closed token account for its owner would hand them its rent, again and again. It is paid once it exists.
+  const tokens=owners.length?await this.many(owners.map(owner=>token2022Ata(owner,this.config.mint))):[],ready=owners.filter((_,index)=>tokens[index]);
+  const size=options.single?1:PAYOUTS_PER_TRANSACTION;let failure:unknown;
+  for(let i=0;i<ready.length;i+=size){
+   if(!await options.canRun())break;
+   try{await sendMany(ready.slice(i,i+size).map(owner=>settlePositionInstruction({program:this.config.program,identity:m.binding.identity,mint:this.config.mint,owner})),'resolver');}
+   catch(error){failure??=error;}
+  }
+  if(failure)throw failure;
+  return owners.length;
  }
  async lock(broadcaster:string,prediction:string){const m=await this.market(broadcaster,prediction);return this.transport.send(changeMarketInstruction({program:this.config.program,actor:this.config.resolver,identity:m.binding.identity,operation:'lock_market'}),'resolver');}
  async cancel(broadcaster:string,prediction:string){const m=await this.market(broadcaster,prediction);return this.transport.send(changeMarketInstruction({program:this.config.program,actor:this.config.resolver,identity:m.binding.identity,operation:'cancel_market'}),'resolver');}
@@ -174,6 +213,8 @@ export function finalizedRpcTransport(connection:Connection,send:PlotSolanaTrans
   // getMultipleAccounts accepts up to 100 keys per call.
   accounts:async addresses=>{const out:(AccountInfo<Buffer>|null)[]=[];for(let i=0;i<addresses.length;i+=100)out.push(...await connection.getMultipleAccountsInfo(addresses.slice(i,i+100),'finalized'));return out;},
   send,
+  // Anchor layout: discriminator at 0, market at 9, claimed at 90.
+  unclaimed:async(program,market)=>(await connection.getProgramAccounts(program,{commitment:'finalized',filters:[{dataSize:92},{memcmp:{offset:0,bytes:bs58.encode(hash('account:Position'))}},{memcmp:{offset:9,bytes:market.toBase58()}},{memcmp:{offset:90,bytes:bs58.encode(Buffer.from([0]))}}]})).map(({account})=>account),
   // Landed means executed successfully; a missing or failed signature leaves the operation still to do.
   landed:async signature=>{const status=(await connection.getSignatureStatuses([signature],{searchTransactionHistory:true})).value[0];return !!status&&!status.err;},
  };

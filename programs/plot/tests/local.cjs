@@ -72,7 +72,13 @@ async function main() {
     assert.equal((await program.account.market.fetch(market)).state, 1);
     await resolve(); await assert.rejects(resolve());
     const claim = user => program.methods.claim().accountsStrict({owner: user.publicKey, config, market, position: pos(user.publicKey), mint: mint.publicKey, destination: user === alice ? a : b, mintAuthority, tokenProgram}).signers([user]).rpc();
-    await claim(alice); await assert.rejects(claim(alice)); await claim(bob);
+    // The admin, not the owner, sends Alice's payout: she signs nothing and only her own account can receive it.
+    const settle = (owner, position, marketAddress, destination) => program.methods.settlePosition().accountsStrict({owner, config, market: marketAddress, position, mint: mint.publicKey, destination, mintAuthority, tokenProgram}).rpc();
+    await assert.rejects(settle(alice.publicKey, pos(alice.publicKey), market, b));
+    await assert.rejects(settle(bob.publicKey, pos(alice.publicKey), market, b));
+    await settle(alice.publicKey, pos(alice.publicKey), market, a);
+    await assert.rejects(settle(alice.publicKey, pos(alice.publicKey), market, a)); await assert.rejects(claim(alice));
+    await claim(bob); await assert.rejects(settle(bob.publicKey, pos(bob.publicKey), market, b));
     const balance = async address => (await spl.getAccount(connection, address, 'confirmed', tokenProgram)).amount;
     assert.equal(await balance(a), 960n); assert.equal(await balance(b), 0n); assert.equal(await balance(t), 20n); assert.equal(await balance(st), 20n);
     await credit(alice.publicKey, a, 4, 600); await credit(bob.publicKey, b, 5, 400);
@@ -83,8 +89,11 @@ async function main() {
     for (const [user, source, option, amount] of [[alice, a, 0, 600], [bob, b, 1, 400]]) {
       await program.methods.placePrediction(option, new BN(amount), new BN(0)).accountsStrict({owner: user.publicKey, payer: admin.publicKey, config, market: market2, position: pos2(user.publicKey), mint: mint.publicKey, source, tokenProgram, systemProgram}).signers([user]).rpc();
     }
+    await assert.rejects(settle(alice.publicKey, pos2(alice.publicKey), market2, a));
     await program.methods.cancelMarket().accountsStrict({actor: admin.publicKey, config, market: market2}).rpc();
-    for (const [user, destination] of [[alice, a], [bob, b]]) {
+    await assert.rejects(settle(alice.publicKey, pos(alice.publicKey), market2, a));
+    await settle(alice.publicKey, pos2(alice.publicKey), market2, a); await assert.rejects(settle(alice.publicKey, pos2(alice.publicKey), market2, a));
+    for (const [user, destination] of [[bob, b]]) {
       await program.methods.claim().accountsStrict({owner: user.publicKey, config, market: market2, position: pos2(user.publicKey), mint: mint.publicKey, destination, mintAuthority, tokenProgram}).signers([user]).rpc();
     }
     assert.equal(await balance(a), 1560n); assert.equal(await balance(b), 400n); assert.equal(await balance(t), 20n); assert.equal(await balance(st), 20n);

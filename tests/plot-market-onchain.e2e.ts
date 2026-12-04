@@ -55,7 +55,7 @@ test('on-chain bet recovers a lost registration response without signing twice',
    const operation=(route.request().postDataJSON() as {operation:'place_prediction'|'claim'}).operation;
    const ix=buildIdlPlotInstruction(idl,program,operation==='claim'?{operation,owner:wallet,mint,marketIdentity:Buffer.from(identity,'hex'),existingPosition:true}:{operation,owner:wallet,payer:wallet,allowOwnerPayer:true,mint,marketIdentity:Buffer.from(identity,'hex'),existingPosition:false,option:0,amount:100n,sequence:0n});
    json={id:'intent-id',status:'prepared',expiresAt:new Date(Date.now()+60000).toISOString(),instruction:{programId:program.toBase58(),accounts:ix.keys.map(k=>({pubkey:k.pubkey.toBase58(),isSigner:k.isSigner,isWritable:k.isWritable})),data:ix.data.toString('base64')}};
-  }else if(u.pathname.endsWith('/submit')){submits++;if(submits===1){status=503;json={error:'lost response'};}else{if(resolved)claimed=true;else confirmed=true;json={status:'confirmed'};}}
+  }else if(u.pathname.endsWith('/submit')){submits++;if(submits===1){status=503;json={error:'lost response'};}else{confirmed=true;json={status:'confirmed'};}}
   else if(u.pathname.endsWith('/reconcile'))json={status:'confirmed'};
   await route.fulfill({status,json});
  });
@@ -67,8 +67,10 @@ test('on-chain bet recovers a lost registration response without signing twice',
  await expect(page.getByRole('group',{name:'Your bet on ¿Gana?'}).getByRole('heading',{name:'¿Gana?'})).toBeVisible();
  await expect(page.getByText('100 PLOT',{exact:true})).toBeVisible();expect(submits).toBe(2);expect(await page.evaluate(()=>(window as unknown as {plotTestCalls:number}).plotTestCalls)).toBe(1);
  resolved=true;await expect(page.getByText('Total payout (includes stake)')).toBeVisible({timeout:15000});
- await expect(page.getByLabel('Net +90 PLOT')).toBeVisible();await page.getByRole('button',{name:'Prepare claim'}).click();
- await expect(page.getByRole('button',{name:'Claimed'})).toBeDisabled();expect(submits).toBe(3);expect(await page.evaluate(()=>(window as unknown as {plotTestCalls:number}).plotTestCalls)).toBe(2);
+ await expect(page.getByLabel('Net +90 PLOT')).toBeVisible();await expect(page.getByText('Sending your payout to your balance…')).toBeVisible();
+ // The server pays: the card follows the account and the wallet is never asked to sign again.
+ claimed=true;await expect(page.getByText('Payout added to your balance')).toBeVisible({timeout:15000});await expect(page.getByRole('button',{name:/claim/i})).toHaveCount(0);
+ expect(submits).toBe(2);expect(await page.evaluate(()=>(window as unknown as {plotTestCalls:number}).plotTestCalls)).toBe(1);
 });
 
 for(const serverConfirms of [true,false])test(`a bet needs few requests and shows as pending once signed (${serverConfirms?'submit confirms':'submit only registers'})`,async({page})=>{

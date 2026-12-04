@@ -29,6 +29,14 @@ Con una sesión SIWS válida, la compra usa `POST /api/plot/v1/orders` con `{ "i
 
 `GET /api/plot/v1/markets` es público y devuelve identidad canónica, estado Twitch y datos de cadena sólo cuando fueron verificados. `treasuryBps` y `streamerBps` son enteros del snapshot de cadena o `null` cuando no está disponible. `GET /api/plot/v1/account` requiere `Authorization: Bearer <sesión>` y devuelve saldo, posiciones, secuencia e índices de la wallet vinculada. `POST /api/plot/v1/intents` y sus rutas de consulta, envío y conciliación requieren la misma sesión. Tras un envío ambiguo, consultar la misma intención; no crear una clave nueva. Las lecturas de cadena usan finalización, pero no forman una instantánea atómica entre cuentas.
 
+## Pago automático
+
+Cuando un mercado queda resuelto o cancelado en la cadena, el `payout-worker` busca sus posiciones sin pagar y envía `settle_position` por tandas, firmado y pagado por el resolver. El usuario no firma ni abre la app. Un mercado se da por pagado (`payouts_settled_at`) cuando una lectura finalizada posterior no encuentra nada pendiente; hasta entonces se reintenta con esperas crecientes, de 20 segundos a 6 horas. Reenviar no paga dos veces, porque el programa marca cada posición. Si el usuario cerró su cuenta PLOT, se le paga cuando vuelve a tenerla.
+
+`PLOT_TEST_DATABASE_URL=… npx tsx scripts/plot-payout-validator-e2e.mjs` lo prueba contra el programa en un validador local.
+
+Para activarlo en una red: primero actualizar el programa, que sigue aceptando `claim` de los clientes anteriores; después desplegar API y worker con el nuevo `PLOT_TEST_PROGRAM_BINARY_SHA256`. Entre ambos pasos un servidor que se reinicie con el hash anterior no arranca. Los mercados terminados antes del cambio también se pagan.
+
 ## Configuración y estado devnet
 
 El servidor no habilita PLOT on-chain por defecto. `PLOT_ONCHAIN_ENABLED=true` exige `PLOT_TEST_NETWORK=localnet|devnet`, `PLOT_TEST_RPC_URL`, `PLOT_PROGRAM_ID`, `PLOT_MINT`, `PLOT_SPONSOR_DATABASE_URL` y límites explícitos `PLOT_SPONSOR_MAX_FEE`, `PLOT_SPONSOR_MAX_RENT`, `PLOT_SPONSOR_MAX_PER_USER`, `PLOT_SPONSOR_MAX_GLOBAL`, `PLOT_SPONSOR_MAX_NEW_ACCOUNTS`, `PLOT_SPONSOR_MAX_ACCOUNTS_PER_USER`, `PLOT_SPONSOR_MAX_ACCOUNTS_GLOBAL` y `PLOT_SPONSOR_MAX_REQUESTS_PER_HOUR`. Para localnet se exige además `PLOT_TEST_GENESIS`; si el programa difiere del IDL versionado, `PLOT_TEST_PROGRAM_BINARY_SHA256` debe coincidir con el binario upgradeable finalizado; la conexión comprueba genesis y sólo acepta loopback. La base de sponsor debe ser distinta de `DATABASE_URL`. El worker de cadena requiere también `PLOT_ONCHAIN_WORKER_ENABLED=true`.

@@ -7,7 +7,7 @@ import {getWallets} from '@wallet-standard/app';
 import {mobileBrowser,phantomBrowseUrl} from './lib/phantom-browser.js';
 import {useManagedWallet,type ManagedWalletState} from './managed-wallet-provider.js';
 import type {ManagedWalletClient} from '../plot/managed-wallet.js';
-import {accountFinalized,claimAvailable,intentPending,predictionAvailable} from '../plot/plot-action-guards.js';
+import {accountFinalized,intentPending,predictionAvailable} from '../plot/plot-action-guards.js';
 import {PlotMarketCard} from './components/plot-market-card.js';
 import {PlotResolutionCard} from './components/plot-resolution-card.js';
 import {PhoneGlass as Glass} from './components/phone-glass.js';
@@ -105,7 +105,8 @@ export function PlotMarketExperience({wallet,canBet,managed,onAccount,initialQue
    const result=await controller.reconcileIntent().catch(()=>controller.snapshot());
    if(!active)return;
    setSnapshot(result);
-   if(result.intent&&['failed','expired_absent'].includes(result.intent.stage))setError(result.intent.request.operation==='claim'?'Your last claim did not go through. You can try again.':'Your last bet was not placed and your balance was not charged. You can try again.');
+   // A claim left over from an older version needs nothing from the viewer: the server pays it.
+   if(result.intent&&result.intent.request.operation!=='claim'&&['failed','expired_absent'].includes(result.intent.stage))setError('Your last bet was not placed and your balance was not charged. You can try again.');
   };
   const stop=poll(check,()=>checks<15?2000:10000,1000);
   return()=>{active=false;stop();};
@@ -128,7 +129,6 @@ export function PlotMarketExperience({wallet,canBet,managed,onAccount,initialQue
   // Signed: the bet is on its way, so the sheet closes and the card shows it as pending, not as placed.
   setSnapshot(await controller.signAndSubmitIntent(signed=>{setSnapshot(signed);setSelection(null);}));
  }finally{setSelection(null);}});};
- const claim=(marketId:string)=>void run(async()=>{await controller.prepareClaim({marketId});setSnapshot(await controller.signAndSubmitIntent(setSnapshot));});
  const pendingBet=pending&&snapshot.intent?.request.operation==='place_prediction'?snapshot.intent.request.parameters:null;
  const search=query.trim();
  const foundMarkets=snapshot.markets.filter(m=>(m.chainStatus==='open'||m.chainStatus==='locked')&&(!search||plotChannelMatches(m,search)||plotGameMatches(m,search)||(m.title??'').toLowerCase().includes(search.toLowerCase())));
@@ -165,12 +165,11 @@ export function PlotMarketExperience({wallet,canBet,managed,onAccount,initialQue
   </div>:<div className="phone-bets">
    {ownPositions.map(position=>{
     const market=snapshot.markets.find(m=>m.id===position.marketId);
-    return market&&<PlotResolutionCard key={position.marketId} market={market} asset={asset} network={config?.network} account={snapshot.account} position={position} busy={busy||snapshot.readOnly} pending={pending} onClaim={()=>claim(position.marketId)}/>;
+    return market&&<PlotResolutionCard key={position.marketId} market={market} asset={asset} network={config?.network} account={snapshot.account} position={position}/>;
    })}
    {!snapshot.account?.positions.length&&(snapshot.account||loadError?<EmptyState>{snapshot.account?'No bets yet.':'We could not load your bets.'}</EmptyState>:<LoadingState>Loading your bets…</LoadingState>)}
   </div>}
   {selection&&selected&&<BetSheet key={`${selection.marketId}:${selection.optionId}`} market={selected} optionId={selection.optionId} asset={asset} balance={accountFinalized(snapshot.account)?BigInt(snapshot.account.balance):null} stake={BigInt(snapshot.account?.positions.find(p=>p.marketId===selection.marketId&&p.optionId===selection.optionId)?.stake??'0')} busy={busy} blocked={pending} onClose={()=>setSelection(null)} onConfirm={placeBet}/>}
-  {snapshot.account?.positions.some(p=>{const m=snapshot.markets.find(x=>x.id===p.marketId);return m&&claimAvailable(snapshot.account,m);})&&tab==='active'&&<p role="status">You have payouts to claim in My bets.</p>}
  </>;
 }
 export function PlotMarketPanel({wallet,canBet,onAccount,initialQuery,onQuery}:{wallet:string;canBet:boolean;onAccount?:(account:PlotAccount|null)=>void;initialQuery?:string;onQuery?:(query:string)=>void}){

@@ -1,0 +1,82 @@
+# Workflow por issues
+
+Un problema se convierte en uno o más issues; cada issue lo resuelve un agente en instabox hasta dejar una PR probada; vos la probás, das el OK y se mergea y despliega sola.
+
+```text
+Claude (skill plan-issues) ── chico ──► se hace en la sesión
+        │ grande
+        ▼
+Issues: agent:ready + complexity:*
+        │  dispatcher en instabox, cada minuto, hasta 2 a la vez
+        ▼
+Thread de T3 Code con su worktree (skill issue-worker)
+  research → diseño → specs → implementación → review → tests ─┐
+                 │ preguntas: agent:question        ▲── loop ───┘
+                 ▼
+PR + agent:review ──► la probás: npm run try-pr -- <PR>
+        │ OK en el thread, o label merge:ok en la PR
+        ▼
+Merge queue (Actions): prueba main + PR, mergea, sigue con la próxima
+        ▼
+Release (Actions): imágenes en GHCR ──► la VM las baja y despliega ──► plot.cash
+```
+
+## Labels
+
+| Label | Quién lo pone | Qué significa |
+|---|---|---|
+| `complexity:low` / `medium` / `high` | quien crea el issue | Elige el modelo: Sonnet 5.5 medium, Sonnet 5.5 high u Opus 5.5 high |
+| `agent:ready` | quien crea el issue | Puede empezar. Espera a los issues de la línea `Depende de: #N` |
+| `agent:running` | dispatcher | Trabajando |
+| `agent:question` | agente | Espera tu respuesta en su thread |
+| `agent:review` | agente | PR lista para probar |
+| `agent:failed` | agente o dispatcher | No pudo terminar. Para reintentar: sacalo y poné `agent:ready` |
+| `merge:ok` | vos, o el agente después de tu OK | Entra a la cola de merge. Un commit nuevo lo saca |
+
+`github-actions` te menciona en el issue en `question`, `review` y `failed`, así te llega la notificación de GitHub. Los labels se crean con `scripts/factory/labels.sh`.
+
+## Piezas
+
+| Pieza | Dónde |
+|---|---|
+| Dimensionar y crear issues | `.claude/skills/plan-issues` |
+| Etapas, modelos por etapa y loop | `.claude/skills/issue-worker`, `.claude/agents/factory-*.md` |
+| Research y diseño (HumanLayer) | `.claude/skills/rpi-research-design` |
+| Artefactos de cada issue | `.humanlayer/tasks/issue-<N>-<slug>/` |
+| Dispatcher | `scripts/factory/` |
+| CI, cola, release y avisos | `.github/workflows/` |
+| Despliegue en la VM | `deploy/` |
+
+Cada subagente arranca con contexto vacío y recibe rutas, no conversación. Las specs en archivos son la fuente de verdad, y con `07-progreso.md` un thread cortado se retoma.
+
+## Dispatcher (instabox)
+
+```sh
+bash scripts/factory/install.sh                        # instalar o actualizar
+systemctl --user enable --now issue-factory.timer      # arrancar
+systemctl --user disable --now issue-factory.timer     # pausar
+journalctl --user -u issue-factory -f                  # ver qué hace
+DRY_RUN=1 node ~/.local/share/issue-factory/dispatch.mjs
+```
+
+- Solo toma issues escritos por el dueño del repo. El repo es público, pero nadie más puede poner labels.
+- Si un thread se corta, lo continúa hasta 3 veces y después marca `agent:failed`.
+- Al cerrarse el issue borra el worktree, salvo que tenga cambios sin commitear.
+- Los E2E usan el puerto fijo 1358: `scripts/with-postgres.sh` hace que dos agentes esperen su turno.
+
+## Merge y despliegue
+
+La merge queue de GitHub es solo para organizaciones; `merge-queue.yml` hace lo mismo de a una PR por vez. Si falla, saca `merge:ok` y avisa. Las PRs que cambian `.github/workflows/` se mergean a mano, porque GitHub no deja que Actions lo haga.
+
+Todo lo que entra a `main` se publica, también un merge manual. La VM `apps-prod` corre `deploy/plot-deploy.sh` cada minuto:
+
+1. Baja la versión `production` de GHCR. GitHub no tiene credenciales del servidor.
+2. Solo avanza sobre `main`: si lo que corre no es un ancestro, no toca nada.
+3. Si hay migraciones nuevas, hace un backup en `/data/backups/plot-cutover-<sha>`.
+4. Actualiza API y worker, espera que estén sanos y después la web. Si algo falla, vuelve a la versión anterior y no reintenta ese commit.
+
+Las migraciones no se deshacen: tienen que funcionar con el código anterior. Variables nuevas y cambios del programa on-chain siguen siendo manuales, **antes** de dar el OK.
+
+Instalar en la VM (root): copiar `plot-deploy.sh` a `/usr/local/bin/` y las unidades a `/etc/systemd/system/`, probar con `plot-deploy.sh --check`, y después `systemctl enable --now plot-deploy.timer`. Por último, `gh variable set PLOT_AUTO_DEPLOY --body true` para que el release espere y avise en la PR.
+
+Para volver atrás: revertí la PR. Si es urgente, pausá el timer y levantá la imagen anterior, que queda en la VM.

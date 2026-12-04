@@ -1,0 +1,60 @@
+{
+  admin off
+  auto_https off
+}
+:8080 {
+  @www host www.plot.cash
+  redir @www https://plot.cash{uri} 301
+
+  root * /srv
+  header {
+    X-Content-Type-Options nosniff
+    Referrer-Policy no-referrer
+    Permissions-Policy "camera=(), microphone=(), geolocation=()"
+  }
+  @regular not path /pitch /pitch/*
+  header @regular Content-Security-Policy "default-src 'self'; script-src 'self' https://static.cloudflareinsights.com; style-src 'self' 'sha256-bcX2M6hOeEgeI9Ttj3KtXWZuoRsKenyQAlXswSnLakA=' 'sha256-47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU='; img-src 'self' data: https://*.crossmint.com https://lh3.googleusercontent.com; connect-src 'self' https://cloudflareinsights.com https://staging.crossmint.com https://www.crossmint.com https://*.crossmint.com wss://*.crossmint.com https://staging.devicekey.store https://devicekey.store; frame-src 'self' https://staging.crossmint.com https://www.crossmint.com https://*.crossmint.com https://staging.devicekey.store https://devicekey.store https://accounts.google.com; frame-ancestors 'none'"
+  @pitch path /pitch /pitch/*
+  header @pitch Content-Security-Policy "default-src 'self'; script-src 'self' 'sha256-b/d+Fb3QTqMPskXnVvgJl8HBOBtE4MfAobbX434T0E4='; style-src 'self' 'unsafe-inline'; font-src 'self' data:; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'"
+  @landing path / /index.html /landing /landing.html
+  header @landing Referrer-Policy same-origin
+  header /downloads/* Cache-Control no-store
+
+  @api path /api/* /auth/* /live
+  handle @api {
+    reverse_proxy plot-api:3000 {
+      flush_interval -1
+    }
+  }
+  handle /waitlist {
+    rewrite * /api/waitlist
+    reverse_proxy plot-api:3000
+  }
+  @share path_regexp share ^/(?:s|join)/twitch/([A-Za-z0-9_]{1,40})$
+  redir @share /app?channel={re.share.1}#markets 302
+
+  @overlay path_regexp ov ^/overlay/twitch/[A-Za-z0-9_]{1,40}$
+  handle @overlay {
+    rewrite * /streamer.html
+    file_server
+  }
+  @onboarding path /onboarding /onboarding.html
+  redir @onboarding /app 302
+
+  handle /wallet.html {
+    redir * /app#balance 302
+  }
+  handle /byte {
+    rewrite * /byte.html
+    file_server
+  }
+  @app path /app /app.html
+  handle @app {
+    rewrite * /app.html
+    file_server
+  }
+  handle {
+    try_files {path} {path}.html {path}/index.html
+    file_server
+  }
+}

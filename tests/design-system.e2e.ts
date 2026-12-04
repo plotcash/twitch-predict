@@ -11,8 +11,8 @@ test('catalog uses the shared market, validates input, supports dialog keyboard 
  await page.getByRole('button',{name:'Reacciona',exact:true}).click();await expect(page.getByRole('img',{name:'Plot mascot celebrating',exact:true})).toBeVisible();
  await page.getByRole('button',{name:'Mercados',exact:true}).click();await expect(page.locator('.points-pool')).toContainText('1,200 pts');await page.getByLabel('Points to bet').fill('250');await page.getByRole('button',{name:'Bet on Lo baja',exact:true}).click();await expect(page.locator('.points-message')).toContainText('Vista de prueba: 250 pts');
  await page.getByRole('button',{name:'Cerrado',exact:true}).click();await expect(page.locator('.points-bet')).toHaveCount(0);await expect(page.locator('.points-status')).toContainText('Waiting for the Twitch result');
- await page.getByRole('button',{name:'Resuelto',exact:true}).click();await expect(page.getByRole('article',{name:/^Resolución/})).toContainText('Ganó');
- await page.getByRole('button',{name:'Anulado',exact:true}).click();await expect(page.getByRole('article',{name:/^Resolución/})).toContainText('Ronda anulada');
+ await page.getByRole('button',{name:'Resuelto',exact:true}).click();await expect(page.getByRole('article',{name:/^Resolution/})).toContainText('Won');
+ await page.getByRole('button',{name:'Anulado',exact:true}).click();await expect(page.getByRole('article',{name:/^Resolution/})).toContainText('Round voided');
  await page.getByRole('button',{name:'Estados',exact:true}).click();await expect(page.getByText('No se pudo guardar la apuesta.',{exact:false})).toBeVisible();await page.getByRole('button',{name:'Ver ejemplo',exact:true}).click();await expect(page.locator('.market-question')).toBeVisible();expect(mutations).toEqual([]);
 });
 test('catalog families fit narrow viewports and load local fonts and mascot',async({page})=>{
@@ -93,4 +93,18 @@ test('opposite outcomes use green and red animated rims and matching pool segmen
   expect(await card.locator('.share-primary').evaluate(el=>getComputedStyle(el).backgroundColor)).toBe('rgb(66, 201, 138)');expect(await card.locator('.share-secondary').evaluate(el=>getComputedStyle(el).backgroundColor)).toBe('rgb(255, 100, 111)');
  }
  await page.emulateMedia({reducedMotion:'reduce'});expect(await page.locator('.dia-market [data-tone=positive] .liquid-metal-surface').evaluate(el=>getComputedStyle(el).animationName)).toBe('none');
+});
+
+test('the wordmark stays still when reduced motion starts while its image is loading',async({page})=>{
+ let release=()=>{};const held=new Promise<void>(resolve=>{release=resolve;});
+ await page.route('**/brand/plot-wordmark.jpg',async route=>{await held;await route.continue();});
+ await page.goto('/components.html',{waitUntil:'domcontentloaded'});
+ const wordmark=page.locator('.plot-balloon-wordmark');await expect(wordmark).toBeAttached();
+ await page.evaluate(()=>new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(done))));
+ await page.emulateMedia({reducedMotion:'reduce'});
+ const loaded=page.waitForResponse('**/brand/plot-wordmark.jpg');release();await (await loaded).finished();
+ await page.waitForFunction(()=>document.querySelector<HTMLImageElement>('.plot-balloon-wordmark img')?.complete);
+ // Long enough for the renderer's own copy of the image to load and wrongly start.
+ await page.waitForTimeout(500);
+ await expect(wordmark).toHaveAttribute('data-renderer','image');await expect(wordmark.locator('canvas')).toBeHidden();
 });

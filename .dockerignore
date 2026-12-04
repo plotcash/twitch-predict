@@ -23,3 +23,5 @@ programs/plot/idl/*
 
 !components/**
 !lib/**
+
+!deploy/Caddyfile

@@ -20,7 +20,8 @@
     "test:cloud": "tsx --test tests/cloud.test.ts",
     "test:live": "playwright test -c playwright.live.config.ts",
     "test:live:login": "tsx scripts/plot-live-login.ts",
-    "cdp:relay": "tsx scripts/cdp-relay.ts"
+    "cdp:relay": "tsx scripts/cdp-relay.ts",
+    "try-pr": "bash scripts/try-pr.sh"
   },
   "keywords": [],
   "author": "",

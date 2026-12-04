@@ -51,8 +51,7 @@ YML
 }
 compose(){ docker compose -p "$service" --project-directory "$dir" -f "$dir/docker-compose.yml" -f "$override" "$@"; }
 healthy(){ # container; waits up to 3 minutes
-  local i
-  for i in $(seq 90); do
+  for _ in $(seq 90); do
     [ "$(docker inspect -f '{{.State.Health.Status}}' "plot-$1-$service" 2>/dev/null)" = healthy ] && return 0
     sleep 2
   done

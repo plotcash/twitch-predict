@@ -11,3 +11,11 @@ Cuando diseñemos UI, pensar y validar primero en el navegador móvil, a 360 px 
 - No depender de animaciones para comunicar información; respetar `prefers-reduced-motion`.
 
 En una resolución, distinguir siempre el resultado ganador y el perdedor del resultado personal. Mostrar la apuesta, el cobro total (incluye la apuesta recuperada) y la ganancia o pérdida neta con unidades explícitas. No usar solo color para indicar estados. Los showcases usan datos de ejemplo y no ejecutan transacciones.
+
+## Workflow por issues
+
+`docs/issue-workflow.md` describe el flujo completo. Para una feature o bug nuevo, dimensionalo con la skill `plan-issues`; un issue se resuelve con `issue-worker`.
+
+- `merge:ok` mergea y despliega en plot.cash. Ponelo solo con el OK explícito del usuario para esa PR.
+- Todo merge a `main` puede llegar solo a producción: las migraciones tienen que funcionar con el código anterior.
+- Tests con base de datos: `bash scripts/with-postgres.sh npm test`. E2E: `bash scripts/with-postgres.sh npx playwright test`.

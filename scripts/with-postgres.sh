@@ -11,6 +11,7 @@ if command -v flock >/dev/null; then
   flock -n 9 || { echo "Another test run holds the lock; waiting..." >&2; flock 9; }
 fi
 
+# shellcheck disable=SC2012
 bin=$(dirname "$(command -v initdb || ls -d /usr/lib/postgresql/*/bin/initdb 2>/dev/null | sort -V | tail -1 || true)")
 [ -x "$bin/initdb" ] || { echo "PostgreSQL (initdb) is not installed" >&2; exit 69; }
 

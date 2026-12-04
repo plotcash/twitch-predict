@@ -11,8 +11,8 @@ test('catalog uses the shared market, validates input, supports dialog keyboard 
  await page.getByRole('button',{name:'Reacciona',exact:true}).click();await expect(page.getByRole('img',{name:'Plot mascot celebrating',exact:true})).toBeVisible();
  await page.getByRole('button',{name:'Mercados',exact:true}).click();await expect(page.locator('.points-pool')).toContainText('1,200 pts');await page.getByLabel('Points to bet').fill('250');await page.getByRole('button',{name:'Bet on Lo baja',exact:true}).click();await expect(page.locator('.points-message')).toContainText('Vista de prueba: 250 pts');
  await page.getByRole('button',{name:'Cerrado',exact:true}).click();await expect(page.locator('.points-bet')).toHaveCount(0);await expect(page.locator('.points-status')).toContainText('Waiting for the Twitch result');
- await page.getByRole('button',{name:'Resuelto',exact:true}).click();await expect(page.getByRole('article',{name:/^Resolución/})).toContainText('Ganó');
- await page.getByRole('button',{name:'Anulado',exact:true}).click();await expect(page.getByRole('article',{name:/^Resolución/})).toContainText('Ronda anulada');
+ await page.getByRole('button',{name:'Resuelto',exact:true}).click();await expect(page.getByRole('article',{name:/^Resolution/})).toContainText('Won');
+ await page.getByRole('button',{name:'Anulado',exact:true}).click();await expect(page.getByRole('article',{name:/^Resolution/})).toContainText('Round voided');
  await page.getByRole('button',{name:'Estados',exact:true}).click();await expect(page.getByText('No se pudo guardar la apuesta.',{exact:false})).toBeVisible();await page.getByRole('button',{name:'Ver ejemplo',exact:true}).click();await expect(page.locator('.market-question')).toBeVisible();expect(mutations).toEqual([]);
 });
 test('catalog families fit narrow viewports and load local fonts and mascot',async({page})=>{

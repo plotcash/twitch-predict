@@ -57,7 +57,7 @@ jobs:
           [ "$RESULT" = success ] || reject "los tests fallan, o hay conflictos, sobre el main actual"
           # The tests only count for this exact pair of commits and while the approval stands.
           if [ "$(gh api "repos/$GH_REPO/commits/main" --jq .sha)" != "$BASE" ]; then echo "main moved; testing again"; next; exit 0; fi
-          gh pr view "$PR" --json labels --jq '.labels[].name' | grep -qx merge:ok || { echo "merge:ok was removed"; next; exit 0; }
+          [ "$(gh pr view "$PR" --json labels --jq 'any(.labels[]; .name == "merge:ok")')" = true ] || { echo "merge:ok was removed"; next; exit 0; }
           gh pr merge "$PR" --merge --match-head-commit "$HEAD" || reject "GitHub rechazó el merge (¿commits nuevos, o cambia workflows? Esos se mergean a mano)"
           gh pr edit "$PR" --remove-label merge:ok
           gh workflow run release.yml --ref main

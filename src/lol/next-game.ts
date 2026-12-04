@@ -5,10 +5,10 @@ import type { LolMatch } from './opgg-mcp.js';
  *
  * There is no live signal, so the market defines the game by time:
  * - Bets are accepted between `openedAt` and `closesAt`.
- * - The target is the first eligible game started at or after `closesAt` and
- *   before `startBy` (start = OP.GG end time minus game length).
- * - An eligible game started while bets were open voids the market, because
- *   bettors could have seen the draft or the start of the game.
+ * - The target is the first eligible game started no earlier than
+ *   `BETTING_CLOSE_START_TOLERANCE_MS` before `closesAt`, and before `startBy`.
+ * - OP.GG may index match history late, so we do not resolve before
+ *   `OPGG_INDEX_GRACE_MS` after betting closes.
  * - If no game starts by `startBy`, or its result is still missing
  *   `RESULT_GRACE_MS` later, the market is voided and refunded.
  */
@@ -23,11 +23,15 @@ export type NextGameMarket = {
 export const DEFAULT_QUEUES = ['SOLORANKED', 'FLEXRANKED'] as const;
 /** Games shorter than this are treated as remakes even if OP.GG reports WIN/LOSE. */
 export const REMAKE_MAX_SECONDS = 300;
+/** Accept up to five minutes of OP.GG start-time skew before betting closes. */
+export const BETTING_CLOSE_START_TOLERANCE_MS = 5 * 60_000;
+/** Let OP.GG index a completed match before attempting the first resolution. */
+export const OPGG_INDEX_GRACE_MS = 5 * 60_000;
 /** Longest game plus indexing delay we wait for after `startBy`. */
 export const RESULT_GRACE_MS = 90 * 60_000;
 
 export type NextGameDecision =
-  | { status: 'pending'; reason: 'waiting_for_game' }
+  | { status: 'pending'; reason: 'waiting_for_game' | 'waiting_for_opgg' }
   | { status: 'resolved'; outcome: 'win' | 'lose'; match: LolMatch }
   | { status: 'void'; reason: 'started_while_open' | 'remake' | 'unknown_result' | 'no_game' | 'result_missing'; match?: LolMatch };
 
@@ -38,7 +42,8 @@ export function decideNextGame(market: NextGameMarket, matches: readonly LolMatc
     .filter(match => queues.has(match.gameType) && match.startedAt >= market.openedAt)
     .sort((a, b) => a.startedAt.getTime() - b.startedAt.getTime())[0];
 
-  if (first && first.startedAt < market.closesAt) return { status: 'void', reason: 'started_while_open', match: first };
+  if (first && first.startedAt < new Date(market.closesAt.getTime() - BETTING_CLOSE_START_TOLERANCE_MS)) return { status: 'void', reason: 'started_while_open', match: first };
+  if (now.getTime() < market.closesAt.getTime() + OPGG_INDEX_GRACE_MS) return { status: 'pending', reason: 'waiting_for_opgg' };
   if (first && first.startedAt < market.startBy) {
     if (first.lengthSeconds < REMAKE_MAX_SECONDS) return { status: 'void', reason: 'remake', match: first };
     if (first.result === 'WIN') return { status: 'resolved', outcome: 'win', match: first };

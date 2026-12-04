@@ -3,7 +3,7 @@ import {strict as assert} from 'node:assert';
 import {readFileSync} from 'node:fs';
 import type {Database} from '../src/cloud/database.js';
 import {LolCreation} from '../src/cloud/lol-creation.js';
-import {LolResolution,decideLolMarket} from '../src/cloud/lol-resolution.js';
+import {LolResolution,MAX_MARKET_AGE_MS,OFF_STREAM_GRACE_MS,decideLolMarket,voidReason} from '../src/cloud/lol-resolution.js';
 import {reconcileTwitchMarkets,type ChainMarketState} from '../src/cloud/plot/twitch.js';
 import {readMarkets} from '../src/markets/read.js';
 import type {MarketProviders} from '../src/markets/registry.js';
@@ -55,6 +55,7 @@ test('a game already in the history when the market opened never counts',()=>{
 });
 
 const run=async()=>true;
+const onStream={info:async()=>({login:'jankos',id:'42',live:true,gameId:'21779'})};
 const offline={status:async()=>({inGame:false as const,fetchedAt:new Date()})};
 const rowsOf=async(d:Database)=>(await d.query('SELECT m.title,m.phase,m.winner,m.source,r.metric,r.threshold,r.evidence FROM plot_private.plot_twitch_markets m LEFT JOIN plot_private.lol_market_resolution r USING(namespace,broadcaster,prediction) WHERE m.namespace=$1 ORDER BY r.metric',[d.namespace])).rows;
 /** Moves the markets into the past so their close has gone by. */
@@ -78,7 +79,7 @@ test('worker resolves created LoL markets through to the chain once',sqlOptions,
  const past=await openMarkets(d);await age(d);
  let calls=0;const played=game('next',at(-58,Date.now()));
  const history={recentMatches:async()=>{calls++;return [played,...past.map(m=>({...m,startedAt:new Date(m.startedAt.getTime()-120*minute)}))];}};
- const resolver=new LolResolution(d,history,offline);
+ const resolver=new LolResolution(d,history,offline,onStream);
  await resolver.tick(run);await resolver.tick(run);
  assert.equal(calls,1,'four markets share one query and the next cycle is throttled');
  const rows=await rowsOf(d);
@@ -99,10 +100,10 @@ test('worker resolves created LoL markets through to the chain once',sqlOptions,
 }));
 test('worker keeps markets pending when OP.GG fails and never overrides a manual result',sqlOptions,()=>withDatabase(async d=>{
  await openMarkets(d);await age(d);
- await new LolResolution(d,{recentMatches:async()=>{throw new Error('down');}},offline).tick(run);
+ await new LolResolution(d,{recentMatches:async()=>{throw new Error('down');}},offline,onStream).tick(run);
  assert.ok((await rowsOf(d)).every(r=>r.phase==='open'&&r.evidence===null));
  await d.query("UPDATE plot_private.plot_twitch_markets SET phase='resolved',winner='1',source='streamer' WHERE namespace=$1",[d.namespace]);
- await new LolResolution(d,{recentMatches:async()=>[game('next',at(-58,Date.now()))]},offline).tick(run);
+ await new LolResolution(d,{recentMatches:async()=>[game('next',at(-58,Date.now()))]},offline,onStream).tick(run);
  assert.ok((await rowsOf(d)).every(r=>r.winner==='1'&&r.source==='streamer'));
 }));
 test('worker records the live game while bets are open and resolves with that id',sqlOptions,()=>withDatabase(async d=>{
@@ -112,18 +113,52 @@ test('worker records the live game while bets are open and resolves with that id
  const started=new Date(Date.now()+1000);let matches:LolMatch[]=[],liveCalls=0;
  const history={recentMatches:async()=>matches};
  const live=(gameType:string)=>({status:async()=>{liveCalls++;return {inGame:true as const,fetchedAt:new Date(),game:{id:'live',startedAt:started,gameType,map:'',participants:[]}};}});
- await new LolResolution(d,history,live('ARAM')).tick(run);
+ await new LolResolution(d,history,live('ARAM'),onStream).tick(run);
  assert.ok((await stored()).every(r=>r.live_game===null),'only ranked games count');
- await new LolResolution(d,history,live('SOLORANKED')).tick(run);
+ await new LolResolution(d,history,live('SOLORANKED'),onStream).tick(run);
  assert.equal(liveCalls,2,'four markets share one live check');
  assert.ok((await stored()).every(r=>r.live_game.id==='live'&&r.live_game.riotId==='Jankos#EUW'));
  await age(d);
  const first=game('live',new Date(started.getTime()-60*minute)),second=game('second',new Date(started.getTime()-25*minute),{result:'LOSE',kills:0});
- matches=[second];await new LolResolution(d,history,offline).tick(run);
+ matches=[second];await new LolResolution(d,history,offline,onStream).tick(run);
  assert.ok((await rowsOf(d)).every(r=>r.phase==='open'),'the second game never replaces the recorded one');
- matches=[second,first];await new LolResolution(d,history,{status:async()=>{throw new Error('blocked');}}).tick(run);
+ matches=[second,first];await new LolResolution(d,history,{status:async()=>{throw new Error('blocked');}},onStream).tick(run);
  assert.ok((await rowsOf(d)).every(r=>r.phase==='resolved'&&r.evidence.match.id==='live'));
 }));
+test('voids at the age limit, or after a sustained stream end when no game was seen',()=>{
+ const after=(ms:number)=>new Date(at(0).getTime()+ms),idle={opened_at:at(0),live_game:null,off_stream_since:null},seen={id:'g',riotId:'Jankos#EUW',startedAt:at(2).toISOString()};
+ assert.equal(voidReason(idle,after(MAX_MARKET_AGE_MS-1)),undefined);
+ assert.equal(voidReason({...idle,live_game:seen},after(MAX_MARKET_AGE_MS)),'max_age');
+ const left={...idle,off_stream_since:at(10)},limit=10*minute+OFF_STREAM_GRACE_MS;
+ assert.equal(voidReason(left,after(limit-1)),undefined);
+ assert.equal(voidReason(left,after(limit)),'off_stream');
+ assert.equal(voidReason({...left,live_game:seen},after(limit)),undefined);
+});
+test('worker tracks the stream after opening and refunds when it ends without a game',sqlOptions,()=>withDatabase(async d=>{
+ await openMarkets(d);await age(d);
+ const since=async()=>(await d.query('SELECT off_stream_since AS t FROM plot_private.lol_market_resolution WHERE namespace=$1',[d.namespace])).rows.map(r=>r.t as Date|null);
+ const rewind=()=>d.query("UPDATE plot_private.lol_market_resolution SET off_stream_since=off_stream_since-interval '31 minutes' WHERE namespace=$1",[d.namespace]);
+ const tick=(info:()=>Promise<object>,matches:LolMatch[]=[])=>new LolResolution(d,{recentMatches:async()=>matches},offline,{info} as unknown as ConstructorParameters<typeof LolResolution>[3]).tick(run);
+ const phases=async()=>[...new Set((await rowsOf(d)).map(r=>r.phase))].join();
+ const ended=async()=>({id:'42',live:false}),otherGame=async()=>({id:'42',live:true,gameId:'509658'});
+ await tick(otherGame);assert.ok((await since()).every(Boolean),'another category counts as not streaming LoL');
+ await rewind();await tick(onStream.info);assert.ok((await since()).every(t=>t===null),'coming back clears it');
+ await tick(ended);const first=await since();
+ await tick(async()=>{throw new Error('twitch down');});assert.deepEqual(await since(),first);
+ await tick(async()=>({id:'other',live:false}));assert.deepEqual(await since(),first,'a renamed channel is not this streamer');
+ assert.equal(await phases(),'open');
+ await rewind();await tick(ended);
+ const rows=await rowsOf(d);assert.ok(rows.every(r=>r.phase==='canceled'&&r.winner===null&&r.evidence.reason==='off_stream'));
+ const providers={get:()=>({config:{asset:{}},marketIdentity:()=>'',marketView:async()=>{throw new Error('offline');}})} as unknown as MarketProviders;
+ assert.ok((await readMarkets(d,providers)).every(m=>m.match===null));
+}));
+test('the age limit refunds even if OP.GG is down, but an available result still wins',sqlOptions,async()=>{
+ for(const [history,phase] of [[async()=>{throw new Error('down');},'canceled'],[async()=>[game('next',at(-178,Date.now()))],'resolved']] as const)await withDatabase(async d=>{
+  await openMarkets(d);await age(d);await age(d);await age(d);
+  await new LolResolution(d,{recentMatches:history},offline,onStream).tick(run);
+  assert.ok((await rowsOf(d)).every(r=>r.phase===phase));
+ });
+});
 test('migration recovers markets created before automatic resolution',sqlOptions,()=>withDatabase(async d=>{
  await openMarkets(d);
  const before=(await rowsOf(d)).map(r=>[r.title,r.metric,r.threshold]);

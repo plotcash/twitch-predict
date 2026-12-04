@@ -8,12 +8,13 @@ import {cloudApp} from '../src/cloud/app.js';
 import {TwitchProjection} from '../src/cloud/plot/twitch.js';
 
 const database=testDatabaseUrl;
+const stream={game:async()=>({id:'33214',name:'Fortnite'})};
 test('streamer creates and resolves only their own PLOT market in PostgreSQL',sqlOptions,()=>withDatabase(async(docs,points)=>{
  const owner=await points.walletLogin('owner-wallet');
  await points.linkTwitch(owner.token,{id:'123',login:'streamer',displayName:'Streamer',linkedAt:new Date().toISOString()});
  const other=await points.walletLogin('other-wallet');const projection=new TwitchProjection(docs.pool,docs.namespace);
  const plot=fixtureProvider({config:{...fixtureProvider().config,id:'solana-devnet'}});
- const app=cloudApp(docs,{AUTH_ORIGIN:'https://plot.example',DATABASE_URL:database,PLOT_NAMESPACE:docs.namespace,PLOT_ONCHAIN_ENABLED:'true',PLOT_ONCHAIN_TWITCH_ENABLED:'true',PLOT_TWITCH_EVENTSUB_SECRET:'streamer-test-secret-only'},plot);
+ const app=cloudApp(docs,{AUTH_ORIGIN:'https://plot.example',DATABASE_URL:database,PLOT_NAMESPACE:docs.namespace,PLOT_ONCHAIN_ENABLED:'true',PLOT_ONCHAIN_TWITCH_ENABLED:'true',PLOT_TWITCH_EVENTSUB_SECRET:'streamer-test-secret-only'},plot,{stream});
  const server=app.listen(0,'127.0.0.1');
  await new Promise<void>(r=>server.once('listening',r));const base=`http://127.0.0.1:${(server.address() as AddressInfo).port}`;
  const post=(path:string,token:string,body:object)=>fetch(base+path,{method:'POST',headers:{authorization:`Bearer ${token}`,'content-type':'application/json'},body:JSON.stringify(body)});
@@ -38,11 +39,17 @@ test('streamer creates and resolves only their own PLOT market in PostgreSQL',sq
   // A market created before the two-option rule is still listed with all its options.
   await docs.pool.query(`UPDATE plot_private.plot_twitch_markets SET outcomes='["0","1","2"]'::jsonb WHERE namespace=$1 AND prediction='legacy'`,[docs.namespace]);
   const list=await fetch(base+'/api/plot/v1/markets');
-  assert.equal(list.status,200);const listed=(await list.json()).markets as {predictionId:string;options:unknown[];broadcasterLogin:string|null;broadcasterName:string|null}[];
+  assert.equal(list.status,200);const listed=(await list.json()).markets as {predictionId:string;options:unknown[];broadcasterLogin:string|null;broadcasterName:string|null;gameId:string|null;gameName:string|null}[];
   assert.deepEqual(listed.map(m=>m.predictionId),[newMarket.id,market.id,'legacy']);
   assert.deepEqual(listed.map(m=>m.options.length),[2,2,3]);
   // New markets store the login; the legacy row is labelled from the linked streamer account.
   assert.deepEqual(listed.map(m=>[m.broadcasterLogin,m.broadcasterName]),[['streamer','Streamer'],['streamer','Streamer'],['streamer',null]]);
+  assert.deepEqual(listed.map(m=>[m.gameId,m.gameName]),[['33214','Fortnite'],['33214','Fortnite'],[null,null]]);
+  // The name lives once in the catalog: a renamed category is updated for every market of that game.
+  await projection.register({wallet:'owner-wallet',twitch:{id:'123'}},{...register,prediction:'renamed',game:{id:'33214',name:'Fortnite 2'}});
+  const {rows:named}=await docs.pool.query('SELECT DISTINCT game.name FROM plot_private.plot_twitch_markets market JOIN plot_private.games game ON game.id=market.game_id WHERE market.namespace=$1',[docs.namespace]);
+  assert.deepEqual(named,[{name:'Fortnite 2'}]);
+  await docs.pool.query("DELETE FROM plot_private.plot_twitch_markets WHERE namespace=$1 AND prediction='renamed'",[docs.namespace]);
   await docs.pool.query(`INSERT INTO plot_private.plot_twitch_markets
    (namespace,broadcaster,prediction,wallet,outcomes,closes_at,timeout_at)
    SELECT $1,'456','plot-other-'||n,'other','["0","1"]'::jsonb,now()+interval '1 hour',now()+interval '2 hours'
@@ -70,7 +77,7 @@ test('creating and closing a market sends the chain operation within the request
  await docs.pool.query('INSERT INTO plot_private.identity_roles(namespace,account_id,is_streamer) VALUES($1,$2,true)',[docs.namespace,(await points.me(owner.token)).id]);
  const sent:string[]=[];let created=false,phase:'open'|'locked'='open';
  const plot=fixtureProvider({lifecycle:{exists:async()=>created,create:async()=>{sent.push('create');created=true;return 'sig-create';},read:async()=>({phase,pool:10n}),lock:async()=>{sent.push('lock');phase='locked';return 'sig-lock';},resolve:async()=>{sent.push('resolve');},cancel:async()=>{sent.push('cancel');}}});
- const app=cloudApp(docs,{AUTH_ORIGIN:'https://plot.example',DATABASE_URL:database,PLOT_NAMESPACE:docs.namespace,PLOT_ONCHAIN_ENABLED:'true',PLOT_ONCHAIN_TWITCH_ENABLED:'true',PLOT_TWITCH_EVENTSUB_SECRET:'streamer-test-secret-only'},plot);
+ const app=cloudApp(docs,{AUTH_ORIGIN:'https://plot.example',DATABASE_URL:database,PLOT_NAMESPACE:docs.namespace,PLOT_ONCHAIN_ENABLED:'true',PLOT_ONCHAIN_TWITCH_ENABLED:'true',PLOT_TWITCH_EVENTSUB_SECRET:'streamer-test-secret-only'},plot,{stream});
  const server=app.listen(0,'127.0.0.1');
  await new Promise<void>(r=>server.once('listening',r));const base=`http://127.0.0.1:${(server.address() as AddressInfo).port}`;
  const post=(path:string,body:object)=>fetch(base+path,{method:'POST',headers:{authorization:`Bearer ${owner.token}`,'content-type':'application/json'},body:JSON.stringify(body)});
@@ -95,7 +102,7 @@ test('a failing chain still records the streamer action and leaves it to the wor
  await points.linkTwitch(owner.token,{id:'123',login:'streamer',displayName:'Streamer',linkedAt:new Date().toISOString()});
  await docs.pool.query('INSERT INTO plot_private.identity_roles(namespace,account_id,is_streamer) VALUES($1,$2,true)',[docs.namespace,(await points.me(owner.token)).id]);
  const plot=fixtureProvider({lifecycle:{exists:async()=>{throw new Error('RPC down');},create:async()=>'sig',read:async()=>({phase:'open' as const}),lock:async()=>{},resolve:async()=>{},cancel:async()=>{}}});
- const app=cloudApp(docs,{AUTH_ORIGIN:'https://plot.example',DATABASE_URL:database,PLOT_NAMESPACE:docs.namespace,PLOT_ONCHAIN_ENABLED:'true',PLOT_ONCHAIN_TWITCH_ENABLED:'true',PLOT_TWITCH_EVENTSUB_SECRET:'streamer-test-secret-only'},plot);
+ const app=cloudApp(docs,{AUTH_ORIGIN:'https://plot.example',DATABASE_URL:database,PLOT_NAMESPACE:docs.namespace,PLOT_ONCHAIN_ENABLED:'true',PLOT_ONCHAIN_TWITCH_ENABLED:'true',PLOT_TWITCH_EVENTSUB_SECRET:'streamer-test-secret-only'},plot,{stream});
  const server=app.listen(0,'127.0.0.1');
  await new Promise<void>(r=>server.once('listening',r));const base=`http://127.0.0.1:${(server.address() as AddressInfo).port}`;
  try{

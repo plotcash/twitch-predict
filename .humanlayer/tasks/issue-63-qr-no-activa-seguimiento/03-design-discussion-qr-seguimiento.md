@@ -89,7 +89,8 @@ Al llegar sin sesión desde el QR, el login es genérico y no menciona al stream
 
 ## Resolved Design Questions
 
-(vacío)
+- **Q1 · Qué significa "seguir"** - Mantener global (opción A, recomendada). Sin cambios de datos.
+- **Q2 · Canal en el login** - Respuesta del dueño (texto libre, respondida en el thread): no se avanza. El QR no se va a poner/ampliar porque para el streamer sería ilegal por publicidad de apuestas; se responde eso en el issue. Decisión: no se implementa nada; no se tocó código.
 
 ## Decisiones tomadas
 

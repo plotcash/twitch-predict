@@ -253,6 +253,8 @@ export function toMatches(parsed: OpggValue, player: RiotId): LolMatch[] {
     if (typeof game.id !== 'string' || Number.isNaN(endedAt.getTime()) || typeof game.game_length_second !== 'number' || typeof game.game_type !== 'string')
       throw new Error('OP.GG devolvió una partida incompleta.');
     if (!self || typeof self.stats?.result !== 'string') throw new Error(`La partida ${game.id} no incluye al jugador ${player.gameName}#${player.tagLine}.`);
+    if (![self.stats.kill,self.stats.death,self.stats.assist].every(value => typeof value === 'number' && Number.isInteger(value) && value >= 0))
+      throw new Error(`La partida ${game.id} no incluye estadísticas completas.`);
     return {
       id: game.id,
       endedAt,

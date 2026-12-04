@@ -9,8 +9,9 @@ const defs={
  credit_points:[['payment_authority',1,1],['config',0,0],['mint',0,1],['owner',0,0],['destination',0,1],['mint_authority',0,0],['receipt',0,1],['token_program',0,0],['system_program',0,0]],
  lock_market:[['actor',1,0],['config',0,0],['market',0,1]],cancel_market:[['actor',1,0],['config',0,0],['market',0,1]],
  resolve_market:[['resolver',1,0],['config',0,0],['market',0,1],['mint',0,1],['treasury',0,0],['streamer',0,0],['treasury_ata',0,1],['streamer_ata',0,1],['mint_authority',0,0],['token_program',0,0]],
+ settle_position:[['owner',0,0],['config',0,0],['market',0,0],['position',0,1],['mint',0,1],['destination',0,1],['mint_authority',0,0],['token_program',0,0]],
 };
-const args={create_market:[{name:'identity',type:{array:['u8',32]}},{name:'option_ids',type:{vec:{array:['u8',32]}}},{name:'close',type:'i64'},{name:'timeout',type:'i64'},{name:'streamer',type:'pubkey'}],credit_points:[{name:'payment_hash',type:{array:['u8',32]}},{name:'amount',type:'u64'}],lock_market:[],cancel_market:[],resolve_market:[{name:'winner',type:'u8'}]};
+const args={create_market:[{name:'identity',type:{array:['u8',32]}},{name:'option_ids',type:{vec:{array:['u8',32]}}},{name:'close',type:'i64'},{name:'timeout',type:'i64'},{name:'streamer',type:'pubkey'}],credit_points:[{name:'payment_hash',type:{array:['u8',32]}},{name:'amount',type:'u64'}],lock_market:[],cancel_market:[],resolve_market:[{name:'winner',type:'u8'}],settle_position:[]};
 for(const [name,expected] of Object.entries(defs)){
  const ix=idl.instructions.find(i=>i.name===name);assert.ok(ix,`Missing ${name}`);
  assert.deepEqual(ix.accounts.map(a=>[a.name,Number(!!a.signer),Number(!!a.writable)]),expected,name);

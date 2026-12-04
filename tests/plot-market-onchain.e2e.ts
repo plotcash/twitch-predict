@@ -233,3 +233,28 @@ test('a market past its close time shows Closed and takes no bets while still op
  await expect(expired.getByRole('button',{name:/No/})).toBeDisabled();
  expect(intents).toBe(0);
 });
+
+test('My bets shows the newest rounds first regardless of account or market response order',async({page})=>{
+ const bundle=await build({entryPoints:['tests/fixtures/plot-market-harness.tsx'],bundle:true,platform:'browser',format:'esm',write:false,alias:{crypto:'./src/ui/shims/node-crypto.ts'},define:{'process.env.NODE_ENV':'"production"'}});
+ const wallet=Keypair.generate().publicKey.toBase58();
+ const markets=['Oldest round','Newest round','Middle round'].map((title,index)=>({
+  id:`channel:${index}`,broadcasterId:'channel',predictionId:String(index),marketIdentity:String(index+1).repeat(64),title,
+  options:[{id:'yes',label:'Yes',optionIndex:0,stake:'100'},{id:'no',label:'No',optionIndex:1,stake:'100'}],
+  twitchStatus:'open',chainStatus:'open',winnerId:null,treasuryBps:200,streamerBps:200,streamerFee:null,treasuryFee:null,
+  closesAt:`2100-01-0${[1,3,2][index]}T00:00:00Z`,timeoutAt:'2100-01-04T00:00:00Z',
+ }));
+ const positions=markets.map(m=>({marketId:m.id,optionId:'yes',optionIndex:0,sequence:'1',stake:'100',payout:null,claimed:false,chainStatus:'open'}));
+ await page.route('**/plot-test-harness.js',route=>route.fulfill({contentType:'application/javascript',body:bundle.outputFiles[0].text}));
+ await page.route('**/plot-test-harness?*',route=>route.fulfill({contentType:'text/html',body:'<div id="root"></div><script type="module" src="/plot-test-harness.js"></script>'}));
+ await page.route('**/api/plot/v1/**',route=>{
+  const path=new URL(route.request().url()).pathname;
+  return route.fulfill({json:path.endsWith('/account')?{wallet,balance:'1000',readStatus:'finalized',positions}:path.endsWith('/markets')?{markets}:{packages:[]}});
+ });
+ await page.goto(`/plot-test-harness?wallet=${wallet}`);
+ await page.getByRole('button',{name:'My bets',exact:true}).click();
+ await expect(page.locator('.phone-bets').getByRole('heading')).toHaveText(['Newest round','Middle round','Oldest round']);
+ await page.getByRole('button',{name:'Active',exact:true}).click();
+ await expect(page.locator('.phone-feed h2')).toHaveText(['Oldest round','Newest round','Middle round']);
+ await page.getByRole('button',{name:'My bets',exact:true}).click();
+ await expect(page.locator('.phone-bets').getByRole('heading')).toHaveText(['Newest round','Middle round','Oldest round']);
+});

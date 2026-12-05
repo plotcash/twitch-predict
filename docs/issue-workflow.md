@@ -3,13 +3,13 @@
 Un problema se convierte en uno o más issues; cada issue lo resuelve un agente en instabox hasta dejar una PR probada; vos la probás, das el OK y se mergea y despliega sola.
 
 ```text
-Claude (skill plan-issues) ── chico ──► se hace en la sesión
+Claude (skill rstack:plan-issues) ── chico ──► se hace en la sesión
         │ grande
         ▼
 Issues: agent:ready + complexity:*
         │  dispatcher en instabox, cada minuto, hasta 2 a la vez
         ▼
-Thread de T3 Code con su worktree (skill issue-worker)
+Thread de T3 Code con su worktree (skill rstack:issue-worker)
   research → diseño → specs → implementación → review → tests ─┐
                  │ preguntas: agent:question        ▲── loop ───┘
                  ▼
@@ -33,33 +33,38 @@ Release (Actions): imágenes en GHCR ──► la VM las baja y despliega ──
 | `agent:failed` | agente o dispatcher | No pudo terminar. Para reintentar: sacalo y poné `agent:ready` |
 | `merge:ok` | vos, o el agente después de tu OK | Entra a la cola de merge. Un commit nuevo lo saca |
 
-`github-actions` te menciona en el issue en `question`, `review` y `failed`, así te llega la notificación de GitHub. Los labels se crean con `scripts/factory/labels.sh`.
+`github-actions` te menciona en el issue en `question`, `review` y `failed`, así te llega la notificación de GitHub. `issue-factory add` crea los labels de complejidad y de estado; `merge:ok` es propio de este repo (`gh label create merge:ok --color 0e8a16`).
 
 ## Piezas
 
 | Pieza | Dónde |
 |---|---|
-| Dimensionar y crear issues | `.claude/skills/plan-issues` |
-| Etapas, modelos por etapa y loop | `.claude/skills/issue-worker`, `.claude/agents/factory-*.md` |
-| Research y diseño (HumanLayer) | `.claude/skills/rpi-research-design` |
+| Dimensionar y crear issues | `rstack:plan-issues` |
+| Etapas y loop | `rstack:issue-worker`, subagentes `rstack:factory-*` |
+| Research y diseño (HumanLayer) | `rstack:rpi-research-design` |
+| Lo propio de este repo (comandos, modelos, merge) | [Perfil rstack](#perfil-rstack), abajo |
 | Artefactos de cada issue | `.humanlayer/tasks/issue-<N>-<slug>/` |
-| Dispatcher | `scripts/factory/` |
+| Dispatcher | `issue-factory`, en [`ram4-dev/pstack` → `rstack/factory`](https://github.com/ram4-dev/pstack/tree/main/rstack/factory) |
+| Lo que el repo necesita de la máquina de los agentes | `.rstack/machine-setup.sh` |
 | CI, cola, release y avisos | `.github/workflows/` |
 | Despliegue en la VM | `deploy/` |
 
-Cada subagente arranca con contexto vacío y recibe rutas, no conversación. Las specs en archivos son la fuente de verdad, y con `07-progreso.md` un thread cortado se retoma.
+Las skills y los subagentes vienen del plugin rstack (`claude plugin install rstack@cursor-plugins`, del marketplace `ram4-dev/pstack`). Cada subagente arranca con contexto vacío y recibe rutas, no conversación. Las specs en archivos son la fuente de verdad, y con `07-progreso.md` un thread cortado se retoma.
 
 ## Dispatcher (instabox)
 
+El dispatcher es `issue-factory` de rstack: sirve para cualquier repo y cualquier VM. Su README explica la instalación y la config. En instabox:
+
 ```sh
-bash scripts/factory/install.sh                        # instalar o actualizar
+git -C ~/pstack pull && node ~/pstack/rstack/factory/issue-factory.mjs install   # instalar o actualizar
+node ~/.local/share/issue-factory/issue-factory.mjs add plotcash/twitch-predict --path /data/home/projects/twitch-predict --max 2
 systemctl --user enable --now issue-factory.timer      # arrancar
 systemctl --user disable --now issue-factory.timer     # pausar
 journalctl --user -u issue-factory -f                  # ver qué hace
-DRY_RUN=1 node ~/.local/share/issue-factory/dispatch.mjs
+DRY_RUN=1 node ~/.local/share/issue-factory/issue-factory.mjs run
 ```
 
-- Solo toma issues escritos por `ram4-dev` (`FACTORY_OWNER`). El repo es público, pero solo quien tiene escritura puede poner labels.
+- Solo toma issues escritos por `ram4-dev` (el `owner` del repo en la config). El repo es público, pero solo quien tiene escritura puede poner labels.
 - Si un thread se corta, lo continúa hasta 3 veces y después marca `agent:failed`.
 - Al cerrarse el issue borra el worktree, salvo que tenga cambios sin commitear.
 - Los E2E usan el puerto fijo 1358: `scripts/with-postgres.sh` hace que dos agentes esperen su turno.
@@ -86,3 +91,24 @@ Las migraciones no se deshacen: tienen que funcionar con el código anterior. Va
 Instalar en la VM (root): copiar `plot-deploy.sh` a `/usr/local/bin/` y las unidades a `/etc/systemd/system/`, probar con `plot-deploy.sh --check`, y después `systemctl enable --now plot-deploy.timer`. Por último, `gh variable set PLOT_AUTO_DEPLOY --body true` para que el release espere y avise en la PR.
 
 Para volver atrás: revertí la PR. Si es urgente, pausá el timer y levantá la imagen anterior, que queda en la VM.
+
+## Perfil rstack
+
+Lo que las skills de rstack leen de este repo. Las claves están en `rstack/skills/issue-worker/perfil.md`.
+
+| Clave | Valor |
+|---|---|
+| dueño | `ram4-dev` |
+| labels | listo `agent:ready` · trabajando `agent:running` · pregunta `agent:question` · review `agent:review` · falló `agent:failed` |
+| complejidad | `complexity:low` (un módulo, patrón existente, sin decisiones): Sonnet 5.5 medium · `complexity:medium` (varios archivos o capas, alguna decisión): Sonnet 5.5 high · `complexity:high` (dinero, concurrencia, seguridad, on-chain, migraciones delicadas o arquitectura nueva): Opus 5.5 high |
+| modelos por etapa | Research: haiku / sonnet / sonnet · Diseño y specs: sonnet / opus / opus · Implementación: sonnet / sonnet / opus · Review: opus siempre · Tests: sonnet siempre (low / medium / high) |
+| preparar | `npm ci` |
+| verificar | `npm run typecheck && npm run lint && npm run build` · unitarios: `bash scripts/with-postgres.sh npm test` (un archivo: `bash scripts/with-postgres.sh npx tsx --test <archivo>`) · E2E: `INSTABOX_HEADLESS=1 bash scripts/with-postgres.sh npx playwright test`, en `tests/*.e2e.ts` |
+| UI | Primero 360 px y también 320 px; leer `AGENTS.md`, `DESIGN.md` y `.agents/skills/responsive-design/SKILL.md`; capturas en `test-results/issue/` |
+| probar la PR | `npm run try-pr -- <PR>` más los pasos en pantalla. La PR lista los **pasos manuales de despliegue** (variables nuevas, programa on-chain) o "ninguno" |
+| merge | Solo con el OK de `ram4-dev` en el thread después de ver la PR: `gh pr edit <PR> --add-label merge:ok`. La merge queue la prueba sobre `main`, mergea y despliega en plot.cash. Si sale de la cola, arreglar la causa y pedir el OK de nuevo |
+| checks a ignorar | `Vercel`, si aparece (cuenta bloqueada) |
+| prohibido | `npm run test:live` (gasta fondos de devnet) · pushear cambios en `.github/workflows/` (la máquina de los agentes no puede: es un bloqueo) · producción y secretos |
+| riesgo alto | Dinero, permisos, seguridad, contrato on-chain y migraciones (tienen que funcionar con el código anterior) |
+
+El repo es público: los issues no llevan secretos, datos de usuarios, IPs ni detalles explotables de una vulnerabilidad abierta. Un problema de seguridad explotable se resuelve en la sesión, no en un issue.

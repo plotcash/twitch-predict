@@ -14,7 +14,7 @@ En una resolución, distinguir siempre el resultado ganador y el perdedor del re
 
 ## Workflow por issues
 
-`docs/issue-workflow.md` describe el flujo completo. Para una feature o bug nuevo, dimensionalo con la skill `plan-issues`; un issue se resuelve con `issue-worker`.
+`docs/issue-workflow.md` describe el flujo completo. Para una feature o bug nuevo, dimensionalo con la skill `rstack:plan-issues`; un issue se resuelve con `rstack:issue-worker`. Las dos vienen del plugin rstack (`ram4-dev/pstack`) y leen la sección "Perfil rstack" de esa guía.
 
 - `merge:ok` mergea y despliega en plot.cash. Ponelo solo con el OK explícito del usuario para esa PR.
 - Todo merge a `main` puede llegar solo a producción: las migraciones tienen que funcionar con el código anterior.

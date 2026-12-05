@@ -148,11 +148,17 @@ export function createByteUsdcProvider(d:{database:Database;key:string;runtime:B
      - anulado: `payout=stake` y `claimed` = todas las `bet` cerradas;
      - resuelto y perdido: `payout='0'` y `claimed=true`;
      - resuelto y ganado: `payout` = suma observada si todas las `bet` están cerradas; si no, `null` y `claimed=false`.
-  7. `readStatus='confirming'` si hay alguna intención `submitted`; si no, `finalized`.
+  7. `readStatus='confirming'` si hay alguna intención `submitted`, o si la posición de algún mercado con apuestas de la wallet no se pudo leer; si no, `finalized`.
+     - Los mercados candidatos son los de Plot con `provider_market_id` que estaban abiertos (`created_at`/`closes_at`, con margen de reloj) cuando se preparó alguna de esas apuestas; solo esos se consultan a Byte.
+     - Cada mercado se lee por separado. Cada apuesta pertenece a la cuenta on-chain de su mercado (`accounts[0]`): se juntan las cuentas de los mercados leídos bien y, si alguna cuenta con apuestas queda sin cubrir, `confirming`.
+     - Si falla la lectura de un mercado candidato donde la wallet no apostó (otro mercado abierto en la misma ventana), no cambia `readStatus`.
 - `invoke(action,actor,input)`: `requireWallet` como en solana-provider; streamer → 403.
   - `intent.prepare`: usa el mismo zod `place_prediction` que solana-provider, `recoverIntentOwner(sponsorPool,'plot_managed_intents',…)` y `managed.prepare`. `claim` responde 404.
   - `intent.get` / `intent.recover` / `intent.reconcile`: los de `ManagedIntents`.
-  - `intent.submit`: `managed.submit(user,id,signature)`. Si confirma, llama a `partner.chainSync(pm,wallet)` (best effort).
+  - `intent.submit`:
+    1. Si la intención quedó abandonada (`abandoned()`), responde `{signature:null,status:'failed'}`. `abandoned()` marca `failed` una intención `prepared` sin firma y vencida cuya cuenta `bet` no tiene ninguna tx exitosa; ignora las firmas con `err`.
+    2. Si la tx de la firma aterrizó con `meta.err`, lleva exactamente la instrucción de la intención (misma verificación que una apuesta exitosa: firmada por la wallet, dentro de la ventana de la intención) y la cuenta `bet` no tiene ninguna tx exitosa, la intención pasa a `failed` con esa firma y responde `{signature,status:'failed'}`.
+    3. Si no, `managed.submit(user,id,signature)` y después `partner.chainSync(pm,wallet)` (best effort).
   - `intent.broadcast` (CA-14): body `{transaction}` en base64 de hasta 2000 caracteres.
     1. `Transaction.from` con `verifySignatures()` y `feePayer===wallet`.
     2. Exactamente 1 instrucción, igual (programa, cuentas y data) a la de la intención `prepared` y no vencida.

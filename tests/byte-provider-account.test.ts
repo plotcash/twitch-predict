@@ -258,6 +258,30 @@ test('account reads only markets open when the wallet bet, and retries a failing
   assert.deepEqual(back.positions.map(p=>[p.marketId,p.stake]),[['b1:live','500000']]);
 }));
 
+test('account stays final when Byte fails only for markets without bets of the wallet',sqlOptions,()=>withDatabase(async database=>{
+  const failing=new Map<string,number>();
+  const h=await harness(database,{},{wrapFetch:inner=>(async(input:string|URL|Request,init?:RequestInit)=>{
+    const pm=/^\/api\/partner\/markets\/([^/]+)$/.exec(new URL(String(input)).pathname)?.[1];
+    const status=pm&&(init?.method??'GET')==='GET'?failing.get(pm):undefined;
+    if(status)return new Response('{"error":"unavailable"}',{status});
+    return inner(input,init);
+  }) as typeof fetch});
+  // Other markets open in the same window are candidates, but the wallet bet only in A.
+  const a=await h.market('a'),gone=await h.market('gone'),down=await h.market('down');
+  const markets=['a','gone','down'].map(prediction=>({broadcaster:'b1',prediction}));
+  const bettor=Keypair.generate(),wallet=bettor.publicKey.toBase58();
+  await h.bet(bettor,a.chain.market,1,500_000n,0n);
+  failing.set(gone.id,404);failing.set(down.id,503);h.later();
+  const account=await h.provider.account(wallet,markets);
+  assert.deepEqual(account.positions.map(p=>[p.marketId,p.stake]),[['b1:a','500000']]);
+  assert.equal(account.readStatus,'finalized','a market without bets of this wallet does not block betting');
+
+  failing.set(a.id,404);h.clock.now+=30_000;
+  const unread=await h.provider.account(wallet,markets);
+  assert.deepEqual(unread.positions,[]);
+  assert.equal(unread.readStatus,'confirming','the bets of the failing market are not reported as gone');
+}));
+
 test('readMarkets lists a market of an unregistered provider without chain data',sqlOptions,()=>withDatabase(async database=>{
   await database.query(`INSERT INTO plot_private.plot_twitch_markets(namespace,broadcaster,prediction,wallet,outcomes,closes_at,timeout_at,provider_id)
     VALUES($1,'b1','ghost','streamer','["0","1"]',now()+interval '1 hour',now()+interval '2 hours','retired-provider')`,[database.namespace]);

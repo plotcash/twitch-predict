@@ -243,15 +243,13 @@ export function createByteUsdcProvider(d:{database:Database;key:string;runtime:B
       // Each market is read on its own: one Byte does not answer for hides nothing else.
       const read=await Promise.allSettled(targets.map(async m=>{
         const account=await chainOf(m.pm);
-        return byMarket.has(account)?fromByte(m.pm,()=>position(m.broadcaster,m.prediction,byMarket)):null;
+        return {account,position:byMarket.has(account)?await fromByte(m.pm,()=>position(m.broadcaster,m.prediction,byMarket)):null};
       }));
-      const positions=read.flatMap(entry=>entry.status==='fulfilled'&&entry.value?[entry.value]:[]);
-      // A failed read of a market that holds (or may hold) these bets leaves the account incomplete, not final: its bets are not gone.
-      const unread=read.some((entry,i)=>{
-        if(entry.status==='fulfilled')return false;
-        const account=chainMarkets.get(targets[i].pm);
-        return account===undefined||byMarket.has(account);
-      });
+      const positions=read.flatMap(entry=>entry.status==='fulfilled'&&entry.value.position?[entry.value.position]:[]);
+      // Bets whose market was not read leave the account incomplete, not final: they are not gone.
+      // A failed read of a market without these bets does not.
+      const covered=new Set(read.flatMap(entry=>entry.status==='fulfilled'?[entry.value.account]:[]));
+      const unread=[...byMarket.keys()].some(account=>!covered.has(account));
       const readStatus=confirming||unread?'confirming' as const:'finalized' as const;
       return {wallet,balance:balance.toString(),readStatus,positions};
     },

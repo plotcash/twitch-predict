@@ -26,6 +26,12 @@ export const MINT_DECIMALS:Record<string,number>={[USDC_DEVNET]:6};
 /** Statuses in which Crossmint never put the transaction on chain (or it moved no funds). */
 const UNSENT=new Set(['awaiting-approval','cancelled','failed']);
 const unsentMessage=(error:unknown)=>error instanceof Error&&error.name==='AuthRejectedError'?'You canceled the confirmation. Nothing was sent; you can try again.':'The confirmation did not finish. Nothing was sent; you can try again.';
+const EXPIRED_BEFORE_SEND='The transaction expired before it could be sent. Nothing was charged; you can try again.';
+/** Crossmint rejects a transaction whose blockhash expired, e.g. while the user typed the device code.
+ *  Signer-session and JWT expiries mention "session" and are not fixed by a new blockhash. */
+const expiredBlockhash=(error:unknown)=>error instanceof Error&&/expired/i.test(error.message)&&!/session/i.test(error.message);
+const notPrepared=(error:unknown)=>new NotSubmittedError(expiredBlockhash(error)?EXPIRED_BEFORE_SEND
+  :error instanceof Error&&error.message?`Could not prepare the operation: ${error.message}`:'Could not prepare the operation.');
 
 const ata=(owner:PublicKey,mint:PublicKey)=>PublicKey.findProgramAddressSync([owner.toBuffer(),TOKEN_PROGRAM.toBuffer(),mint.toBuffer()],ATA_PROGRAM)[0];
 const units=(value:string)=>{if(!/^[1-9][0-9]{0,19}$/.test(value))throw new Error('Invalid amount.');const amount=BigInt(value);if(amount>0xffffffffffffffffn)throw new Error('Invalid amount.');return amount;};
@@ -68,14 +74,18 @@ export function crossmintWallet(wallet:CrossmintSolanaWallet,options:{blockhash:
   const status=async(id:string)=>{const tx=await wallet.transaction(id);return {status:tx?.status??'',hash:tx?.onChain?.txId??tx?.onChain?.txHash};};
   const send=async(instructions:TransactionInstruction[],onPrepared?:PreparedHook)=>{
     // Preparing never executes anything: any failure here is safely "not submitted".
-    const recentBlockhash=await blockhash().catch((error:unknown)=>{throw new NotSubmittedError(error instanceof Error&&error.message?error.message:'Could not prepare the operation.');});
-    const message=new TransactionMessage({payerKey:owner,recentBlockhash,instructions}).compileToV0Message();
-    const prepared=await wallet.sendTransaction({serializedTransaction:bs58.encode(new VersionedTransaction(message).serialize()),options:{prepareOnly:true}})
-      .catch((error:unknown)=>{
-        // Crossmint reports a previous, expired operation of this wallet here; a new attempt is safe.
-        if(error instanceof Error&&/expired/i.test(error.message))throw new NotSubmittedError('A previous wallet operation expired. Nothing was sent: tap Retry payment.');
-        throw new NotSubmittedError(error instanceof Error&&error.message?`Could not prepare the operation: ${error.message}`:'Could not prepare the operation.');
-      });
+    const prepare=async(hash:()=>Promise<string>)=>{
+      const recentBlockhash=await hash().catch((error:unknown)=>{throw new NotSubmittedError(error instanceof Error&&error.message?error.message:'Could not prepare the operation.');});
+      const message=new TransactionMessage({payerKey:owner,recentBlockhash,instructions}).compileToV0Message();
+      return wallet.sendTransaction({serializedTransaction:bs58.encode(new VersionedTransaction(message).serialize()),options:{prepareOnly:true}});
+    };
+    const prepared=await prepare(blockhash).catch((error:unknown)=>{
+      if(error instanceof NotSubmittedError)throw error;
+      if(!expiredBlockhash(error))throw notPrepared(error);
+      // A new device asks for a code before Crossmint creates the transaction, and the blockhash can expire
+      // meanwhile. Nothing exists yet and the signer is ready now: one more try with a newly fetched blockhash.
+      return prepare(options.blockhash).catch((retry:unknown)=>{throw retry instanceof NotSubmittedError?retry:notPrepared(retry);});
+    });
     await onPrepared?.(prepared.transactionId);
     try{
       const approved=await wallet.approve({transactionId:prepared.transactionId});

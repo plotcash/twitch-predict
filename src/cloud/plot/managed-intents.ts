@@ -72,8 +72,12 @@ export function verifyManagedIntent(tx:VersionedTransactionResponse|null,expecte
   }
 }
 
+/**
+ * `rentScope` names the rent top-up a prepare may reuse: by default one per wallet and market (PLOT's position, shared
+ * with /warm); a provider whose bets each open their own account (Byte's `bet`) scopes it per bet instead.
+ */
 export class ManagedIntents {
-  constructor(private readonly pool:Pool,private readonly build:SponsorDependencies['build'],private readonly connection:Connection,private readonly program:PublicKey,private readonly lifetimeMs=5*60_000,private readonly rentFunding?:ManagedRentFunding,private readonly recover?:ManagedIntentRecovery){}
+  constructor(private readonly pool:Pool,private readonly build:SponsorDependencies['build'],private readonly connection:Connection,private readonly program:PublicKey,private readonly lifetimeMs=5*60_000,private readonly rentFunding?:ManagedRentFunding,private readonly recover?:ManagedIntentRecovery,private readonly rentScope:(parameters:unknown)=>string=marketIdentity){}
   async prepare(request:ManagedIntentRequest):Promise<ManagedIntent>{
     if(!request.userId||request.userId.length>256||!request.idempotencyKey||request.idempotencyKey.length>128)throw new Error('Invalid request');
     const wallet=new PublicKey(request.wallet).toBase58();
@@ -87,7 +91,7 @@ export class ManagedIntents {
     if(!instruction.programId.equals(this.program))throw new Error('Program not allowed');
     const accounts=instruction.keys.map(key=>({pubkey:key.pubkey.toBase58(),isSigner:key.isSigner,isWritable:key.isWritable}));
     if(!accounts.some(account=>account.pubkey===wallet&&account.isSigner))throw new Error('Wallet is not a signer');
-    if(request.operation==='place_prediction'&&built.newAccounts>0)await this.fundRent(request.userId,wallet,marketIdentity(request.parameters),built.rentLamports);
+    if(request.operation==='place_prediction'&&built.newAccounts>0)await this.fundRent(request.userId,wallet,this.rentScope(request.parameters),built.rentLamports);
     const data=instruction.data.toString('base64'),id=randomUUID();
     const row=await this.pool.query(`INSERT INTO plot_managed_intents(id,user_id,idempotency_key,request_hash,wallet,operation,program_id,instruction,accounts,created_at,expires_at,status)
       VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,now(),now()+($10 * interval '1 millisecond'),'prepared') RETURNING *`,

@@ -35,6 +35,7 @@ export function providerRouter(providers:MarketProviders,database:Database,accou
  router.get('/markets',async(req,res)=>{try{const filter=z.string().regex(/^\d{1,40}$/).optional().parse(req.query.plotBroadcaster);res.json({markets:await cachedMarkets(filter)});}catch(error){res.status(error instanceof z.ZodError?400:503).json({error:'Markets unavailable'});}});
  router.post('/markets',async(req,res)=>{try{const user=await actor(req);if(!user.isStreamer)throw new Error('Streamer permission required');const body=z.object({broadcaster:z.string(),prediction:z.string(),outcomes:z.array(z.string()),closesAt:z.string(),timeoutAt:z.string(),title:z.string().optional(),labels:z.record(z.string(),z.string()).optional()}).strict().parse(req.body);await projection.register(user,body);res.status(201).json({status:'registered'});}catch{res.status(403).json({error:'Market not registered'});}});
  const marketParams=z.object({broadcaster:z.string().min(1).max(128),prediction:z.string().min(1).max(128)});
+ const providerId=z.string().regex(/^[a-z0-9-]{1,64}$/);
  const respondError=(res:import('express').Response,error:unknown)=>{
   res.status(error instanceof SessionError?401:error instanceof ProviderError?error.status:error instanceof z.ZodError?400:409).json({error:error instanceof ProviderError?error.message:'Operation pending verification or unavailable',...(error instanceof ProviderError?{code:error.code}:{})});
  };
@@ -43,7 +44,8 @@ export function providerRouter(providers:MarketProviders,database:Database,accou
    if(user.isStreamer&&['intent.prepare','action.prepare'].includes(action)&&req.body?.operation!=='claim')throw new ProviderError('Streamer accounts cannot bet',403);
    const market=req.params.prediction===undefined?undefined:marketParams.parse(req.params);
    const legacyPlotAction=action.startsWith('intent.')||action.startsWith('order.')||action.startsWith('payment.');
-   const target=market?(await providers.forMarket(database,market.broadcaster,market.prediction)).provider:
+   const target=req.params.providerId!==undefined?providers.get(providerId.parse(req.params.providerId)):
+    market?(await providers.forMarket(database,market.broadcaster,market.prediction)).provider:
     legacyPlotAction?(providers.plot??provider):provider;
    res.json(await target.invoke(action,user,{...options,market,id:typeof req.params.id==='string'?req.params.id:undefined,key:req.get('Idempotency-Key'),body:req.body??{}}));
   }catch(error){respondError(res,error);}
@@ -67,6 +69,14 @@ export function providerRouter(providers:MarketProviders,database:Database,accou
   router.post(`${prefix}/:id/reconcile`,invoke('intent.reconcile',{managed}));
   router.post(`${prefix}/:id/recover`,invoke('intent.recover',{managed}));
  }
+ // Managed intents of a given provider (Byte bets); the legacy routes above stay on PLOT.
+ const providerIntents='/providers/:providerId/managed-intents';
+ router.post(providerIntents,invoke('intent.prepare',{managed:true}));
+ router.get(`${providerIntents}/:id`,invoke('intent.get',{managed:true}));
+ router.post(`${providerIntents}/:id/submit`,invoke('intent.submit',{managed:true}));
+ router.post(`${providerIntents}/:id/reconcile`,invoke('intent.reconcile',{managed:true}));
+ router.post(`${providerIntents}/:id/recover`,invoke('intent.recover',{managed:true}));
+ router.post(`${providerIntents}/:id/broadcast`,invoke('intent.broadcast',{managed:true}));
  router.post('/purchases',invoke('purchase.start'));
  router.get('/purchases/:id',invoke('purchase.get'));
  router.post('/actions',invoke('action.prepare'));

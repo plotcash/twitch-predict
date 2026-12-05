@@ -77,7 +77,7 @@ test('createByteUsdcProvider requires devnet and makes no network call to constr
   assert.deepEqual(provider.config,{id:'byte-usdc-devnet',network:'devnet',asset:{id:BYTE_USDC_MINT,symbol:'USDC',decimals:6},execution:'solana',program:BYTE_PROGRAM,mint:BYTE_USDC_MINT});
   assert.ok(!JSON.stringify(provider.config).includes(fixture.key));
   assert.deepEqual(provider.packages(),{offers:[]});
-  await assert.rejects(provider.invoke('intent.prepare',{id:'u',wallet:'w',twitch:null,isStreamer:false},{body:{}}),(error:Error&{status?:number})=>error.status===404);
+  await assert.rejects(provider.invoke('order.create',{id:'u',wallet:'w',twitch:null,isStreamer:false},{body:{}}),(error:Error&{status?:number})=>error.status===404);
   assert.throws(()=>provider.managedWalletConfig(),(error:Error&{status?:number})=>error.status===404);
   await assert.rejects(provider.onramp('w',{package:'plot-1000',receiptEmail:'a@example.com'}),(error:Error&{status?:number})=>error.status===404);
   await provider.close();

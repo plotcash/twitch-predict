@@ -1,3 +1,4 @@
+import {LoadingState} from './components/list-state.js';
 import {plotAsset} from '../markets/amount.js';
 import type {Asset,PurchaseOffer} from '../markets/provider.js';
 import {useMarketProvider} from './use-market-provider.js';
@@ -206,7 +207,7 @@ export function PlotPurchaseExperience({managed,checkout,asset=plotAsset}:{manag
 export function PlotFundingPanel({wallet}:{wallet:string|null}){
  const managed=useManagedWallet();
  const {config,error}=useMarketProvider();
- if (!config) return <p role={error?'alert':'status'}>{error?'Purchases are unavailable.':'Loading purchase options…'}</p>;
+ if (!config) return error?<p role="alert">Purchases are unavailable.</p>:<LoadingState>Loading purchase options…</LoadingState>;
  if (config.execution!=='solana') return <ProviderPurchasePanel key={JSON.stringify([config.id,config.asset.id,wallet])} config={config} wallet={wallet}/>;
  return <PlotPurchaseExperience asset={config.asset} managed={{ready:managed.status==='ready',wallet:managed.address,email:managed.email,client:managed.client}} checkout={order=>managed.checkout?.(order)??null}/>;
 }

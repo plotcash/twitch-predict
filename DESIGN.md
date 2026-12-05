@@ -164,7 +164,11 @@ Header de vidrio con wordmark y saldo (`9,750 pts`); pestañas "My bets / My pro
 
 ### Estados de lista (`LoadingState`, `EmptyState`, `ErrorState` en `components/list-state.tsx`)
 
-- **Cargando:** `Loader2` girando + "Loading…" (`role="status"`).
+- **Cargando una lista de mercados o apuestas:** `MarketSkeletons`, dos tarjetas con la forma de las reales y el texto "Loading markets…" en la primera.
+- **Cargando otra pantalla:** `LoadingState`, `Loader2` girando + "Loading…" (`role="status"`), centrado.
+- **En curso dentro de una pantalla usable:** `BusyNote`, una línea con `Loader2` de 14 px ("Confirming your bet…").
+- **Movimiento:** siempre `ease-in-out` (giro 1–1,1 s, pulso de 900 ms, entrada de las tarjetas 280 ms). Con `prefers-reduced-motion` quedan la forma y el texto, quietos.
+- "Vacío" solo aparece después de la primera respuesta del servidor, nunca mientras carga.
 - **Vacío:** icono de 24 px + una frase + acción si corresponde (`.phone-empty`).
 - **Error:** caja `.phone-error` con mensaje y "Retry" (`role="alert"`).
 

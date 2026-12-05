@@ -33,7 +33,7 @@ export function ManagedLoginButton({onSession,busy=false}:{onSession:(session:Ma
   if(!managed.enabled)return managed.status==='loading'?null:<p role="status">Google and email sign-in is not available right now.</p>;
   const pending=working||['logging-in','creating-wallet'].includes(managed.status)&&wanted;
   return <div className="managed-login">
-    <Button type="button" variant="secondary" disabled={busy||pending||managed.status==='loading'} onClick={()=>{setWanted(true);done.current='';setError('');if(managed.status==='logged-out'||managed.status==='error')managed.login();}}>
+    <Button type="button" variant="secondary" loading={pending} disabled={busy||managed.status==='loading'} onClick={()=>{setWanted(true);done.current='';setError('');if(managed.status==='logged-out'||managed.status==='error')managed.login();}}>
       {working?'Verifying…':pending?label[managed.status]??'Signing in…':'Continue with Google or email'}
     </Button>
     {managed.error&&wanted&&<p role="alert" className="auth-error">{managed.error}</p>}

@@ -2,7 +2,7 @@ import {useCallback,useEffect,useRef,useState} from 'react';
 import {MarketComposer} from './proposals-ui.js';
 import {Button} from './components/button.js';
 import {MarketHead} from './components/market-head.js';
-import {ErrorState} from './components/list-state.js';
+import {BusyNote,ErrorState,MarketSkeletons} from './components/list-state.js';
 import {PhoneGlass} from './components/phone-glass.js';
 import {Trophy,X} from 'lucide-react';
 import {formatPlot} from '../plot/ui-bridge.js';
@@ -31,7 +31,7 @@ function ManagedMarket({market:m,channel,busy,winner,onWinner,onAction,readOnly}
  return <PhoneGlass className="phone-market phone-manager-chain-market" data-stage={stage.badge}><article aria-label={`${title}: ${stage.badge}`}>
   <MarketHead channel={channel} status={stage.badge} avatar={false}/>
   <h2>{title}</h2>
-  <p className="phone-manager-stage" role={stage.pending?'status':undefined}>{!canManage&&m.chainStatus==='locked'&&m.twitchStatus==='locked'?'Bets closed.':stage.note}</p>
+  {stage.pending?<BusyNote className="phone-manager-stage">{stage.note}</BusyNote>:<p className="phone-manager-stage">{!canManage&&m.chainStatus==='locked'&&m.twitchStatus==='locked'?'Bets closed.':stage.note}</p>}
   <div className="phone-manager-chain-options" role={choosing?'radiogroup':'list'} aria-label={choosing?'Pick the winning result':settled?'Market result':'Market options'}>{m.options.map(o=>{
    const label=o.label??o.id,stake=o.stake===null?null:`${formatPlot(o.stake)} PLOT`;
    if(choosing)return <label key={o.id} className="phone-manager-chain-option"><input type="radio" name={m.id} value={o.id} checked={winner===o.id} onChange={()=>onWinner(o.id)}/><span>{label}</span>{stake&&<small>{stake}</small>}</label>;
@@ -50,7 +50,7 @@ function ManagedMarket({market:m,channel,busy,winner,onWinner,onAction,readOnly}
  </article></PhoneGlass>;
 }
 export function PlotStreamerManager({broadcaster,channel,readOnly=false}:{broadcaster:string;channel:string;readOnly?:boolean}){
- const [markets,setMarkets]=useState<Market[]>([]),[error,setError]=useState(''),[loadError,setLoadError]=useState(''),[busy,setBusy]=useState(false),[composing,setComposing]=useState(false),[winner,setWinner]=useState<Record<string,string>>({});
+ const [markets,setMarkets]=useState<Market[]>([]),[loaded,setLoaded]=useState(false),[error,setError]=useState(''),[loadError,setLoadError]=useState(''),[busy,setBusy]=useState(false),[composing,setComposing]=useState(false),[winner,setWinner]=useState<Record<string,string>>({});
  const intent=useRef(new Map<string,string>()),sequence=useRef(0);
  const load=useCallback(async()=>{
   const requestId=++sequence.current;
@@ -58,7 +58,7 @@ export function PlotStreamerManager({broadcaster,channel,readOnly=false}:{broadc
    const data=await request<{markets:Market[]}>(`/api/plot/v1/markets?plotBroadcaster=${encodeURIComponent(broadcaster)}`);
    if(requestId!==sequence.current)return;
    setMarkets(data.markets.filter(m=>m.broadcasterId===broadcaster&&m.predictionId.startsWith('plot-')));
-   setLoadError('');
+   setLoaded(true);setLoadError('');
   }catch(e){if(requestId===sequence.current)setLoadError((e as Error).message);}
  },[broadcaster]);
  // Refresh faster while an action is on its way to the chain, so the result shows up as soon as it lands.
@@ -68,6 +68,6 @@ export function PlotStreamerManager({broadcaster,channel,readOnly=false}:{broadc
  return <section className="phone-manager" aria-label={readOnly?'Channel market history':'Streamer console'}><header className="phone-manager-heading"><div><h2>{readOnly?'Market history':'Your channel'}</h2><p>@{channel}</p></div>{!readOnly&&<Button type="button" aria-expanded={composing} aria-controls="plot-market-composer" onClick={()=>setComposing(!composing)}>{composing?'Close form':'Create market'}</Button>}</header>
   {!readOnly&&composing&&<section id="plot-market-composer" className="phone-manager-panel"><MarketComposer mode="create" channelLabel={`@${channel}`} onSubmit={async input=>{const key=JSON.stringify(input);if(!intent.current.has(key))intent.current.set(key,crypto.randomUUID());const result=await request<{id?:string}>('/api/plot/manage/create',{...input,intentId:intent.current.get(key)});intent.current.delete(key);setComposing(false);void load();return result;}}/></section>}
   {(error||loadError)&&<ErrorState>{error||loadError}</ErrorState>}
-  <div className="phone-manager-markets">{markets.map(m=><ManagedMarket key={m.id} market={m} channel={channel} readOnly={readOnly} busy={busy} winner={winner[m.id]} onWinner={id=>setWinner({...winner,[m.id]:id})} onAction={kind=>void action(m,kind)}/>)}{!markets.length&&!loadError&&<p className="phone-manager-empty">No markets on this channel yet.</p>}</div>
+  <div className="phone-manager-markets">{markets.map(m=><ManagedMarket key={m.id} market={m} channel={channel} readOnly={readOnly} busy={busy} winner={winner[m.id]} onWinner={id=>setWinner({...winner,[m.id]:id})} onAction={kind=>void action(m,kind)}/>)}{!loaded&&!loadError&&<MarketSkeletons/>}{loaded&&!markets.length&&!loadError&&<p className="phone-manager-empty">No markets on this channel yet.</p>}</div>
  </section>;
 }

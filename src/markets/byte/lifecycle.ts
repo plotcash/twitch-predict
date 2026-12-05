@@ -4,13 +4,14 @@ import type {Database} from '../../cloud/database.js';
 import type {ChainMarketState,ReconciledPlotMarketChain} from '../../cloud/plot/twitch.js';
 import {ProviderError} from '../provider.js';
 import {ByteError,type ByteMarket,type BytePartnerClient} from './partner-client.js';
+import type {BytePayout} from './payout.js';
 import {BYTE_PROGRAM,BYTE_PROVIDER_ID,BYTE_TOKEN_PROGRAM,associatedTokenAddress} from './program.js';
 
 export type ByteAlert='create_ambiguous'|'create_mismatch'|'resolve_conflict';
 export type ByteLifecycleDeps={database:Database;partner:BytePartnerClient;
   connection:Pick<Connection,'getAccountInfo'|'getMinimumBalanceForRentExemption'|'getLatestBlockhash'|'sendRawTransaction'|'confirmTransaction'|'getSignaturesForAddress'|'getTransaction'>;
   alert:(event:ByteAlert,m:{broadcaster:string;prediction:string;detail?:string})=>void;now?:()=>number;
-  payout?:(broadcaster:string,prediction:string,o:{single:boolean;canRun:()=>Promise<boolean>})=>Promise<number>};
+  payout?:BytePayout};
 export type ByteBinding={pm:string;market:ByteMarket;outcomes:string[]};
 
 const MIN_WINDOW_SECS=60,MAX_WINDOW_SECS=604_800;

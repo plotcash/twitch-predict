@@ -12,6 +12,7 @@ import type {PlotAccount} from '../plot/plot-account-client.js';
 import {buildBytePlaceBet,bytePlaceBetRequest} from './byte/bet-builder.js';
 import {byteLifecycle,type ByteAlert} from './byte/lifecycle.js';
 import {BytePartnerClient} from './byte/partner-client.js';
+import {bytePayout} from './byte/payout.js';
 import {BYTE_MIN_BET,BYTE_PROGRAM,BYTE_PROVIDER_ID,BYTE_USDC_DECIMALS,BYTE_USDC_MINT,DEVNET_GENESIS,decodePlaceBetToken,type PlaceBet} from './byte/program.js';
 import {ProviderError,type MarketActor,type MarketProvider,type ProviderAction} from './provider.js';
 import {recoverIntentOwner} from './solana-provider.js';
@@ -43,7 +44,9 @@ export function createByteUsdcProvider(d:{database:Database;key:string;runtime:B
     console.error(JSON.stringify({event:`byte_${event}`,broadcaster:m.broadcaster,prediction:m.prediction}));
     if(event==='create_ambiguous')analytics?.fact('market_create_ambiguous',marketFact(m));
   };
-  const lifecycle=byteLifecycle({database,partner,connection,alert,now:d.now});
+  // Fallback claim after Byte's grace period: the sponsor only pays fees; funds go to each bet's bettor.
+  const payout=bytePayout({database,sponsorPool,connection,sponsor:runtime.sponsor,binding:(broadcaster,prediction)=>lifecycle.binding(broadcaster,prediction),now:d.now});
+  const lifecycle=byteLifecycle({database,partner,connection,alert,now:d.now,payout});
   const accounts=new Accounts(database);
   const managed=new ManagedIntents(sponsorPool,buildBytePlaceBet({database,sponsorPool,partner,connection,now:d.now}),connection,new PublicKey(BYTE_PROGRAM),
     undefined,runtime.rentFunding,runtime.managedRecovery,rentScope);

@@ -8,6 +8,6 @@
 | 3 Implementación | hecho | T1–T4 commiteadas (T5 = verificación + PR). |
 | 4 Review | hecho | Sin bloqueantes; 2 menores de tests arreglados. |
 | 5 Tests | hecho | typecheck/lint/build ok; unit 288 pass / 0 fail / 2 skip; Playwright 104 pass / 1 skip. |
-| 7 PR | en curso | merge de origin/main (conflicto en plot-live.live.ts resuelto: plazo 300 s + answerCodePrompt); re-corriendo verificación. |
+| 7 PR | hecho | PR #115. Post-merge: unit 288/0/2; Playwright 103 + 1 flake ajeno (phantom-mobile-deeplink, 25/25 al repetir). |
 
-Próximo paso: verificación post-merge, push y PR.
+Próximo paso: esperar CI y OK del usuario (merge:ok solo con su OK).

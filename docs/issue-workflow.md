@@ -59,18 +59,18 @@ journalctl --user -u issue-factory -f                  # ver qué hace
 DRY_RUN=1 node ~/.local/share/issue-factory/dispatch.mjs
 ```
 
-- Solo toma issues escritos por el dueño del repo. El repo es público, pero nadie más puede poner labels.
+- Solo toma issues escritos por `ram4-dev` (`FACTORY_OWNER`). El repo es público, pero solo quien tiene escritura puede poner labels.
 - Si un thread se corta, lo continúa hasta 3 veces y después marca `agent:failed`.
 - Al cerrarse el issue borra el worktree, salvo que tenga cambios sin commitear.
 - Los E2E usan el puerto fijo 1358: `scripts/with-postgres.sh` hace que dos agentes esperen su turno.
 
 ## Merge y despliegue
 
-La merge queue de GitHub es solo para organizaciones; `merge-queue.yml` hace lo mismo de a una PR por vez. Si falla, saca `merge:ok` y avisa. Las PRs que cambian `.github/workflows/` se mergean a mano, porque GitHub no deja que Actions lo haga.
+`merge-queue.yml` mergea de a una PR por vez y cierra los issues de su `Closes #N`. Si falla, saca `merge:ok` y avisa. Las PRs que cambian `.github/workflows/` se mergean a mano, porque GitHub no deja que Actions lo haga.
 
 Todo lo que entra a `main` se publica, también un merge manual. La VM `apps-prod` corre `deploy/plot-deploy.sh` cada minuto:
 
-1. Baja la versión `production` de GHCR. GitHub no tiene credenciales del servidor.
+1. Baja la versión `production` de `ghcr.io/plotcash/plot-web`, sin login: los paquetes `plot` y `plot-web` tienen que ser públicos. GitHub no tiene credenciales del servidor.
 2. Solo avanza sobre `main`: si lo que corre no es un ancestro, no toca nada.
 3. Si hay migraciones nuevas, hace un backup en `/data/backups/plot-cutover-<sha>`.
 4. Actualiza API y worker, espera que estén sanos y después la web. Si algo falla, vuelve a la versión anterior y no reintenta ese commit.

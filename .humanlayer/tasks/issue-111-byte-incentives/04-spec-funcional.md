@@ -190,7 +190,7 @@ Términos:
 - La sesión de desarrollo no tiene la key de partner ni fondos, así que este criterio lo cierra el operador.
 - Dado el script `scripts/byte-devnet-evidence.ts --incentive` con `PLOT_BYTE_API_KEY`, RPC y wallet de prueba,
 - Cuando el operador lo corre en devnet,
-- Entonces escribe `.humanlayer/tasks/issue-111-byte-incentives/08-evidencia-devnet.md` con: mercado USDC creado, `incentiveTotals` y `incentive-quote` antes, firma del `transferChecked` al escrow, respuesta de la ruta partner (status y cuerpo sin la key), `incentiveTotals` después (incluye el aporte), el reenvío de la misma firma (no duplica), y el destino de los fondos al resolver o anular.
+- Entonces escribe `.humanlayer/tasks/issue-111-byte-incentives/08-evidencia-devnet.md` con: mercado USDC creado, `incentiveTotals` y `incentive-quote` antes, firma del `transferChecked` al escrow, respuesta de la ruta partner (solo el status: no se guardan cuerpos de Byte, 05 §6), `incentiveTotals` después (incluye el aporte), el reenvío de la misma firma (no duplica), y el destino de los fondos al resolver o anular.
 - El script nunca imprime ni escribe la key, y aborta si el génesis no es devnet.
 
 ## Estados vacíos y errores (resumen)

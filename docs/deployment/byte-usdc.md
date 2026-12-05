@@ -59,6 +59,6 @@ Lo completa el operador en `08-evidencia-devnet.md`. La key no aparece en el rep
 
 - [ ] Aporte desde una wallet gestionada y otro desde Phantom en un mercado USDC: firma de la transferencia al escrow.
 - [ ] `incentiveTotals` e `incentive-quote` antes y después del aporte.
-- [ ] Respuesta de la ruta partner `/incentives` (status y cuerpo, sin la key).
+- [ ] Respuesta de la ruta partner `/incentives` (solo el status, sin la key).
 - [ ] Reenvío de la misma firma: no duplica el aporte.
 - [ ] Destino de los fondos al resolver (paga Byte) y al anular (devuelve a quienes aportaron).

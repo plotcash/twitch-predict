@@ -135,7 +135,12 @@ Contexto: el CA pide identificar qué vence "con evidencia en la PR". No tenemos
 **Recommendation: C (A como requisito, B si se puede sin bloquear).** El fix es inocuo si la causa fuera otra (un reintento antes de que exista nada), así que no hace falta frenar el merge. Trade-off: podríamos mergear sin haber visto `TRANSACTION_EXPIRED` en la respuesta real; el riesgo es que el bug siga, no que se cobre dos veces.
 
 ## Resolved Design Questions
-_(vacío)_
+
+### Q1 · Cómo evitar que el blockhash venza durante el código → **A. Reintento único**
+Decidido por el dueño (2026-12-05). Si `sendTransaction(prepareOnly)` rechaza con un error de vencimiento, el adaptador rearma la transacción con un blockhash nuevo (`options.blockhash()`, nunca el prefetch) y llama una sola vez más, antes de `onPrepared`. Solo API pública; seguro porque antes de `onPrepared` no existe transacción. Descartadas: B (autenticar antes, depende de internals `protected` del SDK) y C (A+B, misma dependencia).
+
+### Q2 · Evidencia del vencimiento antes de mergear → **A. Inferida + live luego**
+Decidido por el dueño (2026-12-05). La PR lleva la evidencia de código del SDK, la medición en devnet (`devnet-blockhash-probe.log`: vencido a los ~37 s), el timeline del ticket y los tests unitarios. La suite live adjunta el status y cuerpo de las respuestas de error de Crossmint `…/transactions`, y el primer run con dispositivo nuevo después del merge lo confirma. Descartada: B (reproducir antes en plot.cash; requiere un perfil sin dispositivo y bloquea el merge).
 
 ## Patterns to follow
 

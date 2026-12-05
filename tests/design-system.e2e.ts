@@ -1,4 +1,6 @@
 import {test,expect} from '@playwright/test';
+import {writeFileSync} from 'node:fs';
+import {markReducedMotion,recordReducedMotion,reducedMotionReport} from './fixtures/reduced-motion-probe.js';
 test('catalog uses the shared market, validates input, supports dialog keyboard flow, and never sends a transaction',async({page})=>{
  const mutations:string[]=[];page.on('request',r=>{if(r.method()==='POST')mutations.push(r.url());});
  await page.goto('/components.html');await page.evaluate(()=>document.fonts.ready);
@@ -57,14 +59,22 @@ test('all button variants share a capsule at rest and only soften while hovered'
 
 test('black showcase shares the high resolution wordmark across every family without stickers or small annotations',async({browser})=>{
  const context=await browser.newContext({viewport:{width:728,height:1000},deviceScaleFactor:2});
- try{const page=await context.newPage();await page.goto('/components.html');const wordmark=page.locator('.plot-balloon-wordmark');await expect(wordmark).toHaveAttribute('data-renderer','balloon');
+ try{const page=await context.newPage();await page.addInitScript(recordReducedMotion);await page.goto('/components.html');const wordmark=page.locator('.plot-balloon-wordmark');await expect(wordmark).toHaveAttribute('data-renderer','balloon');
   const resolution=await wordmark.evaluate(el=>{const canvas=el.querySelector('canvas')!,image=el.querySelector('img')!;return {pixels:canvas.width,css:canvas.clientWidth,source:image.naturalWidth};});
   expect(resolution.pixels).toBeGreaterThanOrEqual(resolution.css*2);expect(resolution.source).toBeGreaterThanOrEqual(1792);
   for(const family of ['Botones y campos','Mercados','Estados','Identidad','Selección de Dia']){
    await page.getByRole('button',{name:family,exact:true}).click();await expect(wordmark).toBeVisible();expect(await page.locator('body').evaluate(el=>getComputedStyle(el).backgroundColor)).toBe('rgb(8, 8, 8)');await expect(page.getByText('Mirá esta.',{exact:true})).toHaveCount(0);await expect(page.locator('.dia-market-note,.dia-references')).toHaveCount(0);
   }
   await page.getByRole('button',{name:'Repetir animación',exact:true}).click();await expect(wordmark).toHaveAttribute('data-renderer','balloon');await expect(wordmark.locator('canvas')).toHaveAttribute('data-motion','resting');
-  await page.emulateMedia({reducedMotion:'reduce'});await expect(wordmark).toHaveAttribute('data-renderer','image');await expect(wordmark.locator('canvas')).toBeHidden();await page.getByRole('button',{name:'Repetir animación',exact:true}).click();await expect(wordmark).toHaveAttribute('data-renderer','image');await expect(wordmark.locator('canvas')).toBeHidden();
+  await markReducedMotion(page,'emulateMedia(reduce)');await page.emulateMedia({reducedMotion:'reduce'});
+  // Intermittent in CI only: the wordmark sometimes keeps animating. Record what the page saw, and whether it ever switches.
+  if(!await expect(wordmark).toHaveAttribute('data-renderer','image').then(()=>true,()=>false)){
+   const late=await expect(wordmark).toHaveAttribute('data-renderer','image',{timeout:20_000}).then(()=>true,()=>false);
+   const report=await reducedMotionReport(page),file=test.info().outputPath('reduced-motion-log.json');
+   writeFileSync(file,report);await test.info().attach('reduced-motion-log.json',{path:file,contentType:'application/json'});
+   throw new Error(`The wordmark kept data-renderer="balloon" 5 s after reduced motion was turned on (switched within 25 s: ${late}).\n${report}`);
+  }
+  await expect(wordmark.locator('canvas')).toBeHidden();await page.getByRole('button',{name:'Repetir animación',exact:true}).click();await expect(wordmark).toHaveAttribute('data-renderer','image');await expect(wordmark.locator('canvas')).toBeHidden();
  }finally{await context.close();}
 });
 

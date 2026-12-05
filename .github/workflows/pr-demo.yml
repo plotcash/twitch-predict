@@ -42,13 +42,13 @@ jobs:
           exit "$status"
   leave-queue:
     name: Losing the demo leaves the queue
-    # Entering the queue is gated in labels.yml. This covers an approved PR whose body loses its images or whose
-    # `no-demo` label is removed afterwards. New commits already remove `merge:ok` (labels.yml).
+    # The queue runs this check too. This covers a PR waiting to enter it (auto-merge on) whose body loses its images
+    # or whose `no-demo` label is removed.
     needs: demo
     if: >-
       always() && needs.demo.result == 'failure' && github.event_name == 'pull_request'
       && contains(fromJSON('["edited","unlabeled"]'), github.event.action)
-      && contains(github.event.pull_request.labels.*.name, 'merge:ok')
+      && github.event.pull_request.auto_merge != null
     runs-on: ubuntu-24.04
     permissions: {contents: write, pull-requests: write}
     env:
@@ -62,5 +62,4 @@ jobs:
       - run: |
           gh api graphql -f query='mutation($id: ID!) { disablePullRequestAutoMerge(input: {pullRequestId: $id}) { clientMutationId } }' -f id="$ID" || true
           gh api graphql -f query='mutation($id: ID!) { dequeuePullRequest(input: {id: $id}) { clientMutationId } }' -f id="$ID" || true
-          gh pr edit "$PR" --remove-label merge:ok
-          gh pr comment "$PR" --body "@$NOTIFY sale de la cola de merge: $REASON Al corregirlo, volvé a poner \`merge:ok\`."
+          gh pr comment "$PR" --body "@$NOTIFY sale de la cola de merge: $REASON Al corregirlo, el agente la vuelve a encolar."

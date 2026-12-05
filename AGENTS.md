@@ -16,6 +16,6 @@ En una resolución, distinguir siempre el resultado ganador y el perdedor del re
 
 `docs/issue-workflow.md` describe el flujo completo. Para una feature o bug nuevo, dimensionalo con la skill `rstack:plan-issues`; un issue se resuelve con `rstack:issue-worker`. Las dos vienen del plugin rstack (`ram4-dev/pstack`) y leen la sección "Perfil rstack" de esa guía.
 
-- `merge:ok` mergea y despliega en plot.cash. Ponelo solo con el OK explícito del usuario para esa PR.
+- Al abrir la PR, encolala con `gh pr merge <PR> --merge --auto`: la merge queue corre todo el CI requerido (tests, E2E, build y PR demo) y, si pasa, mergea y despliega en plot.cash. No hace falta el OK del usuario. Si tiene pasos manuales de despliegue, no la encoles: esperá al usuario.
 - Todo merge a `main` puede llegar solo a producción: las migraciones tienen que funcionar con el código anterior.
 - Tests con base de datos: `bash scripts/with-postgres.sh npm test`. E2E: `bash scripts/with-postgres.sh npx playwright test`.

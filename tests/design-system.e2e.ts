@@ -1,4 +1,36 @@
-import {test,expect} from '@playwright/test';
+import {test,expect,type Page} from '@playwright/test';
+const probe=()=>{
+ const w=window as unknown as {__probe:string[]};w.__probe=[];
+ const log=(m:string)=>w.__probe.push(`${performance.now().toFixed(0)} ${m}`);
+ const original=window.matchMedia.bind(window);let n=0;
+ window.matchMedia=(query:string)=>{
+  const mql=original(query);
+  if(query.includes('reduced-motion')){
+   const id=++n;log(`mql#${id} created matches=${mql.matches}`);
+   mql.addEventListener('change',e=>log(`mql#${id} change matches=${(e as MediaQueryListEvent).matches}`));
+   const add=mql.addEventListener.bind(mql),remove=mql.removeEventListener.bind(mql);
+   mql.addEventListener=((type:string,fn:EventListener,o?:boolean|AddEventListenerOptions)=>{log(`mql#${id} add ${type}`);add(type,fn,o);}) as typeof mql.addEventListener;
+   mql.removeEventListener=((type:string,fn:EventListener,o?:boolean|EventListenerOptions)=>{log(`mql#${id} remove ${type}`);remove(type,fn,o);}) as typeof mql.removeEventListener;
+  }
+  return mql;
+ };
+ addEventListener('webglcontextlost',e=>log(`webglcontextlost ${(e.target as Element).className||(e.target as Element).tagName}`),true);
+ addEventListener('webglcontextrestored',()=>log('webglcontextrestored'),true);
+ document.addEventListener('DOMContentLoaded',()=>{
+  new MutationObserver(records=>{for(const r of records){
+   const el=r.target as Element;
+   if(r.type==='attributes'&&r.attributeName==='data-renderer')log(`renderer=${el.getAttribute('data-renderer')}`);
+   if(r.type==='childList')for(const node of [...r.addedNodes,...r.removedNodes])if(node instanceof Element&&(node.matches('.plot-balloon-wordmark')||node.querySelector('.plot-balloon-wordmark')))log(`wordmark ${r.addedNodes.length?'added':'removed'}`);
+  }}).observe(document.body,{subtree:true,attributes:true,attributeFilter:['data-renderer'],childList:true});
+ });
+};
+const dump=(page:Page)=>page.evaluate(()=>({
+ log:(window as unknown as {__probe:string[]}).__probe,
+ matchesNow:matchMedia('(prefers-reduced-motion: reduce)').matches,
+ wordmarks:document.querySelectorAll('.plot-balloon-wordmark').length,
+ hidden:document.hidden,
+}));
+
 test('catalog uses the shared market, validates input, supports dialog keyboard flow, and never sends a transaction',async({page})=>{
  const mutations:string[]=[];page.on('request',r=>{if(r.method()==='POST')mutations.push(r.url());});
  await page.goto('/components.html');await page.evaluate(()=>document.fonts.ready);
@@ -57,14 +89,14 @@ test('all button variants share a capsule at rest and only soften while hovered'
 
 test('black showcase shares the high resolution wordmark across every family without stickers or small annotations',async({browser})=>{
  const context=await browser.newContext({viewport:{width:728,height:1000},deviceScaleFactor:2});
- try{const page=await context.newPage();await page.goto('/components.html');const wordmark=page.locator('.plot-balloon-wordmark');await expect(wordmark).toHaveAttribute('data-renderer','balloon');
+ try{const page=await context.newPage();await page.addInitScript(probe);await page.goto('/components.html');const wordmark=page.locator('.plot-balloon-wordmark');await expect(wordmark).toHaveAttribute('data-renderer','balloon');
   const resolution=await wordmark.evaluate(el=>{const canvas=el.querySelector('canvas')!,image=el.querySelector('img')!;return {pixels:canvas.width,css:canvas.clientWidth,source:image.naturalWidth};});
   expect(resolution.pixels).toBeGreaterThanOrEqual(resolution.css*2);expect(resolution.source).toBeGreaterThanOrEqual(1792);
   for(const family of ['Botones y campos','Mercados','Estados','Identidad','Selección de Dia']){
    await page.getByRole('button',{name:family,exact:true}).click();await expect(wordmark).toBeVisible();expect(await page.locator('body').evaluate(el=>getComputedStyle(el).backgroundColor)).toBe('rgb(8, 8, 8)');await expect(page.getByText('Mirá esta.',{exact:true})).toHaveCount(0);await expect(page.locator('.dia-market-note,.dia-references')).toHaveCount(0);
   }
   await page.getByRole('button',{name:'Repetir animación',exact:true}).click();await expect(wordmark).toHaveAttribute('data-renderer','balloon');await expect(wordmark.locator('canvas')).toHaveAttribute('data-motion','resting');
-  await page.emulateMedia({reducedMotion:'reduce'});await expect(wordmark).toHaveAttribute('data-renderer','image');await expect(wordmark.locator('canvas')).toBeHidden();await page.getByRole('button',{name:'Repetir animación',exact:true}).click();await expect(wordmark).toHaveAttribute('data-renderer','image');await expect(wordmark.locator('canvas')).toBeHidden();
+  await page.evaluate(()=>(window as unknown as {__probe:string[]}).__probe.push(`${performance.now().toFixed(0)} --- emulateMedia(reduce)`));await page.emulateMedia({reducedMotion:'reduce'});if(!await expect(wordmark).toHaveAttribute('data-renderer','image',{timeout:5000}).then(()=>true,()=>false)){const late=await expect(wordmark).toHaveAttribute('data-renderer','image',{timeout:20000}).then(()=>true,()=>false);throw new Error(`PROBE wordmark stayed "balloon" 5 s after reduce; switched within 25 s: ${late}\n${JSON.stringify(await dump(page),null,1)}`);}await expect(wordmark.locator('canvas')).toBeHidden();await page.getByRole('button',{name:'Repetir animación',exact:true}).click();await expect(wordmark).toHaveAttribute('data-renderer','image');await expect(wordmark.locator('canvas')).toBeHidden();
  }finally{await context.close();}
 });
 

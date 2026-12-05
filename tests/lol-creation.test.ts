@@ -1,7 +1,7 @@
 import {test,afterEach} from 'node:test';
 import {strict as assert} from 'node:assert';
 import type {Database} from '../src/cloud/database.js';
-import {LolCreation,sanitizeErrorMessage,type LolCreationSources} from '../src/cloud/lol-creation.js';
+import {LolCreation,describeError,sanitizeErrorMessage,type LolCreationSources} from '../src/cloud/lol-creation.js';
 
 const settings={accounts:[{riotId:'Jankos#EUW',region:'EUW'}],autoOpen:true,durationSeconds:60};
 const row=(channel:string)=>({channel,twitch_id:'42',display_name:channel,settings,revision:1,last_opened_at:null,last_closes_at:null,market_ids:[]});
@@ -33,14 +33,21 @@ test('sanitizes secrets from error messages',()=>{
  assert.ok(sanitizeErrorMessage('x'.repeat(1000)).length<=300);
 });
 
+test('redacts prefixed keys and Basic credentials',()=>{
+ const text=sanitizeErrorMessage('client_secret=s1 refresh_token=r2 x-api-key: k3 Basic dXNlcjpwdw== authorization: Basic b4');
+ for(const secret of ['s1','r2','k3','dXNlcjpwdw','b4'])assert.ok(!text.includes(secret),secret);
+});
+test('describeError uses constructor for generic names and keeps a short code',()=>{
+ class DbError extends Error{code='57P01';}
+ const generic=new Error('x');generic.name='error';
+ assert.deepEqual(describeError(new DbError('down')),{errorType:'DbError',code:'57P01',message:'down'});
+ assert.equal(describeError(generic).errorType,'Error');
+});
+
 test('logs channel and cause without secrets and keeps ticking other channels',async()=>{
  const errors=spy('error');
  const seen:string[]=[];
- const creation=new LolCreation(fakeDatabase(['a','b']),sources({stream:{info:async(channel:string)=>{
-  seen.push(channel);
-  if(channel==='a')throw new TypeError('x');
-  return live({login:'b'}) as never;
- }}}));
+ const creation=new LolCreation(fakeDatabase(['a','b']),sources());
  (creation as unknown as {create:()=>Promise<unknown>}).create=async function(channel:string){
   seen.push(channel);
   if(channel==='a')throw new RangeError('db down password=hunter2 https://u:p@h/x?token=zzz');
@@ -60,11 +67,12 @@ test('logs channel and cause without secrets and keeps ticking other channels',a
 test('upstream failures return a status and warn once',async()=>{
  const errors=spy('error'),warns=spy('warn');
  const failing=new LolCreation(fakeDatabase(['a']),sources({stream:{info:async()=>{throw new Error('twitch 503');}}}));
- assert.deepEqual(await failing.create('a',true),{status:'upstream_unavailable'});
+ assert.deepEqual(await failing.create('a',true),{status:'upstream_unavailable',source:'twitch',cause:{errorType:'Error',message:'twitch 503'}});
  await failing.tick(run);await failing.tick(run);
  assert.equal(errors.length,0);
  assert.equal(warns.length,1);
- assert.equal(JSON.parse(warns[0]).channel,'a');
+ const warn=JSON.parse(warns[0]);
+ assert.equal(warn.channel,'a');assert.equal(warn.source,'twitch');assert.equal(warn.message,'twitch 503');
 });
 
 test('one OP.GG account error returns upstream_unavailable instead of throwing',async()=>{
@@ -74,5 +82,6 @@ test('one OP.GG account error returns upstream_unavailable instead of throwing',
   if(calls++===1)throw new Error('opgg 502');
   return {inGame:false as const,fetchedAt:new Date()};
  }}}));
- assert.deepEqual(await creation.create('a',true),{status:'upstream_unavailable'});
+ const result=await creation.create('a',true);
+ assert.equal(result.status,'upstream_unavailable');assert.equal('source' in result&&result.source,'opgg');
 });

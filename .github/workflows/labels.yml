@@ -1,14 +1,16 @@
 name: Labels
 # Reacts to the labels of the issue workflow (docs/issue-workflow.md). Never checks out pull request code.
+# GitHub blocks `pull_request_target` on public repositories. `pull_request` is enough for this repository's own
+# branches, but it does not run while a PR has conflicts: the queue's schedule covers that.
 on:
-  pull_request_target:
+  pull_request:
     types: [labeled, synchronize]
   issues:
     types: [labeled]
 permissions: {}
 jobs:
   queue:
-    if: github.event_name == 'pull_request_target' && github.event.action == 'labeled' && github.event.label.name == 'merge:ok'
+    if: github.event_name == 'pull_request' && github.event.action == 'labeled' && github.event.label.name == 'merge:ok'
     runs-on: ubuntu-24.04
     permissions: {actions: write}
     steps:

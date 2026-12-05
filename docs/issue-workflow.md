@@ -7,7 +7,7 @@ Claude (skill rstack:plan-issues) ── chico ──► se hace en la sesión
         │ grande
         ▼
 Issues: agent:ready + complexity:*
-        │  dispatcher en instabox, cada minuto, hasta 2 a la vez
+        │  dispatcher en instabox, cada minuto, sin límite de agentes
         ▼
 Thread de T3 Code con su worktree (skill rstack:issue-worker)
   research → diseño → specs → implementación → review → tests ─┐
@@ -57,7 +57,7 @@ El dispatcher es `issue-factory` de rstack: sirve para cualquier repo y cualquie
 
 ```sh
 git -C ~/pstack pull && node ~/pstack/rstack/factory/issue-factory.mjs install   # instalar o actualizar
-node ~/.local/share/issue-factory/issue-factory.mjs add plotcash/twitch-predict --path /data/home/projects/twitch-predict --max 2
+node ~/.local/share/issue-factory/issue-factory.mjs add plotcash/twitch-predict --path /data/home/projects/twitch-predict
 systemctl --user enable --now issue-factory.timer      # arrancar
 systemctl --user disable --now issue-factory.timer     # pausar
 journalctl --user -u issue-factory -f                  # ver qué hace

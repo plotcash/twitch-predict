@@ -90,12 +90,15 @@ for(let run=1;run<=runs;run++)test(`market lifecycle #${run}: create, bet ${amou
    await expect(viewer.locator('.phone-bet-estimate')).toContainText(`If nobody bets against you${amount} PLOT back`);
    await viewer.getByRole('button',{name:/Confirm bet/}).click();
    const failure=viewer.locator('dialog[open] [role="alert"], .phone-error');
+   // On a new device Crossmint first asks for an emailed code: someone has to tap "Send code"
+   // and enter it in the viewer window, so the wait is longer and says so once.
+   let asked=false;
    await expect(async()=>{
     if(await failure.count())throw new Error(`bet failed: ${await failure.first().innerText()}`);
-    expect(await viewer.getByText("Confirm it's you").count(),'new device: enter the code Crossmint emailed in the viewer window').toBe(0);
+    if(!asked&&await viewer.getByText("Confirm it's you").count()){asked=true;console.log('[live] new device: tap "Send code" and enter the code Crossmint emailed in the viewer window');test.info().annotations.push({type:'new-device',description:'Crossmint asked for an emailed code'});}
     await expect(viewer.locator('dialog[open]')).toHaveCount(0);
-    await expect(viewer.getByText(/^Confirming your (last transaction|bet)/)).toHaveCount(0);
-   }).toPass({timeout:120_000});
+    await expect(viewer.getByText(/^(Placing|Confirming) your (last transaction|bet)/)).toHaveCount(0);
+   }).toPass({timeout:300_000});
    bet.marks.confirmed=Date.now()-bet.started;
   });
  }finally{bet.stop();

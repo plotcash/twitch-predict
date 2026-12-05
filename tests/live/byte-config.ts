@@ -1,3 +1,4 @@
+import {existsSync,realpathSync} from 'node:fs';
 import {resolve,sep} from 'node:path';
 import {BYTE_MIN_BET} from '../../src/markets/byte/program.js';
 import {USDC,units} from './markets.js';
@@ -5,6 +6,10 @@ import {USDC,units} from './markets.js';
 // The Byte flow's options (tests/live/README.md), checked when the spec loads, even with --list.
 export type ByteLiveConfig={amount:string;counterAmount:string;bounty:string|null;window:string;
   counter:{keypairFile:string;rpcUrl:string}|null};
+
+// Both the written path and, when it exists, the real one: a symlink must not hide a file inside the repository.
+const paths=(path:string)=>existsSync(path)?[resolve(path),realpathSync(path)]:[resolve(path)];
+const insideRepo=(file:string,repoRoot:string)=>paths(file).some(f=>paths(repoRoot).some(root=>f.startsWith(root+sep)));
 
 const usdcAmount=(env:Record<string,string|undefined>,name:string,fallback:string)=>{
   const value=env[name]||fallback;
@@ -20,7 +25,7 @@ export function byteLiveConfig(env:Record<string,string|undefined>,repoRoot:stri
   if(!/^\d+$/.test(window)||Number(window)<60||Number(window)>1800)throw new Error('PLOT_LIVE_BYTE_WINDOW must be a whole number of seconds between 60 and 1800');
   const keypairFile=env.PLOT_LIVE_BYTE_COUNTER_KEYPAIR;
   // A secret key inside the repository could end up committed.
-  if(keypairFile&&resolve(keypairFile).startsWith(resolve(repoRoot)+sep))throw new Error('PLOT_LIVE_BYTE_COUNTER_KEYPAIR must point outside the repository');
+  if(keypairFile&&insideRepo(keypairFile,repoRoot))throw new Error('PLOT_LIVE_BYTE_COUNTER_KEYPAIR must point outside the repository');
   return {amount,counterAmount,bounty,window,counter:keypairFile?{keypairFile,rpcUrl:env.PLOT_LIVE_RPC_URL||'https://api.devnet.solana.com'}:null};
 }
 

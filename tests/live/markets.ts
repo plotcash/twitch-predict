@@ -64,6 +64,13 @@ export function parseLimits(text:string):{min:bigint;max:bigint}{
   return {min:usdcAmount(match[1]),max:usdcAmount(match[2])};
 }
 
+/** The `Pay by card` sheet's "You need 1.5 more USDC for this bet. …" → the USDC units the top-up delivers. Throws if it does not match. */
+export function topUpUnits(text:string):bigint{
+  const match=/You need\s+(\d[\d,]*(?:\.\d+)?)\s+more USDC/.exec(text);
+  if(!match)throw new Error(`could not read the top-up amount from "${text.trim()}"`);
+  return usdcAmount(match[1]);
+}
+
 /** The option's bounty total (0n without an entry). */
 export function bountyOf(m:LiveMarket,outcomeId:string):bigint{
   const entry=m.incentives?.options.find(o=>o.outcomeId===outcomeId);

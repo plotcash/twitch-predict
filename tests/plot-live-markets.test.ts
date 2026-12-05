@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {balanceError,bountyOf,msUntilClose,parseLimits,parseMarkets,parseUsdc,providerSkip,stakeOf,units,usdcStakeLabel,winReceiptError,type LiveMarket} from './live/markets.js';
+import {balanceError,bountyOf,msUntilClose,parseLimits,parseMarkets,parseUsdc,providerSkip,stakeOf,topUpUnits,units,usdcStakeLabel,winReceiptError,type LiveMarket} from './live/markets.js';
 
 // Same shape as the markets `/api/plot/v1/markets` sends (tests/byte-usdc-bet.e2e.ts).
 const usdcAsset={id:'usdc',symbol:'USDC',decimals:6};
@@ -100,4 +100,11 @@ test('balanceError reports the USDC difference',()=>{
   assert.equal(balanceError(5_000_000n,5_000_000n),null);
   assert.equal(balanceError(5_000_000n,4_500_000n),'USDC balance did not return: expected 5 USDC, got 4.5 USDC (-0.5 USDC)');
   assert.equal(balanceError(5_000_000n,6_250_000n),'USDC balance did not return: expected 5 USDC, got 6.25 USDC (+1.25 USDC)');
+});
+
+test('topUpUnits reads the USDC a card top-up delivers from the Pay by card sheet',()=>{
+  assert.equal(topUpUnits('You need 1.5 more USDC for this bet. Crossmint charges your card (fees included) and sends the USDC to your Plot wallet on Solana Devnet.'),1_500_000n);
+  assert.equal(topUpUnits('You need 0.000001 more USDC for this bet.'),1n);
+  assert.equal(topUpUnits('You need 1,000 more USDC for this bet.'),1_000_000_000n);
+  assert.throws(()=>topUpUnits('Waiting for your USDC…'),/top-up amount/);
 });

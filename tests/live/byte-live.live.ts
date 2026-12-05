@@ -4,7 +4,7 @@ import {decimalAmount,formatAssetAmount} from '../../src/markets/amount.js';
 import {BET_FAILURE} from './bet-step.js';
 import {byteLiveConfig,counterSkip} from './byte-config.js';
 import {placeCounterBet} from './counter-bet.js';
-import {USDC,balanceError,bountyOf,msUntilClose,parseLimits,parseUsdc,providerSkip,stakeOf,units,usdcStakeLabel,winReceiptError,type LiveMarket} from './markets.js';
+import {USDC,balanceError,bountyOf,msUntilClose,parseLimits,parseUsdc,providerSkip,stakeOf,topUpUnits,units,usdcStakeLabel,winReceiptError,type LiveMarket} from './markets.js';
 import {answerCodePrompt,awaitBetPlaced,closeBrowsers,createMarket,openBrowsers,otpFile,step,watchApp} from './session.js';
 
 // A Byte USDC market end to end against a deployed Plot with PLOT_MARKET_PROVIDER=byte-usdc-devnet:
@@ -30,15 +30,15 @@ const viewerCard=(title:string)=>viewer.locator('.phone-market',{hasText:title})
 const openMyBets=()=>viewer.getByRole('group',{name:'View bets'}).getByRole('button',{name:'My bets'}).click();
 const optionOf=(m:LiveMarket,label:string)=>{const option=m.options.find(o=>o.label===label);if(!option)throw new Error(`the market has no "${label}" option`);return option;};
 
-/** Creates the market, skips unless Byte made it, and waits for its pm_… link (venue). */
+/** Creates the market, skips unless Byte made it, and waits for its pm_… link (venue, the only wait for it) and for it to open. */
 async function createByteMarket(title:string):Promise<LiveMarket>{
  const created=await step('streamer creates the market',()=>createMarket(streamer,streamerApp,{title,window:cfg.window}));
  const skip=providerSkip(created,'byte-usdc-devnet');test.skip(skip!==null,skip??'');
  return step('the market is linked to Byte',async()=>{
-  const market=await streamerApp.until(()=>streamerApp.market(title),m=>m.venue!==null,90_000,'venue')
+  const linked=await streamerApp.until(()=>streamerApp.market(title),m=>m.venue!==null,90_000,'venue')
    .catch(()=>{throw new Error('the Byte market must be linked to a pm_… (venue is null)');});
-  test.info().annotations.push({type:'byte-market',description:market.venue!.account});
-  return market;
+  test.info().annotations.push({type:'byte-market',description:linked.venue!.account});
+  return streamerApp.until(()=>streamerApp.market(title),m=>m.chainStatus==='open',90_000,`"${title}" open in /api/plot/v1/markets`);
  });
 }
 
@@ -63,6 +63,17 @@ async function untilSigned(done:Locator,what:string,ms:number){
  throw new Error(`timed out after ${Math.round(ms/1000)} s waiting for ${what}`);
 }
 
+/** Waits (30 s) until `submit` is enabled; an alert in the sheet (limits, bounties closed, balance) fails with its text. */
+async function readyToSubmit(sheet:Locator,submit:Locator,what:string){
+ const alert=sheet.locator('[role="alert"]'),deadline=Date.now()+30_000;
+ for(;;){
+  if(await alert.count())throw new Error(`${what} failed: ${(await alert.first().innerText()).trim()}`);
+  if(await submit.isEnabled())return;
+  if(Date.now()>=deadline)throw new Error(`timed out after 30 s waiting for ${what} to be ready`);
+  await viewer.waitForTimeout(500);
+ }
+}
+
 /** The bounty on Sí: its new total, or null when bounties are off (CA-10). */
 async function addBounty(market:LiveMarket,title:string):Promise<bigint|null>{
  return step('viewer adds a USDC bounty to Sí',async()=>{
@@ -74,7 +85,10 @@ async function addBounty(market:LiveMarket,title:string):Promise<bigint|null>{
   const {min,max}=parseLimits(await limits.innerText()),added=cfg.bounty?units(cfg.bounty,USDC.decimals):min;
   if(added<min||added>max)throw new Error(`PLOT_LIVE_BYTE_BOUNTY ${usdc(added)} is outside the bounty limits (Min ${usdc(min)} · Max ${usdc(max)})`);
   await sheet.getByLabel('USDC to add').fill(decimalAmount(added,USDC.decimals));
-  await sheet.getByRole('button',{name:/^Add [\d,.]+ USDC$/}).click();
+  const submit=sheet.locator('button[type="submit"]');
+  await readyToSubmit(sheet,submit,'the bounty');
+  await expect(submit).toHaveText(/^Add [\d,.]+ USDC$/);
+  await submit.click({timeout:10_000});
   const note=card.locator('.phone-bounty-note',{hasText:/^(Bounty added:|Byte did not record)/});
   await untilSigned(note,'the bounty',300_000);
   const text=(await note.first().innerText()).trim();
@@ -86,27 +100,30 @@ async function addBounty(market:LiveMarket,title:string):Promise<bigint|null>{
  });
 }
 
-/** Bets cfg.amount on Sí from the managed wallet, topping up by card when the sheet asks for it (CA-11, CA-12). */
-async function betOnYes(market:LiveMarket,title:string){
+/** Bets cfg.amount on Sí from the managed wallet, topping up by card when the sheet asks for it (CA-11, CA-12).
+ * Returns the USDC units the top-up delivered (0n without one), so a balance noted before can include them. */
+async function betOnYes(market:LiveMarket,title:string):Promise<bigint>{
  const card=viewerCard(title);
- await step(`viewer bets ${cfg.amount} USDC on Sí`,async()=>{
+ const toppedUp=await step(`viewer bets ${cfg.amount} USDC on Sí`,async()=>{
   await card.getByRole('button',{name:/^Sí/}).click();
   const sheet=viewer.getByRole('dialog',{name:'Confirm bet'}),submit=sheet.locator('button[type="submit"]');
   await sheet.getByLabel('USDC to bet').fill(cfg.amount);
-  await expect(submit).toBeEnabled({timeout:30_000});
-  const toppedUp=await step('viewer tops up USDC if needed',async()=>{
-   if(!/^Add .+ USDC by card$/.test((await submit.innerText()).trim()))return false;
-   await submit.click();
+  await readyToSubmit(sheet,submit,'the bet');
+  const delivered=await step('viewer tops up USDC if needed',async()=>{
+   if(!/^Add .+ USDC by card$/.test((await submit.innerText()).trim()))return 0n;
+   await submit.click({timeout:10_000});
    console.log('[live] the viewer needs USDC: finish the Crossmint card checkout in the viewer window');
    test.info().annotations.push({type:'top-up',description:'Crossmint card checkout'});
    const topUp=viewer.getByRole('dialog',{name:'Pay by card'});
+   const units=topUpUnits(await topUp.getByText(/^You need .+ more USDC/).innerText({timeout:30_000}));
    await expect(topUp.getByText('Your USDC arrived.')).toBeVisible({timeout:Math.max(1,msUntilClose(market,Date.now(),0))})
     .catch(()=>{throw new Error('the USDC top-up did not arrive before the market closed');});
-   await topUp.getByRole('button',{name:/^Confirm bet/}).click();
-   return true;
+   await topUp.getByRole('button',{name:/^Confirm bet/}).click({timeout:10_000});
+   return units;
   });
-  if(!toppedUp)await submit.click();
+  if(delivered===0n)await submit.click({timeout:10_000});
   await awaitBetPlaced(viewer,card,usdcStakeLabel(cfg.amount));
+  return delivered;
  });
  await step('the bet appears in My bets',async()=>{
   await openMyBets();
@@ -114,6 +131,7 @@ async function betOnYes(market:LiveMarket,title:string){
   await expect(receipt).toBeVisible({timeout:60_000});
   await expect(receipt.getByText(usdc(amount),{exact:true})).toBeVisible();
  });
+ return toppedUp;
 }
 
 /** My bets after a reload, until `text` shows on the market's resolution card. */
@@ -181,7 +199,8 @@ test(`byte market voids and refunds: create, bounty, bet ${cfg.amount} USDC, voi
   return balance;
  });
  const bounty=await addBounty(market,title);
- await betOnYes(market,title);
+ // A card top-up during the bet stays in the wallet after the refund.
+ const expected=before+await betOnYes(market,title);
 
  await step('streamer closes bets and the one-sided market is canceled',async()=>{
   const managed=consoleMarket(title);
@@ -200,7 +219,7 @@ test(`byte market voids and refunds: create, bounty, bet ${cfg.amount} USDC, voi
  });
 
  await step("the viewer's USDC balance returns",async()=>{
-  await viewerApp.until(()=>viewerApp.usdcBalance(),b=>b===before,10*60_000,'the USDC balance')
-   .catch(()=>{throw new Error(balanceError(before,viewerApp.usdcBalance()??before)??'USDC balance did not return');});
+  await viewerApp.until(()=>viewerApp.usdcBalance(),b=>b===expected,10*60_000,'the USDC balance')
+   .catch(()=>{throw new Error(balanceError(expected,viewerApp.usdcBalance()??expected)??'USDC balance did not return');});
  });
 });

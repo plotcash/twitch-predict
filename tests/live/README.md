@@ -47,8 +47,10 @@ The JSON report (`test-results/plot-live.json`) records how long each step took,
 
 `tests/live/byte-live.live.ts` runs Byte USDC markets end to end once plot.cash creates them with `PLOT_MARKET_PROVIDER=byte-usdc-devnet`. Two tests run in series on the same browsers:
 
-1. **`byte market resolves and pays: …`** The streamer creates market A, which must be listed with `providerId: 'byte-usdc-devnet'` and a non-null `venue` (its `pm_…` link). The viewer adds a bounty to Sí, bets `PLOT_LIVE_BYTE_AMOUNT` USDC on Sí from the managed wallet, and the counterparty keypair bets `PLOT_LIVE_BYTE_COUNTER_AMOUNT` USDC on No straight on Byte. The suite waits until Byte counts the bet on No, the streamer closes, waits for "Bets closed" (Byte keeps its window open until it ends) and confirms Sí. In My bets: Sí `Won` and No `Lost`, `Your net profit`, `Your bet`, `Total payout (includes stake)` and `Net` in USDC with net = payout − bet and net > 0, `Paid to your wallet` (up to 12 minutes) and the bounty `paid out by Byte`.
+1. **`byte market resolves and pays: …`** The streamer creates market A, which must be listed with `providerId: 'byte-usdc-devnet'`, a non-null `venue` (its `pm_…` link; after 90 s without it the test fails with `the Byte market must be linked to a pm_… (venue is null)`) and `chainStatus: 'open'`. The viewer adds a bounty to Sí, bets `PLOT_LIVE_BYTE_AMOUNT` USDC on Sí from the managed wallet, and the counterparty keypair bets `PLOT_LIVE_BYTE_COUNTER_AMOUNT` USDC on No straight on Byte. The suite waits until Byte counts the bet on No, the streamer closes, waits for "Bets closed" (Byte keeps its window open until it ends) and confirms Sí. In My bets: Sí `Won` and No `Lost`, `Your net profit`, `Your bet`, `Total payout (includes stake)` and `Net` in USDC with net = payout − bet and net > 0, `Paid to your wallet` (up to 12 minutes) and the bounty `paid out by Byte`.
 2. **`byte market voids and refunds: …`** The streamer creates market B. The viewer notes its USDC balance, adds a bounty to Sí and bets on Sí. Only Sí has bets, so closing cancels the market: `Canceled · every bet was refunded`, and in My bets `Voided`, `Bet refunded · No gain or loss`, `Total payout (refund)` = the bet, `Net` `0 USDC`, `Refunded to your wallet` and the bounty `refunded to backers · market voided`. The viewer's USDC balance must return to the noted value within 10 minutes.
+
+An alert in the `Add bounty` or `Confirm bet` sheet (bounties closed, outside the limits, not enough USDC) fails the test with its text before submitting.
 
 Each test has 25 minutes. Run only the Byte flow, through the relay:
 
@@ -68,7 +70,7 @@ Checked when the spec loads (also with `--list`): an invalid value fails naming 
 | `PLOT_LIVE_BYTE_COUNTER_AMOUNT` | `1` | USDC the counterparty bets on No, same rule |
 | `PLOT_LIVE_BYTE_BOUNTY` | empty = the `Min` of the `Add bounty` sheet | USDC bounty on Sí, same rule when set |
 | `PLOT_LIVE_BYTE_WINDOW` | `300` | Betting window in seconds, a whole number from 60 to 1800. Byte only takes bounties more than 135 s before the close |
-| `PLOT_LIVE_BYTE_COUNTER_KEYPAIR` | unset | Path to a Solana devnet keypair JSON **outside the repository**. Without it the resolution test is skipped |
+| `PLOT_LIVE_BYTE_COUNTER_KEYPAIR` | unset | Path to a Solana devnet keypair JSON **outside the repository**, also after following symlinks. Without it the resolution test is skipped |
 | `PLOT_LIVE_RPC_URL` | `https://api.devnet.solana.com` | Devnet RPC for the counterparty bet; the suite checks the devnet genesis before signing |
 
 ### Preparing the accounts
@@ -86,7 +88,7 @@ Checked when the spec loads (also with `--list`): an invalid value fails naming 
 
 ### Topping up by card
 
-When the viewer has less USDC than the bet, the sheet shows `Add … USDC by card`. The suite taps it, prints `[live] the viewer needs USDC: finish the Crossmint card checkout in the viewer window` once, and waits for `Your USDC arrived.` until the market closes. Finish the Crossmint staging checkout in the viewer window with its test card (`4242 4242 4242 4242`, any future expiry date and any CVC). To test the top-up, raise `PLOT_LIVE_BYTE_WINDOW` (for example to `900`) so there is time to pay. Top up before B starts: B compares the balance from before its bounty.
+When the viewer has less USDC than the bet, the sheet shows `Add … USDC by card`. The suite taps it, prints `[live] the viewer needs USDC: finish the Crossmint card checkout in the viewer window` once, and waits for `Your USDC arrived.` until the market closes. Finish the Crossmint staging checkout in the viewer window with its test card (`4242 4242 4242 4242`, any future expiry date and any CVC). To test the top-up, raise `PLOT_LIVE_BYTE_WINDOW` (for example to `900`) so there is time to pay. If B tops up, it reads the USDC the top-up delivers from the `Pay by card` sheet (`You need … more USDC`) and expects the balance to return to the noted value plus that amount.
 
 ### Which flow runs
 

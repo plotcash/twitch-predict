@@ -105,17 +105,23 @@ export function watchApp(page:Page){
  };
 }
 
-/** Composer → `Create market`, waits for `Bets open` (90 s) and for the market open in what the streamer read; returns it. */
+/** Composer → `Create market`, waits (90 s) only for the market to be listed in what the streamer read; returns it.
+ * The caller checks the provider first, then waits for what that provider needs (`awaitBetsOpen`, or Byte's `venue`). */
 export async function createMarket(streamer:Page,app:ReturnType<typeof watchApp>,o:{title:string;window:string}):Promise<LiveMarket>{
  const panel=streamer.getByRole('region',{name:'Streamer console'});
- const managed=panel.locator('.phone-manager-chain-market',{hasText:o.title});
  if(await panel.getByRole('button',{name:'Create market'}).isVisible())await panel.getByRole('button',{name:'Create market'}).click();
  await streamer.getByLabel('Question').fill(o.title);
  await streamer.getByLabel('Option 1').fill('Sí');await streamer.getByLabel('Option 2').fill('No');
  await streamer.getByLabel('Betting window (seconds)').fill(o.window);
  await streamer.locator('#plot-market-composer').getByRole('button',{name:'Create market'}).click();
+ return app.until(()=>app.market(o.title),()=>true,90_000,`"${o.title}" in /api/plot/v1/markets`);
+}
+
+/** Waits for `Bets open` in the console (90 s) and for the market open in what the streamer read; returns it. */
+export async function awaitBetsOpen(streamer:Page,app:ReturnType<typeof watchApp>,title:string):Promise<LiveMarket>{
+ const managed=streamer.getByRole('region',{name:'Streamer console'}).locator('.phone-manager-chain-market',{hasText:title});
  await expect(managed.locator('.phone-status')).toHaveText('Bets open',{timeout:90_000});
- return app.until(()=>app.market(o.title),m=>m.chainStatus==='open',90_000,`"${o.title}" open in /api/plot/v1/markets`);
+ return app.until(()=>app.market(title),m=>m.chainStatus==='open',90_000,`"${title}" open in /api/plot/v1/markets`);
 }
 
 /** Waits up to 300 s for the card to show `label` on Sí, answering Crossmint's emailed code on a new device; a visible error fails. */

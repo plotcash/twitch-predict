@@ -1,7 +1,7 @@
 import {test,expect,type Page} from '@playwright/test';
 import {stakeLabel} from './bet-step.js';
 import {providerSkip} from './markets.js';
-import {awaitBetPlaced,closeBrowsers,createMarket,openBrowsers,step,timeline,watchApp} from './session.js';
+import {awaitBetPlaced,awaitBetsOpen,closeBrowsers,createMarket,openBrowsers,step,timeline,watchApp} from './session.js';
 
 // Full market lifecycle against a deployed Plot, with two real signed-in browsers:
 // the streamer creates and closes; the viewer bets through the Crossmint wallet and is paid by the worker.
@@ -28,7 +28,11 @@ for(let run=1;run<=runs;run++)test(`market lifecycle #${run}: create, bet ${amou
  const panel=streamer.getByRole('region',{name:'Streamer console'});
  const managed=panel.locator('.phone-manager-chain-market',{hasText:title});
 
- const market=await step('streamer creates the market',()=>createMarket(streamer,streamerApp,{title,window:windowSeconds}));
+ // A market from another provider is skipped before waiting for `Bets open`, which an unlinked Byte market never shows.
+ const market=await step('streamer creates the market',async()=>{
+  const created=await createMarket(streamer,streamerApp,{title,window:windowSeconds});
+  return providerSkip(created,'solana-devnet')?created:awaitBetsOpen(streamer,streamerApp,title);
+ });
  const skip=providerSkip(market,'solana-devnet');test.skip(skip!==null,skip??'');
 
  const card=viewer.locator('.phone-market',{hasText:title});

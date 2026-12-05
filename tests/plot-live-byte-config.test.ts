@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {mkdtempSync,rmSync,writeFileSync} from 'node:fs';
+import {mkdirSync,mkdtempSync,rmSync,symlinkSync,writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {Keypair,type TransactionInstruction} from '@solana/web3.js';
@@ -37,6 +37,25 @@ test('a counter keypair inside the repository is rejected',()=>{
     assert.throws(()=>byteLiveConfig({PLOT_LIVE_BYTE_COUNTER_KEYPAIR:file},repo),{message},file);
   // A sibling folder whose name starts like the repository is outside it.
   assert.equal(byteLiveConfig({PLOT_LIVE_BYTE_COUNTER_KEYPAIR:`${repo}-keys/counter.json`},repo).counter?.keypairFile,`${repo}-keys/counter.json`);
+});
+
+test('a symlink cannot hide a counter keypair inside the repository',()=>{
+  const dir=mkdtempSync(join(tmpdir(),'plot-live-link-'));
+  try{
+    const realRepo=join(dir,'repo'),inside=join(realRepo,'counter.json'),outsideFile=join(dir,'outside.json');
+    mkdirSync(realRepo);writeFileSync(inside,'[]');writeFileSync(outsideFile,'[]');
+    const message='PLOT_LIVE_BYTE_COUNTER_KEYPAIR must point outside the repository';
+    // A link outside the repository to a file inside it.
+    symlinkSync(inside,join(dir,'link.json'));
+    assert.throws(()=>byteLiveConfig({PLOT_LIVE_BYTE_COUNTER_KEYPAIR:join(dir,'link.json')},realRepo),{message});
+    // The repository reached through a link, with the keypair given by its real path.
+    symlinkSync(realRepo,join(dir,'repo-link'));
+    assert.throws(()=>byteLiveConfig({PLOT_LIVE_BYTE_COUNTER_KEYPAIR:inside},join(dir,'repo-link')),{message});
+    // A link inside the repository pointing at a file outside is still a path inside it.
+    symlinkSync(outsideFile,join(realRepo,'link.json'));
+    assert.throws(()=>byteLiveConfig({PLOT_LIVE_BYTE_COUNTER_KEYPAIR:join(realRepo,'link.json')},realRepo),{message});
+    assert.equal(byteLiveConfig({PLOT_LIVE_BYTE_COUNTER_KEYPAIR:outsideFile},realRepo).counter?.keypairFile,outsideFile);
+  }finally{rmSync(dir,{recursive:true,force:true});}
 });
 
 test('without a counter keypair the resolution test is skipped with a clear message',()=>{

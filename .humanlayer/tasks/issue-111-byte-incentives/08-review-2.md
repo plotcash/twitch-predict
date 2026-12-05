@@ -9,3 +9,6 @@ Sin bloqueantes. Hallazgos 1–7 de la ronda 1 resueltos (el 1 salvo el menor 1 
 
 ## Verificado
 Nunca se acepta una firma que no coincide; sin doble registro en Byte; intención vencida con tx aterrizada no se marca failed (salvo caso 2); 023 compatible; polling se detiene y es independiente del de apuestas.
+
+## Ronda 3 (factory-reviewer, opus)
+Menores 1–3 resueltos; `finish` no afecta apuestas. Un menor nuevo: `unverifiable` rechazaba un aporte sin error on-chain si el RPC aún no devolvía la tx. Arreglado (solo se rechaza si `seen.err` no es nulo) con test. Sin bloqueantes.

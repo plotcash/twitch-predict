@@ -37,10 +37,11 @@ jobs:
           GH_REPO: ${{ github.repository }}
           ISSUE: ${{ github.event.issue.number }}
           LABEL: ${{ github.event.label.name }}
+          NOTIFY: ${{ vars.NOTIFY_USER || 'ram4-dev' }}
         run: |
           case $LABEL in
             agent:question) text="el agente tiene una pregunta de diseño. Respondela en su thread de T3 Code." ;;
             agent:review) text="la PR está lista para que la pruebes. Si está bien, poné \`merge:ok\` en la PR o decile OK al thread." ;;
             agent:failed) text="el agente no pudo terminar. El motivo está en el último comentario o en su thread." ;;
           esac
-          gh issue comment "$ISSUE" --body "@$GITHUB_REPOSITORY_OWNER $text"
+          gh issue comment "$ISSUE" --body "@$NOTIFY $text"

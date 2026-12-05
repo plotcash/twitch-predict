@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Runs on the production VM (apps-prod) every minute from plot-deploy.timer.
-# Deploys the commit that ghcr.io/ram4-dev/plot-web:production points to, if it is newer than what runs now.
+# Deploys the commit that ghcr.io/plotcash/plot-web:production points to, if it is newer than what runs now.
 #   plot-deploy.sh            deploy if there is something new
 #   plot-deploy.sh --check    say what it would do, without changing the running containers
 # A failed release is rolled back and not retried; a newer commit (or removing $state/failed) unblocks it.
@@ -8,7 +8,7 @@
 set -euo pipefail
 check=; [ "${1:-}" = --check ] && check=1
 
-repo=ram4-dev/twitch-predict image=ghcr.io/ram4-dev/plot
+repo=plotcash/twitch-predict image=ghcr.io/plotcash/plot
 service=oiybnzoatqhhyw1396ambblj dir=/data/coolify/services/$service
 state=/var/lib/plot-deploy override=$dir/plot-release-auto.yml
 secure=/srv/secure/migration-20261128

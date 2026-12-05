@@ -24,7 +24,7 @@ export function toStart(issues,{owner,max,closed}){
  const active=issues.filter(issue=>names(issue).includes('agent:running')).length;
  return issues
   .filter(issue=>names(issue).includes('agent:ready')&&!STATES.slice(1).some(state=>names(issue).includes(state)))
-  // The repository is public: labels can only be set by its owner, and the text must be the owner's too.
+  // The repository is public: only people with write access can set labels, and the text must be the owner's.
   .filter(issue=>issue.author.login===owner)
   .filter(issue=>complexity(issue)&&dependencies(issue.body).every(closed))
   .sort((a,b)=>a.number-b.number)

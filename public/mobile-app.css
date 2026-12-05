@@ -266,6 +266,11 @@ html,body{margin:0;min-width:0;background:#080808;color:#f2f2f2}*{box-sizing:bor
 .phone-manager .composer-option{display:flex;align-items:center;gap:8px}
 .phone-manager .composer-option input{flex:1}
 .phone-manager .composer-option>span{min-width:16px;color:#c3b9b2}
+/* Bounty option: the whole row is the touch target, like the winner picker. */
+.phone-manager .composer-backed{display:flex;align-items:center;gap:10px;min-height:44px;padding:0 12px;border:1px solid #59514c;border-radius:8px;background:#26221f;color:#f4f0ed;overflow-wrap:anywhere;cursor:pointer}
+.phone-manager .composer-backed input[type=radio]{appearance:auto;flex:none;width:18px;height:18px;min-height:0;margin:0;padding:0;accent-color:var(--accent)}
+.phone-manager .composer-backed>span{min-width:0}
+.phone-manager .composer-backed:has(input:checked){outline:2px solid var(--accent);outline-offset:2px}
 .phone-manager .fine{font-size:13px;color:#c3b9b2;margin:0;line-height:1.5}
 .phone-manager-toolbar{display:flex;align-items:center;justify-content:space-between;gap:12px}
 .phone-manager-tabs{display:flex;gap:20px}

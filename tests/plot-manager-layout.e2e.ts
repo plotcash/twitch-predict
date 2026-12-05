@@ -35,8 +35,8 @@ for(const width of [360,700])test(`market creation closes the form and keeps con
  await page.getByRole('button',{name:'Create market',exact:true}).click();
  const form=page.getByRole('form',{name:'Create market'});
  await form.getByLabel('Question').fill('Nuevo mercado');
- await form.getByLabel('Option 1').fill('Sí');
- await form.getByLabel('Option 2').fill('No');
+ await form.getByRole('textbox',{name:'Option 1'}).fill('Sí');
+ await form.getByRole('textbox',{name:'Option 2'}).fill('No');
  await form.getByRole('button',{name:'Create market',exact:true}).click();
  await expect(form.getByRole('alert')).toHaveText('Intentá de nuevo');
  await form.getByRole('button',{name:'Create market',exact:true}).click();
@@ -44,4 +44,44 @@ for(const width of [360,700])test(`market creation closes the form and keeps con
  await expect(page.locator('.phone-manager-chain-market h2')).toHaveText(['Nuevo mercado','T1 or BLG']);
  expect(attempts).toEqual([attempts[0],attempts[0]]);
  const box=await radio.boundingBox();expect(box!.width).toBeLessThanOrEqual(24);expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+});
+
+test('bounty option picker at 360 and 320',async({page})=>{
+ const bundle=await build({entryPoints:['tests/fixtures/plot-manager-harness.tsx'],bundle:true,platform:'browser',format:'esm',write:false,alias:{crypto:'./src/ui/shims/node-crypto.ts'}});
+ const bodies:{backedOption?:number;options:string[]}[]=[];
+ await page.emulateMedia({reducedMotion:'reduce'});
+ await page.route('**/manager-harness.js',r=>r.fulfill({contentType:'application/javascript',body:bundle.outputFiles[0].text}));
+ await page.route('**/manager-harness',r=>r.fulfill({contentType:'text/html',body:`<meta name="viewport" content="width=device-width"><link rel="stylesheet" href="/points-ui.css"><link rel="stylesheet" href="/mobile-app.css"><div id="root"></div><script type="module" src="/manager-harness.js"></script>`}));
+ await page.route(url=>url.pathname==='/api/plot/v1/markets',r=>r.fulfill({json:{markets:[]}}));
+ await page.route('**/api/plot/manage/create',r=>{bodies.push(r.request().postDataJSON());return r.fulfill({status:201,json:{id:`plot-${bodies.length}`,status:'pending_chain'}});});
+ for(const [width,height] of [[360,800],[320,740]] as const){
+  await page.setViewportSize({width,height});
+  await page.goto('/manager-harness');
+  for(const choose of [true,false]){
+   await page.getByRole('button',{name:'Create market',exact:true}).click();
+   const form=page.getByRole('form',{name:'Create market'});
+   const group=form.getByRole('group',{name:'Bounty option'});
+   await expect(group).toBeVisible();
+   await expect(form.getByText("Viewers can add a USDC bounty to this option. Pick the outcome you're playing for.")).toBeVisible();
+   // Empty options are named by position; the first is backed unless the streamer picks the other.
+   await expect(group.getByRole('radio',{name:'Option 1'})).toBeChecked();
+   await expect(group.getByRole('radio',{name:'Option 2'})).not.toBeChecked();
+   await form.getByLabel('Question').fill('Who wins the next fight?');
+   await form.getByRole('textbox',{name:'Option 1'}).fill('Blue');
+   await form.getByRole('textbox',{name:'Option 2'}).fill('Red');
+   const blue=group.getByRole('radio',{name:'Blue'}),red=group.getByRole('radio',{name:'Red'});
+   await expect(blue).toBeChecked();
+   for(const option of ['Blue','Red']){
+    const box=await group.locator('label',{hasText:option}).boundingBox();
+    expect(box!.height).toBeGreaterThanOrEqual(44);expect(box!.width).toBeGreaterThanOrEqual(44);
+   }
+   if(choose){await group.locator('label',{hasText:'Red'}).click();await expect(red).toBeChecked();await expect(blue).not.toBeChecked();}
+   expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+   if(choose)await page.screenshot({path:test.info().outputPath(`bounty-option-${width}.png`),fullPage:true,animations:'disabled'});
+   await form.getByRole('button',{name:'Create market',exact:true}).click();
+   await expect(form).toHaveCount(0);
+   expect(bodies.at(-1)).toMatchObject({options:['Blue','Red'],backedOption:choose?1:0});
+  }
+ }
+ expect(bodies).toHaveLength(4);
 });

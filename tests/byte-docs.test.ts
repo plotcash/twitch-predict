@@ -53,7 +53,7 @@ test('docs/plot-provider-design.md lists the valid provider ids',()=>{
 });
 
 test('no Byte partner key appears in the task folder or the Byte docs',()=>{
- const files=readdirSync(join(root,taskFolder)).map(name=>join(taskFolder,name));
+ const files=readdirSync(join(root,taskFolder)).map(name=>join(taskFolder,name)).filter(path=>statSync(join(root,path)).isFile());
  files.push('.env.example','BYTE_MARKETS.md','docs/deployment/byte-usdc.md');
  for(const file of files)assert.doesNotMatch(read(file),/byk_[A-Za-z0-9]/,file);
 });

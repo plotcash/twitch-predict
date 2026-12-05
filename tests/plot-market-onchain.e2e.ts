@@ -318,7 +318,7 @@ test('a first bet whose new-device code outlives the blockhash is placed without
  const market={id:'channel:expired',broadcasterId:'channel',predictionId:'expired',marketIdentity:identity,title:'Slow code',options:[{id:'yes',label:'Yes',optionIndex:0,stake:'0'},{id:'no',label:'No',optionIndex:1,stake:'0'}],twitchStatus:'open',chainStatus:'open',winnerId:null,treasuryBps:200,streamerBps:200,streamerFee:null,treasuryFee:null,closesAt:'2100-01-01T00:00:00Z',timeoutAt:'2100-01-02T00:00:00Z'};
  let confirmed=false,intents=0,submits=0;
  await page.route('**/plot-test-harness.js',route=>route.fulfill({contentType:'application/javascript',body:bundle.outputFiles[0].text}));
- await page.route('**/plot-test-harness?*',route=>route.fulfill({contentType:'text/html',body:'<div id="root"></div><script type="module" src="/plot-test-harness.js"></script>'}));
+ await page.route('**/plot-test-harness?*',route=>route.fulfill({contentType:'text/html',body:'<!doctype html><meta name="viewport" content="width=device-width"><link rel="stylesheet" href="/style.css"><link rel="stylesheet" href="/points-ui.css"><link rel="stylesheet" href="/mobile-app.css"><div class="phone-app theme-ember"><div class="phone-content" id="root"></div></div><script type="module" src="/plot-test-harness.js"></script>'}));
  await page.route('**/api/plot/v1/**',async route=>{
   const path=new URL(route.request().url()).pathname.replace('/api/plot/v1/','').replace(/intent-\d+\//,'');
   if(path==='markets'){await route.fulfill({json:{markets:[market]}});return;}

@@ -264,3 +264,48 @@ test('My bets shows the newest rounds first regardless of account or market resp
  await page.getByRole('button',{name:'My bets',exact:true}).click();
  await expect(page.locator('.phone-bets').getByRole('heading')).toHaveText(['Newest round','Middle round','Oldest round']);
 });
+
+test('a wallet asking for a code on a new device is reachable, and leaving it does not block betting',async({page})=>{
+ await page.setViewportSize({width:360,height:740});
+ const bundle=await build({entryPoints:['tests/fixtures/plot-market-harness.tsx'],bundle:true,platform:'browser',format:'esm',write:false,alias:{crypto:'./src/ui/shims/node-crypto.ts'},define:{'process.env.NODE_ENV':'"production"'}});
+ const wallet=Keypair.generate().publicKey,program=new PublicKey('6sj6Mq8obPN8yBbsU2fd68aNoVpjjXF8UPhsT3QQxr3C'),mint=new PublicKey('BTvdvF5UUeL7Et8VDH9WfaWfrAcAVSoKkD6rfZNPpVQE'),identity='8'.repeat(64);
+ const idl=JSON.parse(readFileSync('tests/fixtures/plot/idl-ae18a73.json','utf8')) as PlotIdl;idl.address=program.toBase58();
+ const market={id:'channel:code',broadcasterId:'channel',predictionId:'code',marketIdentity:identity,title:'New device',options:[{id:'yes',label:'Yes',optionIndex:0,stake:'0'},{id:'no',label:'No',optionIndex:1,stake:'0'}],twitchStatus:'open',chainStatus:'open',winnerId:null,treasuryBps:200,streamerBps:200,streamerFee:null,treasuryFee:null,closesAt:'2100-01-01T00:00:00Z',timeoutAt:'2100-01-02T00:00:00Z'};
+ let confirmed=false,intents=0;
+ await page.route('**/plot-test-harness.js',route=>route.fulfill({contentType:'application/javascript',body:bundle.outputFiles[0].text}));
+ await page.route('**/plot-test-harness?*',route=>route.fulfill({contentType:'text/html',body:'<div id="root"></div><script type="module" src="/plot-test-harness.js"></script>'}));
+ await page.route('**/api/plot/v1/**',async route=>{
+  const path=new URL(route.request().url()).pathname.replace('/api/plot/v1/','').replace(/intent-\d+\//,'');
+  if(path==='markets'){await route.fulfill({json:{markets:[market]}});return;}
+  if(path==='account'){await route.fulfill({json:{wallet:wallet.toBase58(),balance:confirmed?'900':'1000',readStatus:'finalized',positions:confirmed?[{marketId:market.id,optionId:'yes',optionIndex:0,sequence:'1',stake:'100',payout:null,claimed:false,chainStatus:'open'}]:[]}});return;}
+  if(path==='managed-intents/submit'){confirmed=true;await route.fulfill({json:{signature:'2'.repeat(88),status:'confirmed'}});return;}
+  if(path==='managed-intents'){
+   const ix=buildIdlPlotInstruction(idl,program,{operation:'place_prediction',owner:wallet,payer:wallet,allowOwnerPayer:true,mint,marketIdentity:Buffer.from(identity,'hex'),existingPosition:false,option:0,amount:100n,sequence:0n});
+   await route.fulfill({json:{id:`intent-${++intents}`,status:'prepared',expiresAt:new Date(Date.now()+60000).toISOString(),instruction:{programId:program.toBase58(),accounts:ix.keys.map(k=>({pubkey:k.pubkey.toBase58(),isSigner:k.isSigner,isWritable:k.isWritable})),data:ix.data.toString('base64')}}});return;
+  }
+  await route.fulfill({status:404,json:{}});
+ });
+ const bet=async()=>{
+  const card=page.locator('.phone-market',{hasText:'New device'});
+  await card.getByRole('button',{name:/Yes/}).click();
+  await page.getByLabel('PLOT to bet').fill('100');
+  await page.getByRole('button',{name:'Confirm bet'}).click();
+  return card;
+ };
+ await page.goto(`/plot-test-harness?wallet=${wallet.toBase58()}&provider=code`);
+ let card=await bet();
+ // The bet sheet steps aside so the wallet's own prompt can be used, and the card says what is going on.
+ await expect(page.locator('dialog[open]')).toHaveCount(0);
+ await expect(card.getByRole('status')).toHaveText('Placing your bet: 100 PLOT on Yes…');
+ await expect(page.getByRole('button',{name:'Send code'})).toBeVisible();
+ // Leaving while the wallet waits for the code: nothing was created, so nothing stays pending.
+ await page.reload();
+ card=page.locator('.phone-market',{hasText:'New device'});
+ await expect(card).toBeVisible();
+ await expect(page.getByText(/Confirming your last transaction/)).toHaveCount(0);
+ card=await bet();
+ await page.getByRole('button',{name:'Send code'}).click();
+ await expect(card.locator('[data-chosen="true"]')).toContainText('100 PLOT');
+ await expect(card.getByRole('status')).toHaveCount(0);
+ expect(await page.evaluate(()=>(window as unknown as {plotTestCalls:number}).plotTestCalls)).toBe(1);
+});

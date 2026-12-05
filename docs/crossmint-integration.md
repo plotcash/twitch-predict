@@ -19,7 +19,11 @@ Crossmint reemplaza a Pollar para el acceso con Google o email, la wallet gestio
    - El USDC no puede ir directo a la tesorería: Crossmint sólo entrega a wallets de sus usuarios ("The external wallet provided is not linked to a Crossmint user"). Por eso el pago final lo hace la wallet del usuario.
    - En staging, el checkout pide verificación de identidad (KYC de Persona).
 6. **Confirmación en el dispositivo.** La primera transacción desde un dispositivo nuevo pide un código por email ("Confirm it's you").
+   - Crossmint muestra su propio diálogo, y el código recién se manda cuando el usuario toca "Send code". Por eso la hoja de apuesta se cierra al tocar "Confirm bet": es un `<dialog>` modal y, si quedara abierta, dejaría inerte el diálogo de Crossmint. Mientras tanto, la tarjeta del mercado muestra "Placing your bet: … PLOT on …".
    - El envío va en dos pasos: `sendTransaction({prepareOnly:true})` crea la transacción, que no se ejecuta sin aprobación, y `approve` la firma. La app guarda el id de la transacción antes de aprobar.
+   - La operación queda pendiente (`submitting` en una apuesta, `submitted` en una compra) recién cuando existe esa transacción. Si el usuario cierra la pestaña mientras Crossmint pide el código, no se creó nada y la operación sigue preparada, sin bloquear la siguiente.
+   - Antes de aprobar, la app verifica dos cosas. Si la ventana de la operación vence en menos de 10 s (por ejemplo, porque el código tardó), no aprueba. Si otra pestaña reemplazó la operación, tampoco. En los dos casos tira `NotSubmittedError`.
+   - Una apuesta que quedó trabada con una versión anterior (`submitting` sin id de Crossmint) la libera el servidor: después de la ventana más 10 minutos, si el historial completo de la wallet no tiene ninguna transacción viva creada en ese lapso, la marca `failed`.
    - Si la aprobación falla (código vencido o cancelado, error del firmante), se consulta `transaction(id)`. Si está en `awaiting-approval`, `cancelled` o `failed`, no se envió: `NotSubmittedError`, y la compra vuelve a "Retry payment" o "Cancel unsigned purchase". Cualquier otro estado queda pendiente de conciliación, para no pagar dos veces.
    - Al recargar la pantalla, una compra ambigua se consulta sola en Crossmint. Si sigue sin confirmarse, el botón "Check purchase" vuelve a preguntar.
 
@@ -34,7 +38,7 @@ La pantalla de puntos tiene una sola caja: se elige el paquete y después el med
 - `src/crossmint-session.ts` y `src/auth.ts`: validación del JWT, consulta de la wallet y sesión.
 - `src/cloud/plot/swig-execution.ts`, `managed-intents.ts`, `sol-payment.ts` y `usdc-payment.ts`: verificación on-chain.
 - `src/cloud/plot/onramp.ts`: órdenes de carga con tarjeta.
-- Pruebas: `tests/auth-crossmint.test.ts`, `tests/plot-swig-execution.test.ts`, `tests/plot-crossmint-wallet.test.ts`, `tests/plot-onramp.test.ts`, `tests/plot-managed-actions.test.ts`, `tests/plot-purchase-managed.e2e.ts`, `tests/managed-app.e2e.ts`. Los tests con dobles no prueban la disponibilidad de Crossmint ni un pago real.
+- Pruebas: `tests/auth-crossmint.test.ts`, `tests/plot-swig-execution.test.ts`, `tests/plot-crossmint-wallet.test.ts`, `tests/plot-onramp.test.ts`, `tests/plot-managed-actions.test.ts`, `tests/plot-managed-new-device.test.ts`, `tests/plot-crossmint-recovery.test.ts`, `tests/plot-purchase-managed.e2e.ts`, `tests/managed-app.e2e.ts`. Los tests con dobles no prueban la disponibilidad de Crossmint ni un pago real.
 
 ## Configuración
 

@@ -31,7 +31,10 @@ export type ManagedWalletClient={
   /** Asks the provider what happened to a prepared operation; `sent:false` proves nothing reached the network. */
   lookup?(ref:string):Promise<{sent:false}|{sent:true;hash?:string}>;
 };
-/** Called with the provider's operation id before it is approved, so it can be persisted. */
+/**
+ * Called with the provider's operation id before it is approved, so it can be persisted. Nothing can execute
+ * until it returns; if it throws, the provider must not approve.
+ */
 export type PreparedHook=(ref:string)=>Promise<void>|void;
 
 /** Independently bind a server-prepared managed instruction to the user's request. */
@@ -41,6 +44,11 @@ export function validateManagedInstruction(instruction:ManagedInstruction,reques
  tx.add(new TransactionInstruction({programId:new PublicKey(instruction.programId),keys:instruction.accounts.map(a=>({pubkey:new PublicKey(a.pubkey),isSigner:a.isSigner,isWritable:a.isWritable})),data:Buffer.from(instruction.data,'base64')}));
  validatePlotTransaction(tx,request,policy,{managed:true});
 }
+
+/** An approval needs a few seconds to land, and the server rejects what lands after the deadline. */
+const APPROVAL_MARGIN_MS=10_000;
+const assertInTime=(expiresAt:number)=>{if(Date.now()>=expiresAt-APPROVAL_MARGIN_MS)throw new NotSubmittedError('The confirmation took too long. Nothing was sent; you can try again.');};
+const assertCurrent=(current:boolean)=>{if(!current)throw new NotSubmittedError('This operation was replaced in another tab. Nothing was sent.');};
 
 const record=(value:unknown):value is Record<string,unknown>=>!!value&&typeof value==='object'&&!Array.isArray(value);
 const lamports=(value:unknown):value is string=>typeof value==='string'&&/^[1-9][0-9]{0,19}$/.test(value);
@@ -74,14 +82,22 @@ export class ManagedPurchaseClient {
     const order=await this.load();
     if(!order||order.stage!=='quoted'||!order.quote||!order.orderId)throw new Error('Prepare the purchase first.');
     if(Date.now()>=Date.parse(order.quote.expiresAt))throw new Error('The quote expired.');
-    // The provider broadcasts internally. Persist uncertainty before calling it so a lost
-    // response cannot lead the user to send the same purchase a second time.
-    order.stage='submitted';await this.save(order);
+    const expiresAt=Date.parse(order.quote.expiresAt);
     delete order.providerRef;
-    const outcome=await this.client.pay({destination:order.quote.recipient,amount:order.quote.lamports,memo:`plot-order:${order.orderId}`,...this.currency==='USDC'&&this.mint?{mint:this.mint}:{}},{onPrepared:async ref=>{order.providerRef=ref;await this.save(order);}})
-      .catch(async(error:unknown)=>{if(error instanceof NotSubmittedError){order.stage='quoted';await this.save(order);}throw error;});
-    if(!outcome?.hash)throw new Error(`Could not confirm the transfer. Check the operation in ${this.client.providerName} before paying again.`);
-    order.signature=outcome.hash;order.stage='submitted';await this.save(order);
+    // The provider may first ask for a code, and the user may leave. Only a transaction it already created can be
+    // paid, so the uncertainty starts (and is saved) there: a lost response never leads to paying twice.
+    const outcome=await this.client.pay({destination:order.quote.recipient,amount:order.quote.lamports,memo:`plot-order:${order.orderId}`,...this.currency==='USDC'&&this.mint?{mint:this.mint}:{}},{onPrepared:async ref=>{
+      const stored=await this.load();assertCurrent(stored?.key===order.key&&stored.stage==='quoted');assertInTime(expiresAt);
+      order.stage='submitted';order.providerRef=ref;await this.save(order);
+    }}).catch(async(error:unknown)=>{
+      // Still "quoted" here means nothing was created, so there is nothing to undo (or another tab owns the order).
+      if(error instanceof NotSubmittedError){if(order.stage==='submitted'){order.stage='quoted';await this.save(order);}}
+      else{order.stage='submitted';await this.save(order);}
+      throw error;
+    });
+    order.stage='submitted';
+    if(!outcome?.hash){await this.save(order);throw new Error(`Could not confirm the transfer. Check the operation in ${this.client.providerName} before paying again.`);}
+    order.signature=outcome.hash;await this.save(order);
     return order;
   });}
   reconcile(){return this.run(async()=>{const order=await this.load();if(!order?.signature||!['signed','submitted'].includes(order.stage))throw new Error('No payment to check.');const result=await this.api.request(`${this.path}/${encodeURIComponent(order.orderId??order.key)}/payment`,{method:'POST',body:JSON.stringify({signature:order.signature})});if(!record(result)||result.wallet!==this.wallet||result.amount!==this.amount(order.package)||typeof result.finalized!=='boolean')throw new Error('Invalid receipt.');order.stage=result.finalized?'finalized':'submitted';await this.save(order);return order;});}
@@ -129,17 +145,26 @@ export class ManagedIntentClient {
   if(record(response)&&typeof response.expiresAt==='string'&&Date.parse(response.expiresAt)<=Date.now()&&!state.signature&&['preparing','prepared'].includes(state.stage)){state.stage='expired_absent';await this.save(state);throw new Error('That operation expired before it was signed. Nothing was charged; try again.');}
   if(!record(response)||typeof response.id!=='string'||(state.id&&state.id!==response.id)||!record(response.instruction)||typeof response.instruction.programId!=='string'||!Array.isArray(response.instruction.accounts)||typeof response.instruction.data!=='string'||typeof response.expiresAt!=='string'||!Number.isFinite(Date.parse(response.expiresAt))||Date.parse(response.expiresAt)<=Date.now()||(response.status!==undefined&&response.status!=='prepared'))throw new Error('The server did not return a valid instruction.');this.validate(response.instruction as ManagedInstruction,state.request);state.id=response.id;state.stage='prepared';await this.save(state);
   this.fresh={id:response.id,preparedAt:Date.now(),expiresAt:Date.parse(response.expiresAt),instruction:response.instruction as ManagedInstruction};return {state,prepared:response};}
-  private takeFresh(id:string){const fresh=this.fresh;this.fresh=null;return fresh&&fresh.id===id&&isJustPrepared(fresh.preparedAt)&&fresh.expiresAt-Date.now()>EXPIRY_MARGIN_MS?fresh.instruction:null;}
+  private takeFresh(id:string){const fresh=this.fresh;this.fresh=null;return fresh&&fresh.id===id&&isJustPrepared(fresh.preparedAt)&&fresh.expiresAt-Date.now()>EXPIRY_MARGIN_MS?fresh:null;}
   resumePreparation(){return this.run(async()=>{const state=await this.load();if(!state||!['preparing','prepared'].includes(state.stage))throw new Error('Nothing prepared to resume.');return this.prepare(state);});}
   /** `onSigned` runs once the signature is saved, before the server has accepted it. */
   signAndSubmit(onSigned?:(state:IntentState)=>void){return this.run(async()=>{
     const state=await this.load();if(!state||state.stage!=='prepared'||!state.id)throw new Error('Intent not prepared.');
-    const instruction=this.takeFresh(state.id)??(await this.prepare(state)).prepared.instruction as ManagedInstruction;
-    this.fresh=null;
-    state.stage='submitting';await this.save(state);
-    const outcome=await this.client.executeInstructions([instruction],{idempotencyKey:`plot-intent-${state.id}`,onPrepared:async ref=>{state.providerRef=ref;await this.save(state);}})
-      .catch(async(error:unknown)=>{if(error instanceof NotSubmittedError){state.stage='prepared';await this.save(state);}throw error;});
-    if(!outcome?.hash)throw new Error(`${this.client.providerName} did not return the operation signature.`);
+    let ready=this.takeFresh(state.id);
+    if(!ready){await this.prepare(state);ready=this.fresh!;this.fresh=null;}
+    const {instruction,expiresAt}=ready;
+    // The provider may first ask for a code, and the user may leave. Only a transaction it already created can
+    // execute, so the operation blocks new ones from there on, and not while the code is pending.
+    const outcome=await this.client.executeInstructions([instruction],{idempotencyKey:`plot-intent-${state.id}`,onPrepared:async ref=>{
+      const stored=await this.load();assertCurrent(stored?.key===state.key&&stored.stage==='prepared');assertInTime(expiresAt);
+      state.stage='submitting';state.providerRef=ref;await this.save(state);
+    }}).catch(async(error:unknown)=>{
+      if(error instanceof NotSubmittedError){if(state.stage==='submitting'){state.stage='prepared';await this.save(state);}}
+      else{state.stage='submitting';await this.save(state);}
+      throw error;
+    });
+    state.stage='submitting';
+    if(!outcome?.hash){await this.save(state);throw new Error(`${this.client.providerName} did not return the operation signature.`);}
     state.signature=outcome.hash;await this.save(state);
     onSigned?.({...state});
     const response=await this.api.request(`${MANAGED_INTENTS_PATH}/${encodeURIComponent(state.id)}/submit`,{method:'POST',body:JSON.stringify({signature:outcome.hash})});

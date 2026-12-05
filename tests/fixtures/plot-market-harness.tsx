@@ -8,7 +8,19 @@ localStorage.setItem('pointsToken','a'.repeat(64));
 localStorage.setItem('plotLoginMethod',params.get('method')??'crossmint');
 const status=(params.get('status')??'ready') as 'ready'|'logged-out'|'disabled';
 let calls=0;
-const client:ManagedWalletClient={providerName:'Test wallet',executeInstructions:async()=>{calls++;(window as unknown as {plotTestCalls:number}).plotTestCalls=calls;return {hash:'2'.repeat(88)};},pay:async()=>({})};
+// `provider=code` acts like a wallet on a new device: before creating the transaction it shows
+// its own dialog over the page and waits for the user to request and enter an emailed code.
+const askForCode=()=>new Promise<void>(resolve=>{
+ const prompt=document.createElement('div');prompt.setAttribute('role','dialog');prompt.setAttribute('aria-label','Confirm it is you');
+ prompt.style.cssText='position:fixed;inset:auto 0 0 0;z-index:2147483647;background:#fff;color:#000;padding:16px';
+ const send=document.createElement('button');send.textContent='Send code';send.style.cssText='min-height:44px;width:100%';
+ send.onclick=()=>{prompt.remove();resolve();};prompt.append('Confirm it is you',send);document.body.append(prompt);
+});
+const client:ManagedWalletClient={providerName:'Test wallet',executeInstructions:async(_instructions,{onPrepared})=>{
+ if(params.get('provider')==='code')await askForCode();
+ await onPrepared?.('provider-tx');
+ calls++;(window as unknown as {plotTestCalls:number}).plotTestCalls=calls;return {hash:'2'.repeat(88)};
+},pay:async()=>({})};
 function MarketHarness(){
  const [updates,setUpdates]=useState(0);
  useEffect(()=>{

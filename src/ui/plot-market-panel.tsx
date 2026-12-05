@@ -66,6 +66,8 @@ export function PlotMarketExperience({wallet,canBet,managed,onAccount,initialQue
  const [game,setGameState]=useState(lastGame);
  const setGame=(value:typeof lastGame)=>{lastGame=value;setGameState(value);};
  const [selection,setSelection]=useState<{marketId:string;optionId:string}|null>(null);
+ /** A confirmed bet that is not signed yet. */
+ const [placing,setPlacing]=useState<{marketIdentity:string;option:number|null;amount:string}|null>(null);
  const working=useRef(false),loaded=useRef(false);
  const setQuery=(value:string)=>{setQueryState(value);onQuery?.(value);};
  // Reads start right away; the same session gains its signer once the wallet is ready.
@@ -132,12 +134,16 @@ export function PlotMarketExperience({wallet,canBet,managed,onAccount,initialQue
  };
  const selected=selection?snapshot.markets.find(m=>m.id===selection.marketId):undefined;
  const marketFact=(marketId:string)=>{const channel=snapshot.markets.find(m=>m.id===marketId)?.broadcasterLogin;return {market_id:marketId,...(channel?{channel}:{})};};
- const placeBet=(amount:string)=>{if(!selection)return;track('bet_confirm_tapped',{...marketFact(selection.marketId),amount_plot:Number(amount)});void run(async()=>{try{
+ const placeBet=(amount:string)=>{if(!selection||!selected||busy)return;track('bet_confirm_tapped',{...marketFact(selection.marketId),amount_plot:Number(amount)});
+ // The wallet may ask for a code in its own dialog. The sheet is modal and would cover it, so it closes first
+ // and the card says what is going on.
+ setSelection(null);setPlacing({marketIdentity:selected.marketIdentity,option:selected.options.find(o=>o.id===selection.optionId)?.optionIndex??null,amount});
+ void run(async()=>{try{
   await controller.preparePrediction({...selection,amount});
-  // Signed: the bet is on its way, so the sheet closes and the card shows it as pending, not as placed.
-  setSnapshot(await controller.signAndSubmitIntent(signed=>{setSnapshot(signed);setSelection(null);}));
- }finally{setSelection(null);}},'bet');};
- const pendingBet=pending&&snapshot.intent?.request.operation==='place_prediction'?snapshot.intent.request.parameters:null;
+  setSnapshot(await controller.signAndSubmitIntent(signed=>{setSnapshot(signed);setPlacing(null);}));
+ }finally{setPlacing(null);}},'bet');};
+ const pendingBet=placing??(pending&&snapshot.intent?.request.operation==='place_prediction'?snapshot.intent.request.parameters:null);
+ const progress=placing?'Placing':'Confirming';
  const search=query.trim();
  const foundMarkets=snapshot.markets.filter(m=>(m.chainStatus==='open'||m.chainStatus==='locked')&&(!search||plotChannelMatches(m,search)||plotGameMatches(m,search)||(m.title??'').toLowerCase().includes(search.toLowerCase())));
  const games=groupByGame(foundMarkets);
@@ -162,11 +168,11 @@ export function PlotMarketExperience({wallet,canBet,managed,onAccount,initialQue
    {gameOptions.map(g=><button type="button" key={g.id} aria-pressed={game?.id===g.id} onClick={()=>setGame({id:g.id,name:g.name})}>{g.name} <small>{g.markets.length}</small></button>)}
   </div>}
   {tab==='active'?<div className="phone-feed">
-   {pending&&!liveMarkets.some(m=>m.marketIdentity===pendingBet?.marketIdentity)&&<BusyNote>Confirming your last transaction…</BusyNote>}
+   {(pending||placing)&&!liveMarkets.some(m=>m.marketIdentity===pendingBet?.marketIdentity)&&<BusyNote>{placing?'Placing your bet…':'Confirming your last transaction…'}</BusyNote>}
    {shownGames.map(g=><Fragment key={g.id}>{segmented&&!game&&<h2 className="phone-game-title">{g.name}</h2>}{g.markets.map(m=>{
     const position=snapshot.account?.positions.find(p=>p.marketId===m.id);
     return <PlotMarketCard key={m.id} market={m} asset={asset} enabled={canBet&&!snapshot.readOnly&&!busy&&!pending&&predictionAvailable(snapshot.account,m)} chosenOutcome={position?.optionId} chosenStake={position?.stake} onChoose={optionId=>{setSelection({marketId:m.id,optionId});track('bet_sheet_opened',marketFact(m.id));controller.warmPrediction(m.id);}}>
-     {pendingBet?.marketIdentity===m.marketIdentity&&<BusyNote>Confirming your bet: {format(pendingBet.amount??'0')} {asset.symbol} on {m.options.find(o=>o.optionIndex===pendingBet.option)?.label??'your option'}…</BusyNote>}
+     {pendingBet?.marketIdentity===m.marketIdentity&&<BusyNote>{progress} your bet: {format(pendingBet.amount??'0')} {asset.symbol} on {m.options.find(o=>o.optionIndex===pendingBet.option)?.label??'your option'}…</BusyNote>}
     </PlotMarketCard>;
    })}</Fragment>)}
    {!snapshot.marketsLoaded&&!loadError&&<MarketSkeletons/>}

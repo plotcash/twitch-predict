@@ -24,9 +24,22 @@ export function matchesManagedIntent(transaction:ProviderTransaction,proof:Manag
   }catch{return false;}
 }
 
-export function createCrossmintIntentRecovery(config:CrossmintConfig,request:typeof fetch=fetch):ManagedIntentRecovery{
+/** How long after its window an operation may still be on its way to the provider's history. */
+const ABSENCE_GRACE_MS=10*60_000,CLOCK_SKEW_MS=60_000;
+/**
+ * With the whole history at hand, proves the wallet created nothing that could be this operation: the user left
+ * while the provider asked for a code. Any other live transaction of that time, readable or not, keeps it pending.
+ */
+function neverCreated(transactions:ProviderTransaction[],proof:ManagedIntentProof,now:number){
+  return now>proof.expiresAt+ABSENCE_GRACE_MS&&transactions.every(({status,createdAt})=>{
+    const at=Date.parse(createdAt);
+    return status==='failed'||status==='cancelled'||at<proof.createdAt-CLOCK_SKEW_MS||at>proof.expiresAt+ABSENCE_GRACE_MS;
+  });
+}
+
+export function createCrossmintIntentRecovery(config:CrossmintConfig,request:typeof fetch=fetch,now:()=>number=Date.now):ManagedIntentRecovery{
   return async proof=>{
-    const matches:ProviderTransaction[]=[];
+    const all:ProviderTransaction[]=[],matches:ProviderTransaction[]=[];
     const base=`${crossmintBaseUrl(config.environment)}/api/2025-06-09/wallets/${encodeURIComponent(proof.wallet)}/transactions`;
     // Walk the whole history window. Reaching the bound leaves the outcome unknown.
     for(let page=1;page<=10;page++){
@@ -34,9 +47,10 @@ export function createCrossmintIntentRecovery(config:CrossmintConfig,request:typ
       if(!response.ok)throw new Error('Could not check the previous wallet transaction.');
       const data=await response.json() as {transactions?:ProviderTransaction[]};
       if(!Array.isArray(data.transactions))throw new Error('Invalid wallet transaction history.');
+      all.push(...data.transactions);
       matches.push(...data.transactions.filter(transaction=>matchesManagedIntent(transaction,proof)));
       if(data.transactions.length<100){
-        if(!matches.length)return null;
+        if(!matches.length)return neverCreated(all,proof,now())?{status:'failed'}:null;
         const succeeded=matches.find(transaction=>transaction.status==='success'&&(transaction.onChain?.txId||transaction.onChain?.txHash));
         if(succeeded)return {signature:(succeeded.onChain?.txId??succeeded.onChain?.txHash)!};
         if(matches.every(transaction=>transaction.status==='failed'||transaction.status==='cancelled'))return {status:'failed'};

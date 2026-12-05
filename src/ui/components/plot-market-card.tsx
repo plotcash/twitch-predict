@@ -59,7 +59,7 @@ export function PlotMarketCard({
   <h2>{title}</h2>
   <div className="phone-market-meta">
    <span>{total===null?'Confirming':formatAssetAmount(total,asset)} <small>{asset.symbol} at stake</small></span>
-   {market.streamerBps!==null&&market.treasuryBps!==null&&<span>Fee {((market.streamerBps+market.treasuryBps)/100).toFixed(0)}%</span>}
+   {market.venue?<span>Fees included by {market.venue.by}</span>:market.streamerBps!==null&&market.treasuryBps!==null&&<span>Fee {((market.streamerBps+market.treasuryBps)/100).toFixed(0)}%</span>}
   </div>
   <div className="phone-pool-split" role="img" aria-label={total&&total>0n?`${asset.symbol} distribution: ${market.options.map((o,i)=>`${o.label??o.id} ${sharePercent(stakes[i])}`).join(', ')}`:`No bets: ${market.options.map(o=>o.label??o.id).join(' / ')}`} data-empty={total===null||total===0n?'true':undefined}>
    {market.options.map((option,index)=><span key={option.id} className={`phone-pool-share ${index===0?'phone-pool-first':'phone-pool-second'}`} style={{width:barWidth(stakes[index])}}/>)}

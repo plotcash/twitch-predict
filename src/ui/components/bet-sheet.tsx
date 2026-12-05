@@ -17,6 +17,12 @@ function venueLimit(market:PlotReadMarket,venue:PlotVenue,value:bigint,format:(v
  return null;
 }
 
+/** Up to three quick amounts within the venue's per-bet limits. */
+function venueQuick(venue:PlotVenue,asset:Asset):string[]{
+ const one=10n**BigInt(asset.decimals),min=BigInt(venue.minBet),max=BigInt(venue.maxBet);
+ return [1n,5n,10n,25n,50n,100n].filter(n=>n*one>=min&&n*one<=max).slice(0,3).map(String);
+}
+
 /**
  * Amount and consequences of one bet. `stake` is what the viewer already has on this option.
  * On a venue market (Byte) there is no estimate: the venue sets the payout. With `onTopUp`, an amount over
@@ -39,7 +45,7 @@ export function BetSheet({market,optionId,asset,balance,stake,busy,blocked,onClo
  const closes=new Date(market.closesAt).toLocaleString('en-US',{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'});
  return <Sheet label="Confirm bet" title="Your bet" tone={tone} locked={busy} onClose={onClose}><form onSubmit={event=>{event.preventDefault();if(disabled||busy)return;if(topUp)onTopUp!(value.toString());else onConfirm(value.toString());}}>
   <p>{market.title&&<>{market.title} · </>}<strong className="phone-bet-choice">{label}</strong></p>
-  <AmountField asset={asset} label={`${asset.symbol} to bet`} value={amount} balance={balance} onChange={setAmount}/>
+  <AmountField asset={asset} label={`${asset.symbol} to bet`} value={amount} balance={balance} onChange={setAmount} {...venue&&{quick:venueQuick(venue,asset),cap:BigInt(venue.maxBet),topUp:!!onTopUp}}/>
   {venue&&<div className="phone-bet-estimate phone-bet-venue" aria-live="polite">
    {value>0n&&!limit&&<div><span>Your bet</span><b>{format(value)}{stake>0n&&<small> · position {format(stake+value)}</small>}</b></div>}
    <div><span>Limits</span><b>Min {formatAssetAmount(venue.minBet,asset)} · max {formatAssetAmount(venue.maxBet,asset)} {asset.symbol} per bet</b></div>

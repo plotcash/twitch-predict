@@ -137,6 +137,36 @@ for(const size of sizes){
   await sheet.getByLabel('USDC to bet').fill('25');
   await expect(sheet.getByRole('alert')).toHaveCount(0);
   await expect(sheet.getByRole('button',{name:/Confirm bet/})).toBeEnabled();
+  // Max never goes over the per-bet cap, even with a larger balance.
+  await sheet.getByRole('group',{name:'Quick amounts'}).getByRole('button',{name:'Max'}).click();
+  await expect(sheet.getByLabel('USDC to bet')).toHaveValue('25');
+  await expect(sheet.getByRole('alert')).toHaveCount(0);
+ });
+
+ test(`Byte card shows no Plot fee and quick amounts fit the cap with a top-up (${at})`,async({page})=>{
+  const state=newState({usdc:0n});
+  await open(page,state,size);
+  const byte=card(page,'USDC market open?');
+  await expect(byte.getByText('Fees included by Byte',{exact:true})).toBeVisible();
+  await expect(byte.getByText(/Fee \d/)).toHaveCount(0);
+  // A PLOT market keeps its fee.
+  await expect(card(page,'PLOT market?').getByText('Fee 4%',{exact:true})).toBeVisible();
+  await byte.getByRole('button',{name:/Yes/}).click();
+  const sheet=page.getByRole('dialog',{name:'Confirm bet'}),quick=sheet.getByRole('group',{name:'Quick amounts'});
+  const presets=(await quick.getByRole('button').allTextContents()).filter(text=>text!=='Max');
+  expect(presets.length).toBeGreaterThan(0);
+  for(const preset of presets)expect(Number(preset)).toBeLessThanOrEqual(25);
+  // With 0 USDC and a card top-up on offer, no quick amount is disabled.
+  for(const button of await quick.getByRole('button').all())await expect(button).toBeEnabled();
+  await quick.getByRole('button',{name:presets[0],exact:true}).click();
+  await expect(sheet.getByLabel('USDC to bet')).toHaveValue(presets[0]);
+  await expect(sheet.getByRole('button',{name:/by card$/})).toBeEnabled();
+  await quick.getByRole('button',{name:'Max'}).click();
+  await expect(sheet.getByLabel('USDC to bet')).toHaveValue('25');
+  await expect(sheet.getByRole('button',{name:'Add 25 USDC by card'})).toBeEnabled();
+  // Desktop hover squeezes the button under the pointer; measure it at rest, as on a phone.
+  await page.mouse.move(0,0);
+  await fits(page);await shot(page,`bet-presets-${at}`);
  });
 
  test(`short balance tops up by card and confirms again (${at})`,async({page})=>{

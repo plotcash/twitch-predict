@@ -143,3 +143,6 @@ Copiar a la descripción de la PR:
 | Respuesta cruda de Crossmint del run fallido | no capturada; la suite live ahora la adjunta en `bet-requests.txt`; se confirma en el primer run con dispositivo nuevo después del merge | Pendiente (decisión Q2 = A) |
 
 Conclusión para la PR: vence el blockhash de la transacción que arma la app, mientras Crossmint espera el código; no el intent del server ni una transacción de Crossmint (que todavía no existía).
+
+## Nota posterior al merge de `origin/main` (2026-12-05)
+PR #112 entró a `main` con su propio manejo del código de Crossmint en el paso de la apuesta (toca "Send code", escribe el código desde `PLOT_LIVE_OTP_FILE` y espera hasta 5 min). Al mergear se conservó ese manejo dentro del bucle de §2.3: el plazo pasó de 180 s a **300 s** (`assertPlaced(outcome,label,300)`), y en cada vuelta en espera, si aparece "Confirm it's you", se llama a `answerCodePrompt`. El resto (error primero, éxito solo con "you bet N PLOT") no cambia.

@@ -183,13 +183,14 @@ export function byteIncentives(d:Deps&{accounts:Accounts;analytics?:Analytics;re
     analytics?.fact('incentive_rejected',marketFact(row));
   };
   /**
-   * A kept signature the network saw that never verifies as this bounty (it landed with an error outside the window, or the
-   * RPC does not return it) once its blockhash can no longer land anything: final, and the operator checks it by hand.
+   * A kept signature the network saw landing with an error that never verifies as this bounty failing (outside the window)
+   * once its blockhash can no longer land anything: final, and the operator checks it by hand. One that landed without an
+   * error may have moved USDC (a lagging RPC returns no transaction yet): it stays prepared and is verified again.
    */
   const unverifiable=async(intent:Intent,signature:string)=>{
     if(!intent.stale)return;
     const {value:[seen]}=await connection.getSignatureStatuses([signature],{searchTransactionHistory:true});
-    if(!seen)return;
+    if(!seen||seen.err===null)return;
     const {rows:[row]}=await sponsorPool.query<{intent_id:string;broadcaster:string;prediction:string;pm:string}>(
       `UPDATE plot_byte_incentives SET status='rejected',last_error='unverifiable' WHERE intent_id=$1 AND status='prepared' AND candidate_signature=$2
         RETURNING intent_id,broadcaster,prediction,pm`,[intent.id,signature]);

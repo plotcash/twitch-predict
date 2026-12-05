@@ -529,6 +529,28 @@ test('a kept signature is never replaced: another broadcast is 409 and never sen
   }finally{await h.close();}
 }));
 
+test('a stale kept signature that landed without an error but the RPC does not return yet stays prepared and registers later',sqlOptions,()=>withDatabase(async(database,accounts)=>{
+  const h=await harness(database,accounts);
+  try{
+    const {identity}=await h.market('lagging');
+    const who=await h.viewer();
+    const hidden=unconfirmed(h.fixture.connection as unknown as {getTransaction:Connection['getTransaction']});
+    const intent=await h.prepared(who,identity);
+    const tx=await h.signed(who,[toInstruction(intent.instruction)]),signature=bs58.encode(tx.signature!);
+    hidden.add(signature);
+    assert.equal((await h.call('POST',`${BOUNTY}/${intent.id}/broadcast`,who.token,{transaction:tx.serialize().toString('base64')})).status,200);
+    // It landed inside the intent's window, which has passed since.
+    await database.pool.query("UPDATE plot_managed_intents SET created_at=now()-interval '6 minutes',expires_at=now()-interval '4 minutes' WHERE id=$1",[intent.id]);
+    const landed=h.fixture.state.transactions.get(signature)!;
+    h.fixture.state.transactions.set(signature,{...landed,blockTime:Math.floor(Date.now()/1000)-300});
+    await h.worker();
+    assert.equal((await h.row(intent)).status,'prepared','a transfer that may have moved USDC is never final while unverified');
+    hidden.delete(signature);
+    await h.worker();
+    assert.equal(h.fixture.state.incentiveCalls,1);
+  }finally{await h.close();}
+}));
+
 test('a kept signature the network saw but that never verifies is rejected with an alert once its window passed, and leaves the worker',sqlOptions,()=>withDatabase(async(database,accounts)=>{
   const h=await harness(database,accounts);
   const logged:string[]=[],error=console.error;

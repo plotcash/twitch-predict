@@ -30,7 +30,7 @@ For other browsers, use `RELAY_BROWSERS="App name=port=path to DevToolsActivePor
 
 **Alternative: dedicated profiles.** Run `npm run test:live:login` once, sign in in the `[streamer]` and `[viewer]` windows, and close them. Without `PLOT_*_CDP`, the suite uses those profiles (`~/.plot-live/`, change it with `PLOT_LIVE_PROFILES`; `PLOT_LIVE_HEADED=1` to watch). Google may refuse sign-in in a browser driven by Playwright; use email sign-in there.
 
-**First bet on a new device.** Crossmint emails a code and asks for it ("Confirm it's you"). Tap "Send code" and type it in the viewer window within five minutes while the suite waits; later runs with that profile do not ask.
+**First bet on a new device.** Crossmint asks for a code it emails ("Confirm it's you"). The suite taps "Send code" itself and waits up to five minutes. Type the code in the viewer window, or write it to the file named by `PLOT_LIVE_OTP_FILE` (outside the repository) and the suite types it. Later runs with that profile do not ask.
 
 ## Options
 

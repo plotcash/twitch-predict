@@ -1,5 +1,6 @@
 import {test,expect,chromium,type Browser,type BrowserContext,type Page,type Request} from '@playwright/test';
 import {execFileSync} from 'node:child_process';
+import {existsSync,readFileSync,rmSync} from 'node:fs';
 import {profileDir} from './profiles.js';
 
 // Full market lifecycle against a deployed Plot, with two real signed-in browsers:
@@ -13,6 +14,23 @@ const amount=process.env.PLOT_LIVE_AMOUNT??'50';
 if(!/^\d+$/.test(amount)||Number(amount)<50)throw new Error('PLOT_LIVE_AMOUNT must be a whole number of at least 50');
 const windowSeconds=process.env.PLOT_LIVE_WINDOW??'120';
 
+
+// A new device makes Crossmint email a code first. The suite taps "Send code" itself; whoever reads
+// the email writes the code to PLOT_LIVE_OTP_FILE (never committed) or types it in the viewer window.
+const otpFile=process.env.PLOT_LIVE_OTP_FILE;
+async function answerCodePrompt(page:Page){
+ for(const frame of page.frames()){
+  const send=frame.getByRole('button',{name:/^send code$/i});
+  if(await send.count()&&await send.first().isVisible()){await send.first().click();console.log('[live] tapped "Send code"');return 'sent';}
+ }
+ if(!otpFile||!existsSync(otpFile))return 'waiting';
+ const code=readFileSync(otpFile,'utf8').trim();if(!/^\d{4,8}$/.test(code))return 'waiting';
+ for(const frame of page.frames()){
+  const field=frame.locator('input[autocomplete="one-time-code"], input[inputmode="numeric"], input[type="tel"]').first();
+  if(await field.count()&&await field.isVisible()){await field.click();await page.keyboard.type(code,{delay:80});rmSync(otpFile);console.log('[live] entered the emailed code');return 'entered';}
+ }
+ return 'waiting';
+}
 
 const opened:{browser?:Browser,context?:BrowserContext}[]=[];
 let streamer:Page,viewer:Page;
@@ -95,7 +113,10 @@ for(let run=1;run<=runs;run++)test(`market lifecycle #${run}: create, bet ${amou
    let asked=false;
    await expect(async()=>{
     if(await failure.count())throw new Error(`bet failed: ${await failure.first().innerText()}`);
-    if(!asked&&await viewer.getByText("Confirm it's you").count()){asked=true;console.log('[live] new device: tap "Send code" and enter the code Crossmint emailed in the viewer window');test.info().annotations.push({type:'new-device',description:'Crossmint asked for an emailed code'});}
+    if(await viewer.getByText("Confirm it's you").count()){
+     if(!asked){asked=true;console.log(`[live] new device: Crossmint asks for an emailed code${otpFile?` (write it to ${otpFile})`:' (type it in the viewer window)'}`);test.info().annotations.push({type:'new-device',description:'Crossmint asked for an emailed code'});}
+     await answerCodePrompt(viewer);
+    }
     await expect(viewer.locator('dialog[open]')).toHaveCount(0);
     await expect(viewer.getByText(/^(Placing|Confirming) your (last transaction|bet)/)).toHaveCount(0);
    }).toPass({timeout:300_000});

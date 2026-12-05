@@ -20,7 +20,7 @@ Fuente de verdad del código:
 2. **Una acción principal por pantalla**, al alcance del pulgar (zona inferior). Las acciones secundarias van en botones de contorno o en texto.
 3. **Lectura inmediata.** Pregunta → pozo → reparto → opciones. Lo demás (detalle, historial) se abre aparte.
 4. **Oscuro, cálido y con vidrio.** Fondos casi negros, superficies translúcidas y un único color de acento por tema.
-5. **El color no es el único mensaje.** Todo estado lleva texto o icono además del color (✓ Winner, ✕ Lost, ☀ Optimistic, "Goal reached").
+5. **El color no es el único mensaje.** Todo estado lleva texto o icono además del color (✓ Winner, ✕ Lost, ☀ Bounty, "Goal reached").
 6. **Sin depender de animación.** Las animaciones decoran; nada se comunica solo con movimiento. Se respeta `prefers-reduced-motion`.
 7. **Unidades siempre explícitas.** `pts`, `USDC`, `SOL`. Nunca un número suelto que represente dinero o puntos.
 
@@ -77,7 +77,7 @@ Cada tarjeta y cada sheet de apuesta toman el tono de la opción elegida. Se def
 
 Los botones de opción usan el material **liquid metal** (`.liquid-metal-surface`): verde para `positive` (`#42c98a`) y rojo para `negative` (`#ff646f`). La barra del pozo (`.phone-pool-split`) usa los mismos colores, en el mismo orden.
 
-### Incentivo optimista (USDC)
+### Incentivo de Byte (USDC)
 
 Color propio, que no se mezcla con los tonos de apuesta:
 
@@ -174,16 +174,16 @@ Header de vidrio con wordmark y saldo (`9,750 pts`); pestañas "My bets / My pro
 
 ---
 
-## 6. Incentivo optimista (patrón en desarrollo)
+## 6. Incentivo de Byte (bounty)
 
-En un mercado de 2 opciones, una se marca como **optimista** y cualquiera puede sumarle USDC. Si sale esa opción, el streamer cobra todo. Todavía no está en `main`: la implementación visual (`src/ui/components/optimistic-incentive.tsx`, solo con datos de demo) vive en una rama aparte. Showcase: `public/optimistic-incentive-options.html`.
+En un mercado Byte USDC de 2 opciones, cada opción muestra el incentivo vigente que informa Byte, en USDC y sin meta. Una sola opción, la **respaldable**, tiene botón Add: la elige el streamer al crear el mercado y, en los automáticos, es la del logro positivo. Sin opción respaldable (mercados viejos, predicciones nativas de Twitch) se muestran los montos sin Add. El texto es neutral: no promete a quién paga Byte.
 
-- **Ubicación:** bloque `IncentiveGoal`, debajo de la barra del pozo y antes de las opciones. No reemplaza nada que ya exista.
-- **Contenido:** `☀ {opción} bounty` · `135 / 200 USDC` · barra rayada de 6 px (solo si hay meta) · nota ("For @canal if Yes" / "Be the first…" / "✓ Goal reached") · botón **Add** (contorno de acento, 44 px).
-- **Sin meta:** sin barra; solo el monto.
-- **Vista del streamer (`management`):** sin Add; nota "Yours if Yes wins · N backers".
-- **Accesibilidad:** el botón de la opción optimista suma "(optimistic)" al `aria-label`; la barra lleva `role="img"` con "135 of 200 USDC".
-- **Sheet:** igual al de apuesta, pero en el color del incentivo y en USDC; aclara "Not a bet: you don’t win anything".
+- **Ubicación:** bloque `IncentiveBar`, debajo de la barra del pozo y antes de las opciones. Resuelto o anulado, `IncentiveResult` lo reemplaza, siempre aparte de "Your result".
+- **Contenido:** `☀ {opción} bounty` · `135 USDC` · "Paid out by Byte if {opción} wins · refunded otherwise" · botón **Add** (contorno de acento, 44 px) solo en la opción respaldable y con el aporte habilitado.
+- **Resultado:** "☀ {opción} bounty · 135 USDC paid out by Byte", "Not paid · {opción} lost · 135 USDC refunded to backers" o "135 USDC refunded to backers · market voided".
+- **Vista del streamer (`management`):** sin Add.
+- **Accesibilidad:** el botón Add nombra la opción respaldable en el `aria-label`; la barra lleva `role="img"` con el monto en USDC. Icono y palabra, no solo color.
+- **Sheet:** igual al de apuesta, en el color del incentivo y en USDC. Trae mínimo, máximo y plazo de Byte; aclara que no es una apuesta. Cerrado: "Bounties are closed for this market"; sin Byte: "Byte is unavailable. Nothing was charged."
 
 ---
 

@@ -11,14 +11,14 @@ import {sqlOptions,withDatabase} from './fixtures/database.js';
 type Alert={event:string;broadcaster:string;prediction:string;detail?:string};
 type Setup=Parameters<typeof byteFixture>[0];
 
-async function harness(database:Database,initial:Setup={}){
+async function harness(database:Database,initial:Setup={},wrap:(d:ByteLifecycleDeps)=>ByteLifecycleDeps=d=>d){
   const fixture=byteFixture(initial);
   const clock={now:Date.now()};
   const alerts:Alert[]=[];
   const settled:string[]=[];
   const partner=new BytePartnerClient({key:fixture.key,fetch:fixture.fetch,now:()=>clock.now});
-  const lifecycle=byteLifecycle({database,partner,connection:fixture.connection as unknown as ByteLifecycleDeps['connection'],
-    alert:(event,m)=>alerts.push({event,...m}),now:()=>clock.now});
+  const lifecycle=byteLifecycle(wrap({database,partner,connection:fixture.connection as unknown as ByteLifecycleDeps['connection'],
+    alert:(event,m)=>alerts.push({event,...m}),now:()=>clock.now}));
   const key=(prediction:string)=>[database.namespace,'b1',prediction];
   const insert=async(prediction:string,o:{closeIn?:number;timeoutIn?:number;title?:string|null;labels?:Record<string,string>|null}={})=>{
     const close=new Date(clock.now+(o.closeIn??600_000)),timeout=new Date(clock.now+(o.timeoutIn??(o.closeIn??600_000)+3_600_000));
@@ -97,6 +97,53 @@ test('wrong currency/options/owner is never linked nor resent',sqlOptions,()=>wi
     assert.equal(h.posts(),1,`${failure} is not resent`);
     assert.ok(!JSON.stringify(h.alerts).includes(h.fixture.key));
   }
+}));
+
+test('a failure after Byte created the market is never resent',sqlOptions,()=>withDatabase(async database=>{
+  // The RPC check, the market address or the database fail once Byte answered: the creation is ambiguous, never retried.
+  const failures:Record<string,(d:ByteLifecycleDeps)=>ByteLifecycleDeps>={
+    rpc:d=>({...d,connection:{...d.connection,getAccountInfo:async()=>{throw new Error('fetch failed');}}}),
+    database:d=>({...d,database:Object.assign(Object.create(d.database) as Database,{query:(sql:string,values?:unknown[])=>
+      sql.startsWith('UPDATE plot_private.plot_twitch_markets')?Promise.reject(new Error('connection terminated')):d.database.query(sql,values)})}),
+  };
+  for(const [failure,wrap] of Object.entries(failures)){
+    const h=await harness(database,{},wrap);
+    await h.insert(failure);
+    assert.equal(await h.cycle(failure),'submitted',failure);
+    const pm=h.fixture.state.markets[0].id;
+    assert.match((await h.command(failure))?.signature??'',/^ambiguous:[0-9a-f]{32}$/,failure);
+    assert.equal((await h.row(failure)).provider_market_id,null,failure);
+    assert.deepEqual(h.alerts,[{event:'create_ambiguous',broadcaster:'b1',prediction:failure,detail:pm}],failure);
+    await h.age(failure);
+    assert.equal(await h.cycle(failure),'waiting',failure);
+    assert.equal(h.posts(),1,`${failure}: no second POST after 121 s`);
+  }
+}));
+
+test('a market address that is not a public key is rejected, never resent',sqlOptions,()=>withDatabase(async database=>{
+  const h=await harness(database);
+  const original=h.fixture.fetch;
+  // Passes the base58 shape check but decodes to more than 32 bytes.
+  const invalid='z'.repeat(44);
+  const lifecycle=byteLifecycle({database,partner:new BytePartnerClient({key:h.fixture.key,fetch:(async(input:string|URL|Request,init?:RequestInit)=>{
+    const response=await original(input,init);
+    if(String(input).endsWith('/api/partner/markets')&&init?.method==='POST'){
+      const body=await response.json() as {market:{chain:{market:string}}};
+      body.market.chain.market=invalid;
+      return Response.json(body,{status:response.status});
+    }
+    return response;
+  }) as typeof fetch}),connection:h.fixture.connection as unknown as ByteLifecycleDeps['connection'],alert:(event,m)=>h.alerts.push({event,...m})});
+  await h.insert('address');
+  const row=await h.row('address') as Parameters<typeof reconcileTwitchMarket>[3];
+  assert.equal(await reconcileTwitchMarket(database.pool,database.namespace,lifecycle,row),'submitted');
+  const pm=h.fixture.state.markets[0].id;
+  assert.equal((await h.command('address'))?.signature,`rejected:${pm}`);
+  assert.equal((await h.row('address')).provider_market_id,null);
+  assert.deepEqual(h.alerts,[{event:'create_mismatch',broadcaster:'b1',prediction:'address',detail:pm}]);
+  await h.age('address');
+  assert.equal(await reconcileTwitchMarket(database.pool,database.namespace,lifecycle,await h.row('address') as Parameters<typeof reconcileTwitchMarket>[3]),'waiting');
+  assert.equal(h.posts(),1);
 }));
 
 test('a 4xx create is retried after 120 s',sqlOptions,()=>withDatabase(async database=>{

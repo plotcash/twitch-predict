@@ -139,6 +139,21 @@ test('config is cached for 60 seconds and pinned to the devnet USDC program',asy
   }
 });
 
+test('an unreadable config pauses Byte bets; an unreachable one stays ambiguous',async()=>{
+  const unreadable=[
+    new Response('<html>maintenance</html>',{status:200}),
+    json({enabled:true}),
+    json(config({usdcMaxBet:'not a number'})),
+  ];
+  for(const response of unreadable){
+    const error=await rejectsWith(new BytePartnerClient({key:KEY,fetch:stub(response).fetch}).config(),'mismatch',503);
+    assert.equal(error.message,'Byte bets are paused.');
+  }
+  await rejectsWith(new BytePartnerClient({key:KEY,fetch:stub(new Response('down',{status:502})).fetch}).config(),'ambiguous',502);
+  const offline=(async()=>{throw new TypeError('fetch failed');}) as typeof fetch;
+  await rejectsWith(new BytePartnerClient({key:KEY,fetch:offline}).config(),'ambiguous',null);
+});
+
 test('amounts arrive as bigint from numbers or strings',async()=>{
   const {fetch}=stub(json({market:market()}),json(config({usdcMaxBet:'25000000',usdcMaxPool:500_000_000})));
   const client=new BytePartnerClient({key:KEY,fetch});

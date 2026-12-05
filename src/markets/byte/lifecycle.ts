@@ -23,7 +23,10 @@ export async function assertUsdcMarket(connection:Pick<Connection,'getAccountInf
   if(m.currency!=='usdc')throw mismatch('currency');
   if(m.options.length!==options.length||m.options.some((option,i)=>option!==options[i]))throw mismatch('options');
   if(m.pools.length!==2)throw mismatch('pools');
-  const [market,vault]=await Promise.all([connection.getAccountInfo(new PublicKey(m.chain.market)),connection.getAccountInfo(new PublicKey(associatedTokenAddress(m.chain.market)))]);
+  let address:PublicKey,token:PublicKey;
+  try{address=new PublicKey(m.chain.market);token=new PublicKey(associatedTokenAddress(m.chain.market));}
+  catch{throw mismatch('market address');}
+  const [market,vault]=await Promise.all([connection.getAccountInfo(address),connection.getAccountInfo(token)]);
   if(market?.owner.toBase58()!==BYTE_PROGRAM)throw mismatch('market account');
   if(vault?.owner.toBase58()!==BYTE_TOKEN_PROGRAM)throw mismatch('token account');
 }
@@ -70,11 +73,18 @@ export function byteLifecycle(d:ByteLifecycleDeps):ReconciledPlotMarketChain&{bi
         throw error; // A rejection leaves the signature empty, so the reconciler retries after 120 s.
       }
       const rejected=()=>{d.alert('create_mismatch',{...who,detail:created.id});return `rejected:${created.id}`;};
-      try{await assertUsdcMarket(d.connection,created,options);}
-      catch(error){if(error instanceof ByteError&&error.kind==='mismatch')return rejected();throw error;}
-      const {rowCount}=await database.query('UPDATE plot_private.plot_twitch_markets SET provider_market_id=$5 WHERE namespace=$1 AND broadcaster=$2 AND prediction=$3 AND provider_id=$4 AND provider_market_id IS NULL',
-        [database.namespace,broadcaster,prediction,BYTE_PROVIDER_ID,created.id]);
-      return rowCount?created.id:rejected();
+      // Byte already created it: from here no error may leave the signature empty, or the reconciler would POST again.
+      try{
+        await assertUsdcMarket(d.connection,created,options);
+        const {rowCount}=await database.query('UPDATE plot_private.plot_twitch_markets SET provider_market_id=$5 WHERE namespace=$1 AND broadcaster=$2 AND prediction=$3 AND provider_id=$4 AND provider_market_id IS NULL',
+          [database.namespace,broadcaster,prediction,BYTE_PROVIDER_ID,created.id]);
+        return rowCount?created.id:rejected();
+      }catch(error){
+        if(error instanceof ByteError&&error.kind==='mismatch')return rejected();
+        // Unverified (RPC or database failure): the operator links the pm or declares it absent.
+        d.alert('create_ambiguous',{...who,detail:created.id});
+        return `ambiguous:${requestId}`;
+      }
     },
     // No marker allows an automatic resend; the only resend is the operator's.
     async landed(){return true;},

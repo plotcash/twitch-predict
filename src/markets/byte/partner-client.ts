@@ -63,11 +63,13 @@ export class BytePartnerClient {
   async config():Promise<ByteConfig>{
     const cached=this.cachedConfig;
     if(cached&&this.now()-cached.at<CONFIG_TTL_MS)return cached.config;
-    const parsed=configSchema.safeParse(await this.request('/api/bets/open',{authenticated:false}));
-    if(!parsed.success)throw new ByteError('ambiguous',null,UNVERIFIABLE);
+    // An unreadable config is treated like a contradicting one: nothing can be checked against it.
+    const paused=()=>new ByteError('mismatch',503,PAUSED);
+    const parsed=configSchema.safeParse(await this.request('/api/bets/open',{authenticated:false,unreadable:paused}));
+    if(!parsed.success)throw paused();
     const {programId,cluster,usdc,usdcMaxBet,usdcMaxPool}=parsed.data.sol;
     if(programId!==BYTE_PROGRAM||cluster!=='devnet'||usdc.mint!==BYTE_USDC_MINT||usdc.tokenProgram!==BYTE_TOKEN_PROGRAM||usdc.decimals!==BYTE_USDC_DECIMALS)
-      throw new ByteError('mismatch',503,PAUSED);
+      throw paused();
     const config:ByteConfig={programId,cluster,usdc:{mint:usdc.mint,decimals:usdc.decimals,tokenProgram:usdc.tokenProgram},maxBet:usdcMaxBet,maxPool:usdcMaxPool};
     this.cachedConfig={at:this.now(),config};
     return config;
@@ -108,7 +110,7 @@ export class BytePartnerClient {
     return {...market,weightNow:weightNow??null};
   }
 
-  private async request(path:string,o:{body?:unknown;headers?:Record<string,string>;authenticated?:boolean}={}):Promise<unknown>{
+  private async request(path:string,o:{body?:unknown;headers?:Record<string,string>;authenticated?:boolean;unreadable?:()=>ByteError}={}):Promise<unknown>{
     const authenticated=o.authenticated??true;
     let response:Response;
     try{
@@ -125,6 +127,6 @@ export class BytePartnerClient {
       throw new ByteError(response.status>=400&&response.status<500?'rejected':'ambiguous',response.status,message);
     }
     try{return await response.json();}
-    catch{throw new ByteError('ambiguous',null,UNVERIFIABLE);}
+    catch{throw o.unreadable?.()??new ByteError('ambiguous',null,UNVERIFIABLE);}
   }
 }

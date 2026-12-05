@@ -8,7 +8,7 @@ import {Button} from './button.js';
 import {MatchEvidence} from './match-evidence.js';
 import {MarketHead} from './market-head.js';
 import {PhoneGlass as Glass} from './phone-glass.js';
-import {IncentiveBar,type MarketIncentive} from './optimistic-incentive.js';
+import {IncentiveBar,IncentiveResult,shownIncentives} from './optimistic-incentive.js';
 
 /** PLOT values remain decimal strings so u64 balances are never rounded by JS. */
 export function PlotMarketCard({
@@ -18,7 +18,6 @@ export function PlotMarketCard({
  chosenStake,
  onChoose,
  enabled=true,
- incentive,
  onAddIncentive,
  children,
 }:{
@@ -28,10 +27,8 @@ export function PlotMarketCard({
  chosenStake?:string;
  onChoose:(id:string)=>void;
  enabled?:boolean;
- /** USDC bounty on the optimistic option. Only when the server sends it; nothing renders otherwise. */
- incentive?:MarketIncentive;
- /** Opens the bounty sheet. Without it there is no Add button. */
- onAddIncentive?:()=>void;
+ /** Opens the bounty sheet for the backable option. Without it there is no Add button. Bounties come from `market.incentives`. */
+ onAddIncentive?:(outcomeId:string)=>void;
  children?:ReactNode;
 }){
  const [hovered,setHovered]=useState<string>(),[focused,setFocused]=useState<string>();
@@ -54,6 +51,7 @@ export function PlotMarketCard({
  };
  const winner=market.winnerId?market.options.find(o=>o.id===market.winnerId):undefined;
  const losers=market.winnerId?market.options.filter(o=>o.id!==market.winnerId).map(o=>o.label??o.id).join(', '):'';
+ const settled=market.chainStatus==='resolved'||market.chainStatus==='canceled',paidBy=market.venue?.by??'Byte';
  return <Glass data-key={market.id} data-choice-tone={tone} data-chosen-outcome={chosenOutcome} className="phone-market phone-card-clickable phone-market-ember">
   <MarketHead channel={plotChannelLabel(market)} channelName={market.broadcasterName} status={status} live={ready}/>
   <h2>{title}</h2>
@@ -64,7 +62,9 @@ export function PlotMarketCard({
   <div className="phone-pool-split" role="img" aria-label={total&&total>0n?`${asset.symbol} distribution: ${market.options.map((o,i)=>`${o.label??o.id} ${sharePercent(stakes[i])}`).join(', ')}`:`No bets: ${market.options.map(o=>o.label??o.id).join(' / ')}`} data-empty={total===null||total===0n?'true':undefined}>
    {market.options.map((option,index)=><span key={option.id} className={`phone-pool-share ${index===0?'phone-pool-first':'phone-pool-second'}`} style={{width:barWidth(stakes[index])}}/>)}
   </div>
-  {incentive&&(()=>{const option=market.options.find(o=>o.id===incentive.outcomeId);return option?<IncentiveBar incentive={incentive} outcomeTitle={option.label??option.id} channel={plotChannelLabel(market)} onAdd={ready&&enabled?onAddIncentive:undefined}/>:null;})()}
+  {shownIncentives(market).map(({incentive,label,backed})=>settled
+   ?<IncentiveResult key={incentive.outcomeId} incentive={incentive} outcomeTitle={label} paidBy={paidBy} winnerId={market.winnerId} canceled={market.chainStatus==='canceled'} asset={asset}/>
+   :<IncentiveBar key={incentive.outcomeId} incentive={incentive} outcomeTitle={label} paidBy={paidBy} asset={asset} onAdd={backed&&ready&&enabled&&market.incentives?.canAdd&&onAddIncentive?()=>onAddIncentive(incentive.outcomeId):undefined}/>)}
   {market.chainStatus==='canceled'&&<p className="phone-result phone-result-refund">Market canceled · Bets refunded</p>}
   {winner&&market.chainStatus!=='canceled'&&<p className="phone-result">Market result: winner {winner.label??winner.id}{losers?` · lost ${losers}`:''}</p>}
   {market.match&&<MatchEvidence match={market.match}/>}

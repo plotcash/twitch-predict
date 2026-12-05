@@ -41,7 +41,7 @@ test('docs/deployment/byte-usdc.md covers enablement with user OK, rollback keep
  const rollback=section(/^## Rollback/m);
  assert.match(rollback,/solana-devnet/);
  assert.match(rollback,/mantener la key|manteniendo la key/i);
- const checklist=section(/^## Checklist de evidencia/m);
+ const checklist=section(/^## Checklist de evidencia/m).split('\n### ')[0];
  assert.equal((checklist.match(/^- \[ \]/gm)??[]).length,7);
  assert.match(doc,/pendiente del operador/i);
 });
@@ -119,4 +119,21 @@ test('the import walker follows relative and alias imports',()=>{
 test('web code under src/ui and src/plot never reaches server-only Byte modules',()=>{
  const graph=reachable([...sources('src/ui'),...sources('src/plot')]);
  for(const file of forbidden)assert.ok(!graph.has(file),`${file} reached via ${chain(graph,file)}`);
+});
+
+test('deployment doc covers bounties: signer, USDC, escrow, partner route, PLOT_BYTE_INCENTIVES, alert',()=>{
+  const doc=read('docs/deployment/byte-usdc.md');
+  const start=doc.indexOf('## Bounties');
+  assert.ok(start>=0,'missing Bounties section');
+  const section=doc.slice(start,doc.indexOf('\n## ',start+1));
+  for(const text of ['wallet del usuario','USDC','4zMMC9','BUKuDvwaLNjBSe9QhXEYvedBz9NBucvkFVwQ2GJX7cQQ','POST /api/partner/markets/{pm}/incentives','PLOT_BYTE_INCENTIVES','API y en el worker','byte_incentive_rejected'])
+    assert.ok(section.includes(text),`Bounties section lacks ${text}`);
+});
+
+test('DESIGN §6 has no IncentiveGoal or (optimistic)',()=>{
+  const design=read('DESIGN.md');
+  const start=design.indexOf('## 6.');
+  const section=design.slice(start,design.indexOf('\n## 7.',start));
+  assert.ok(section.includes('IncentiveBar')&&section.includes('Paid out by Byte'));
+  assert.doesNotMatch(section,/IncentiveGoal|\(optimistic\)/);
 });

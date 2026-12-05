@@ -32,6 +32,17 @@ Si la evidencia muestra que Byte rechaza Swig como bettor, se documenta en el is
 - No revertir el código por debajo de esta PR con mercados Byte vivos: el código anterior responde 503 en ellos.
 - Las ambigüedades de creación pendientes se resuelven con `scripts/byte-ambiguous.ts` antes de retirar la key.
 
+## Bounties
+
+Un bounty es un aporte en USDC al incentivo de una opción de un mercado Byte. Si esa opción gana, Byte lo paga; si no, o si el mercado se anula, lo devuelve a quienes aportaron.
+
+- **Quién firma:** la wallet del usuario (gestionada o Phantom). Una instrucción `transferChecked` de Tokenkeg; los streamers no pueden aportar.
+- **Moneda y destino:** USDC devnet (mint `4zMMC9…`, 6 decimales) a la ATA USDC del escrow `BUKuDvwaLNjBSe9QhXEYvedBz9NBucvkFVwQ2GJX7cQQ`. Si `/api/bets/open` informa otro escrow, el aporte se pausa.
+- **Cómo se registra:** el servidor verifica la transacción on-chain y la registra en Byte con la key de partner: `POST /api/partner/markets/{pm}/incentives {option, tx}` con `idempotency-key` = id de la intención. Reenviar la misma firma no duplica. Un error ambiguo queda `pending` y el worker reintenta; un 4xx queda `rejected`.
+- **`PLOT_BYTE_INCENTIVES`:** va en la API y en el worker. Por defecto está apagada: el incentivo se ve pero no hay Add. Se habilita con `PLOT_BYTE_INCENTIVES=1` en ambos, después de la evidencia de abajo y con el OK del usuario.
+- **Apagar:** quitar `PLOT_BYTE_INCENTIVES` (o ponerla en `0`) en la API y en el worker y reiniciar. Las apuestas Byte no se afectan; los aportes `pending` dejan de reintentarse.
+- **Alerta `byte_incentive_rejected`:** el registro en Byte fue rechazado (el log trae `pm`, intención y motivo). Los fondos ya salieron de la wallet del usuario: verificar la firma en el explorador y la respuesta de Byte, y si la ruta partner no existe o cambió, apagar `PLOT_BYTE_INCENTIVES` y escalar a Byte. No reintentar a mano con otra firma.
+
 ## Checklist de evidencia
 
 Lo completa el operador en `08-evidencia-devnet.md`. La key no aparece en el reporte.
@@ -43,3 +54,11 @@ Lo completa el operador en `08-evidencia-devnet.md`. La key no aparece en el rep
 - [ ] Anulación de otro mercado con apuesta: devolución observada y quién la ejecuta.
 - [ ] Reintento de creación con el mismo cuerpo y la misma `Idempotency-Key`: si Byte duplica el mercado.
 - [ ] Errores 6015/6016 con montos por encima de los topes (pozo lleno: "no reproducible sin 500 USDC" si corresponde).
+
+### Evidencia de incentivos
+
+- [ ] Aporte desde una wallet gestionada y otro desde Phantom en un mercado USDC: firma de la transferencia al escrow.
+- [ ] `incentiveTotals` e `incentive-quote` antes y después del aporte.
+- [ ] Respuesta de la ruta partner `/incentives` (solo el status, sin la key).
+- [ ] Reenvío de la misma firma: no duplica el aporte.
+- [ ] Destino de los fondos al resolver (paga Byte) y al anular (devuelve a quienes aportaron).

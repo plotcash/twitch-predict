@@ -26,7 +26,8 @@ const toInstruction=(ix:ManagedInstruction)=>new TransactionInstruction({program
  */
 export class PhantomInstructionClient implements ManagedWalletClient {
  readonly providerName='Phantom';
- constructor(private readonly signer:PhantomTransactionSigner,private readonly api:PlotAuthenticatedTransport,private readonly wallet:string,private readonly path=`/api/plot/v1/providers/${BYTE_PROVIDER_ID}/managed-intents`){}
+ /** `notSent` is what the user reads when the server refused the broadcast: the bet copy by default, the bounty one on its route. */
+ constructor(private readonly signer:PhantomTransactionSigner,private readonly api:PlotAuthenticatedTransport,private readonly wallet:string,private readonly path=`/api/plot/v1/providers/${BYTE_PROVIDER_ID}/managed-intents`,private readonly notSent=NOT_PLACED){}
 
  async executeInstructions(instructions:ManagedInstruction[],options:{idempotencyKey:string;onPrepared?:PreparedHook}){
   const id=/^plot-intent-([A-Za-z0-9-]{1,128})$/.exec(options.idempotencyKey)?.[1];
@@ -42,7 +43,7 @@ export class PhantomInstructionClient implements ManagedWalletClient {
   const signature=bs58.encode(signed.signature);
   await options.onPrepared?.(signature);
   await this.api.request(`${this.path}/${encodeURIComponent(id)}/broadcast`,{method:'POST',body:JSON.stringify({transaction:Buffer.from(signed.serialize()).toString('base64')})}).catch((error:unknown)=>{
-   if(refused(error))throw new NotSubmittedError(NOT_PLACED);
+   if(refused(error))throw new NotSubmittedError(this.notSent);
    throw error;
   });
   return {hash:signature};

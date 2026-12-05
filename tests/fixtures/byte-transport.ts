@@ -8,10 +8,20 @@ import {
 import {SWIG_PROGRAM} from '../../src/cloud/plot/swig-execution.js';
 
 export type FixtureMarket={id:string;title:string;options:string[];currency:string;status:'open'|'resolved'|'invalid';openMs:number;closeMs:number;
-  chain:{market:string;settled:boolean};pools:bigint[];total:bigint;bettors:number;winner:number|null;weightNow:bigint|null;invalidReason:string|null;idempotencyKey?:string};
+  chain:{market:string;settled:boolean};pools:bigint[];total:bigint;bettors:number;winner:number|null;weightNow:bigint|null;invalidReason:string|null;idempotencyKey?:string;
+  /** Sent as Byte does: base units per option. Anything else is sent as is, to test malformed totals. */
+  incentiveTotals?:bigint[]|unknown;incentives?:unknown};
+/** Byte's `incentive-quote` in base units; `deadline` in ms. */
+export type FixtureQuote={open:boolean;min:bigint;room:bigint;max?:bigint|null;deadline:number;reason?:string};
 export type ByteFixtureState={markets:FixtureMarket[];balances:Record<string,bigint>;accounts:Map<string,{owner:string;data?:Buffer}>;
   transactions:Map<string,VersionedTransactionResponse>;failNext?:{create?:'timeout'|500|409|'wrong-currency'|'wrong-owner';resolve?:409};
-  config?:Partial<{programId:string;mint:string;tokenProgram:string;decimals:number;maxBet:number;maxPool:number}>;calls:string[]};
+  config?:Partial<{programId:string;mint:string;tokenProgram:string;decimals:number;maxBet:number;maxPool:number}>;calls:string[];
+  /** `sol.escrow` in /api/bets/open; null leaves it out. Default: Byte's escrow. */
+  escrow?:string|null;
+  /** `GET /api/predictions/:pm/incentive-quote`; absent answers 503. */
+  quote?:FixtureQuote;
+  /** `POST /api/partner/markets/:pm/incentives`: how many arrived, what they carried and how the fixture answers. */
+  incentiveCalls?:number;incentiveRequests?:{pm:string;option:unknown;tx:unknown;idempotencyKey:string|null}[];incentiveReply?:'ok'|'timeout'|'500'|'400'};
 
 type Address=PublicKey|string;
 type Context={context:{slot:number}};
@@ -35,6 +45,7 @@ const SYSTEM=SystemProgram.programId.toBase58();
 const TOKEN_2022='TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb';
 const BET_SIZE=146, BET_RENT=1_906_800n, FEE_PER_SIGNATURE=5000n;
 const DEFAULT_MAX_BET=25_000_000, DEFAULT_MAX_POOL=500_000_000;
+const BYTE_ESCROW='BUKuDvwaLNjBSe9QhXEYvedBz9NBucvkFVwQ2GJX7cQQ';
 
 const ata=(owner:string)=>PublicKey.findProgramAddressSync([new PublicKey(owner).toBuffer(),new PublicKey(BYTE_TOKEN_PROGRAM).toBuffer(),new PublicKey(BYTE_USDC_MINT).toBuffer()],new PublicKey(ATA_PROGRAM))[0].toBase58();
 const betPda=(market:string,bettor:string,nonce:Buffer)=>PublicKey.findProgramAddressSync([Buffer.from('bet'),new PublicKey(market).toBuffer(),new PublicKey(bettor).toBuffer(),nonce],new PublicKey(BYTE_PROGRAM))[0].toBase58();
@@ -53,10 +64,12 @@ const encodeBet=(b:{market:string;bettor:string;option:number;amount:bigint;nonc
 const decodeBet=(data:Buffer)=>({market:new PublicKey(data.subarray(0,32)).toBase58(),bettor:new PublicKey(data.subarray(32,64)).toBase58(),option:data[64],amount:data.readBigUInt64LE(65),rentPayer:new PublicKey(data.subarray(81,113)).toBase58()});
 
 const marketJson=(m:FixtureMarket)=>({id:m.id,title:m.title,options:m.options,currency:m.currency,status:m.status,openMs:m.openMs,closeMs:m.closeMs,
-  chain:m.chain,pools:m.pools.map(Number),total:Number(m.total),bettors:m.bettors,winner:m.winner,weightNow:m.weightNow===null?null:Number(m.weightNow),invalidReason:m.invalidReason});
+  chain:m.chain,pools:m.pools.map(Number),total:Number(m.total),bettors:m.bettors,winner:m.winner,weightNow:m.weightNow===null?null:Number(m.weightNow),invalidReason:m.invalidReason,
+  ...(m.incentiveTotals===undefined?{}:{incentiveTotals:Array.isArray(m.incentiveTotals)?m.incentiveTotals.map(v=>typeof v==='bigint'?Number(v):v):m.incentiveTotals}),
+  ...(m.incentives===undefined?{}:{incentives:m.incentives})});
 
 export function byteFixture(initial:Partial<ByteFixtureState>={}):{state:ByteFixtureState;fetch:typeof fetch;connection:FakeConnection;key:'byte-test-only'}{
-  const state:ByteFixtureState={markets:[],balances:{},accounts:new Map(),transactions:new Map(),calls:[],...initial};
+  const state:ByteFixtureState={markets:[],balances:{},accounts:new Map(),transactions:new Map(),calls:[],incentiveCalls:0,incentiveRequests:[],...initial};
   const tokenOwners=new Map<string,string>(); // token account → wallet, for pre/post token balances
   const order:string[]=[];
   let slot=100;
@@ -64,6 +77,9 @@ export function byteFixture(initial:Partial<ByteFixtureState>={}):{state:ByteFix
   const balance=(address:string)=>state.balances[address]??0n;
   const credit=(address:string,amount:bigint)=>{state.balances[address]=balance(address)+amount;};
   const limits=()=>({maxBet:BigInt(state.config?.maxBet??DEFAULT_MAX_BET),maxPool:BigInt(state.config?.maxPool??DEFAULT_MAX_POOL)});
+  // Byte's escrow holds bounties in its USDC token account (tests delete it to pause bounties).
+  if(!state.accounts.has(ata(BYTE_ESCROW)))state.accounts.set(ata(BYTE_ESCROW),{owner:BYTE_TOKEN_PROGRAM});
+  tokenOwners.set(ata(BYTE_ESCROW),BYTE_ESCROW);
 
   const fetchFixture=async(input:string|URL|Request,init?:RequestInit):Promise<Response>=>{
     const url=new URL(input instanceof Request?input.url:String(input));
@@ -76,11 +92,18 @@ export function byteFixture(initial:Partial<ByteFixtureState>={}):{state:ByteFix
       const c=state.config??{};
       return json({enabled:true,sol:{programId:c.programId??BYTE_PROGRAM,cluster:'devnet',rpcUrl:'https://api.devnet.solana.com',
         usdcMaxBet:c.maxBet??DEFAULT_MAX_BET,usdcMaxPool:c.maxPool??DEFAULT_MAX_POOL,
+        ...(state.escrow===null?{}:{escrow:state.escrow??BYTE_ESCROW}),incentives:{cutoff:0.5,ratio:1},
         byte:{decimals:6,tokenProgram:TOKEN_2022},
         usdc:{mint:c.mint??BYTE_USDC_MINT,decimals:c.decimals??BYTE_USDC_DECIMALS,tokenProgram:c.tokenProgram??BYTE_TOKEN_PROGRAM}}});
     }
     const chainSync=/^\/api\/predictions\/([^/]+)\/chain-sync$/.exec(url.pathname);
     if(chainSync&&method==='POST')return json({ok:true});
+    const quote=/^\/api\/predictions\/([^/]+)\/incentive-quote$/.exec(url.pathname);
+    if(quote&&method==='GET'){
+      const q=state.quote;
+      if(!q)return json({error:'unavailable'},503);
+      return json({open:q.open,min:Number(q.min),room:Number(q.room),...(q.max===undefined?{}:{max:q.max===null?null:Number(q.max)}),deadline:q.deadline,reason:q.reason??null});
+    }
     if(!url.pathname.startsWith('/api/partner/'))return json({error:'Not found'},404);
     if(new Headers(init?.headers).get('authorization')!==`Bearer ${KEY}`)return json({error:'needs a partner key'},401);
     if(url.pathname==='/api/partner/markets'&&method==='POST'){
@@ -105,7 +128,7 @@ export function byteFixture(initial:Partial<ByteFixtureState>={}):{state:ByteFix
       if(failure==='timeout')throw timeout(); // Byte created it; the response was lost.
       return json({market:marketJson(market)},201);
     }
-    const action=/^\/api\/partner\/markets\/([^/]+)(?:\/(resolve|invalidate))?$/.exec(url.pathname);
+    const action=/^\/api\/partner\/markets\/([^/]+)(?:\/(resolve|invalidate|incentives))?$/.exec(url.pathname);
     const market=action&&state.markets.find(m=>m.id===action[1]);
     if(!action||!market)return json({error:'Not found'},404);
     if(!action[2]&&method==='GET')return json({market:marketJson(market)});
@@ -117,6 +140,16 @@ export function byteFixture(initial:Partial<ByteFixtureState>={}):{state:ByteFix
       if(market.status==='resolved'&&market.winner===winner)return json({market:marketJson(market)});
       if(market.status!=='open')return json({error:'conflict'},409);
       Object.assign(market,{status:'resolved',winner,chain:{...market.chain,settled:true}});
+      return json({market:marketJson(market)});
+    }
+    if(action[2]==='incentives'&&method==='POST'){
+      const {option,tx}=await body();
+      state.incentiveCalls=(state.incentiveCalls??0)+1;
+      state.incentiveRequests?.push({pm:market.id,option,tx,idempotencyKey:new Headers(init?.headers).get('idempotency-key')});
+      const reply=state.incentiveReply??'ok';
+      if(reply==='timeout')throw timeout();
+      if(reply==='500')return json({error:'upstream failure'},500);
+      if(reply==='400')return json({error:'invalid incentive'},400);
       return json({market:marketJson(market)});
     }
     if(action[2]==='invalidate'&&method==='POST'){
@@ -202,9 +235,25 @@ export function byteFixture(initial:Partial<ByteFixtureState>={}):{state:ByteFix
     return ()=>{tokenOwners.set(account,owner);if(!state.accounts.has(account))state.accounts.set(account,{owner:BYTE_TOKEN_PROGRAM});};
   };
 
+  // A bounty: Tokenkeg transferChecked of USDC from the owner's token account to an existing token account.
+  const transferChecked=(ix:TransactionInstruction):Effect=>{
+    const data=Buffer.from(ix.data);
+    if(data.length!==10||data[0]!==12)reject('only Tokenkeg transferChecked is allowed');
+    if(ix.keys.length!==4)reject('transferChecked needs 4 accounts');
+    const source=keyAt(ix,0)!,destination=keyAt(ix,2)!,owner=keyAt(ix,3)!,amount=data.readBigUInt64LE(1);
+    if(keyAt(ix,1)!==BYTE_USDC_MINT)reject('wrong mint');
+    if(data[9]!==BYTE_USDC_DECIMALS)reject('wrong decimals');
+    if(source!==ata(owner))reject('source is not the owner token account');
+    if(state.accounts.get(destination)?.owner!==BYTE_TOKEN_PROGRAM)reject('destination token account does not exist');
+    if(!flags(ix,[[false,true],[false,false],[false,true],[true,false]]))reject('owner must sign; missing writable accounts');
+    if(balance(source)<amount)reject('insufficient USDC');
+    return ()=>{tokenOwners.set(source,owner);credit(source,-amount);credit(destination,amount);};
+  };
+
   const effectOf=(ix:TransactionInstruction):Effect=>{
     const program=ix.programId.toBase58();
     if(program===ATA_PROGRAM)return createAta(ix);
+    if(program===BYTE_TOKEN_PROGRAM)return transferChecked(ix);
     if(program!==BYTE_PROGRAM)return reject(`unexpected program ${program}`);
     const discriminator=Buffer.from(ix.data.subarray(0,8));
     if(discriminator.equals(PLACE_BET_TOKEN))return placeBet(ix);

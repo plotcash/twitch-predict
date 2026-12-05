@@ -47,3 +47,23 @@ test('markets are found and grouped by game, and an incomplete game never hides 
  for (const bad of [game('21779',null), game(null,'League of Legends'), game(21779,'League of Legends'), game('21779',' ')]) assert.deepEqual([bad.gameId,bad.gameName],[null,null]);
  assert.deepEqual(groupByGame([unknown,valorant,lol,valorant]).map(g => [g.id,g.name,g.markets.length]), [['21779','League of Legends',1],['516575','VALORANT',2],['other','Other',1]]);
 });
+
+test('unexpected incentives hide the bounty, not the market', () => {
+ const incentives = {canAdd:true,backedOutcomeId:'yes',options:[{outcomeId:'yes',amount:'1500000',backers:2},{outcomeId:'no',amount:'0',backers:null}]};
+ const read = (value: unknown) => parsePlotMarkets({markets:[{...market,incentives:value}]})[0];
+ assert.deepEqual(read(incentives).incentives, incentives);
+ assert.deepEqual(read({...incentives,canAdd:false,backedOutcomeId:null}).incentives, {...incentives,canAdd:false,backedOutcomeId:null});
+ assert.equal(read(null).incentives, null);
+ assert.equal('incentives' in read(undefined), false);
+ const bad = [
+  'x', [], {...incentives,canAdd:'yes'}, {...incentives,backedOutcomeId:'maybe'}, {...incentives,options:'x'},
+  {...incentives,options:[{outcomeId:'other',amount:'1',backers:null}]},
+  {...incentives,options:[{outcomeId:'yes',amount:'1',backers:null},{outcomeId:'yes',amount:'2',backers:null}]},
+  {...incentives,options:[{outcomeId:'yes',amount:'1.5',backers:null}]},
+  {...incentives,options:[{outcomeId:'yes',amount:'18446744073709551616',backers:null}]},
+  {...incentives,options:[{outcomeId:'yes',amount:'1',backers:-1}]},
+  {...incentives,options:[{outcomeId:'yes',amount:'1',backers:1.5}]},
+  {...incentives,options:[{outcomeId:'yes',amount:'1'}]},
+ ];
+ for (const value of bad) { const parsed = read(value); assert.equal(parsed.incentives, null, JSON.stringify(value)); assert.equal(parsed.id, 'm'); }
+});

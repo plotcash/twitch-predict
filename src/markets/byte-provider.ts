@@ -11,6 +11,7 @@ import {ManagedIntents,verifyManagedIntent,type ManagedIntentRecovery,type Manag
 import {usdcBalanceUnits} from '../cloud/plot/onramp.js';
 import type {PlotAccount} from '../plot/plot-account-client.js';
 import {buildBytePlaceBet,bytePlaceBetRequest} from './byte/bet-builder.js';
+import {byteIncentives} from './byte/incentives.js';
 import {byteLifecycle,type ByteAlert} from './byte/lifecycle.js';
 import {BytePartnerClient} from './byte/partner-client.js';
 import {bytePayout} from './byte/payout.js';
@@ -225,7 +226,8 @@ export function createByteUsdcProvider(d:{database:Database;key:string;runtime:B
       const [state,config]=await Promise.all([lifecycle.read(broadcaster,prediction),partner.config()]);
       return {chainStatus:state.phase,options:outcomes.map((id,optionIndex)=>({id,optionIndex,stake:market.pools[optionIndex].toString()})),
         streamerBps:0,treasuryBps:0,streamerFee:null,treasuryFee:null,
-        venue:{by:'Byte',account:market.chain.market,minBet:BYTE_MIN_BET.toString(),maxBet:config.maxBet.toString(),maxPool:config.maxPool.toString()}};
+        venue:{by:'Byte',account:market.chain.market,minBet:BYTE_MIN_BET.toString(),maxBet:config.maxBet.toString(),maxPool:config.maxPool.toString()},
+        ...(market.incentives?{incentives:outcomes.map((outcomeId,i)=>({outcomeId,amount:market.incentives!.totals[i].toString(),backers:market.incentives!.backers?.[i]??null}))}:{})};
     },
     async account(wallet,markets){
       const [placed,balance]=await Promise.all([bets(wallet),usdcBalanceUnits(connection,wallet)]);
@@ -289,6 +291,8 @@ export function createByteUsdcProvider(d:{database:Database;key:string;runtime:B
       const bet=decodePlaceBetToken({programId:intent.program_id,accounts:intent.accounts,data:intent.instruction});
       return {mint:BYTE_USDC_MINT,requiredUnits:bet.amount};
     },
+    // Off unless the operator enables it in API and worker (CA-8).
+    incentives:d.env.PLOT_BYTE_INCENTIVES==='1'?byteIncentives({database,sponsorPool,partner,connection,accounts,analytics,recovery:runtime.managedRecovery,now:d.now}):undefined,
     managedWalletConfig(){throw notFound();},
     paymentBalance:async wallet=>String(await usdcBalanceUnits(connection,wallet)),
     blockhash:()=>connection.getLatestBlockhash('confirmed'),

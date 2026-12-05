@@ -1,5 +1,5 @@
 import {ServiceIntentClient,providerConfig} from '../markets/client.js';
-import type {ProviderConfig} from '../markets/provider.js';
+import type {IncentiveQuote,IncentiveRegistration,ProviderConfig} from '../markets/provider.js';
 import {Buffer} from 'buffer';
 import {PublicKey} from '@solana/web3.js';
 import type {Transaction} from '@solana/web3.js';
@@ -9,10 +9,11 @@ import {PlotHttpIntentApi,PlotIntentController,type IntentState,type PlotRequest
 import {PlotWalletSigner} from './plot-transaction-signer.js';
 import type {PlotSigningPolicy} from './plot-transaction-policy.js';
 import type {PlotStorage} from './storage.js';
-import {accountFinalized,intentFinished,intentPending,predictionAvailable} from './plot-action-guards.js';
+import {accountFinalized,intentFinished,intentPending,marketPastClose,predictionAvailable} from './plot-action-guards.js';
 import {MANAGED_INTENTS_PATH,ManagedIntentClient,validateManagedInstruction,type ManagedWalletClient} from './managed-wallet.js';
 import {PhantomInstructionClient} from './phantom-instruction-client.js';
 import {BYTE_PROVIDER_ID,BYTE_USDC_DECIMALS,BYTE_USDC_MINT,validateBytePlaceBet} from '../markets/byte/program.js';
+import {BYTE_INCENTIVES_PATH,validateByteIncentive} from '../markets/byte/incentive.js';
 import {formatAssetAmount} from '../markets/amount.js';
 import {
  validatePredictionArgs,
@@ -50,9 +51,24 @@ type ActiveSession={
  account:PlotAccountClient;
  intents:Intents;
  lanes:Map<string,Lane>;
+ /** Bounties on Byte markets: their own operation, never one of the lanes, so they neither block nor show as bets. */
+ bounty:ManagedIntentClient|null;
 };
 const BYTE_INTENTS_PATH=`/api/plot/v1/providers/${BYTE_PROVIDER_ID}/managed-intents`;
 const usdc=(units:bigint)=>formatAssetAmount(units,{id:BYTE_USDC_MINT,symbol:'USDC',decimals:BYTE_USDC_DECIMALS});
+const BOUNTY_CLOSED='Bounties are closed for this market.';
+const BOUNTY_UNAVAILABLE='Byte is unavailable. Nothing was charged.';
+const BOUNTY_PREPARE_FAILED='Could not prepare your bounty. Nothing was charged.';
+const BOUNTY_PENDING='Your last bounty is still confirming. Try again in a moment.';
+const BOUNTY_PAUSED='Bounties are paused. Nothing was charged.';
+const BOUNTY_NOT_SENT='Your bounty was not added. Nothing was charged; you can try again.';
+const registrations:IncentiveRegistration[]=['prepared','pending','registered','rejected'];
+const record=(value:unknown):value is Record<string,unknown>=>!!value&&typeof value==='object'&&!Array.isArray(value);
+/** The HTTP status of a transport error (`… (NNN).`), or null. */
+const httpStatus=(error:unknown)=>{const found=error instanceof Error&&/\((\d{3})\)\.?$/.exec(error.message);return found?Number(found[1]):null;};
+/** The server's `code` carried by a transport error, if any. */
+const errorCode=(error:unknown)=>{const code=error instanceof Error?(error as {code?:unknown}).code:undefined;return typeof code==='string'?code:null;};
+const marketOpen=(market:PlotReadMarket)=>market.chainStatus==='open'&&market.twitchStatus==='open'&&!marketPastClose(market);
 
 /** Browser PLOT session, and prediction coordinator. */
 export class PlotClientController {
@@ -137,7 +153,10 @@ export class PlotClientController {
   // Byte bets need a managed wallet or a browser signer; without either its positions are still read.
   const byteClient=client??(signer?new PhantomInstructionClient(signer,transport,wallet,BYTE_INTENTS_PATH):null);
   if(config.execution==='solana')lanes.set(BYTE_PROVIDER_ID,{account:new PlotAccountClient(transport,wallet,BYTE_PROVIDER_ID),intents:byteClient?new ManagedIntentClient(this.options.stateStore,transport,`${scope}.${BYTE_PROVIDER_ID}`,wallet,byteClient,(ix,request)=>validateBytePlaceBet(ix,request,this.byteMarket(request)?.venue?.account),BYTE_INTENTS_PATH):null});
-  const session:ActiveSession={wallet,transport,account:new PlotAccountClient(transport,wallet),intents,lanes};
+  // Phantom broadcasts a bounty on its own route, so it gets its own client.
+  const bountyClient=client??(signer?new PhantomInstructionClient(signer,transport,wallet,BYTE_INCENTIVES_PATH,BOUNTY_NOT_SENT):null);
+  const bounty=config.execution==='solana'&&bountyClient?new ManagedIntentClient(this.options.stateStore,transport,`${scope}.${BYTE_PROVIDER_ID}.incentive`,wallet,bountyClient,validateByteIncentive,BYTE_INCENTIVES_PATH):null;
+  const session:ActiveSession={wallet,transport,account:new PlotAccountClient(transport,wallet),intents,lanes,bounty};
   const intent=await this.currentIntent(session,null);
   // A later login, such as the wallet becoming ready, replaces this one.
   if(login!==this.lastLogin)return this.snapshot();
@@ -276,6 +295,85 @@ export class PlotClientController {
 
  async reconcileIntent():Promise<PlotControllerSnapshot> {
   return this.applyIntent(await this.intentsOf(this.requireActive(),this.intentLane).reconcile());
+ }
+
+ /** Whether this session can add a bounty to the market now: the market takes them, is open, and the wallet can sign. */
+ incentiveAvailable(marketId:string):boolean {
+  const market=this.marketsCache.find(m=>m.id===marketId);
+  return !!market?.incentives?.canAdd&&marketOpen(market)&&!!this.active?.bounty&&!this.readOnly;
+ }
+
+ /** The window the venue allows for a bounty on the option. Nothing is charged by asking. */
+ async incentiveQuote(marketId:string,outcomeId:string):Promise<IncentiveQuote> {
+  const current=this.requireActive(),market=this.marketsCache.find(m=>m.id===marketId);
+  if(!market)throw new Error(BOUNTY_CLOSED);
+  const raw=await current.transport.request(`/api/plot/v1/markets/${encodeURIComponent(market.broadcasterId)}/${encodeURIComponent(market.predictionId)}/incentive-quote?option=${encodeURIComponent(outcomeId)}`,{method:'GET',signal:AbortSignal.timeout(20_000)})
+   .catch((error:unknown)=>{throw httpStatus(error)===503?new Error(BOUNTY_UNAVAILABLE):error;});
+  const units=(value:unknown):value is string=>typeof value==='string'&&/^(0|[1-9][0-9]{0,19})$/.test(value);
+  if(!record(raw)||raw.outcomeId!==outcomeId||typeof raw.open!=='boolean'||!units(raw.minUnits)||!units(raw.maxUnits)||typeof raw.deadline!=='string'||!Number.isFinite(Date.parse(raw.deadline)))throw new Error(BOUNTY_UNAVAILABLE);
+  return {outcomeId,open:raw.open,minUnits:raw.minUnits,maxUnits:raw.maxUnits,deadline:raw.deadline};
+ }
+
+ /**
+  * Adds a bounty to the market's backable option: prepares the transfer, validates it is exactly the one asked for,
+  * signs it and reports how Byte's registration went. A bounty still confirming is checked first and blocks a new one.
+  */
+ async addIncentive(input:{marketId:string;outcomeId:string;amount:string},onSigned?:()=>void):Promise<{registration:IncentiveRegistration|'failed'}> {
+  const current=this.requireActive(),bounty=current.bounty,market=this.marketsCache.find(m=>m.id===input.marketId);
+  if(!bounty||!market||!this.incentiveAvailable(market.id))throw new Error(BOUNTY_CLOSED);
+  const option=market.options.find(o=>o.id===input.outcomeId);
+  if(!option||option.optionIndex===null||market.incentives?.backedOutcomeId!==option.id)throw new Error('This option does not take bounties.');
+  if(!/^[1-9][0-9]{0,19}$/.test(input.amount))throw new Error(BOUNTY_PREPARE_FAILED);
+  const previous=await bounty.state();
+  if(intentPending(previous)&&intentPending(await bounty.reconcile().catch(()=>previous)))throw new Error(BOUNTY_PENDING);
+  await bounty.start(this.options.randomId(),{wallet:current.wallet,operation:'add_incentive',parameters:{marketIdentity:market.marketIdentity,option:option.optionIndex,amount:input.amount}}).catch((error:unknown)=>{
+   const status=httpStatus(error),code=errorCode(error);
+   if(error instanceof Error&&error.message==='Invalid Byte bounty.'||status===422)throw new Error(BOUNTY_PREPARE_FAILED);
+   // A 409 is a closed market or window, or a reused key (nothing prepared either way); a 503, paused bounties or Byte down.
+   if(status===409)throw new Error(code==='idempotency_conflict'?BOUNTY_PREPARE_FAILED:BOUNTY_CLOSED);
+   if(status===503)throw new Error(code==='incentives_paused'?BOUNTY_PAUSED:BOUNTY_UNAVAILABLE);
+   throw error;
+  });
+  let state:IntentState;
+  try{state=await bounty.signAndSubmit(()=>onSigned?.());}
+  catch(error){
+   // Signed and maybe sent: the server verifies it and the worker registers it, so it is not a failure to show. A Phantom
+   // broadcast with an unknown outcome (5xx, 409, a cut) only has the wallet's reference, which reconcile looks up.
+   const after=await bounty.state();
+   if(!intentPending(after)||!(after.signature??after.providerRef))throw error;
+   return {registration:'pending'};
+  }
+  const registration=await this.bountyRegistration(current,state,'pending');
+  // The totals and the USDC balance changed.
+  await this.refresh().catch(()=>{});
+  return {registration};
+ }
+
+ /** How the server reports a signed bounty: failed (nothing charged), or its registration with Byte; `unknown` if it does not answer. */
+ private async bountyRegistration(current:ActiveSession,state:IntentState,unknown:IncentiveRegistration):Promise<IncentiveRegistration|'failed'> {
+  if(['failed','expired_absent'].includes(state.stage))return 'failed';
+  const found=await current.transport.request(`${BYTE_INCENTIVES_PATH}/${encodeURIComponent(state.id!)}`,{method:'GET'}).catch(()=>null);
+  return record(found)&&found.status==='failed'?'failed':record(found)&&registrations.includes(found.registration as IncentiveRegistration)?found.registration as IncentiveRegistration:unknown;
+ }
+
+ /**
+  * The last bounty this session signed, as the server sees it now: a send still confirming is reconciled first (the same
+  * signature is submitted again). Null when nothing was signed; `marketId` is null while its market is not listed. Call it
+  * on load and while the registration is `prepared` or `pending`.
+  */
+ async incentiveStatus():Promise<{marketId:string|null;outcomeId:string|null;amount:string;registration:IncentiveRegistration|'failed'}|null> {
+  const current=this.active,bounty=current?.bounty;
+  if(!current||!bounty)return null;
+  const saved=await bounty.state(),pending=intentPending(saved);
+  // Never signed (or proven unsent and retried): nothing was charged and there is nothing to follow.
+  if(!saved?.id||saved.request.operation!=='add_incentive'||saved.stage!=='failed'&&!saved.signature&&!pending)return null;
+  const state=pending?await bounty.reconcile().catch(()=>saved):saved;
+  const {marketIdentity,option,amount}=state.request.parameters as {marketIdentity:string;option:number;amount:string};
+  const market=this.marketsCache.find(m=>m.providerId===BYTE_PROVIDER_ID&&m.marketIdentity===marketIdentity),outcome=market?.options.find(o=>o.optionIndex===option);
+  const registration=await this.bountyRegistration(current,state,'prepared');
+  // Final on the server (a rejection may leave the intent unverified): it stops blocking the next bounty.
+  if(intentPending(state)&&(registration==='registered'||registration==='rejected'||registration==='failed'))await bounty.finish(state.id!,registration==='failed'?'failed':'confirmed');
+  return {marketId:market&&outcome?market.id:null,outcomeId:outcome?.id??null,amount,registration};
  }
 }
 

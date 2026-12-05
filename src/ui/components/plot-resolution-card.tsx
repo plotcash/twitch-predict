@@ -5,7 +5,7 @@ import {accountFinalized} from '../../plot/plot-action-guards.js';
 import {formatAssetAmount,plotAsset} from '../../markets/amount.js';
 import type {Asset} from '../../markets/provider.js';
 import {MatchEvidence} from './match-evidence.js';
-import {IncentiveResult,type MarketIncentive} from './optimistic-incentive.js';
+import {IncentiveResult} from './optimistic-incentive.js';
 
 type PlotPosition=PlotAccount['positions'][number];
 
@@ -17,7 +17,6 @@ export function PlotResolutionCard({
  account,
  position,
  paidBy,
- incentive,
 }:{
  market:PlotReadMarket;
  asset?:Asset;
@@ -26,8 +25,6 @@ export function PlotResolutionCard({
  position:PlotPosition;
  /** External venue (Byte) that pays to the wallet; its fees are inside the payout. Absent for PLOT. */
  paidBy?:string;
- /** USDC bounty on the optimistic option, when the server sends it. Shown apart from the personal result. */
- incentive?:MarketIncentive;
 }){
  const format=(value:bigint|string)=>formatAssetAmount(value,asset);
  // Typographic minus (U+2212) for losses, never a hyphen.
@@ -67,6 +64,8 @@ export function PlotResolutionCard({
  }
 
  const state=canceled?'void':hit?'won':'lost';
+ // The venue's bounty per option above 0. Its amounts never enter the bet, the payout or the net.
+ const bounties=market.options.flatMap(option=>{const incentive=market.incentives?.options.find(entry=>entry.outcomeId===option.id);return incentive&&BigInt(incentive.amount)>0n?[{option,incentive}]:[];});
  const PersonalIcon=canceled?RotateCcw:hit?Trophy:X;
  const personalHeading=payoutPending
   ?'Payout pending'
@@ -101,7 +100,9 @@ export function PlotResolutionCard({
    </div>
    {winner&&!canceled&&<p className="resolution-result" style={{marginTop:10}}>Official result: <strong>{winner.label??winner.id}</strong>{losers?` · lost ${losers}`:''}</p>}
    {market.match&&<MatchEvidence match={market.match}/>}
-   {incentive&&resolved&&<IncentiveResult incentive={incentive} outcomeTitle={market.options.find(o=>o.id===incentive.outcomeId)?.label??incentive.outcomeId} channel={plotChannelLabel(market)} winnerId={market.winnerId}/>}
+   {bounties.length>0&&<section className="resolution-bounty" aria-label="Bounty result">
+    {bounties.map(({option,incentive})=><IncentiveResult key={option.id} incentive={incentive} outcomeTitle={option.label??option.id} paidBy={market.venue?.by??'Byte'} winnerId={market.winnerId} canceled={canceled} asset={asset}/>)}
+   </section>}
    <section className={`resolution-personal ${personalTone}`} aria-label="Your result">
     <div className="resolution-label"><PersonalIcon size={17} aria-hidden="true"/><span>{personalHeading}</span></div>
     {payout!==null&&net!==null?(

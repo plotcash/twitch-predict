@@ -75,6 +75,10 @@ npx tsx scripts/byte-ambiguous.ts absent <broadcaster> <prediction>
 - Las posiciones salen de las intenciones verificadas de Plot. No se leen apuestas hechas fuera de Plot.
 - No se muestra cobro estimado: Byte fija el pago según el pozo final y el momento de la apuesta.
 
+## Bounties
+
+Cada opción de un mercado Byte puede tener un incentivo en USDC que informa Byte. Los usuarios aportan desde su wallet con una transferencia al escrow que el servidor verifica y registra en Byte; solo la opción respaldable que eligió el streamer al crear el mercado acepta aportes, y solo con `PLOT_BYTE_INCENTIVES=1`. Ver `docs/deployment/byte-usdc.md`.
+
 ## Verificación
 
 ```sh

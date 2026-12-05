@@ -4,7 +4,7 @@ import {readMarkets} from '../markets/read.js';
 import {Router,type Request} from 'express';
 import {z} from 'zod';
 import {SessionError} from '../identity.js';
-import type {ProviderAction,ProviderInput} from '../markets/provider.js';
+import type {IncentiveAction,MarketProvider,ProviderAction,ProviderInput} from '../markets/provider.js';
 import {ProviderError} from '../markets/provider.js';
 import type {Accounts} from './accounts.js';
 import type {Database} from './database.js';
@@ -79,6 +79,26 @@ export function providerRouter(providers:MarketProviders,database:Database,accou
  router.post(`${providerIntents}/:id/reconcile`,invoke('intent.reconcile',{managed:true}));
  router.post(`${providerIntents}/:id/recover`,invoke('intent.recover',{managed:true}));
  router.post(`${providerIntents}/:id/broadcast`,invoke('intent.broadcast',{managed:true}));
+ // Bounties: only providers that take them (Byte with PLOT_BYTE_INCENTIVES); the others answer 404.
+ const incentivesOf=(target:MarketProvider)=>{if(!target.incentives)throw new ProviderError('Bounties are not available for this market.',404,'incentives_unavailable');return target.incentives;};
+ router.get('/markets/:broadcaster/:prediction/incentive-quote',async(req,res)=>{
+  try{
+   const user=await actor(req),market=marketParams.parse(req.params),option=z.string().min(1).max(128).parse(req.query.option);
+   res.json(await incentivesOf((await providers.forMarket(database,market.broadcaster,market.prediction)).provider).quote(user,market,option));
+  }catch(error){respondError(res,error);}
+ });
+ const incentive=(action:IncentiveAction)=>async(req:Request,res:import('express').Response)=>{
+  try{const user=await actor(req);if(!user.wallet)throw new ProviderError('Wallet not verified',403);
+   const target=providers.get(providerId.parse(req.params.providerId));
+   res.json(await incentivesOf(target).invoke(action,user,{id:typeof req.params.id==='string'?req.params.id:undefined,key:req.get('Idempotency-Key'),body:req.body??{}}));
+  }catch(error){respondError(res,error);}
+ };
+ const incentiveIntents='/providers/:providerId/incentive-intents';
+ router.post(incentiveIntents,incentive('incentive.prepare'));
+ router.get(`${incentiveIntents}/:id`,incentive('incentive.get'));
+ router.post(`${incentiveIntents}/:id/submit`,incentive('incentive.submit'));
+ router.post(`${incentiveIntents}/:id/reconcile`,incentive('incentive.reconcile'));
+ router.post(`${incentiveIntents}/:id/broadcast`,incentive('incentive.broadcast'));
  router.post('/purchases',invoke('purchase.start'));
  router.get('/purchases/:id',invoke('purchase.get'));
  router.post('/actions',invoke('action.prepare'));

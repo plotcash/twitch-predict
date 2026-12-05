@@ -99,3 +99,11 @@ UI ─► provider-router ─► forMarket(provider_id).invoke(intent.*) ─► 
 - Layout de la cuenta `bet` (146 B) para leer posiciones on-chain: no encontrado.
 - ¿Acepta `PlaceBetToken` un bettor Swig (PDA firmante por CPI) y un payer distinto?
 - Evidencia devnet requiere `BYTE_API_KEY` habilitada: no disponible en este entorno.
+
+### 9. Cobro y devolución en Byte (ronda extra, RPC devnet, 2136 firmas, ~330 decodificadas)
+- `Claim` (SOL) y `ClaimToken` no tienen cuenta firmante propia: cualquiera los ejecuta (crank). Data = solo discriminador (`3ec6d6c1d59f6cd2` / `74ce1bbfa6130049`).
+- `ClaimToken` (tx `5bEcbDrh4q7pcNiCogju3vrwr3X3KWWnijrT4wSkhZK757ySqGR5XvHgPJdZaTJi2UPCacvUkfJgxqk8itNrq8r3`): cuentas market(W), mint(R), vault=ATA del market(W), bet(W, se cierra), bettor(W), bettor_token=ATA del apostador(W), rent_payer(W), token_program(R). Precedido por `CreateIdempotent` del ATA pagado por el fee payer. El bettor no firma.
+- Fondos: transferencia interna vault → ATA del apostador; `bet` se cierra y su rent va al `rent_payer` (error del binario `rent payer does not match the bet`). Un claim de apuesta perdedora solo devuelve el rent.
+- Automático: tras `Resolve`/`Invalidate`, claims en ráfaga 1–2 s después, firmados por la authority `BUKuDv…` (SOL) o por el sponsor `8NR76x…` (tokens, mercado `ATVmyW…`: resolve `3JGd4v…` → claim_token `5bEcbD…` → sweep_token `5t1TGW…`, 2026-12-05). Luego `Sweep`/`SweepToken` (authority), que exige `some bets are still unclaimed` = falso.
+- Mercado inválido (SOL `5FhXSP…`): invalidate → claim devuelve stake + rent → sweep. En token, inferido por el error `market is not resolved or void yet`; sin tx token invalidada observada.
+- Errores del binario: `bet belongs to another wallet`, `bet belongs to another market`, `market is not resolved or void yet`.

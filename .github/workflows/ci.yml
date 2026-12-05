@@ -55,7 +55,6 @@ jobs:
       BOMBADIL_TIME_LIMIT: 2m
     steps:
       - *checkout
-      - *merge
       - *node
       - *install
       - run: echo '127.0.0.1 twitch-predict.localhost' | sudo tee -a /etc/hosts

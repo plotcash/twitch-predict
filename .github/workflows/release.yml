@@ -4,7 +4,7 @@ name: Release
 on:
   push:
     branches: [main]
-  # A merge made by the queue's GITHUB_TOKEN does not trigger `push`, so the queue dispatches this.
+  # To publish main again by hand.
   workflow_dispatch:
 concurrency:
   group: release

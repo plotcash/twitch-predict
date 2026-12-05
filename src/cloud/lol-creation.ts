@@ -68,15 +68,18 @@ const upstreamUnavailable=(source:'twitch'|'opgg',error:unknown)=>({status:'upst
 
 const instructions='Betting applies to the next ranked game that starts after this market closes';
 
+// The streamer's positive achievement is the option viewers can back: winning, more kills and assists, fewer deaths.
+const BACKED={win:0,kills:0,assists:0,deaths:1} as const;
+
 export function rankedTemplates(name:string,matches:readonly LolMatch[]){
  const sample=[...new Map(matches.filter(isRanked).map(game=>[game.id,game])).values()]
   .sort((a,b)=>b.endedAt.getTime()-a.endedAt.getTime()).slice(0,10);
- const templates=[{title:`Will ${name} win their next LoL ranked game after close?`,options:['Win','Lose']}];
+ const templates=[{title:`Will ${name} win their next LoL ranked game after close?`,options:['Win','Lose'],backedOption:BACKED.win as 0|1}];
  if(sample.length>=3){
   for(const stat of ['kills','deaths','assists'] as const){
    const average=Math.round(sample.reduce((sum,match)=>sum+match[stat],0)/sample.length*10)/10;
    const line=Math.floor(average)+0.5;
-   templates.push({title:`Will ${name} record over ${line} ${stat} in their next ranked game after close?`,options:[`Over ${line}`,`Under ${line}`]});
+   templates.push({title:`Will ${name} record over ${line} ${stat} in their next ranked game after close?`,options:[`Over ${line}`,`Under ${line}`],backedOption:BACKED[stat]});
   }
  }
  return templates;

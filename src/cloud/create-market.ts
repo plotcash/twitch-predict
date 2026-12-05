@@ -10,6 +10,8 @@ export const createMarketInput = z.object({
  options: z.array(z.string().trim().min(1).max(60)).length(2),
  durationSeconds: z.number().int().min(30).max(86400),
  intentId: z.string().min(8).max(120),
+ // The option viewers can back with a bounty. Omitted: none.
+ backedOption: z.union([z.literal(0),z.literal(1)]).optional(),
 }).strict();
 
 type MarketOwner={id:string;wallet:string;twitch:{id:string;login:string;displayName:string}};
@@ -37,6 +39,7 @@ async function reserveMarket(database:Database,owner:MarketOwner,input:MarketInp
   const timeout=rows[0]?.timeout_at??new Date(close.getTime()+86400000);
   await new TwitchProjection(database.pool,database.namespace,providerId,client).register(owner,{
    broadcaster,prediction,outcomes,labels,operatorManaged,game,title:input.title,closesAt:close.toISOString(),timeoutAt:timeout.toISOString(),
+   backedOutcome:input.backedOption===undefined?null:String(input.backedOption),
   });
   return prediction;
  });

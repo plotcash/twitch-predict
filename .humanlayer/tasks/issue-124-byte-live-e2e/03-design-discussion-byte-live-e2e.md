@@ -26,7 +26,7 @@ Agregar al live suite un flujo que, contra plot.cash con Byte habilitado, recorr
 
 - `npm run test:live` corre los dos specs. Con PLOT, el spec PLOT pasa como hoy y el spec Byte termina salteado con `Byte flow skipped: plot.cash created a solana-devnet market (PLOT_MARKET_PROVIDER is not byte-usdc-devnet)`. Con Byte, el spec PLOT termina salteado con el mensaje simétrico y corre el spec Byte.
 - El spec Byte tiene dos tests en serie:
-  1. **Resolución con pago.** El streamer crea el mercado A; el suite confirma `providerId: 'byte-usdc-devnet'` y `venue` no nulo. El viewer agrega un bounty a Sí (opción respaldable) y el total de Sí sube en la card y en la respuesta de `/markets`. El viewer apuesta en Sí (con recarga si falta USDC). Entra stake en No (fuente: ver Q1). El streamer cierra, espera "Bets closed", elige Sí y confirma. En My bets del viewer: el mercado muestra Sí ganadora y No perdedora, y aparte "Your net profit", `Your bet`, `Total payout (includes stake)` y `Net` en USDC con neto = cobro − apuesta, entrega `Paid to your wallet` y el bounty `paid out by Byte`.
+  1. **Resolución con pago.** Si falta `PLOT_LIVE_BYTE_COUNTER_KEYPAIR`, se saltea antes de crear nada con `Byte resolution skipped: set PLOT_LIVE_BYTE_COUNTER_KEYPAIR to a funded devnet keypair (outside the repo) to bet on No`. El streamer crea el mercado A; el suite confirma `providerId: 'byte-usdc-devnet'` y `venue` no nulo. El viewer agrega un bounty a Sí (opción respaldable, monto = mínimo del quote) y el total de Sí sube en la card y en la respuesta de `/markets`. El viewer apuesta `PLOT_LIVE_BYTE_AMOUNT` (1 USDC) en Sí (con recarga si falta USDC). El keypair de contraparte apuesta `PLOT_LIVE_BYTE_COUNTER_AMOUNT` (1 USDC) en No directo en Byte. El streamer cierra, espera "Bets closed", elige Sí y confirma. En My bets del viewer: el mercado muestra Sí ganadora y No perdedora, y aparte "Your net profit", `Your bet`, `Total payout (includes stake)` y `Net` en USDC con neto = cobro − apuesta, entrega `Paid to your wallet` y el bounty `paid out by Byte`.
   2. **Anulación con devolución.** El streamer crea el mercado B. El viewer anota su saldo USDC, agrega un bounty a Sí y apuesta en Sí. El streamer cierra; con un solo lado, el worker anula. En My bets: `Voided`, `Bet refunded · No gain or loss`, `Total payout (refund)` = apuesta, `Refunded to your wallet`, el bounty `refunded to backers · market voided`, y el saldo USDC vuelve al valor anotado.
 - Si `incentives.canAdd` es falso, los pasos de bounty se saltean con una anotación `PLOT_BYTE_INCENTIVES is off` y el resto corre.
 - El README explica variables, preparación y fondos por corrida.
@@ -64,6 +64,16 @@ export function providerSkip(m:LiveMarket,want:'byte-usdc-devnet'|'solana-devnet
 export function units(decimal:string,decimals:number):bigint;            // "0.8" → 800000n
 export function parseUsdc(text:string):bigint;                            // "+0.8 USDC" / "−1 USDC" (U+2212) → unidades con signo
 export const usdcStakeLabel:(amount:string)=>string;                      // "you bet 1 USDC"
+export function parseLimits(text:string):{min:bigint;max:bigint};         // "Min 0.5 USDC · Max 25 USDC" → unidades
+
+// tests/live/byte-config.ts (puro salvo leer env; con unit tests)
+export type ByteLiveConfig={amount:string;counterAmount:string;bounty:string|null;window:string;
+  counter:{keypairFile:string;rpcUrl:string}|null};
+export function byteLiveConfig(env:NodeJS.ProcessEnv,repoRoot:string):ByteLiveConfig; // valida o lanza con mensaje
+export function counterSkip(c:ByteLiveConfig):string|null;                // mensaje de skip del test A o null
+
+// tests/live/counter-bet.ts (I/O a devnet; nunca imprime la clave)
+export async function placeCounterBet(o:{keypairFile:string;rpcUrl:string;market:string;option:number;amount:bigint}):Promise<{signature:string;bettor:string}>;
 
 // tests/live/session.ts (Playwright; sin lógica de negocio)
 export function watchApp(page:Page):{
@@ -83,12 +93,14 @@ Elegimos **B**. El estado leído de la app tiene un solo dueño por página (`wa
 ```text
 tests/live/
   session.ts        plotPage, watchApp, createMarket, timeline, step, answerCodePrompt   (extraído de plot-live.live.ts)
-  markets.ts        LiveMarket, parseMarkets, providerSkip, units, parseUsdc, usdcStakeLabel   (puro)
+  markets.ts        LiveMarket, parseMarkets, providerSkip, units, parseUsdc, usdcStakeLabel, parseLimits   (puro)
+  byte-config.ts    PLOT_LIVE_BYTE_* → ByteLiveConfig, counterSkip   (puro)
   bet-step.ts       sin cambios de contrato (BET_FAILURE, betOutcome, assertPlaced); stakeLabel sigue PLOT
-  counter-bet.ts    solo si Q1 = A: apuesta directa en Byte desde un keypair de devnet
+  counter-bet.ts    PlaceBetToken en No desde un keypair de devnet (Q1 = A), con chequeo de génesis
   plot-live.live.ts usa session.ts; test.skip tras createMarket si providerSkip(m,'solana-devnet')
-  byte-live.live.ts test A (resolución con pago) y test B (anulación con devolución)
-tests/plot-live-markets.test.ts   unit tests de markets.ts (y de counter-bet.ts si Q1 = A)
+  byte-live.live.ts test A (resolución con pago; skip sin keypair) y test B (anulación con devolución)
+tests/plot-live-markets.test.ts   unit tests de markets.ts
+tests/plot-live-byte-config.test.ts unit tests de byte-config.ts y de la parte pura de counter-bet.ts
 src/ui/plot-streamer-manager.tsx  pozos con formatAssetAmount(stake, asset) en vez de `formatPlot … PLOT`
 tests/fixtures/plot-manager-harness.tsx + E2E de harness con un mercado Byte (360 y 320 px)
 ```
@@ -108,7 +120,7 @@ sequenceDiagram
   P->>B: registra /incentives
   V-->>V: espera incentives Sí > antes (respuesta) y texto en la card
   V->>P: Bet en Sí (recarga si falta USDC; humano completa el checkout)
-  Note over B: stake en No (Q1)
+  Note over B: counter-bet.ts: keypair de devnet apuesta 1 USDC en No (PlaceBetToken)
   V-->>V: espera options[No].stake > 0 antes del cierre
   S->>P: Close bets → espera "Bets closed" (vence la ventana on-chain)
   S->>P: Confirm winner Sí
@@ -142,26 +154,21 @@ El test B es el mismo inicio sin contraparte; tras "Close bets" el worker anula 
 
 ## Design Questions
 
+Ninguna abierta. Q1 y Q2 las respondió `ram4-dev` (ver abajo).
+
+## Resolved Design Questions
+
 ### Q1 · De dónde sale el stake en No para resolver con pago
 
-Un viewer solo puede apostar a una opción, y un mercado de un solo lado se cancela solo. Para que A se resuelva con pago tiene que haber stake real en No, de otra wallet y con fondos de devnet del dueño.
+**Opción A: keypair de devnet que apuesta No directo en Byte** - Es el setup más chico para el dueño (puede reusar el keypair del script de evidencia), no agrega cuentas ni navegadores y no toca código de producto. El keypair vive fuera del repo (`PLOT_LIVE_BYTE_COUNTER_KEYPAIR`, el suite se niega a leer una ruta dentro del repo) y nunca se imprime. Sin la variable, el test de resolución se saltea con mensaje antes de crear el mercado y el de anulación corre igual. El RPC sale de `PLOT_LIVE_RPC_URL` (default `https://api.devnet.solana.com`) y se verifica el génesis de devnet antes de firmar. Que Byte indexe una apuesta hecha fuera de Plot lo cubre la espera de la decisión 10. - Patrón: `scripts/byte-devnet-evidence.ts` (`placeBet` con `buildPlaceBetToken`, `nonce=BigInt(Date.now())`, `send` con `Transaction` firmada por el keypair, chequeo `DEVNET_GENESIS`, error de lectura del keypair sin contenido).
 
-- **A. Keypair de devnet que apuesta directo en Byte (Recommended).** `tests/live/counter-bet.ts` arma `PlaceBetToken` con `buildPlaceBetToken` (`src/markets/byte/program.ts`) sobre `venue.account`, opción No, con un keypair de un archivo fuera del repo (`PLOT_LIVE_BYTE_COUNTER_KEYPAIR`, puede ser el mismo `BYTE_EVIDENCE_KEYPAIR_FILE` del script) y un RPC de devnet (`PLOT_LIVE_RPC_URL`). El suite nunca imprime la clave. Si falta la variable, el test A se saltea con mensaje y B corre igual. Trade-off: el suite lee una clave privada (de devnet) y necesita USDC + SOL en ese keypair. Además, Byte tiene que indexar una apuesta hecha fuera de Plot sin el `chain-sync` (que pide el `pm_…`). Lo cubre la espera de la decisión 10, y si Byte no indexa, falla con un mensaje claro.
-- **B. Tercer navegador con una segunda cuenta viewer (wallet gestionada).** Todo pasa por Plot y se prueba la apuesta gestionada dos veces. Trade-off: otra cuenta con USDC, otro navegador en el relay (`RELAY_BROWSERS`), otro OTP en el primer uso, y más pasos manuales para el operador.
-- **C. No resolver con pago en vivo.** El live suite cubre solo la anulación, y la resolución queda en la evidencia del script (`byte-devnet-evidence.ts`, mercado A). Trade-off: no cumple el CA "se resuelve con pago" en plot.cash. Habría que redefinir el alcance con el usuario.
-
-Recommendation: **A.** Es el setup más chico para el dueño (reusa el keypair del script de evidencia), no agrega cuentas ni navegadores y no toca código de producto. La clave es de devnet, vive fuera del repo y nunca se escribe en logs ni reportes.
+Descartadas: B (tercer navegador con otra cuenta gestionada: más cuentas, OTP y relay) y C (no resolver en vivo: no cumple el CA).
 
 ### Q2 · Montos por defecto y fondos de devnet por corrida
 
-No hay faucet de USDC en el repo. Los fondos salen del viewer, de la contraparte (Q1) y del sponsor (rent en SOL).
+**Opción A: 1 USDC por apuesta del viewer y 1 USDC de la contraparte, bounty = mínimo del quote, todo configurable** - Deja un neto visible en el recibo y una devolución medible, y coincide con `BET_AMOUNT=1 USDC` del script de evidencia, así los resultados se comparan. Casi todo vuelve a cuentas del dueño. Variables: `PLOT_LIVE_BYTE_AMOUNT` (default `1`), `PLOT_LIVE_BYTE_COUNTER_AMOUNT` (default `1`), `PLOT_LIVE_BYTE_BOUNTY` (default vacío = el `Min` que muestra el sheet `Add bounty`), todas en USDC decimal, mínimo 0.1 (`BYTE_MIN_BET`). Fondos por corrida completa: viewer ≈ 2 USDC + 2 bounties mínimos de saldo inicial (recupera todo y gana lo de la contraparte menos lo que cobre Byte); contraparte 1 USDC + ≈ 0,002 SOL; sponsor el rent de dos cuentas `bet`. - Patrón: `PLOT_LIVE_AMOUNT` en `tests/live/plot-live.live.ts` (validación al cargar el spec con mensaje claro) y la tabla de opciones de `tests/live/README.md`.
 
-- **A. Apuesta de 1 USDC del viewer y 1 USDC de la contraparte, bounty = mínimo del quote, configurables con `PLOT_LIVE_BYTE_AMOUNT` y `PLOT_LIVE_BYTE_COUNTER_AMOUNT` (Recommended).** Por corrida, el viewer necesita unos 2 USDC más dos bounties mínimos de saldo inicial. Al final recupera las apuestas y los bounties, y además gana el USDC de la contraparte menos lo que cobre Byte. La contraparte pierde 1 USDC y paga unos 0,002 SOL de rent y comisión. El sponsor paga el rent de dos cuentas `bet`. Trade-off: 1 USDC deja un neto visible en el recibo y una devolución medible, pero mueve 10 veces el mínimo.
-- **B. Mínimos (0,1 USDC por apuesta).** Gasta menos. Trade-off: con comisiones y redondeo de Byte, la ganancia neta puede ser casi nula y la prueba de "ganancia" pierde valor.
-
-Recommendation: **A.** Es el mismo monto que usa el script de evidencia (`BET_AMOUNT=1 USDC`), así los resultados se pueden comparar, y casi todo vuelve a cuentas del dueño.
-
-## Resolved Design Questions
+Descartada: B (mínimos de 0,1 USDC: el neto puede quedar casi en cero tras comisiones y redondeo).
 
 ## Patterns to follow
 

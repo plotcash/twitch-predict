@@ -6,13 +6,13 @@ Funcionamiento: [BYTE_MARKETS.md](../../BYTE_MARKETS.md).
 
 ## Variables por servicio
 
-| Variable | API | Worker | Vercel (web) |
+| Variable | API | Worker | Web (bundle) |
 | --- | --- | --- | --- |
 | `PLOT_MARKET_PROVIDER` | sí | sí, mismo valor que la API | no |
 | `PLOT_BYTE_API_KEY` (o `BYTE_API_KEY`) | sí | sí | **no** |
 | `BYTE_BASE_URL` | opcional | opcional | no |
 
-- La key vive solo en el entorno seguro del servidor. No se commitea, no se pega en issues ni PRs y no va a Vercel.
+- La key vive solo en el entorno seguro del servidor. No se commitea, no se pega en issues ni PRs y no llega al bundle web.
 - Con el default PLOT y la key cargada, la API y el worker siguen atendiendo los mercados Byte ya creados.
 - Sin red devnet (génesis distinto), `byte-usdc-devnet` no arranca.
 

@@ -127,7 +127,7 @@ export class ManagedIntentClient {
   private readonly storageKey:string;private queue:Promise<unknown>=Promise.resolve();
   /** The last validated instruction, usable once by the signature that follows it. Lost on reload. */
   private fresh:{id:string;preparedAt:number;expiresAt:number;instruction:ManagedInstruction}|null=null;
-  constructor(private store:PlotStorage,private api:PlotAuthenticatedTransport,scope:string,private wallet:string,private client:ManagedWalletClient,private validate:(instruction:ManagedInstruction,request:PlotRequest)=>void){this.storageKey=`plot.managed.intent.v1.${scope}`;}
+  constructor(private store:PlotStorage,private api:PlotAuthenticatedTransport,scope:string,private wallet:string,private client:ManagedWalletClient,private validate:(instruction:ManagedInstruction,request:PlotRequest)=>void,private path=MANAGED_INTENTS_PATH){this.storageKey=`plot.managed.intent.v1.${scope}`;}
   private run<T>(work:()=>Promise<T>):Promise<T>{const task=this.queue.then(work);this.queue=task.catch(()=>{});return task;}
   private async load():Promise<IntentState|null>{const value=await this.store.getItem(this.storageKey);return value?JSON.parse(value) as IntentState:null;}
   private save(state:IntentState){return this.store.setItem(this.storageKey,JSON.stringify(state));}
@@ -140,7 +140,7 @@ export class ManagedIntentClient {
     this.client.prefetch?.();
     return this.prepare(state);
   });}
-  private async prepare(state:IntentState){this.fresh=null;const response=await this.api.request(MANAGED_INTENTS_PATH,{method:'POST',headers:{'Idempotency-Key':state.key},body:JSON.stringify({wallet:state.request.wallet,operation:state.request.operation,parameters:state.request.parameters})});
+  private async prepare(state:IntentState){this.fresh=null;const response=await this.api.request(this.path,{method:'POST',headers:{'Idempotency-Key':state.key},body:JSON.stringify({wallet:state.request.wallet,operation:state.request.operation,parameters:state.request.parameters})});
   // An unsigned intent past its window can never land; drop it so it stops blocking new bets.
   if(record(response)&&typeof response.expiresAt==='string'&&Date.parse(response.expiresAt)<=Date.now()&&!state.signature&&['preparing','prepared'].includes(state.stage)){state.stage='expired_absent';await this.save(state);throw new Error('That operation expired before it was signed. Nothing was charged; try again.');}
   if(!record(response)||typeof response.id!=='string'||(state.id&&state.id!==response.id)||!record(response.instruction)||typeof response.instruction.programId!=='string'||!Array.isArray(response.instruction.accounts)||typeof response.instruction.data!=='string'||typeof response.expiresAt!=='string'||!Number.isFinite(Date.parse(response.expiresAt))||Date.parse(response.expiresAt)<=Date.now()||(response.status!==undefined&&response.status!=='prepared'))throw new Error('The server did not return a valid instruction.');this.validate(response.instruction as ManagedInstruction,state.request);state.id=response.id;state.stage='prepared';await this.save(state);
@@ -167,7 +167,7 @@ export class ManagedIntentClient {
     if(!outcome?.hash){await this.save(state);throw new Error(`${this.client.providerName} did not return the operation signature.`);}
     state.signature=outcome.hash;await this.save(state);
     onSigned?.({...state});
-    const response=await this.api.request(`${MANAGED_INTENTS_PATH}/${encodeURIComponent(state.id)}/submit`,{method:'POST',body:JSON.stringify({signature:outcome.hash})});
+    const response=await this.api.request(`${this.path}/${encodeURIComponent(state.id)}/submit`,{method:'POST',body:JSON.stringify({signature:outcome.hash})});
     state.stage=record(response)&&response.status==='confirmed'?'confirmed':'submitted';await this.save(state);return state;
   });}
   reconcile(){return this.run(async()=>{
@@ -179,10 +179,10 @@ export class ManagedIntentClient {
      if(found.hash){state.signature=found.hash;await this.save(state);}
     }
     if(state.stage==='submitting'&&state.signature){
-     await this.api.request(`${MANAGED_INTENTS_PATH}/${encodeURIComponent(state.id)}/submit`,{method:'POST',body:JSON.stringify({signature:state.signature})});
+     await this.api.request(`${this.path}/${encodeURIComponent(state.id)}/submit`,{method:'POST',body:JSON.stringify({signature:state.signature})});
      state.stage='submitted';await this.save(state);
     }
-    const response=await this.api.request(`${MANAGED_INTENTS_PATH}/${encodeURIComponent(state.id)}/reconcile`,{method:'POST'});
+    const response=await this.api.request(`${this.path}/${encodeURIComponent(state.id)}/reconcile`,{method:'POST'});
     if(!record(response)||typeof response.status!=='string')throw new Error('Invalid intent state.');
     const map:Record<string,IntentState['stage']>={prepared:'prepared',confirmed:'confirmed',failed:'failed',expired_absent:'expired_absent'};
     // A transaction may already have been broadcast even if the server never

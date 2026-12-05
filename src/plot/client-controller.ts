@@ -9,8 +9,10 @@ import {PlotHttpIntentApi,PlotIntentController,type IntentState,type PlotRequest
 import {PlotWalletSigner} from './plot-transaction-signer.js';
 import type {PlotSigningPolicy} from './plot-transaction-policy.js';
 import type {PlotStorage} from './storage.js';
-import {accountFinalized,intentFinished,predictionAvailable} from './plot-action-guards.js';
+import {accountFinalized,intentFinished,intentPending,predictionAvailable} from './plot-action-guards.js';
 import {MANAGED_INTENTS_PATH,ManagedIntentClient,validateManagedInstruction,type ManagedWalletClient} from './managed-wallet.js';
+import {BYTE_PROVIDER_ID,BYTE_USDC_DECIMALS,BYTE_USDC_MINT,validateBytePlaceBet} from '../markets/byte/program.js';
+import {formatAssetAmount} from '../markets/amount.js';
 import {
  validatePredictionArgs,
  type PlotPredictionInput,
@@ -26,6 +28,8 @@ export interface PlotControllerSnapshot {
  wallet:string|null;
  readOnly:boolean;
  account:PlotAccount|null;
+ /** Account of each provider lane: the default one under its config id, Byte under its own. */
+ accounts:Record<string,PlotAccount|null>;
  markets:PlotReadMarket[];
  /** False until the first market list arrives: an empty `markets` then means loading, not none. */
  marketsLoaded:boolean;
@@ -36,12 +40,18 @@ function encodeScope(base:string,wallet:string):string {
  return Buffer.from(`${base}|${wallet}`,'utf8').toString('base64').replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');
 }
 
+type Intents=PlotIntentController|ManagedIntentClient|ServiceIntentClient;
+/** A provider other than the default one. Without `intents` it only reads. */
+type Lane={account:PlotAccountClient;intents:ManagedIntentClient|null};
 type ActiveSession={
  wallet:string;
  transport:PlotAuthenticatedTransport;
  account:PlotAccountClient;
- intents:PlotIntentController|ManagedIntentClient|ServiceIntentClient;
+ intents:Intents;
+ lanes:Map<string,Lane>;
 };
+const BYTE_INTENTS_PATH=`/api/plot/v1/providers/${BYTE_PROVIDER_ID}/managed-intents`;
+const usdc=(units:bigint)=>formatAssetAmount(units,{id:BYTE_USDC_MINT,symbol:'USDC',decimals:BYTE_USDC_DECIMALS});
 
 /** Browser PLOT session, and prediction coordinator. */
 export class PlotClientController {
@@ -53,7 +63,10 @@ export class PlotClientController {
  private marketsCache:PlotReadMarket[]=[];
  private marketsLoaded=false;
  private accountCache:PlotAccount|null=null;
+ private laneAccounts:Record<string,PlotAccount|null>={};
  private intentCache:IntentState|null=null;
+ /** Lane of the shown operation; null is the default lane. */
+ private intentLane:string|null=null;
  private lastRead=0;
  private marketsRead:{at:number;done:Promise<void>}|null=null;
  private appliedRead=0;
@@ -78,6 +91,7 @@ export class PlotClientController {
    wallet:this.active?.wallet??null,
    readOnly:this.readOnly,
    account:this.accountCache,
+   accounts:{...this.provider?{[this.provider.id]:this.accountCache}:{},...this.laneAccounts},
    markets:this.marketsCache,
    marketsLoaded:this.marketsLoaded,
    intent:this.intentCache,
@@ -118,13 +132,53 @@ export class PlotClientController {
   const transport=plotTransport(this.options.base,()=>Promise.resolve(token),(url,init)=>this.fetcher(url,init));
   const scope=encodeScope(this.options.base,wallet);
   const intents=config.execution!=='solana'?new ServiceIntentClient(transport,this.options.stateStore,scope,config):client?new ManagedIntentClient(this.options.stateStore,transport,scope,wallet,client,(ix,request)=>validateManagedInstruction(ix,request,this.signingPolicy())):new PlotIntentController(this.options.stateStore,new PlotHttpIntentApi(transport),signer?this.transactionSigner(signer):{sign:async():Promise<string>=>{throw new Error('Session has no signer.');}},scope);
-  const intent=await intents.state();
+  const lanes=new Map<string,Lane>();
+  // Byte bets need a managed wallet for now; without one its positions are still read.
+  if(config.execution==='solana')lanes.set(BYTE_PROVIDER_ID,{account:new PlotAccountClient(transport,wallet,BYTE_PROVIDER_ID),intents:client?new ManagedIntentClient(this.options.stateStore,transport,`${scope}.${BYTE_PROVIDER_ID}`,wallet,client,(ix,request)=>validateBytePlaceBet(ix,request,this.byteMarket(request)?.venue?.account),BYTE_INTENTS_PATH):null});
+  const session:ActiveSession={wallet,transport,account:new PlotAccountClient(transport,wallet),intents,lanes};
+  const intent=await this.currentIntent(session,null);
   // A later login, such as the wallet becoming ready, replaces this one.
   if(login!==this.lastLogin)return this.snapshot();
   this.readOnly=config.execution==='solana'&&!client&&!signer;
-  this.intentCache=intent;
-  this.active={wallet,transport,account:new PlotAccountClient(transport,wallet),intents};
+  this.intentLane=intent.lane;
+  this.intentCache=intent.state;
+  this.active=session;
   return this.snapshot();
+ }
+
+ private byteMarket(request:PlotRequest){
+  return this.marketsCache.find(m=>m.providerId===BYTE_PROVIDER_ID&&m.marketIdentity===request.parameters.marketIdentity);
+ }
+
+ /** The operation of the lane with one pending; if none, of the last lane used. */
+ private async currentIntent(session:ActiveSession,last:string|null):Promise<{lane:string|null;state:IntentState|null}> {
+  const lanes:[string|null,Intents][]=[[null,session.intents]];
+  for(const [id,lane] of session.lanes)if(lane.intents)lanes.push([id,lane.intents]);
+  const states=await Promise.all(lanes.map(([,intents])=>intents.state()));
+  const pending=states.findIndex(intentPending),index=pending>=0?pending:Math.max(0,lanes.findIndex(([id])=>id===last));
+  return {lane:lanes[index][0],state:states[index]};
+ }
+
+ private intentsOf(session:ActiveSession,lane:string|null):Intents {
+  const intents=lane===null?session.intents:session.lanes.get(lane)?.intents;
+  if(!intents)throw new Error('This market cannot take bets.');
+  return intents;
+ }
+
+ /** The lane that takes bets on a market, or null when this session cannot bet on it. */
+ private route(market:PlotReadMarket):{lane:string|null;account:PlotAccount|null;intents:Intents}|null {
+  const current=this.active;
+  if(!current)return null;
+  if(!market.providerId||market.providerId===this.provider?.id)return {lane:null,account:this.accountCache,intents:current.intents};
+  const lane=current.lanes.get(market.providerId);
+  if(!lane?.intents||!market.venue)return null;
+  return {lane:market.providerId,account:this.laneAccounts[market.providerId]??null,intents:lane.intents};
+ }
+
+ /** Whether this session can bet on the market now, with the account of the market's lane. */
+ predictionAvailable(marketId:string):boolean {
+  const market=this.marketsCache.find(m=>m.id===marketId),route=market&&this.route(market);
+  return !!market&&!!route&&(route.lane!==null||!this.readOnly)&&predictionAvailable(route.account,market);
  }
 
  /** `marketsMaxAge` reuses the market list when it was asked that recently (ms), as on the first load.
@@ -135,17 +189,21 @@ export class PlotClientController {
   const current=this.active,read=++this.lastRead;
   const markets=this.marketsRead&&Date.now()-this.marketsRead.at<marketsMaxAge?this.marketsRead.done:this.readMarkets();
   if(onMarkets)void markets.then(()=>onMarkets(this.snapshot()),()=>{});
-  const [account,,intent]=await Promise.all([
+  // Another lane is read only when it has markets; if it fails, the default lane still works.
+  const lanes=Promise.all([...current.lanes].map(([id,lane])=>markets.then(async()=>this.marketsCache.some(m=>m.providerId===id)?[[id,await lane.account.read().catch(()=>null)] as const]:[])));
+  const [account,,intent,laneAccounts]=await Promise.all([
    current.account.read(),
    markets,
-   current.intents.state(),
+   this.currentIntent(current,this.intentLane),
+   lanes,
   ]);
   // A read that started earlier may finish later; it must not undo a newer one.
   if(this.active?.wallet!==current.wallet||read<this.appliedRead)return this.snapshot();
   this.appliedRead=read;
   this.accountCache=account;
+  this.laneAccounts={...this.laneAccounts,...Object.fromEntries(laneAccounts.flat())};
   // The wallet may have become ready meanwhile; its own operations are the ones that count.
-  if(this.active===current)this.intentCache=intent;
+  if(this.active===current){this.intentLane=intent.lane;this.intentCache=intent.state;}
   return this.snapshot();
  }
 
@@ -168,7 +226,7 @@ export class PlotClientController {
   */
  warmPrediction(marketId:string):void {
   const current=this.active,market=this.marketsCache.find(m=>m.id===marketId);
-  if(!current||!(current.intents instanceof ManagedIntentClient)||!market||!this.accountCache||!predictionAvailable(this.accountCache,market))return;
+  if(!current||!(current.intents instanceof ManagedIntentClient)||!market||(market.providerId&&market.providerId!==this.provider?.id)||!this.accountCache||!predictionAvailable(this.accountCache,market))return;
   const key=`${current.wallet}|${market.marketIdentity}`;
   if(this.warmed.has(key)||this.accountCache.positions.some(p=>p.marketId===market.id))return;
   this.warmed.add(key);
@@ -179,13 +237,15 @@ export class PlotClientController {
   const input=validatePredictionArgs(rawInput);
   if(this.provider?.execution==='solana')this.signingPolicy();
   const current=this.requireActive();
-  const market=this.marketsCache.find(m=>m.id===input.marketId);
-  if(!market||!this.accountCache||!predictionAvailable(this.accountCache,market))throw new Error('Market not confirmed yet.');
+  const market=this.marketsCache.find(m=>m.id===input.marketId),route=market&&this.route(market);
+  if(!market||!route||!route.account||!predictionAvailable(route.account,market))throw new Error('Market not confirmed yet.');
+  const account=route.account;
   const option=market.options.find(o=>o.id===input.optionId);
   if(!option||option.optionIndex===null)throw new Error('Pick a confirmed option.');
-  const position=this.accountCache.positions.find(p=>p.marketId===market.id);
+  const position=account.positions.find(p=>p.marketId===market.id);
   if(position&&position.optionId!==option.id)throw new Error('You already picked another option in this market.');
-  if(!accountFinalized(this.accountCache)||BigInt(input.amount)>BigInt(this.accountCache.balance))throw new Error('Invalid amount or insufficient PLOT balance.');
+  if(route.lane===null){if(!accountFinalized(account)||BigInt(input.amount)>BigInt(account.balance))throw new Error('Invalid amount or insufficient PLOT balance.');}
+  else assertVenueLimits(market,input.amount);
   const request={
    wallet:current.wallet,
    operation:'place_prediction' as const,
@@ -196,22 +256,34 @@ export class PlotClientController {
     sequence:position?.sequence??'0',
    },
   };
-  return this.startIntent(current,request);
+  return this.startIntent(route.lane,route.intents,request);
  }
 
- private async startIntent(current:ActiveSession,request:PlotRequest):Promise<PlotControllerSnapshot> {
-  await current.intents.start(this.options.randomId(),request);
-  this.intentCache=await current.intents.state();
+ private async startIntent(lane:string|null,intents:Intents,request:PlotRequest):Promise<PlotControllerSnapshot> {
+  this.intentLane=lane;
+  await intents.start(this.options.randomId(),request);
+  this.intentCache=await intents.state();
   return this.snapshot();
  }
 
  /** `onSigned` receives the pending operation as soon as it is signed, before the server confirms it. */
  async signAndSubmitIntent(onSigned?:(snapshot:PlotControllerSnapshot)=>void):Promise<PlotControllerSnapshot> {
   if(this.provider?.execution==='solana')this.signingPolicy();
-  return this.applyIntent(await this.requireActive().intents.signAndSubmit(state=>{this.intentCache=state;onSigned?.(this.snapshot());}));
+  return this.applyIntent(await this.intentsOf(this.requireActive(),this.intentLane).signAndSubmit(state=>{this.intentCache=state;onSigned?.(this.snapshot());}));
  }
 
  async reconcileIntent():Promise<PlotControllerSnapshot> {
-  return this.applyIntent(await this.requireActive().intents.reconcile());
+  return this.applyIntent(await this.intentsOf(this.requireActive(),this.intentLane).reconcile());
  }
+}
+
+/** Same limits and copy as the bet sheet; the server checks them again. */
+function assertVenueLimits(market:PlotReadMarket,amount:string){
+ const venue=market.venue;
+ if(!venue)throw new Error('Market not confirmed yet.');
+ const value=BigInt(amount),min=BigInt(venue.minBet),max=BigInt(venue.maxBet);
+ const total=market.options.reduce((sum,o)=>sum+BigInt(o.stake??'0'),0n),left=BigInt(venue.maxPool)>total?BigInt(venue.maxPool)-total:0n;
+ if(value<min)throw new Error(`Minimum bet is ${usdc(min)} USDC.`);
+ if(value>max)throw new Error(`Maximum bet is ${usdc(max)} USDC.`);
+ if(value>left)throw new Error(`This market can take up to ${usdc(left)} USDC more.`);
 }

@@ -1,3 +1,4 @@
+import type {Asset} from '../markets/provider.js';
 /** The game that decided an automatic LoL market. */
 export type PlotMatch = { url: string; champion: string; result: string; kills: number; deaths: number; assists: number; startedAt: string };
 /** Public Twitch projection. Chain fields are deliberately nullable until reconciled. */
@@ -9,7 +10,11 @@ export type PlotReadMarket = {
   twitchStatus: 'open' | 'locked' | 'resolved' | 'canceled';
   treasuryBps: number | null; streamerBps: number | null; winnerId: string | null; chainStatus: 'open' | 'locked' | 'resolved' | 'canceled' | null; streamerFee: string | null; treasuryFee: string | null;
   closesAt: string; timeoutAt: string; match?: PlotMatch | null;
+  /** Who runs the market; absent means the default (PLOT) provider. */
+  providerId?: string; asset?: Asset | null; venue?: PlotVenue | null;
 };
+/** An external venue (Byte) with its own bet limits, in base units of the market asset. */
+export type PlotVenue = { by: string; account: string; minBet: string; maxBet: string; maxPool: string };
 export interface PlotReadPort { markets(): Promise<PlotReadMarket[]> }
 type Fetcher = (url: string, init: RequestInit) => Promise<{ ok: boolean; json(): Promise<unknown> }>;
 const record = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -18,6 +23,14 @@ const bps = (v: unknown) => v === null || (Number.isInteger(v) && Number(v)>=0 &
 const nullableText = (v: unknown) => v === null || typeof v === 'string';
 const text = (v: unknown) => typeof v === 'string' && v.trim() !== '';
 const count = (v: unknown) => Number.isInteger(v) && Number(v) >= 0;
+const optional = (v: unknown) => v === undefined || v === null;
+function parseAsset(v: unknown): Asset | null {
+  return record(v) && text(v.id) && text(v.symbol) && Number.isInteger(v.decimals) && Number(v.decimals) >= 0 && Number(v.decimals) <= 18 ? { id: v.id as string, symbol: v.symbol as string, decimals: Number(v.decimals) } : null;
+}
+/** Anything unexpected leaves the market without a venue, so it is not bettable. */
+function parseVenue(v: unknown): PlotVenue | null {
+  return record(v) && text(v.by) && typeof v.account === 'string' && /^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(v.account) && [v.minBet, v.maxBet, v.maxPool].every(amount) ? { by: v.by as string, account: v.account, minBet: v.minBet as string, maxBet: v.maxBet as string, maxPool: v.maxPool as string } : null;
+}
 /** Extra information only: anything unexpected hides the link instead of hiding the market. */
 function parseMatch(v: unknown): PlotMatch | null {
   return record(v) && typeof v.url === 'string' && v.url.startsWith('https://op.gg/lol/') && [v.champion, v.result, v.startedAt].every(x => typeof x === 'string') && [v.kills, v.deaths, v.assists].every(count) ? v as PlotMatch : null;
@@ -25,10 +38,12 @@ function parseMatch(v: unknown): PlotMatch | null {
 export function parsePlotMarkets(body: unknown): PlotReadMarket[] {
   if (!record(body) || !Array.isArray(body.markets)) throw new Error('Invalid PLOT markets response.');
   return body.markets.map((value: unknown) => {
-    if (!record(value) || typeof value.id !== 'string' || typeof value.broadcasterId !== 'string' || !(value.broadcasterLogin === undefined || value.broadcasterLogin === null || (typeof value.broadcasterLogin === 'string' && /^[a-z0-9_]{1,40}$/.test(value.broadcasterLogin))) || !(value.broadcasterName === undefined || nullableText(value.broadcasterName)) || typeof value.predictionId !== 'string' || typeof value.marketIdentity !== 'string' || !/^[0-9a-f]{64}$/.test(value.marketIdentity) || !nullableText(value.title) || !bps(value.treasuryBps) || !bps(value.streamerBps) || (value.treasuryBps !== null && value.streamerBps !== null && Number(value.treasuryBps)+Number(value.streamerBps)>10000) || !nullableText(value.winnerId) || !['open', 'locked', 'resolved', 'canceled'].includes(String(value.twitchStatus)) || !(value.chainStatus === null || ['open','locked','resolved','canceled'].includes(String(value.chainStatus))) || !(value.streamerFee === null || amount(value.streamerFee)) || !(value.treasuryFee === null || amount(value.treasuryFee)) || typeof value.closesAt !== 'string' || typeof value.timeoutAt !== 'string' || !Array.isArray(value.options) || value.options.length < 2 || value.options.length > 6 || !value.options.every((o: unknown) => record(o) && typeof o.id === 'string' && nullableText(o.label) && (o.optionIndex === null || (Number.isInteger(o.optionIndex) && Number(o.optionIndex) >= 0 && Number(o.optionIndex) <= 5)) && (o.stake === null || amount(o.stake)))) throw new Error('Incompatible PLOT market data.');
+    if (!record(value) || !(optional(value.providerId) || (typeof value.providerId === 'string' && value.providerId.length >= 1 && value.providerId.length <= 64)) || typeof value.id !== 'string' || typeof value.broadcasterId !== 'string' || !(value.broadcasterLogin === undefined || value.broadcasterLogin === null || (typeof value.broadcasterLogin === 'string' && /^[a-z0-9_]{1,40}$/.test(value.broadcasterLogin))) || !(value.broadcasterName === undefined || nullableText(value.broadcasterName)) || typeof value.predictionId !== 'string' || typeof value.marketIdentity !== 'string' || !/^[0-9a-f]{64}$/.test(value.marketIdentity) || !nullableText(value.title) || !bps(value.treasuryBps) || !bps(value.streamerBps) || (value.treasuryBps !== null && value.streamerBps !== null && Number(value.treasuryBps)+Number(value.streamerBps)>10000) || !nullableText(value.winnerId) || !['open', 'locked', 'resolved', 'canceled'].includes(String(value.twitchStatus)) || !(value.chainStatus === null || ['open','locked','resolved','canceled'].includes(String(value.chainStatus))) || !(value.streamerFee === null || amount(value.streamerFee)) || !(value.treasuryFee === null || amount(value.treasuryFee)) || typeof value.closesAt !== 'string' || typeof value.timeoutAt !== 'string' || !Array.isArray(value.options) || value.options.length < 2 || value.options.length > 6 || !value.options.every((o: unknown) => record(o) && typeof o.id === 'string' && nullableText(o.label) && (o.optionIndex === null || (Number.isInteger(o.optionIndex) && Number(o.optionIndex) >= 0 && Number(o.optionIndex) <= 5)) && (o.stake === null || amount(o.stake)))) throw new Error('Incompatible PLOT market data.');
     // Only a label for grouping: without a complete one the market stays visible, with no game.
     const game = text(value.gameId) && text(value.gameName) ? { gameId: value.gameId, gameName: value.gameName } : { gameId: null, gameName: null };
-    const market = {...value, ...game, broadcasterLogin: value.broadcasterLogin ?? null, broadcasterName: value.broadcasterName ?? null, match: parseMatch(value.match)} as PlotReadMarket;
+    const { providerId, asset, venue, ...rest } = value;
+    const provider = { ...(optional(providerId) ? {} : { providerId }), ...(asset === undefined ? {} : { asset: parseAsset(asset) }), ...(venue === undefined ? {} : { venue: parseVenue(venue) }) };
+    const market = {...rest, ...provider, ...game, broadcasterLogin: value.broadcasterLogin ?? null, broadcasterName: value.broadcasterName ?? null, match: parseMatch(value.match)} as PlotReadMarket;
     if (market.chainStatus === null && (market.options.some(o => o.stake !== null || o.optionIndex !== null) || market.streamerFee !== null || market.treasuryFee !== null || market.streamerBps !== null || market.treasuryBps !== null)) throw new Error('Inconsistent chain state.');
     if (market.chainStatus !== null && (market.options.some(o => o.stake === null || o.optionIndex === null) || new Set(market.options.map(o => o.optionIndex)).size !== market.options.length || market.options.some(o => o.optionIndex! >= market.options.length))) throw new Error('Incomplete chain options.');
     return market;

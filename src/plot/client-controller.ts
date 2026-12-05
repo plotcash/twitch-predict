@@ -11,6 +11,7 @@ import type {PlotSigningPolicy} from './plot-transaction-policy.js';
 import type {PlotStorage} from './storage.js';
 import {accountFinalized,intentFinished,intentPending,predictionAvailable} from './plot-action-guards.js';
 import {MANAGED_INTENTS_PATH,ManagedIntentClient,validateManagedInstruction,type ManagedWalletClient} from './managed-wallet.js';
+import {PhantomInstructionClient} from './phantom-instruction-client.js';
 import {BYTE_PROVIDER_ID,BYTE_USDC_DECIMALS,BYTE_USDC_MINT,validateBytePlaceBet} from '../markets/byte/program.js';
 import {formatAssetAmount} from '../markets/amount.js';
 import {
@@ -133,8 +134,9 @@ export class PlotClientController {
   const scope=encodeScope(this.options.base,wallet);
   const intents=config.execution!=='solana'?new ServiceIntentClient(transport,this.options.stateStore,scope,config):client?new ManagedIntentClient(this.options.stateStore,transport,scope,wallet,client,(ix,request)=>validateManagedInstruction(ix,request,this.signingPolicy())):new PlotIntentController(this.options.stateStore,new PlotHttpIntentApi(transport),signer?this.transactionSigner(signer):{sign:async():Promise<string>=>{throw new Error('Session has no signer.');}},scope);
   const lanes=new Map<string,Lane>();
-  // Byte bets need a managed wallet for now; without one its positions are still read.
-  if(config.execution==='solana')lanes.set(BYTE_PROVIDER_ID,{account:new PlotAccountClient(transport,wallet,BYTE_PROVIDER_ID),intents:client?new ManagedIntentClient(this.options.stateStore,transport,`${scope}.${BYTE_PROVIDER_ID}`,wallet,client,(ix,request)=>validateBytePlaceBet(ix,request,this.byteMarket(request)?.venue?.account),BYTE_INTENTS_PATH):null});
+  // Byte bets need a managed wallet or a browser signer; without either its positions are still read.
+  const byteClient=client??(signer?new PhantomInstructionClient(signer,transport,wallet,BYTE_INTENTS_PATH):null);
+  if(config.execution==='solana')lanes.set(BYTE_PROVIDER_ID,{account:new PlotAccountClient(transport,wallet,BYTE_PROVIDER_ID),intents:byteClient?new ManagedIntentClient(this.options.stateStore,transport,`${scope}.${BYTE_PROVIDER_ID}`,wallet,byteClient,(ix,request)=>validateBytePlaceBet(ix,request,this.byteMarket(request)?.venue?.account),BYTE_INTENTS_PATH):null});
   const session:ActiveSession={wallet,transport,account:new PlotAccountClient(transport,wallet),intents,lanes};
   const intent=await this.currentIntent(session,null);
   // A later login, such as the wallet becoming ready, replaces this one.

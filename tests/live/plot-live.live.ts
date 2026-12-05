@@ -1,6 +1,7 @@
 import {test,expect,chromium,type Browser,type BrowserContext,type Page,type Request} from '@playwright/test';
 import {execFileSync} from 'node:child_process';
 import {profileDir} from './profiles.js';
+import {BET_FAILURE,assertPlaced,betOutcome,crossmintFailure,stakeLabel} from './bet-step.js';
 
 // Full market lifecycle against a deployed Plot, with two real signed-in browsers:
 // the streamer creates, closes and resolves; the viewer bets and claims through the Crossmint wallet.
@@ -36,6 +37,7 @@ function timeline(page:Page){
   const url=r.url();if(!/\/api\/plot\/|crossmint/.test(url)||r.method()==='OPTIONS'||r.method()==='GET'&&!/managed-intents/.test(url))return;
   const res=await r.response().catch(()=>null);const t=r.timing();
   rows.push(`${String(Date.now()-started).padStart(6)}ms  ${r.method()} ${res?.status()??'—'} ${Math.round(t.responseEnd)}ms  ${url.replace(base,'').split('?')[0]}`);
+  const failed=res?await crossmintFailure(url,res.status(),()=>res.text()):null;if(failed)rows.push(`        ${failed}`);
   // First time each stage completes, measured from the click on the option.
   const stage=/\/approvals$/.test(url)?'signed':/\/managed-intents\/[^/]+\/submit$/.test(url)?'submitted':/\/managed-intents$/.test(url)?'prepared':null;
   if(stage&&!(stage in marks))marks[stage]=Date.now()-started;
@@ -88,12 +90,11 @@ for(let run=1;run<=runs;run++)test(`market lifecycle #${run}: create, bet ${amou
    await card.getByRole('button',{name:/Sí/}).click();
    await viewer.getByLabel('PLOT to bet').fill(amount);
    await viewer.getByRole('button',{name:/Confirm bet/}).click();
-   const failure=viewer.locator('dialog[open] [role="alert"], .phone-error');
-   await expect(async()=>{
-    if(await failure.count())throw new Error(`bet failed: ${await failure.first().innerText()}`);
-    await expect(viewer.locator('dialog[open]')).toHaveCount(0);
-    await expect(viewer.getByText(/^Confirming your (last transaction|bet)/)).toHaveCount(0);
-   }).toPass({timeout:120_000});
+   const failure=viewer.locator(BET_FAILURE),label=stakeLabel(amount);
+   const placed=card.getByRole('button',{name:/Sí/}).locator('.phone-outcome-stake',{hasText:label});
+   const deadline=Date.now()+180_000;let outcome=await betOutcome(failure,placed);
+   while(outcome==='waiting'&&Date.now()<deadline){await viewer.waitForTimeout(1000);outcome=await betOutcome(failure,placed);}
+   assertPlaced(outcome,label,180);
    bet.marks.confirmed=Date.now()-bet.started;
   });
  }finally{bet.stop();

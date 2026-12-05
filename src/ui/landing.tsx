@@ -6,6 +6,7 @@ import {ArrowRight,RotateCcw,Check} from 'lucide-react';
 import {BalloonWordmark} from './components/balloon-wordmark.js';
 import {Button} from './components/button.js';
 import {StreamerSearch} from './streamer-search.js';
+import {anonymousId,track} from './lib/analytics.js';
 
 
 function WaitlistForm(){
@@ -15,7 +16,7 @@ function WaitlistForm(){
     event.preventDefault();if(sending.current)return;
     sending.current=true;setState('saving');setError('');
     try{
-      const response=await fetch('/api/waitlist',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({email})});
+      const response=await fetch('/api/waitlist',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({email,anonymousId:anonymousId()})});
       if(!response.ok){const result=await response.json();throw new Error(result.error||'We couldn’t save your email. Please try again.');}
       setState('joined');setEmail('');
     }catch(error){setError(error instanceof Error?error.message:'We couldn’t save your email. Please try again.');setState('error');}
@@ -44,7 +45,7 @@ function PredictionPreview(){
     <p className="preview-disclaimer">Simulation with test points. No real bets are placed.</p>
   </div>;
 }
-function Landing(){useEffect(()=>{const node=document.querySelector<HTMLElement>('.landing');if(node)return enhancePointerGlow(node);},[]);return <div className="landing">
+function Landing(){useEffect(()=>track('landing_viewed',{}),[]);useEffect(()=>{const node=document.querySelector<HTMLElement>('.landing');if(node)return enhancePointerGlow(node);},[]);return <div className="landing">
   <header className="landing-header"><PlotBrandLink logoClassName="landing-brand"/><nav aria-label="Navigation"><a href="#how-it-works">How it works</a><a className="waitlist-link" href="#waitlist">Join the waitlist</a></nav></header>
   <main id="content">
     <section className="landing-hero" aria-labelledby="landing-title">

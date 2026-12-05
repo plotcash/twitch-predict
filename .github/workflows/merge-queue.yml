@@ -3,6 +3,9 @@ name: Merge queue
 # tests it merged with the current main, merges it, releases it, and goes on with the next one.
 on:
   workflow_dispatch:
+  # Picks up approvals whose label event did not run, such as those of PRs with conflicts.
+  schedule:
+    - cron: '7,22,37,52 * * * *'
 concurrency:
   group: merge-queue
   cancel-in-progress: false

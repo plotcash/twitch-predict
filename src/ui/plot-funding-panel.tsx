@@ -13,6 +13,7 @@ import type {SolPurchase} from '../plot/sol-purchase.js';
 import {plotTransport} from '../plot/plot-account-client.js';
 import {FundingPackages} from './funding-packages.js';
 import {PhantomPurchaseActions,formatSol} from './phantom-funding.js';
+import {track,trackFailure} from './lib/analytics.js';
 import {useManagedWallet,type OnrampOrder} from './managed-wallet-provider.js';
 
 export type {OnrampOrder};
@@ -89,11 +90,14 @@ function ManagedPurchaseActions({selected,managed,accountWallet,offered,checkout
  };
  const buy=async()=>{
   if(!purchase||!selected||busy||!usable||active||topUp)return;
+  track('purchase_started',{package:selected,method:'usdc'});
+  let stage:'start'|'prepare'='start';
   setBusy(true);setError('');try{
    // Not enough USDC: top up only the difference by card, then this same purchase resumes.
-   if(await usdcBalance()<BigInt(PLOT_PACKAGES[selected].usdc)){setTopUp({order:await requestOnrampOrder(selected,managed.email),pack:selected,since:Date.now()});return;}
+   if(await usdcBalance()<BigInt(PLOT_PACKAGES[selected].usdc)){setTopUp({order:await requestOnrampOrder(selected,managed.email),pack:selected,since:Date.now()});track('card_checkout_opened',{package:selected});return;}
+   stage='prepare';
    await pay(selected);
-  }catch(e){setError(e instanceof Error?e.message:'Could not complete the purchase.');}finally{setOrder(await purchase.state().catch(()=>null));setBusy(false);}
+  }catch(e){trackFailure('purchase',stage,e);setError(e instanceof Error?e.message:'Could not complete the purchase.');}finally{setOrder(await purchase.state().catch(()=>null));setBusy(false);}
  };
  // While a top-up is open (or just closed), poll the on-chain balance and resume once it covers the package.
  useEffect(()=>{
@@ -105,7 +109,7 @@ function ManagedPurchaseActions({selected,managed,accountWallet,offered,checkout
    if(!live)return;
    if(balance!==null&&balance>=BigInt(PLOT_PACKAGES[topUp.pack].usdc)){
     setTopUp(null);setWaiting(false);setBusy(true);setError('');
-    try{await pay(topUp.pack);}catch(e){setError(e instanceof Error?e.message:'Could not complete the purchase.');}finally{setOrder(await purchase.state().catch(()=>null));setBusy(false);}
+    try{await pay(topUp.pack);}catch(e){trackFailure('purchase','prepare',e);setError(e instanceof Error?e.message:'Could not complete the purchase.');}finally{setOrder(await purchase.state().catch(()=>null));setBusy(false);}
     return;
    }
    timer=setTimeout(()=>void tick(),POLL_MS);
@@ -123,7 +127,7 @@ function ManagedPurchaseActions({selected,managed,accountWallet,offered,checkout
   const current=await purchase.state();
   if(current?.quote&&Date.now()>=Date.parse(current.quote.expiresAt)){await purchase.abandon();await pay(current.package as NewPlotPackageId);}
   else{await purchase.pay();await purchase.reconcile().catch(()=>{/* not final yet: the confirmation poller finishes it */});}
- }catch(e){setError(e instanceof Error?e.message:'Could not complete the purchase.');}finally{setOrder(await purchase.state().catch(()=>null));setBusy(false);}};
+ }catch(e){trackFailure('purchase','sign',e);setError(e instanceof Error?e.message:'Could not complete the purchase.');}finally{setOrder(await purchase.state().catch(()=>null));setBusy(false);}};
  // Ambiguous send: ask the provider again; with a signature, verify it on chain.
  const check=async()=>{if(!purchase||busy)return;setBusy(true);setError('');try{const value=await purchase.recover();if(value?.signature)await purchase.reconcile();else if(value?.stage==='submitted')setError('Crossmint has not confirmed the transfer yet. Wait a few seconds and check again.');}catch(e){setError(e instanceof Error?e.message:'Could not check the payment.');}finally{setOrder(await purchase.state().catch(()=>null));setBusy(false);}};
  // A sent payment needs Solana finality twice (the USDC transfer, then the PLOT credit). Wait for

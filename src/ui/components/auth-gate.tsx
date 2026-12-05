@@ -5,6 +5,7 @@ import {useEffect,useRef,useState} from 'react';
 import {ManagedLoginButton} from '../managed-login-button.js';
 import {PlotMascot} from './plot.js';
 import {apiRequest as request} from '../lib/session.js';
+import {track,trackFailure} from '../lib/analytics.js';
 import {phantomWallet,signInWithPhantom} from '../lib/phantom-sign-in.js';
 
 /**
@@ -30,7 +31,7 @@ export function AuthGate({onSignedIn}:{onSignedIn:()=>Promise<void>|void}){
    }
    const result=await request<{url:string}>(`/api/${social}/start`,{});
    location.assign(result.url);
-  }catch(problem){setError((problem as Error).message);setPhase('ready');}
+  }catch(problem){trackFailure('login','start',problem);setError((problem as Error).message);setPhase('ready');}
  };
  const finish=async()=>{
   setPhase('done');
@@ -38,11 +39,12 @@ export function AuthGate({onSignedIn}:{onSignedIn:()=>Promise<void>|void}){
  };
  const connect=async()=>{
   setError('');
+  let stage:'start'|'sign'='start';
   try{
    if(!phantomWallet()?.isPhantom){setInstalled(false);setMissingPhantom(true);}
-   setPhase('connecting');await signInWithPhantom(()=>setPhase('signing'));
-   localStorage.setItem('plotLoginMethod','phantom');await finish();
-  }catch(problem){const failure=problem as Error&{code?:number};setError(failure.code===4001?'You canceled the connection or signature. You can try again.':failure.message);setPhase('ready');}
+   setPhase('connecting');await signInWithPhantom(()=>{stage='sign';setPhase('signing');});
+   localStorage.setItem('plotLoginMethod','phantom');track('signed_in',{method:'phantom'});await finish();
+  }catch(problem){const failure=problem as Error&{code?:number};trackFailure('login',stage,problem);setError(failure.code===4001?'You canceled the connection or signature. You can try again.':failure.message);setPhase('ready');}
  };
  // Deep links from the profile land straight on the provider, so a connect row is one click.
  const deepLinkStarted=useRef(false);
@@ -65,7 +67,7 @@ export function AuthGate({onSignedIn}:{onSignedIn:()=>Promise<void>|void}){
    {/* Mobile browsers have no injected wallet: hand off to the Phantom app and return via deep link. */}
    <button type="button" disabled={busy} onClick={()=>{if(!installed&&!phantomWallet()?.isPhantom&&mobileBrowser()){startPhantomMobile(null);return;}void connect();}}>{busy?'Connecting…':'Continue with Phantom'}</button>
    {!installed&&missingPhantom&&<PhantomHandoff className="auth-phantom" allowMobile={false} showIcon/>}
-   <ManagedLoginButton busy={busy} onSession={async session=>{localStorage.setItem('pointsToken',session.token);localStorage.setItem('plotLoginMethod','crossmint');await finish();}}/>
+   <ManagedLoginButton busy={busy} onSession={async session=>{localStorage.setItem('pointsToken',session.token);localStorage.setItem('plotLoginMethod','crossmint');track('signed_in',{method:'crossmint'});await finish();}}/>
   </div>
   {error&&<p className="auth-error" role="alert">{error}</p>}
  </section>;

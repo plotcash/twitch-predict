@@ -1,0 +1,66 @@
+name: PR demo
+# A PR has to show it works: images in its body, or a new or modified tests/**/*.e2e.ts that the Playwright job runs.
+# Docs-only PRs and the `no-demo` label are exempt. Rules: scripts/pr-demo.mjs. The queue gate is in labels.yml.
+on:
+  pull_request:
+    # Editing the body or changing labels re-evaluates it.
+    types: [opened, edited, synchronize, reopened, labeled, unlabeled]
+  # Reports in the queue too, so the owner can make it a required check of the ruleset.
+  merge_group:
+permissions: {}
+concurrency:
+  group: pr-demo-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+jobs:
+  demo:
+    name: PR demo
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions: {contents: read, pull-requests: read}
+    outputs:
+      reason: ${{ steps.check.outputs.reason }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts/pr-demo.*
+          sparse-checkout-cone-mode: false
+      - id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+          QUEUE_REF: ${{ github.event.merge_group.head_ref }}
+        run: |
+          # In the queue the PR comes from the ref: refs/heads/gh-readonly-queue/main/pr-123-<sha>.
+          if [ -z "$PR" ]; then [[ $QUEUE_REF =~ /pr-([0-9]+)- ]] && PR=${BASH_REMATCH[1]}; fi
+          status=0
+          reason=$(bash scripts/pr-demo.sh "$PR") || status=$?
+          echo "$reason"
+          { echo 'reason<<PR_DEMO_EOF'; echo "$reason"; echo 'PR_DEMO_EOF'; } >> "$GITHUB_OUTPUT"
+          echo "$reason" >> "$GITHUB_STEP_SUMMARY"
+          exit "$status"
+  leave-queue:
+    name: Losing the demo leaves the queue
+    # Entering the queue is gated in labels.yml. This covers an approved PR whose body loses its images or whose
+    # `no-demo` label is removed afterwards. New commits already remove `merge:ok` (labels.yml).
+    needs: demo
+    if: >-
+      always() && needs.demo.result == 'failure' && github.event_name == 'pull_request'
+      && contains(fromJSON('["edited","unlabeled"]'), github.event.action)
+      && contains(github.event.pull_request.labels.*.name, 'merge:ok')
+    runs-on: ubuntu-24.04
+    permissions: {contents: write, pull-requests: write}
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      PR: ${{ github.event.pull_request.number }}
+      ID: ${{ github.event.pull_request.node_id }}
+      REASON: ${{ needs.demo.outputs.reason }}
+      NOTIFY: ${{ vars.NOTIFY_USER || 'ram4-dev' }}
+    steps:
+      - run: |
+          gh api graphql -f query='mutation($id: ID!) { disablePullRequestAutoMerge(input: {pullRequestId: $id}) { clientMutationId } }' -f id="$ID" || true
+          gh api graphql -f query='mutation($id: ID!) { dequeuePullRequest(input: {id: $id}) { clientMutationId } }' -f id="$ID" || true
+          gh pr edit "$PR" --remove-label merge:ok
+          gh pr comment "$PR" --body "@$NOTIFY sale de la cola de merge: $REASON Al corregirlo, volvé a poner \`merge:ok\`."

@@ -17,9 +17,31 @@ jobs:
     if: github.event.action == 'labeled' && github.event.label.name == 'merge:ok'
     runs-on: ubuntu-24.04
     permissions: {contents: write, pull-requests: write}
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      PR: ${{ github.event.pull_request.number }}
+      NOTIFY: ${{ vars.NOTIFY_USER || 'ram4-dev' }}
     steps:
-      - env: {GH_TOKEN: '${{ github.token }}', GH_REPO: '${{ github.repository }}', PR: '${{ github.event.pull_request.number }}'}
-        run: gh pr merge "$PR" --merge --auto
+      # The "PR demo" rules as they are on main, not as the PR left them.
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          persist-credentials: false
+          sparse-checkout: scripts/pr-demo.*
+          sparse-checkout-cone-mode: false
+      - name: Without a demo it does not enter
+        run: |
+          # Until scripts/pr-demo.mjs reaches main there is nothing to apply.
+          [ -f scripts/pr-demo.sh ] || exit 0
+          reason=$(bash scripts/pr-demo.sh "$PR") && exit 0
+          echo "$reason"
+          # No reason means the check itself broke (gh or Node), not that the demo is missing.
+          [ -n "$reason" ] || exit 1
+          gh pr edit "$PR" --remove-label merge:ok
+          gh pr comment "$PR" --body "@$NOTIFY no entra a la cola de merge: $reason Al corregirlo, volvé a poner \`merge:ok\`."
+          exit 1
+      - run: gh pr merge "$PR" --merge --auto
   leave-queue:
     name: Removing the approval leaves the queue
     if: github.event.action == 'unlabeled' && github.event.label.name == 'merge:ok' && !github.event.pull_request.merged

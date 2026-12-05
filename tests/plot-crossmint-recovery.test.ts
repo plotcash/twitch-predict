@@ -12,7 +12,8 @@ const serialized=bs58.encode(new VersionedTransaction(message).serialize());
 const proof:ManagedIntentProof={wallet:owner.toBase58(),programId:program.toBase58(),accounts:[{pubkey:owner.toBase58(),isSigner:true}],data:instruction.data.toString('base64'),createdAt:1000,expiresAt:6000};
 const transaction={id:'provider-id',chainType:'solana',status:'failed',createdAt:new Date(3000).toISOString(),params:{transaction:serialized}};
 const config={clientApiKey:'unused',serverApiKey:'test-server-key',environment:'staging' as const,projectId:'test'};
-const history=(transactions:unknown[])=>createCrossmintIntentRecovery(config,async()=>new Response(JSON.stringify({transactions})));
+// By default the check runs inside the operation's window, when an absent transaction may still be on its way.
+const history=(transactions:unknown[],now=proof.expiresAt)=>createCrossmintIntentRecovery(config,async()=>new Response(JSON.stringify({transactions})),()=>now);
 
 test('legacy recovery matches serialized transactions and messages against the full stored instruction and window',()=>{
  assert.equal(matchesManagedIntent(transaction,proof),true);
@@ -54,4 +55,19 @@ test('server reconciliation persists a matched failure using the authenticated u
  const update=queries.find(q=>q.sql.startsWith('UPDATE'))!;
  assert.deepEqual(update.values,['intent','user']);
  assert.match(update.sql,/status='prepared' AND signature IS NULL/);
+});
+
+test('an operation the wallet never created is released once its window and a grace period have passed',async()=>{
+ const later=proof.expiresAt+10*60_000+1,other=(status:string,at:number)=>({id:'other',chainType:'solana',status,createdAt:new Date(at).toISOString(),params:{transaction:'unreadable'}});
+ assert.deepEqual(await history([],later)(proof),{status:'failed'});
+ assert.equal(await history([],proof.expiresAt+10*60_000)(proof),null,'it may still be on its way');
+ // Failed transactions and those far from the window prove nothing about this operation.
+ assert.deepEqual(await history([other('failed',3000),other('cancelled',3000),other('success',proof.createdAt-60_001),other('success',later)],later)(proof),{status:'failed'});
+ // Anything live around that time might be it, even when it cannot be read.
+ for(const tx of [other('pending',3000),other('awaiting-approval',proof.expiresAt+60_000),other('success',proof.createdAt-30_000),{...other('success',0),createdAt:'not a date'}])
+  assert.equal(await history([tx],later)(proof),null);
+ // A matching transaction is never ignored, whatever the time.
+ assert.equal(await history([{...transaction,status:'pending'}],later)(proof),null);
+ const full=Array.from({length:100},()=>other('failed',3000));
+ assert.equal(await createCrossmintIntentRecovery(config,async()=>new Response(JSON.stringify({transactions:full})),()=>later)(proof),null,'an incomplete history proves nothing');
 });

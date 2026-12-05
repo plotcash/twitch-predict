@@ -1,0 +1,222 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import type {Database} from '../src/cloud/database.js';
+import {reconcileTwitchMarket,type MarketSettled} from '../src/cloud/plot/twitch.js';
+import {BytePartnerClient} from '../src/markets/byte/partner-client.js';
+import {byteLifecycle,type ByteLifecycleDeps} from '../src/markets/byte/lifecycle.js';
+import {ProviderError} from '../src/markets/provider.js';
+import {byteFixture,type FixtureMarket} from './fixtures/byte-transport.js';
+import {sqlOptions,withDatabase} from './fixtures/database.js';
+
+type Alert={event:string;broadcaster:string;prediction:string;detail?:string};
+type Setup=Parameters<typeof byteFixture>[0];
+
+async function harness(database:Database,initial:Setup={}){
+  const fixture=byteFixture(initial);
+  const clock={now:Date.now()};
+  const alerts:Alert[]=[];
+  const settled:string[]=[];
+  const partner=new BytePartnerClient({key:fixture.key,fetch:fixture.fetch,now:()=>clock.now});
+  const lifecycle=byteLifecycle({database,partner,connection:fixture.connection as unknown as ByteLifecycleDeps['connection'],
+    alert:(event,m)=>alerts.push({event,...m}),now:()=>clock.now});
+  const key=(prediction:string)=>[database.namespace,'b1',prediction];
+  const insert=async(prediction:string,o:{closeIn?:number;timeoutIn?:number;title?:string|null;labels?:Record<string,string>|null}={})=>{
+    const close=new Date(clock.now+(o.closeIn??600_000)),timeout=new Date(clock.now+(o.timeoutIn??(o.closeIn??600_000)+3_600_000));
+    await database.query(`INSERT INTO plot_private.plot_twitch_markets(namespace,broadcaster,prediction,wallet,outcomes,closes_at,timeout_at,title,outcome_labels,provider_id)
+      VALUES($1,$2,$3,'streamer-wallet','["o1","o2"]',$4,$5,$6,$7::jsonb,'byte-usdc-devnet')`,
+    [...key(prediction),close,timeout,o.title===undefined?'Who wins?':o.title,JSON.stringify(o.labels===undefined?{o1:'Win',o2:'Lose'}:o.labels)]);
+  };
+  const row=async(prediction:string)=>(await database.query('SELECT * FROM plot_private.plot_twitch_markets WHERE namespace=$1 AND broadcaster=$2 AND prediction=$3',key(prediction))).rows[0];
+  const cycle=async(prediction:string,at=clock.now)=>reconcileTwitchMarket(database.pool,database.namespace,lifecycle,await row(prediction) as Parameters<typeof reconcileTwitchMarket>[3],at,
+    ((_,result)=>settled.push(`${prediction}:${result}`)) as MarketSettled);
+  const command=async(prediction:string,operation='create')=>(await database.query('SELECT signature,sent_at FROM plot_private.plot_chain_commands WHERE namespace=$1 AND broadcaster=$2 AND prediction=$3 AND operation=$4',[...key(prediction),operation])).rows[0] as {signature:string|null;sent_at:Date|null}|undefined;
+  const age=async(prediction:string,operation='create')=>{await database.query(`UPDATE plot_private.plot_chain_commands SET sent_at=now()-interval '121 seconds' WHERE namespace=$1 AND broadcaster=$2 AND prediction=$3 AND operation=$4`,[...key(prediction),operation]);};
+  const posts=()=>fixture.state.calls.filter(call=>call==='POST /api/partner/markets').length;
+  const market=(id:string)=>fixture.state.markets.find(m=>m.id===id)!;
+  /** Creates the market on Byte and returns its fixture entry, with `closeMs` equal to the Plot close. */
+  const created=async(prediction:string,o:Parameters<typeof insert>[1]={})=>{
+    await insert(prediction,o);
+    assert.equal(await cycle(prediction),'submitted');
+    const r=await row(prediction);
+    assert.match(r.provider_market_id,/^pm_/);
+    const m=market(r.provider_market_id);
+    m.closeMs=new Date(r.closes_at).getTime();
+    return m;
+  };
+  const setPhase=async(prediction:string,phase:string,winner:string|null=null)=>{await database.query('UPDATE plot_private.plot_twitch_markets SET phase=$4,winner=$5 WHERE namespace=$1 AND broadcaster=$2 AND prediction=$3',[...key(prediction),phase,winner]);};
+  return {fixture,clock,alerts,settled,lifecycle,insert,row,cycle,command,age,posts,market,created,setPhase};
+}
+const later=(h:{clock:{now:number}},ms=4_000)=>{h.clock.now+=ms;}; // past the 3 s market cache
+
+test('creates a USDC market and stores pm_',sqlOptions,()=>withDatabase(async database=>{
+  const h=await harness(database);
+  await h.insert('manual');
+  assert.equal(await h.cycle('manual'),'submitted');
+  assert.equal(h.posts(),1);
+  const created=h.fixture.state.markets[0];
+  assert.deepEqual(created.options,['Win','Lose']);
+  assert.equal(created.title,'Who wins?');
+  assert.equal(created.currency,'usdc');
+  assert.match(created.id,/^pm_/);
+  assert.equal((await h.row('manual')).provider_market_id,created.id);
+  assert.equal((await h.command('manual'))?.signature,created.id);
+  assert.deepEqual(h.alerts,[]);
+  assert.equal(await h.lifecycle.exists!('b1','manual'),true);
+}));
+
+test('ambiguous create is never resent and ends never_created',sqlOptions,()=>withDatabase(async database=>{
+  const h=await harness(database,{failNext:{create:'timeout'}});
+  await h.insert('lost',{closeIn:300_000});
+  assert.equal(await h.cycle('lost'),'submitted');
+  assert.equal(h.posts(),1);
+  assert.match((await h.command('lost'))?.signature??'',/^ambiguous:[0-9a-f]{32}$/);
+  assert.equal((await h.row('lost')).provider_market_id,null);
+  assert.deepEqual(h.alerts,[{event:'create_ambiguous',broadcaster:'b1',prediction:'lost'}]);
+  assert.equal(await h.cycle('lost'),'waiting');
+  await h.age('lost');
+  assert.equal(await h.cycle('lost'),'waiting');
+  assert.equal(h.posts(),1,'no second POST after 121 s');
+  assert.equal(h.alerts.length,1,'alerted once');
+  const close=new Date((await h.row('lost')).closes_at).getTime();
+  assert.equal(await h.cycle('lost',close+60_000),'settled');
+  assert.deepEqual(h.settled,['lost:never_created']);
+  assert.equal(h.posts(),1);
+}));
+
+test('wrong currency/options/owner is never linked nor resent',sqlOptions,()=>withDatabase(async database=>{
+  for(const failure of ['wrong-currency','wrong-owner'] as const){
+    const h=await harness(database,{failNext:{create:failure}});
+    await h.insert(failure);
+    assert.equal(await h.cycle(failure),'submitted');
+    const pm=h.fixture.state.markets[0].id;
+    assert.equal((await h.row(failure)).provider_market_id,null,failure);
+    assert.equal((await h.command(failure))?.signature,`rejected:${pm}`,failure);
+    assert.deepEqual(h.alerts.map(alert=>alert.event),['create_mismatch'],failure);
+    await h.age(failure);
+    assert.equal(await h.cycle(failure),'waiting');
+    assert.equal(h.posts(),1,`${failure} is not resent`);
+    assert.ok(!JSON.stringify(h.alerts).includes(h.fixture.key));
+  }
+}));
+
+test('a 4xx create is retried after 120 s',sqlOptions,()=>withDatabase(async database=>{
+  const h=await harness(database,{failNext:{create:409}});
+  await h.insert('conflict');
+  await assert.rejects(h.cycle('conflict'),(error:Error&{kind?:string;status?:number})=>error.kind==='rejected'&&error.status===409);
+  assert.equal(h.posts(),1);
+  assert.equal((await h.command('conflict'))?.signature,null);
+  assert.equal(await h.cycle('conflict'),'waiting');
+  assert.equal(h.posts(),1,'never two POSTs within 120 s');
+  await h.age('conflict');
+  assert.equal(await h.cycle('conflict'),'submitted');
+  assert.equal(h.posts(),2);
+  assert.match((await h.row('conflict')).provider_market_id,/^pm_/);
+}));
+
+test('a window out of range never reaches Byte',sqlOptions,()=>withDatabase(async database=>{
+  const h=await harness(database);
+  await h.insert('short',{closeIn:30_000});
+  await h.insert('long',{closeIn:605_000_000});
+  for(const prediction of ['short','long']){
+    await assert.rejects(h.cycle(prediction),(error:unknown)=>error instanceof ProviderError);
+    assert.equal((await h.row(prediction)).provider_market_id,null);
+  }
+  assert.deepEqual(h.fixture.state.calls,[]);
+}));
+
+test('read maps Byte state, pool and sides',sqlOptions,()=>withDatabase(async database=>{
+  const h=await harness(database);
+  await h.insert('read');
+  await assert.rejects(h.lifecycle.read('b1','read'),(error:unknown)=>error instanceof ProviderError&&error.status===409);
+  assert.equal(await h.cycle('read'),'submitted');
+  const m=h.market((await h.row('read')).provider_market_id);
+  m.closeMs=h.clock.now+60_000;
+  later(h);
+  assert.deepEqual(await h.lifecycle.read('b1','read'),{phase:'open',pool:0n,sides:0});
+  Object.assign(m,{pools:[300_000n,0n],total:300_000n});
+  later(h);
+  assert.deepEqual(await h.lifecycle.read('b1','read'),{phase:'open',pool:300_000n,sides:1});
+  Object.assign(m,{pools:[300_000n,200_000n],total:500_000n});
+  h.clock.now=m.closeMs;
+  assert.deepEqual(await h.lifecycle.read('b1','read'),{phase:'locked',pool:500_000n,sides:2});
+  Object.assign(m,{status:'resolved',winner:1} satisfies Partial<FixtureMarket>);
+  later(h);
+  assert.deepEqual(await h.lifecycle.read('b1','read'),{phase:'resolved',winner:'o2',pool:500_000n,sides:2});
+  Object.assign(m,{status:'invalid',winner:null} satisfies Partial<FixtureMarket>);
+  later(h);
+  assert.deepEqual(await h.lifecycle.read('b1','read'),{phase:'canceled',pool:500_000n,sides:2});
+  const bound=await h.lifecycle.binding('b1','read');
+  assert.equal(bound?.pm,m.id);
+  assert.deepEqual(bound?.outcomes,['o1','o2']);
+  assert.equal(bound?.market.chain.market,m.chain.market);
+  assert.equal(await h.lifecycle.binding('b1','missing'),null);
+}));
+
+test('resolve after closeMs is sent once and a 409 alerts',sqlOptions,()=>withDatabase(async database=>{
+  const h=await harness(database);
+  const m=await h.created('win');
+  Object.assign(m,{pools:[300_000n,200_000n],total:500_000n});
+  await h.setPhase('win','resolved','o2');
+  later(h);
+  assert.equal(await h.cycle('win'),'submitted','locks first (no-op on Byte)');
+  assert.equal(h.fixture.state.calls.filter(call=>call.endsWith('/resolve')).length,0,'not before closeMs');
+  h.clock.now=m.closeMs;
+  assert.equal(await h.cycle('win'),'submitted');
+  assert.equal(h.fixture.state.calls.filter(call=>call===`POST /api/partner/markets/${m.id}/resolve`).length,1);
+  assert.equal(m.status,'resolved');
+  assert.equal(m.winner,1);
+  assert.equal(await h.cycle('win'),'settled');
+  assert.deepEqual(h.settled,['win:resolved']);
+  assert.equal(h.fixture.state.calls.filter(call=>call.endsWith('/resolve')).length,1);
+
+  const c=await h.created('clash');
+  Object.assign(c,{pools:[300_000n,200_000n],total:500_000n});
+  await h.setPhase('clash','resolved','o1');
+  h.clock.now=c.closeMs+4_000;
+  h.fixture.state.failNext={resolve:409};
+  await assert.rejects(h.cycle('clash'),(error:Error&{status?:number})=>error.status===409);
+  assert.deepEqual(h.alerts,[{event:'resolve_conflict',broadcaster:'b1',prediction:'clash'}]);
+}));
+
+test('invalidate (canceled, empty, one side, timeout)',sqlOptions,()=>withDatabase(async database=>{
+  const h=await harness(database);
+  const canceled=await h.created('canceled');
+  await h.setPhase('canceled','canceled');
+  const empty=await h.created('empty',{closeIn:120_000});
+  const oneSide=await h.created('one-side',{closeIn:120_000});
+  Object.assign(oneSide,{pools:[300_000n,0n],total:300_000n});
+  const timeout=await h.created('timeout',{closeIn:120_000,timeoutIn:180_000});
+  Object.assign(timeout,{pools:[300_000n,200_000n],total:500_000n});
+  await h.setPhase('timeout','locked');
+
+  later(h);
+  assert.equal(await h.cycle('canceled'),'submitted');
+  h.clock.now=empty.closeMs;
+  assert.equal(await h.cycle('empty'),'submitted');
+  later(h);
+  assert.equal(await h.cycle('one-side'),'submitted');
+  h.clock.now=new Date((await h.row('timeout')).timeout_at).getTime();
+  assert.equal(await h.cycle('timeout'),'submitted');
+
+  for(const m of [canceled,empty,oneSide,timeout]){
+    assert.equal(m.status,'invalid',m.id);
+    assert.equal(m.invalidReason,'plot_canceled');
+    assert.equal(h.fixture.state.calls.filter(call=>call===`POST /api/partner/markets/${m.id}/invalidate`).length,1);
+  }
+  later(h);
+  for(const prediction of ['canceled','empty','one-side','timeout'])assert.equal(await h.cycle(prediction),'settled');
+  assert.equal(h.fixture.state.calls.filter(call=>call.endsWith('/invalidate')).length,4);
+}));
+
+test('lock is a no-op on Byte',sqlOptions,()=>withDatabase(async database=>{
+  const h=await harness(database);
+  const m=await h.created('lock');
+  m.closeMs=h.clock.now+60_000;
+  await h.setPhase('lock','locked');
+  const before=h.fixture.state.calls.length;
+  later(h);
+  assert.equal(await h.cycle('lock'),'submitted');
+  assert.ok(await h.command('lock','lock'));
+  assert.equal(await h.lifecycle.lock('b1','lock'),undefined);
+  assert.deepEqual(h.fixture.state.calls.slice(before),[`GET /api/partner/markets/${m.id}`]);
+}));

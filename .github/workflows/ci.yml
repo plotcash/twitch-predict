@@ -2,15 +2,12 @@ name: CI
 on:
   pull_request:
     branches: [main]
-  # The merge queue calls this with both commits, to test exactly what main will be.
-  workflow_call:
-    inputs:
-      head: {type: string, required: true}
-      base: {type: string, required: true}
+  # GitHub's merge queue tests the commit main will become, with the PRs ahead of it.
+  merge_group:
 permissions:
   contents: read
 concurrency:
-  group: ci-${{ github.workflow }}-${{ inputs.head || github.ref }}
+  group: ci-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 jobs:
   check:
@@ -21,14 +18,8 @@ jobs:
       - &checkout
         uses: actions/checkout@v4
         with:
-          ref: ${{ inputs.head || github.sha }}
           fetch-depth: 0
           persist-credentials: false
-      - &merge
-        name: Merge the current main
-        if: inputs.base
-        env: {BASE: '${{ inputs.base }}'}
-        run: git -c user.name=ci -c user.email=ci@localhost merge --no-edit "$BASE"
       - &node
         uses: actions/setup-node@v4
         with: {node-version: 24, cache: npm}
@@ -44,7 +35,6 @@ jobs:
     timeout-minutes: 45
     steps:
       - *checkout
-      - *merge
       - *node
       - *install
       - run: npx playwright install --with-deps chromium
@@ -84,7 +74,6 @@ jobs:
     timeout-minutes: 30
     steps:
       - *checkout
-      - *merge
       - uses: docker/setup-buildx-action@v3
       - uses: docker/build-push-action@v6
         with: {context: ., load: true, tags: 'plot:ci', cache-from: type=gha}

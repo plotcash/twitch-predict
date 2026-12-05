@@ -4,7 +4,7 @@ name: Release
 on:
   push:
     branches: [main]
-  # A merge made by the queue's GITHUB_TOKEN does not trigger `push`, so the queue dispatches this.
+  # To publish main again by hand.
   workflow_dispatch:
 concurrency:
   group: release
@@ -63,7 +63,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     permissions: {contents: read, pull-requests: write}
-    env: {GH_TOKEN: '${{ github.token }}'}
+    env: {GH_TOKEN: '${{ github.token }}', NOTIFY: "${{ vars.NOTIFY_USER || 'ram4-dev' }}"}
     steps:
       - uses: actions/checkout@v4
         with: {fetch-depth: 100}
@@ -78,7 +78,7 @@ jobs:
           done
           if git cat-file -e "$before^{commit}" 2>/dev/null && [ "$before" != "$GITHUB_SHA" ]; then range="$before..$GITHUB_SHA"; else range="$GITHUB_SHA^..$GITHUB_SHA"; fi
           if [ -n "$ok" ]; then text="Desplegado en https://plot.cash (\`${GITHUB_SHA::7}\`)."
-          else text="@$GITHUB_REPOSITORY_OWNER el despliegue de \`${GITHUB_SHA::7}\` no llegó a plot.cash. Mirá \`journalctl -u plot-deploy\` en la VM apps-prod."; fi
+          else text="@$NOTIFY el despliegue de \`${GITHUB_SHA::7}\` no llegó a plot.cash. Mirá \`journalctl -u plot-deploy\` en la VM apps-prod."; fi
           for commit in $(git rev-list "$range"); do
             gh api "repos/$GITHUB_REPOSITORY/commits/$commit/pulls" --jq '.[] | select(.merged_at) | .number'
           done | sort -un | while read -r pr; do gh pr comment "$pr" --body "$text"; done

@@ -3,7 +3,7 @@
 Plot convierte las predicciones de Twitch en una experiencia para la comunidad del stream. Los espectadores descubren un canal, participan en sus mercados y consultan sus posiciones desde el teléfono. Los streamers pueden compartir un enlace o QR y mostrar un overlay en OBS.
 
 - App: [plot.cash](https://plot.cash/app)
-- Código: [github.com/ram4-dev/twitch-predict](https://github.com/ram4-dev/twitch-predict)
+- Código: [github.com/plotcash/twitch-predict](https://github.com/plotcash/twitch-predict)
 - Canal: `/s/twitch/:login`; enlace y QR: `/join/twitch/:login`; overlay: `/overlay/twitch/:login`.
 
 ## Cómo funciona

@@ -21,10 +21,10 @@ function runtime(database:Database,connection:unknown,genesis=DEVNET_GENESIS):By
     rentFunding:{payer:Keypair.generate(),policy:{maxRent:0n,maxPerUser:0n,maxGlobal:0n,maxAccountsPerUser:0,maxAccountsGlobal:0}}};
 }
 
-async function harness(database:Database,initial:Setup={},o:{analytics?:Analytics;fetch?:typeof fetch}={}){
+async function harness(database:Database,initial:Setup={},o:{analytics?:Analytics;fetch?:typeof fetch;wrapFetch?:(inner:typeof fetch)=>typeof fetch}={}){
   await initializeManagedIntents(database.pool);
   const fixture=byteFixture(initial),clock={now:Date.now()};
-  const provider=createByteUsdcProvider({database,key:fixture.key,runtime:runtime(database,fixture.connection),env:{},fetch:o.fetch??fixture.fetch,now:()=>clock.now,analytics:o.analytics});
+  const provider=createByteUsdcProvider({database,key:fixture.key,runtime:runtime(database,fixture.connection),env:{},fetch:o.fetch??o.wrapFetch?.(fixture.fetch)??fixture.fetch,now:()=>clock.now,analytics:o.analytics});
   const later=()=>{clock.now+=4_000;}; // past the 3 s market cache
   /** Registers a Byte market in Plot and creates it on Byte through the provider lifecycle. */
   const market=async(prediction:string)=>{
@@ -39,18 +39,21 @@ async function harness(database:Database,initial:Setup={},o:{analytics?:Analytic
     return m;
   };
   /** A bet the wallet signs and the fixture lands, stored as the managed intent the server verified. */
-  const bet=async(bettor:Keypair,account:string,option:number,amount:bigint,nonce:bigint,status='confirmed')=>{
+  const bet=async(bettor:Keypair,account:string,option:number,amount:bigint,nonce:bigint,status='confirmed',land=status==='confirmed')=>{
     const wallet=bettor.publicKey.toBase58(),ix=buildPlaceBetToken({market:account,bettor:wallet,option,amount,nonce,minWeight:0n});
-    if(status==='confirmed'){
+    let signature:string|null=null;
+    if(land){
       fixture.state.balances[associatedTokenAddress(wallet)]=(fixture.state.balances[associatedTokenAddress(wallet)]??0n)+amount;
-      await send([ix],bettor);
+      signature=await send([ix],bettor);
     }
-    await intent(wallet,ix,status);
+    return intent(wallet,ix,status,signature);
   };
-  const intent=async(wallet:string,ix:TransactionInstruction,status:string)=>{
-    await database.pool.query(`INSERT INTO plot_managed_intents(id,user_id,idempotency_key,request_hash,wallet,operation,program_id,instruction,accounts,created_at,expires_at,status)
-      VALUES($1,'user',$2,'hash',$3,'place_prediction',$4,$5,$6,now(),now()+interval '5 minutes',$7)`,
-    [randomUUID(),randomUUID(),wallet,ix.programId.toBase58(),ix.data.toString('base64'),JSON.stringify(ix.keys.map(key=>({pubkey:key.pubkey.toBase58(),isSigner:key.isSigner,isWritable:key.isWritable}))),status]);
+  const intent=async(wallet:string,ix:TransactionInstruction,status:string,signature:string|null=null)=>{
+    const id=randomUUID();
+    await database.pool.query(`INSERT INTO plot_managed_intents(id,user_id,idempotency_key,request_hash,wallet,operation,program_id,instruction,accounts,created_at,expires_at,status,signature)
+      VALUES($1,'user',$2,'hash',$3,'place_prediction',$4,$5,$6,now(),now()+interval '5 minutes',$7,$8)`,
+    [id,randomUUID(),wallet,ix.programId.toBase58(),ix.data.toString('base64'),JSON.stringify(ix.keys.map(key=>({pubkey:key.pubkey.toBase58(),isSigner:key.isSigner,isWritable:key.isWritable}))),status,signature]);
+    return id;
   };
   const send=async(instructions:TransactionInstruction[],payer:Keypair)=>{
     const tx=new Transaction({feePayer:payer.publicKey,...await fixture.connection.getLatestBlockhash()}).add(...instructions);
@@ -58,9 +61,9 @@ async function harness(database:Database,initial:Setup={},o:{analytics?:Analytic
     return fixture.connection.sendRawTransaction(tx.serialize());
   };
   /** The claim Byte (or Plot's fallback) sends: funds go to the bettor's token account. */
-  const claim=async(account:string,bettor:Keypair,nonce:bigint)=>{
+  const claim=async(account:string,bettor:Keypair,...nonces:bigint[])=>{
     const sponsor=Keypair.generate(),wallet=bettor.publicKey.toBase58();
-    await send([createAtaIdempotent(sponsor.publicKey.toBase58(),wallet),buildClaimToken({market:account,bettor:wallet,nonce,rentPayer:wallet})],sponsor);
+    await send(nonces.flatMap(nonce=>[createAtaIdempotent(sponsor.publicKey.toBase58(),wallet),buildClaimToken({market:account,bettor:wallet,nonce,rentPayer:wallet})]),sponsor);
   };
   const position=async(bettor:Keypair,prediction:string)=>(await provider.account(bettor.publicKey.toBase58(),[{broadcaster:'b1',prediction}])).positions[0];
   return {fixture,clock,provider,later,market,bet,intent,claim,position};
@@ -149,6 +152,70 @@ test('delivery states come from closed bet accounts and the USDC received',sqlOp
   const refunded=await h.position(winner,'voided');
   assert.equal(refunded.payout,'2000000','voided, refunded');
   assert.equal(refunded.claimed,true);
+}));
+
+test('bets claimed together count the USDC of their transaction once',sqlOptions,()=>withDatabase(async database=>{
+  const h=await harness(database);
+  const m=await h.market('batched');
+  const winner=Keypair.generate(),loser=Keypair.generate(),ata=associatedTokenAddress(winner.publicKey.toBase58());
+  await h.bet(winner,m.chain.market,1,1_000_000n,0n);
+  await h.bet(winner,m.chain.market,1,1_000_000n,1n);
+  await h.bet(winner,m.chain.market,1,2_000_000n,2n);
+  await h.bet(loser,m.chain.market,0,4_000_000n,0n);
+  Object.assign(m,{status:'resolved',winner:1});
+  const before=h.fixture.state.balances[ata]??0n;
+  // Plot's fallback joins up to four claims per transaction: nonces 0 and 1 together, nonce 2 on its own.
+  await h.claim(m.chain.market,winner,0n,1n);
+  await h.claim(m.chain.market,winner,2n);
+  h.later();
+  const received=(h.fixture.state.balances[ata]??0n)-before;
+  assert.ok(received>0n);
+  const paid=await h.position(winner,'batched');
+  assert.equal(paid.payout,received.toString(),'the USDC that reached the wallet');
+  assert.equal(paid.claimed,true);
+  h.later();
+  assert.equal((await h.position(winner,'batched')).payout,received.toString(),'the same from the per-address cache');
+}));
+
+test('account confirms a submitted bet once its transaction finalizes',sqlOptions,()=>withDatabase(async database=>{
+  const h=await harness(database);
+  const m=await h.market('finalize');
+  const bettor=Keypair.generate(),wallet=bettor.publicKey.toBase58();
+  // The client that submitted it never came back to reconcile (another device, storage cleared).
+  const id=await h.bet(bettor,m.chain.market,0,200_000n,0n,'submitted',true);
+  h.later();
+  const account=await h.provider.account(wallet,[{broadcaster:'b1',prediction:'finalize'}]);
+  assert.equal(account.readStatus,'finalized');
+  assert.equal(account.positions[0].stake,'200000');
+  const {rows}=await database.pool.query<{status:string}>('SELECT status FROM plot_managed_intents WHERE id=$1',[id]);
+  assert.equal(rows[0].status,'confirmed');
+}));
+
+test('account reads Byte only for markets with bets, caches their accounts and isolates a failing market',sqlOptions,()=>withDatabase(async database=>{
+  const reads=new Map<string,number>(),failing=new Set<string>();
+  const h=await harness(database,{},{wrapFetch:inner=>(async(input:string|URL|Request,init?:RequestInit)=>{
+    const pm=/^\/api\/partner\/markets\/([^/]+)$/.exec(new URL(String(input)).pathname)?.[1];
+    if(pm&&(init?.method??'GET')==='GET'){
+      reads.set(pm,(reads.get(pm)??0)+1);
+      if(failing.has(pm))return new Response('{"error":"gone"}',{status:404});
+    }
+    return inner(input,init);
+  }) as typeof fetch});
+  const old=await h.market('old'),idle=await h.market('idle'),live=await h.market('live');
+  const markets=['old','idle','live'].map(prediction=>({broadcaster:'b1',prediction}));
+  const bettor=Keypair.generate(),wallet=bettor.publicKey.toBase58();
+  await h.bet(bettor,old.chain.market,0,300_000n,0n);
+  await h.bet(bettor,live.chain.market,1,500_000n,0n);
+  h.later();reads.clear();
+  assert.deepEqual((await h.provider.account(Keypair.generate().publicKey.toBase58(),markets)).positions,[]);
+  assert.equal(reads.size,0,'no Byte read for a wallet without bets');
+  assert.deepEqual((await h.provider.account(wallet,markets)).positions.map(p=>p.marketId),['b1:old','b1:live']);
+  assert.equal(reads.get(idle.id),1,'one read to learn the account of a market without bets');
+
+  failing.add(old.id);h.later();reads.clear();
+  const account=await h.provider.account(wallet,markets);
+  assert.deepEqual(account.positions.map(p=>[p.marketId,p.stake]),[['b1:live','500000']],'a failing market does not take the account down');
+  assert.equal(reads.get(idle.id),undefined,'the market account is cached');
 }));
 
 test('readMarkets lists a market of an unregistered provider without chain data',sqlOptions,()=>withDatabase(async database=>{

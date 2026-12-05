@@ -6,7 +6,7 @@ import {BYTE_PROVIDER_ID,BYTE_USDC_MINT,buildPlaceBetToken} from '../src/markets
 import {PhantomInstructionClient} from '../src/plot/phantom-instruction-client.js';
 import {PlotClientController} from '../src/plot/client-controller.js';
 import type {PlotAuthenticatedTransport} from '../src/plot/plot-account-client.js';
-import type {ManagedInstruction} from '../src/plot/managed-wallet.js';
+import {NotSubmittedError,type ManagedInstruction} from '../src/plot/managed-wallet.js';
 
 const keypair=Keypair.generate(),wallet=keypair.publicKey.toBase58();
 const marketAccount=Keypair.generate().publicKey.toBase58();
@@ -18,13 +18,15 @@ function placeBet(overrides:Partial<{option:number;amount:bigint;nonce:bigint}>=
  return {programId:ix.programId.toBase58(),accounts:ix.keys.map(k=>({pubkey:k.pubkey.toBase58(),isSigner:k.isSigner,isWritable:k.isWritable})),data:Buffer.from(ix.data).toString('base64')};
 }
 
-function transport(){
+const NOT_PLACED='Your last bet was not placed and your balance was not charged. You can try again.';
+
+function transport(broadcastError?:Error){
  const calls:{method:string;path:string;body:unknown}[]=[];
  const api:PlotAuthenticatedTransport={async request(path,init){
   const method=init.method??'GET',body=typeof init.body==='string'?JSON.parse(init.body):undefined;
   calls.push({method,path,body});
   if(path==='/api/managed-wallet/blockhash'&&method==='GET')return {blockhash,lastValidBlockHeight:100};
-  if(path===`${BYTE_INTENTS}/intent-1/broadcast`&&method==='POST')return {signature:'server-signature'};
+  if(path===`${BYTE_INTENTS}/intent-1/broadcast`&&method==='POST'){if(broadcastError)throw broadcastError;return {signature:'server-signature'};}
   throw new Error(`unexpected ${method} ${path}`);
  }};
  return {calls,api};
@@ -78,6 +80,22 @@ test('a malformed idempotency key never reaches the signer',async()=>{
  assert.ok(!calls.some(c=>c.method==='POST'));
 });
 
+// plotTransport reports a non-2xx response as `PLOT request pending or rejected (<status>).`
+for(const status of [400,401,403,404,422,429])test(`a broadcast the server refuses with ${status} proves nothing was sent`,async()=>{
+ const {api}=transport(new Error(`PLOT request pending or rejected (${status}).`)),{signer}=keypairSigner();
+ let prepared=false;
+ await assert.rejects(new PhantomInstructionClient(signer,api,wallet).executeInstructions([placeBet()],{idempotencyKey:'plot-intent-intent-1',onPrepared:()=>{prepared=true;}}),
+  (error:Error)=>error instanceof NotSubmittedError&&error.message===NOT_PLACED);
+ assert.equal(prepared,true);
+});
+
+// 409 is also how the server answers an operation it cannot verify; 5xx and network errors prove nothing either.
+for(const error of [new Error('PLOT request pending or rejected (409).'),new Error('PLOT request pending or rejected (503).'),new TypeError('fetch failed')])test(`a broadcast that fails with "${error.message}" stays unknown`,async()=>{
+ const {api}=transport(error),{signer}=keypairSigner();
+ await assert.rejects(new PhantomInstructionClient(signer,api,wallet).executeInstructions([placeBet()],{idempotencyKey:'plot-intent-intent-1'}),
+  (thrown:Error)=>thrown===error&&!(thrown instanceof NotSubmittedError));
+});
+
 test('lookup reports the operation as sent with its signature',async()=>{
  const {api}=transport(),{signer}=keypairSigner();
  assert.deepEqual(await new PhantomInstructionClient(signer,api,wallet).lookup('sig-1'),{sent:true,hash:'sig-1'});
@@ -120,4 +138,41 @@ test('the controller bets on a Byte market with a browser signer through this cl
  assert.deepEqual(posts,[BYTE_INTENTS,`${BYTE_INTENTS}/intent-1/broadcast`,`${BYTE_INTENTS}/intent-1/submit`]);
  assert.deepEqual(calls.find(c=>c.path.endsWith('/submit'))?.body,{signature:sig});
  assert.equal(done.intent?.stage,'confirmed');
+});
+
+test('the controller frees the Byte lane when the server refuses the broadcast',async()=>{
+ const future=new Date(Date.now()+3_600_000).toISOString();
+ const venue={by:'Byte',account:marketAccount,minBet:'100000',maxBet:'5000000',maxPool:'10000000'};
+ const byteMarket={id:'b1:p1',broadcasterId:'b1',predictionId:'p1',marketIdentity:'cd'.repeat(32),title:'Byte market',options:[{id:'yes',label:'Yes',optionIndex:0,stake:'2000000'},{id:'no',label:'No',optionIndex:1,stake:'1000000'}],twitchStatus:'open',winnerId:null,chainStatus:'open',streamerBps:0,treasuryBps:0,streamerFee:null,treasuryFee:null,closesAt:future,timeoutAt:future,providerId:BYTE_PROVIDER_ID,asset:{id:BYTE_USDC_MINT,symbol:'USDC',decimals:6},venue};
+ const plotConfig={id:'solana-devnet',network:'devnet',asset:{id:'plot',symbol:'PLOT',decimals:0},execution:'solana',program:Keypair.generate().publicKey.toBase58(),mint:Keypair.generate().publicKey.toBase58()};
+ const byteAccount={wallet,balance:'20000000',readStatus:'finalized',positions:[{marketId:byteMarket.id,optionId:'yes',optionIndex:0,sequence:'2',stake:'300000',payout:null,claimed:false,chainStatus:'open'}]};
+ const calls:{method:string;path:string}[]=[];
+ const values=new Map<string,string>();
+ let ids=0;
+ const fetchImpl=(async(url:string|URL|Request,init?:RequestInit)=>{
+  const {pathname,search}=new URL(String(url)),path=pathname+search,method=init?.method??'GET';
+  calls.push({method,path});
+  const json=(value:unknown,status=200)=>new Response(JSON.stringify(value),{status});
+  if(path==='/api/plot/v1/config')return json(plotConfig);
+  if(path==='/api/plot/v1/markets')return json({markets:[byteMarket]});
+  if(path==='/api/plot/v1/account')return json({wallet,balance:'0',readStatus:'finalized',positions:[]});
+  if(path===`/api/plot/v1/account?providerId=${BYTE_PROVIDER_ID}`)return json(byteAccount);
+  if(path==='/api/managed-wallet/blockhash')return json({blockhash,lastValidBlockHeight:100});
+  if(path===BYTE_INTENTS&&method==='POST')return json({id:`intent-${++ids}`,status:'prepared',expiresAt:future,instruction:placeBet()});
+  // Preflight failed (6004/6007/6016, balance): nothing reached the network.
+  if(path.endsWith('/broadcast'))return json({error:'The network rejected this bet.',code:'preflight_rejected'},422);
+  return json({error:'Operation pending verification or unavailable'},409);
+ }) as typeof fetch;
+ const signer={async connect(){return {publicKey:keypair.publicKey};},async signMessage():Promise<Uint8Array>{throw new Error('unused');},async signTransaction(tx:Transaction){tx.sign(keypair);return tx;}};
+ const controller=new PlotClientController({base:'https://plot.test',stateStore:{getItem:async k=>values.get(k)??null,setItem:async(k,v)=>{values.set(k,v);}},randomId:()=>`key-${ids}`,fetchImpl});
+ await controller.loginWithSession({wallet,token:'ab'.repeat(32),signer});
+ await controller.refresh();
+ await controller.preparePrediction({marketId:byteMarket.id,optionId:'yes',amount:'500000'});
+ await assert.rejects(controller.signAndSubmitIntent(),(error:Error)=>error instanceof NotSubmittedError&&error.message===NOT_PLACED);
+ assert.equal(controller.snapshot().intent?.stage,'prepared');
+ assert.ok(!calls.some(c=>c.path.endsWith('/submit')),'nothing to submit');
+ assert.equal((await controller.refresh()).intent?.stage,'prepared');
+ assert.equal(controller.predictionAvailable(byteMarket.id),true);
+ // The viewer can bet again right away.
+ assert.equal((await controller.preparePrediction({marketId:byteMarket.id,optionId:'yes',amount:'500000'})).intent?.stage,'prepared');
 });

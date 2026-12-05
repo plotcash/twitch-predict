@@ -1,5 +1,6 @@
 import {createHash} from 'node:crypto';
-import {PublicKey,Transaction,type Connection,type Keypair,type TokenBalance} from '@solana/web3.js';
+import bs58 from 'bs58';
+import {PublicKey,SendTransactionError,Transaction,type Connection,type Keypair,type TokenBalance} from '@solana/web3.js';
 import type {Pool} from 'pg';
 import {z} from 'zod';
 import {Accounts} from '../cloud/accounts.js';
@@ -24,6 +25,8 @@ type Bet={status:string;bet:PlaceBet;address:string};
 type Position=PlotAccount['positions'][number];
 
 const notFound=()=>new ProviderError('Not supported by this provider',404);
+/** A blockhash lasts 150 blocks (about a minute) and the wallet got it before the intent expired; this leaves room for slow slots. */
+const ABANDONED_AFTER='3 minutes';
 const INTENT_ACTIONS:readonly ProviderAction[]=['intent.prepare','intent.get','intent.recover','intent.reconcile','intent.submit','intent.broadcast'];
 /** Each Byte bet opens its own `bet` account, so its rent top-up is scoped to the market and the nonce. */
 const rentScope=(parameters:unknown)=>{
@@ -52,36 +55,52 @@ export function createByteUsdcProvider(d:{database:Database;key:string;runtime:B
     undefined,runtime.rentFunding,runtime.managedRecovery,rentScope);
 
   const bets=async(wallet:string):Promise<Bet[]>=>{
-    const {rows}=await sponsorPool.query<{status:string;program_id:string;instruction:string;accounts:StoredAccount[]}>(
-      "SELECT status,program_id,instruction,accounts FROM plot_managed_intents WHERE wallet=$1 AND program_id=$2 AND operation='place_prediction' AND status IN ('submitted','confirmed')",
+    const {rows}=await sponsorPool.query<{id:string;user_id:string;status:string;signature:string|null;program_id:string;instruction:string;accounts:StoredAccount[]}>(
+      "SELECT id,user_id,status,signature,program_id,instruction,accounts FROM plot_managed_intents WHERE wallet=$1 AND program_id=$2 AND operation='place_prediction' AND status IN ('submitted','confirmed')",
       [wallet,BYTE_PROGRAM]);
-    return rows.map(row=>{
+    // The client that submitted a bet may never come back to reconcile it (another device, storage cleared).
+    await Promise.all(rows.map(async row=>{
+      if(row.status==='submitted'&&row.signature)row.status=(await managed.reconcile(row.user_id,row.id).catch(()=>row)).status;
+    }));
+    return rows.filter(row=>row.status==='submitted'||row.status==='confirmed').map(row=>{
       const bet=decodePlaceBetToken({programId:row.program_id,accounts:row.accounts,data:row.instruction});
       if(bet.bettor!==wallet)throw new Error('Byte intent of another wallet');
       return {status:row.status,bet,address:row.accounts[4].pubkey};
     });
   };
 
-  // A closed `bet` stays closed: the USDC its closing transaction paid the bettor is kept per address.
-  const received=new Map<string,bigint>();
-  const delivery=async({bet,address}:Bet):Promise<{closed:boolean;amount:bigint|null}>=>{
+  // A closed `bet` stays closed: the transaction that closed it and the USDC it paid the bettor are kept per address.
+  const received=new Map<string,{signature:string;amount:bigint}>();
+  type Delivery={closed:false}|{closed:true;paid:{signature:string;amount:bigint}|null};
+  const delivery=async({bet,address}:Bet):Promise<Delivery>=>{
     const known=received.get(address);
-    if(known!==undefined)return {closed:true,amount:known};
-    if(await connection.getAccountInfo(new PublicKey(address),'confirmed'))return {closed:false,amount:null};
+    if(known)return {closed:true,paid:known};
+    if(await connection.getAccountInfo(new PublicKey(address),'confirmed'))return {closed:false};
     const [last]=await connection.getSignaturesForAddress(new PublicKey(address),{limit:1},'confirmed');
     const tx=last&&!last.err?await connection.getTransaction(last.signature,{commitment:'confirmed',maxSupportedTransactionVersion:0}):null;
-    if(!tx?.meta||tx.meta.err)return {closed:true,amount:null};
+    if(!tx?.meta||tx.meta.err)return {closed:true,paid:null};
     const usdc=(balances:TokenBalance[]|null|undefined)=>(balances??[]).filter(entry=>entry.owner===bet.bettor&&entry.mint===BYTE_USDC_MINT)
       .reduce((sum,entry)=>sum+BigInt(entry.uiTokenAmount.amount),0n);
     const amount=usdc(tx.meta.postTokenBalances)-usdc(tx.meta.preTokenBalances);
-    if(amount<0n)return {closed:true,amount:null};
-    received.set(address,amount);
-    return {closed:true,amount};
+    if(amount<0n)return {closed:true,paid:null};
+    const paid={signature:last.signature,amount};
+    received.set(address,paid);
+    return {closed:true,paid};
+  };
+  // Byte's market account never changes, so each market is asked for it once.
+  const chainMarkets=new Map<string,string>();
+  const chainOf=async(pm:string)=>{
+    const known=chainMarkets.get(pm);
+    if(known)return known;
+    const account=(await partner.market(pm)).chain.market;
+    chainMarkets.set(pm,account);
+    return account;
   };
 
   const position=async(broadcaster:string,prediction:string,byMarket:Map<string,Bet[]>):Promise<Position|null>=>{
     const bound=await lifecycle.binding(broadcaster,prediction),placed=bound&&byMarket.get(bound.market.chain.market);
     if(!bound||!placed?.length)return null;
+    chainMarkets.set(bound.pm,bound.market.chain.market);
     const option=placed[0].bet.option,optionId=bound.outcomes[option];
     if(optionId===undefined||placed.some(entry=>entry.bet.option!==option))throw new Error('Invalid Byte position');
     const stake=placed.reduce((sum,entry)=>sum+entry.bet.amount,0n),state=await lifecycle.read(broadcaster,prediction);
@@ -92,8 +111,9 @@ export function createByteUsdcProvider(d:{database:Database;key:string;runtime:B
     }else if(state.phase==='resolved'&&state.winner!==undefined){
       if(state.winner!==optionId){payout='0';claimed=true;}
       else{
-        const observed=await Promise.all(placed.map(delivery));
-        if(observed.every(entry=>entry.closed&&entry.amount!==null)){payout=observed.reduce((sum,entry)=>sum+entry.amount!,0n).toString();claimed=true;}
+        const observed=await Promise.all(placed.map(delivery)),paid=observed.flatMap(entry=>entry.closed&&entry.paid?[entry.paid]:[]);
+        // One transaction may claim several of these bets: its USDC counts once.
+        if(paid.length===observed.length){payout=[...new Map(paid.map(entry=>[entry.signature,entry.amount])).values()].reduce((sum,amount)=>sum+amount,0n).toString();claimed=true;}
       }
     }
     return {marketId:`${broadcaster}:${prediction}`,optionId,optionIndex:option,sequence:String(placed.length),stake:stake.toString(),payout,claimed,chainStatus:state.phase};
@@ -103,10 +123,22 @@ export function createByteUsdcProvider(d:{database:Database;key:string;runtime:B
   /** Only Byte intents of this wallet; PLOT intents share the table. */
   const ownIntent=async(wallet:string,rawId:unknown)=>{
     const id=z.string().uuid().parse(rawId);
-    const {rows}=await sponsorPool.query<{id:string;user_id:string;status:string;program_id:string;instruction:string;accounts:StoredAccount[];open:boolean}>(
-      'SELECT id,user_id,status,program_id,instruction,accounts,expires_at>now() AS open FROM plot_managed_intents WHERE id=$1 AND wallet=$2 AND program_id=$3',[id,wallet,BYTE_PROGRAM]);
+    const {rows}=await sponsorPool.query<{id:string;user_id:string;status:string;signature:string|null;program_id:string;instruction:string;accounts:StoredAccount[];open:boolean;stale:boolean}>(
+      `SELECT id,user_id,status,signature,program_id,instruction,accounts,expires_at>now() AS open,expires_at<now()-interval '${ABANDONED_AFTER}' AS stale
+        FROM plot_managed_intents WHERE id=$1 AND wallet=$2 AND program_id=$3`,[id,wallet,BYTE_PROGRAM]);
     if(!rows[0])throw new ProviderError('Intent not found',404);
     return rows[0];
+  };
+  /**
+   * F§2.3: an unsigned bet whose blockhash can no longer land, and whose `bet` account never saw a transaction, failed.
+   * Otherwise a Phantom bet the server never broadcast would wait for a signature forever and block new bets.
+   */
+  const abandoned=async(intent:Awaited<ReturnType<typeof ownIntent>>)=>{
+    if(intent.status==='failed'&&!intent.signature)return true;
+    if(intent.status!=='prepared'||intent.signature||!intent.stale)return false;
+    if((await connection.getSignaturesForAddress(new PublicKey(intent.accounts[4].pubkey),{limit:1},'confirmed')).length)return false;
+    const {rowCount}=await sponsorPool.query("UPDATE plot_managed_intents SET status='failed' WHERE id=$1 AND status='prepared' AND signature IS NULL",[intent.id]);
+    return !!rowCount;
   };
   // Best effort: Byte indexes the bet sooner when told which market it landed in.
   const chainSync=async(account:string,wallet:string)=>{
@@ -114,9 +146,11 @@ export function createByteUsdcProvider(d:{database:Database;key:string;runtime:B
       const {rows}=await database.query<{provider_market_id:string}>(
         "SELECT provider_market_id FROM plot_private.plot_twitch_markets WHERE namespace=$1 AND provider_id=$2 AND provider_market_id IS NOT NULL AND phase IN ('open','locked')",
         [database.namespace,BYTE_PROVIDER_ID]);
-      const found=(await Promise.allSettled(rows.map(row=>partner.market(row.provider_market_id))))
-        .find(entry=>entry.status==='fulfilled'&&entry.value.chain.market===account);
-      if(found?.status==='fulfilled')await partner.chainSync(found.value.id,wallet);
+      const pms=rows.map(row=>row.provider_market_id);
+      const pm=pms.find(id=>chainMarkets.get(id)===account)
+        ??(await Promise.allSettled(pms.filter(id=>!chainMarkets.has(id)).map(async id=>await chainOf(id)===account?id:null)))
+          .flatMap(entry=>entry.status==='fulfilled'&&entry.value?[entry.value]:[])[0];
+      if(pm)await partner.chainSync(pm,wallet);
     }catch{/* The bet is already verified on-chain. */}
   };
   /** CA-14: bytes the wallet signed as fee payer, carrying exactly the prepared instruction and nothing else. */
@@ -130,7 +164,15 @@ export function createByteUsdcProvider(d:{database:Database;key:string;runtime:B
     const same=ix.programId.toBase58()===intent.program_id&&ix.data.toString('base64')===intent.instruction&&ix.keys.length===intent.accounts.length
       &&ix.keys.every((key,i)=>key.pubkey.toBase58()===intent.accounts[i].pubkey&&key.isSigner===intent.accounts[i].isSigner&&key.isWritable===intent.accounts[i].isWritable);
     if(!same)throw invalid();
-    return {signature:await connection.sendRawTransaction(tx.serialize(),{preflightCommitment:'confirmed'})};
+    const signature=bs58.encode(tx.signature!);
+    try{return {signature:await connection.sendRawTransaction(tx.serialize(),{preflightCommitment:'confirmed'})};}
+    catch(error){
+      // The RPC refused it before sending (preflight: closed market, pool full, balance), unless these bytes already landed.
+      if(!(error instanceof SendTransactionError))throw error;
+      const {value:[status]}=await connection.getSignatureStatuses([signature],{searchTransactionHistory:true});
+      if(status)return {signature};
+      throw new ProviderError('The network rejected this bet. Nothing was charged.',422,'preflight_rejected');
+    }
   };
 
   return {
@@ -151,9 +193,19 @@ export function createByteUsdcProvider(d:{database:Database;key:string;runtime:B
     async account(wallet,markets){
       const [placed,balance]=await Promise.all([bets(wallet),usdcBalanceUnits(connection,wallet)]);
       const readStatus=placed.some(entry=>entry.status==='submitted')?'confirming' as const:'finalized' as const;
+      if(!placed.length)return {wallet,balance:balance.toString(),readStatus,positions:[]};
       const byMarket=new Map<string,Bet[]>();
       for(const entry of placed)byMarket.set(entry.bet.market,[...byMarket.get(entry.bet.market)??[],entry]);
-      const positions=placed.length?(await Promise.all(markets.map(m=>position(m.broadcaster,m.prediction,byMarket)))).filter(entry=>entry!==null):[];
+      const {rows}=await database.query<{broadcaster:string;prediction:string;provider_market_id:string}>(
+        'SELECT broadcaster,prediction,provider_market_id FROM plot_private.plot_twitch_markets WHERE namespace=$1 AND provider_id=$2 AND provider_market_id IS NOT NULL',
+        [database.namespace,BYTE_PROVIDER_ID]);
+      const pms=new Map(rows.map(row=>[JSON.stringify([row.broadcaster,row.prediction]),row.provider_market_id]));
+      // Byte is read only for the markets with bets, and each on its own: an old market it no longer serves hides nothing else.
+      const read=await Promise.allSettled(markets.map(async m=>{
+        const pm=pms.get(JSON.stringify([m.broadcaster,m.prediction]));
+        return pm&&byMarket.has(await chainOf(pm))?position(m.broadcaster,m.prediction,byMarket):null;
+      }));
+      const positions=read.flatMap(entry=>entry.status==='fulfilled'&&entry.value?[entry.value]:[]);
       return {wallet,balance:balance.toString(),readStatus,positions};
     },
     async invoke(action,actor,input){
@@ -169,9 +221,11 @@ export function createByteUsdcProvider(d:{database:Database;key:string;runtime:B
       }
       const intent=await ownIntent(wallet,input.id);
       if(action==='intent.get'||action==='intent.recover')return managed.getIntent(intent.user_id,intent.id);
-      if(action==='intent.reconcile')return managed.reconcile(intent.user_id,intent.id);
+      if(action==='intent.reconcile'){await abandoned(intent);return managed.reconcile(intent.user_id,intent.id);}
       if(action==='intent.broadcast')return broadcast(wallet,intent,z.string().min(1).max(2000).parse(body.transaction));
-      const submitted=await managed.submit(intent.user_id,intent.id,z.string().min(64).max(90).parse(body.signature));
+      const signature=z.string().min(64).max(90).parse(body.signature);
+      if(await abandoned(intent))return {signature:null,status:'failed'};
+      const submitted=await managed.submit(intent.user_id,intent.id,signature);
       await chainSync(intent.accounts[0].pubkey,wallet);
       return submitted;
     },

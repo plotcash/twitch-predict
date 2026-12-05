@@ -4,7 +4,7 @@ import {randomBytes,randomUUID} from 'node:crypto';
 import {once} from 'node:events';
 import type {AddressInfo} from 'node:net';
 import bs58 from 'bs58';
-import {ComputeBudgetProgram,Keypair,PublicKey,SystemInstruction,SystemProgram,Transaction,TransactionInstruction,type Connection,type VersionedTransactionResponse} from '@solana/web3.js';
+import {ComputeBudgetProgram,Keypair,PublicKey,SendTransactionError,SystemInstruction,SystemProgram,Transaction,TransactionInstruction,type Connection,type VersionedTransactionResponse} from '@solana/web3.js';
 import type {Accounts} from '../src/cloud/accounts.js';
 import {cloudApp} from '../src/cloud/app.js';
 import type {Database} from '../src/cloud/database.js';
@@ -28,9 +28,10 @@ const fakeSignature=()=>bs58.encode(randomBytes(64));
 async function harness(database:Database,accounts:Accounts){
   await initializeManagedIntents(database.pool);
   const fixture=byteFixture(),clock={now:Date.now()},transfers=new Set<string>(),plotCalls:string[]=[];
-  const state={brokenConfig:false};
+  const state={brokenConfig:false as false|'unreadable'|'down',rpcDown:false};
   const transport=(async(input:string|URL|Request,init?:RequestInit)=>{
-    if(state.brokenConfig&&String(input).endsWith('/api/bets/open'))return new Response('<html>maintenance</html>',{status:200});
+    if(state.brokenConfig&&String(input).endsWith('/api/bets/open'))
+      return state.brokenConfig==='down'?new Response('down',{status:502}):new Response('<html>maintenance</html>',{status:200});
     return fixture.fetch(input,init);
   }) as typeof fetch;
   // The fixture only lands Byte and ATA instructions; the sponsor's SOL top-ups are recorded and credited here.
@@ -39,7 +40,10 @@ async function harness(database:Database,accounts:Accounts){
     getBlockHeight:async()=>0,
     async sendRawTransaction(raw:Buffer|Uint8Array|number[],options?:unknown){
       const tx=Transaction.from(Buffer.from(raw as Uint8Array));
-      if(!tx.instructions.length||!tx.instructions.every(ix=>ix.programId.equals(SystemProgram.programId)))return fixture.connection.sendRawTransaction(raw,options);
+      // The RPC answers a failed preflight with SendTransactionError; an unreachable RPC proves nothing.
+      if(state.rpcDown)throw new TypeError('fetch failed');
+      if(!tx.instructions.length||!tx.instructions.every(ix=>ix.programId.equals(SystemProgram.programId)))return fixture.connection.sendRawTransaction(raw,options)
+        .catch((error:Error)=>{throw new SendTransactionError({action:'simulate',signature:'',transactionMessage:error.message,logs:[]});});
       assert.ok(tx.verifySignatures());
       for(const ix of tx.instructions){
         const {toPubkey,lamports}=SystemInstruction.decodeTransfer(ix),to=toPubkey.toBase58();
@@ -143,7 +147,9 @@ test('prepare rejects amounts, closed markets, paused config, conflicts and fore
 
     h.fixture.state.config={mint:'So11111111111111111111111111111111111111112'};h.clock.now+=61_000;
     await expect(h.prepare(who,identity),503,undefined,'Byte bets are paused.');
-    h.fixture.state.config={};h.state.brokenConfig=true;h.clock.now+=61_000;
+    h.fixture.state.config={};h.state.brokenConfig='unreadable';h.clock.now+=61_000;
+    await expect(h.prepare(who,identity),503,undefined,'Byte bets are paused.');
+    h.state.brokenConfig='down';h.clock.now+=61_000;
     await expect(h.prepare(who,identity),503,undefined,'Byte is not available right now. Nothing was charged.');
     h.state.brokenConfig=false;h.clock.now+=61_000;
 
@@ -255,6 +261,74 @@ test('broadcast relays only the wallet-signed prepared instruction',sqlOptions,(
     assert.equal(await h.status(who,intent),'prepared');
     assert.equal((await h.submit(who,intent,signature)).status,200);
     assert.equal(await h.status(who,intent),'confirmed');
+  }finally{await h.close();}
+}));
+
+test('chain-sync finds the Byte market of a bet without reading every open market each time',sqlOptions,()=>withDatabase(async(database,accounts)=>{
+  const h=await harness(database,accounts);
+  try{
+    const {m,identity}=await h.market('synced'),{m:other}=await h.market('other');
+    const reads=()=>h.fixture.state.calls.filter(entry=>entry===`GET /api/partner/markets/${other.id}`).length;
+    for(let round=0;round<2;round++){
+      const who=await h.bettor(),intent=await h.prepared(who,identity,{amount:'1000000'});
+      assert.equal((await h.submit(who,intent,await h.land(who,intent))).status,200);
+      assert.ok(h.fixture.state.calls.includes(`POST /api/predictions/${m.id}/chain-sync?wallet=${who.wallet}`));
+      h.clock.now+=4_000; // past the 3 s market cache
+    }
+    assert.ok(reads()<=1,`the other market was read ${reads()} times`);
+  }finally{await h.close();}
+}));
+
+test('a broadcast the network refuses answers preflight_rejected and leaves the intent open',sqlOptions,()=>withDatabase(async(database,accounts)=>{
+  const h=await harness(database,accounts);
+  try{
+    const {identity}=await h.market('preflight');
+    const who=await h.bettor();
+    const intent=await h.prepared(who,identity,{amount:'1000000'});
+    const tx=await h.signed(who,[toInstruction(intent.instruction)]);
+    const broadcast=()=>h.call('POST',`${BYTE}/${intent.id}/broadcast`,who.token,{transaction:tx.serialize().toString('base64')});
+    h.fixture.state.balances[associatedTokenAddress(who.wallet)]=0n;
+    const refused=await broadcast();
+    assert.equal(refused.status,422,JSON.stringify(refused.body));
+    assert.equal(refused.body.code,'preflight_rejected');
+    assert.ok(!JSON.stringify(refused.body).includes('insufficient'),'the RPC error stays on the server');
+    assert.equal(await h.status(who,intent),'prepared');
+    assert.equal(h.fixture.state.transactions.size,0);
+    // An unreachable RPC is no proof the bet was refused.
+    h.state.rpcDown=true;
+    const unknown=await broadcast();
+    assert.notEqual(unknown.status,422);
+    assert.notEqual(unknown.body.code,'preflight_rejected');
+  }finally{await h.close();}
+}));
+
+test('an unsigned bet that can no longer land becomes failed on submit or reconcile',sqlOptions,()=>withDatabase(async(database,accounts)=>{
+  const h=await harness(database,accounts);
+  try{
+    const {identity}=await h.market('abandoned');
+    const who=await h.bettor();
+    const intent=await h.prepared(who,identity,{amount:'1000000'});
+    const signature=bs58.encode((await h.signed(who,[toInstruction(intent.instruction)])).signature!); // never landed
+    const reconcile=(target:Intent)=>h.call('POST',`${BYTE}/${target.id}/reconcile`,who.token);
+    const expire=(target:Intent,minutes:number)=>database.pool.query(`UPDATE plot_managed_intents SET expires_at=now()-interval '${minutes} minutes' WHERE id=$1`,[target.id]);
+    // Just expired: a transaction signed in time may still land with its blockhash, so it stays open.
+    await expire(intent,1);
+    assert.equal((await reconcile(intent)).body.status,'prepared');
+    assert.equal((await h.submit(who,intent,signature)).status,409);
+    // Past the blockhash lifetime, with nothing ever written to its bet account, it can never land.
+    await expire(intent,4);
+    const submitted=await h.submit(who,intent,signature);
+    assert.equal(submitted.status,200,JSON.stringify(submitted.body));
+    assert.equal(submitted.body.status,'failed');
+    assert.equal((await reconcile(intent)).body.status,'failed');
+    assert.equal((await h.submit(who,intent,signature)).body.status,'failed','asking again keeps the answer');
+
+    // A bet whose account saw a transaction is never failed, however late the client asks.
+    const landed=await h.prepared(who,identity,{amount:'1000000'});
+    await h.land(who,landed);
+    await expire(landed,10);
+    assert.equal((await reconcile(landed)).body.status,'prepared');
+    assert.equal(await h.status(who,landed),'prepared');
   }finally{await h.close();}
 }));
 

@@ -3,7 +3,10 @@
 | Etapa | Estado | Resultado |
 |---|---|---|
 | 0 Preparar | hecho | ticket.md, npm ci |
-| 1 Research | hecho | 01 preguntas, 02 research (5 investigadores) |
-| 2 Diseño | discusión resuelta | Q1–Q6 en 03 (Q5 investigada, research §9) |
+| 1 Research | hecho | 01 preguntas, 02 research (incl. §9 cobro) |
+| 2 Diseño | hecho | 03 Q1–Q6 resueltas; 04/05/06 specs (CA-1..28, T1..T15) |
+| 3 Implementación | en curso | |
 
-Próximo paso: factory-architect en modo specs (04, 05, 06).
+Tareas hechas: (ninguna)
+
+Próximo paso: implementar T1, T2, T13 en paralelo.

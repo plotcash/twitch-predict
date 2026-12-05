@@ -1,6 +1,6 @@
 # Workflow por issues
 
-Un problema se convierte en uno o más issues; cada issue lo resuelve un agente en instabox hasta dejar una PR probada; vos la probás, das el OK y se mergea y despliega sola.
+Un problema se convierte en uno o más issues; cada issue lo resuelve un agente en instabox hasta dejar una PR probada; el agente la encola y, si pasa todo el CI, se mergea y despliega sola.
 
 ```text
 Claude (skill rstack:plan-issues) ── chico ──► se hace en la sesión
@@ -13,10 +13,9 @@ Thread de T3 Code con su worktree (skill rstack:issue-worker)
   research → diseño → specs → implementación → review → tests ─┐
                  │ preguntas: agent:question        ▲── loop ───┘
                  ▼
-PR + agent:review ──► la probás: npm run try-pr -- <PR>
-        │ OK en el thread, o label merge:ok en la PR
+PR + agent:review, y el agente la encola (gh pr merge --auto)
         ▼
-Merge queue de GitHub: prueba main + las PRs de adelante + esta, y mergea
+Merge queue de GitHub: corre el CI sobre main + las PRs de adelante + esta, y mergea si pasa
         ▼
 Release (Actions): imágenes en GHCR ──► la VM las baja y despliega ──► plot.cash
 ```
@@ -29,12 +28,11 @@ Release (Actions): imágenes en GHCR ──► la VM las baja y despliega ──
 | `agent:ready` | quien crea el issue | Puede empezar. Espera a los issues de la línea `Depende de: #N` |
 | `agent:running` | dispatcher | Trabajando |
 | `agent:question` | agente | Espera tu respuesta en su thread |
-| `agent:review` | agente | PR lista para probar |
+| `agent:review` | agente | PR abierta y en la cola de merge (o esperándote, si tiene pasos manuales de despliegue) |
 | `agent:failed` | agente o dispatcher | No pudo terminar. Para reintentar: sacalo y poné `agent:ready` |
-| `merge:ok` | vos, o el agente después de tu OK | Entra a la cola de merge si pasa el check PR demo. Un commit nuevo lo saca |
 | `no-demo` | solo vos | La PR no necesita demostración: el check PR demo pasa sin capturas ni E2E |
 
-`github-actions` te menciona en el issue en `question`, `review` y `failed`, así te llega la notificación de GitHub. `issue-factory add` crea los labels de complejidad y de estado; `merge:ok` y `no-demo` son propios de este repo (`gh label create merge:ok --color 0e8a16` y `gh label create no-demo --color bfdadc`).
+`github-actions` te menciona en el issue en `question`, `review` y `failed`, así te llega la notificación de GitHub. `issue-factory add` crea los labels de complejidad y de estado; `no-demo` es propio de este repo (`gh label create no-demo --color bfdadc`).
 
 ## Piezas
 
@@ -73,11 +71,12 @@ DRY_RUN=1 node ~/.local/share/issue-factory/issue-factory.mjs run
 
 ## Merge y despliegue
 
-`main` tiene un ruleset con la merge queue nativa de GitHub y los tres jobs de `ci.yml` como checks requeridos. `labels.yml` hace de puente con el label:
+`main` tiene un ruleset con la merge queue nativa de GitHub. Los checks requeridos son los tres jobs de `ci.yml` y `PR demo`: ese CI es el que decide si algo entra, sin OK humano. Si no alcanza para confiar en un merge, se agrega al CI.
 
-- `merge:ok` encola la PR (`gh pr merge --auto`; si los checks siguen corriendo, entra cuando pasan), solo si pasa el check PR demo: si no, saca el label y comenta qué falta. También podés encolarla desde la PR con *Merge when ready*.
-- La cola corre `ci.yml` (evento `merge_group`) sobre el commit que va a quedar en `main`, mergea y cierra los issues de su `Closes #N`.
-- Si falla, GitHub la saca de la cola; el workflow saca `merge:ok` y avisa. Sacar `merge:ok` a mano o subir un commit también la saca.
+- El agente encola la PR al abrirla con `gh pr merge <PR> --merge --auto` (si los checks siguen corriendo, entra cuando pasan). Vos también podés encolarla con *Merge when ready*, o frenarla sacándola de la cola.
+- Hay que encolar con una cuenta de persona (la tuya, que usan los agentes), no con el `GITHUB_TOKEN` de un workflow: GitHub no corre workflows para lo que hace ese token, y la PR quedaría esperando checks hasta el timeout de 60 minutos.
+- La cola corre `ci.yml` y `pr-demo.yml` (evento `merge_group`) sobre el commit que va a quedar en `main`, mergea y `labels.yml` cierra los issues de su `Closes #N`.
+- Si falla, GitHub la saca de la cola y `labels.yml` avisa por qué. Un commit nuevo también la saca; con el auto-merge prendido, vuelve a entrar cuando pasan los checks.
 
 ### Check PR demo
 
@@ -86,7 +85,7 @@ Una PR tiene que mostrar que funciona. El check `PR demo` (`pr-demo.yml`, reglas
 - el cuerpo tiene al menos una imagen embebida, `![…](…)` o `<img>` (no cuentan las que están en comentarios o bloques de código);
 - la PR agrega o modifica algún `tests/**/*.e2e.ts`: el job `Playwright` de `ci.yml` es la prueba de que corrió.
 
-Queda exenta si todos sus archivos están en `docs/`, `.humanlayer/`, `.claude/`, `.github/` o son `*.md`, o si tiene el label `no-demo`, que pone solo el dueño. Se re-evalúa al editar el cuerpo, cambiar labels o subir commits. Sin demo, `merge:ok` no la encola, y si pierde la demo estando aprobada, sale de la cola con un comentario. El check no está entre los requeridos del ruleset: para sumarlo, agregá `PR demo`, que también corre en la cola.
+Queda exenta si todos sus archivos están en `docs/`, `.humanlayer/`, `.claude/`, `.github/` o son `*.md`, o si tiene el label `no-demo`, que pone solo el dueño. Se re-evalúa al editar el cuerpo, cambiar labels o subir commits. Es un check requerido del ruleset y también corre en la cola: sin demo no se mergea. Si la pierde mientras espera para entrar, sale con un comentario.
 
 Los admins pueden saltear el ruleset para una emergencia; ese merge también se despliega.
 
@@ -97,7 +96,7 @@ Todo lo que entra a `main` se publica, también un merge manual. La VM `apps-pro
 3. Si hay migraciones nuevas, hace un backup en `/data/backups/plot-cutover-<sha>`.
 4. Actualiza API y worker, espera que estén sanos y después la web. Si algo falla, vuelve a la versión anterior y no reintenta ese commit.
 
-Las migraciones no se deshacen: tienen que funcionar con el código anterior. Variables nuevas y cambios del programa on-chain siguen siendo manuales, **antes** de dar el OK.
+Las migraciones no se deshacen: tienen que funcionar con el código anterior. Variables nuevas y cambios del programa on-chain siguen siendo manuales y el CI no los ve: una PR que los necesita no se encola hasta que estén hechos.
 
 Instalar en la VM (root): copiar `plot-deploy.sh` a `/usr/local/bin/` y las unidades a `/etc/systemd/system/`, probar con `plot-deploy.sh --check`, y después `systemctl enable --now plot-deploy.timer`. Por último, `gh variable set PLOT_AUTO_DEPLOY --body true` para que el release espere y avise en la PR.
 
@@ -116,8 +115,8 @@ Lo que las skills de rstack leen de este repo. Las claves están en `rstack/skil
 | preparar | `npm ci` |
 | verificar | `npm run typecheck && npm run lint && npm run build` · unitarios: `bash scripts/with-postgres.sh npm test` (un archivo: `bash scripts/with-postgres.sh npx tsx --test <archivo>`) · E2E: `INSTABOX_HEADLESS=1 bash scripts/with-postgres.sh npx playwright test`, en `tests/*.e2e.ts` |
 | UI | Primero 360 px y también 320 px; leer `AGENTS.md`, `DESIGN.md` y `.agents/skills/responsive-design/SKILL.md`; capturas en `test-results/issue/` |
-| probar la PR | `npm run try-pr -- <PR>` más los pasos en pantalla. La PR lista los **pasos manuales de despliegue** (variables nuevas, programa on-chain) o "ninguno". **Demostración obligatoria:** el cuerpo lleva capturas embebidas (`![…](…)` o `<img>`; antes y después si cambia la UI) o la PR agrega o modifica un `tests/**/*.e2e.ts`; si no, falla el check `PR demo` y `merge:ok` no la encola (ver [Check PR demo](#check-pr-demo)). El label `no-demo` lo pone solo el dueño, nunca el agente |
-| merge | Solo con el OK de `ram4-dev` en el thread después de ver la PR: `gh pr edit <PR> --add-label merge:ok`. La merge queue la prueba sobre `main`, mergea y despliega en plot.cash. Si sale de la cola, arreglar la causa y pedir el OK de nuevo |
+| probar la PR | `npm run try-pr -- <PR>` más los pasos en pantalla. La PR lista los **pasos manuales de despliegue** (variables nuevas, programa on-chain) o "ninguno". **Demostración obligatoria:** el cuerpo lleva capturas embebidas (`![…](…)` o `<img>`; antes y después si cambia la UI) o la PR agrega o modifica un `tests/**/*.e2e.ts`; si no, falla el check `PR demo` y la cola no la mergea (ver [Check PR demo](#check-pr-demo)). El label `no-demo` lo pone solo el dueño, nunca el agente |
+| merge | Al abrir la PR, sin esperar OK: `gh pr merge <PR> --merge --auto`. La merge queue corre todo el CI requerido sobre `main`, mergea y despliega en plot.cash. Si sale de la cola, arreglar la causa, pushear y volver a encolar. Excepción: si la PR tiene **pasos manuales de despliegue** (variables nuevas, programa on-chain), no la encoles; dejá `agent:review` y esperá a `ram4-dev` |
 | checks a ignorar | `Vercel`, si aparece (cuenta bloqueada) |
 | prohibido | `npm run test:live` (gasta fondos de devnet) · pushear cambios en `.github/workflows/` (la máquina de los agentes no puede: es un bloqueo) · producción y secretos |
 | riesgo alto | Dinero, permisos, seguridad, contrato on-chain y migraciones (tienen que funcionar con el código anterior) |

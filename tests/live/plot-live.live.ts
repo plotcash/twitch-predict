@@ -2,6 +2,7 @@ import {test,expect,chromium,type Browser,type BrowserContext,type Page,type Req
 import {execFileSync} from 'node:child_process';
 import {existsSync,readFileSync,rmSync} from 'node:fs';
 import {profileDir} from './profiles.js';
+import {BET_FAILURE,assertPlaced,betOutcome,crossmintFailure,stakeLabel} from './bet-step.js';
 
 // Full market lifecycle against a deployed Plot, with two real signed-in browsers:
 // the streamer creates and closes; the viewer bets through the Crossmint wallet and is paid by the worker.
@@ -56,6 +57,7 @@ function timeline(page:Page){
   const url=r.url();if(!/\/api\/plot\/|crossmint/.test(url)||r.method()==='OPTIONS'||r.method()==='GET'&&!/managed-intents/.test(url))return;
   const res=await r.response().catch(()=>null);const t=r.timing();
   rows.push(`${String(Date.now()-started).padStart(6)}ms  ${r.method()} ${res?.status()??'—'} ${Math.round(t.responseEnd)}ms  ${url.replace(base,'').split('?')[0]}`);
+  const failed=res?await crossmintFailure(url,res.status(),()=>res.text()):null;if(failed)rows.push(`        ${failed}`);
   // First time each stage completes, measured from the click on the option.
   const stage=/\/approvals$/.test(url)?'signed':/\/managed-intents\/[^/]+\/submit$/.test(url)?'submitted':/\/managed-intents$/.test(url)?'prepared':null;
   if(stage&&!(stage in marks))marks[stage]=Date.now()-started;
@@ -107,19 +109,20 @@ for(let run=1;run<=runs;run++)test(`market lifecycle #${run}: create, bet ${amou
    await viewer.getByLabel('PLOT to bet').fill(amount);
    await expect(viewer.locator('.phone-bet-estimate')).toContainText(`If nobody bets against you${amount} PLOT back`);
    await viewer.getByRole('button',{name:/Confirm bet/}).click();
-   const failure=viewer.locator('dialog[open] [role="alert"], .phone-error');
+   const failure=viewer.locator(BET_FAILURE),label=stakeLabel(amount);
+   const placed=card.getByRole('button',{name:/Sí/}).locator('.phone-outcome-stake',{hasText:label});
    // On a new device Crossmint first asks for an emailed code: someone has to tap "Send code"
    // and enter it in the viewer window, so the wait is longer and says so once.
    let asked=false;
-   await expect(async()=>{
-    if(await failure.count())throw new Error(`bet failed: ${await failure.first().innerText()}`);
+   const deadline=Date.now()+300_000;let outcome=await betOutcome(failure,placed);
+   while(outcome==='waiting'&&Date.now()<deadline){
     if(await viewer.getByText("Confirm it's you").count()){
      if(!asked){asked=true;console.log(`[live] new device: Crossmint asks for an emailed code${otpFile?` (write it to ${otpFile})`:' (type it in the viewer window)'}`);test.info().annotations.push({type:'new-device',description:'Crossmint asked for an emailed code'});}
      await answerCodePrompt(viewer);
     }
-    await expect(viewer.locator('dialog[open]')).toHaveCount(0);
-    await expect(viewer.getByText(/^(Placing|Confirming) your (last transaction|bet)/)).toHaveCount(0);
-   }).toPass({timeout:300_000});
+    await viewer.waitForTimeout(1000);outcome=await betOutcome(failure,placed);
+   }
+   assertPlaced(outcome,label,300);
    bet.marks.confirmed=Date.now()-bet.started;
   });
  }finally{bet.stop();

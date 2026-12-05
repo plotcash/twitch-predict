@@ -7,7 +7,7 @@ import type {Database} from '../database.js';
 import {Accounts} from '../accounts.js';
 import {PlotSponsor,type SponsorPolicy} from '../../plot/sponsor.js';
 import {createPlotSponsorBuilder} from '../../plot/sponsor-builder.js';
-import {ManagedIntents,initializeManagedIntents,type ManagedIntentRecovery} from './managed-intents.js';
+import {ManagedIntents,initializeManagedIntents,type ManagedIntentRecovery,type ManagedRentFunding} from './managed-intents.js';
 import {createCrossmintIntentRecovery} from './crossmint-recovery.js';
 import {crossmintConfig} from '../../crossmint-session.js';
 import {sponsorRpc} from '../../plot/sponsor-rpc.js';
@@ -46,12 +46,13 @@ export async function createPlotRuntime(documents:Database,options:RuntimeOption
  };
  await initializeManagedIntents(sponsorPool);
  const mock=new PostgresMockPaymentProvider(documents.pool,documents.namespace);
- const managed=new ManagedIntents(sponsorPool,buildManaged,connection,program,undefined,{payer:sponsor,policy,windowMs:options.rentWindowMs,maxTotal:options.maxTotalRent},options.managedRecovery);
+ const rentFunding:ManagedRentFunding={payer:sponsor,policy,windowMs:options.rentWindowMs,maxTotal:options.maxTotalRent},managedRecovery=options.managedRecovery;
+ const managed=new ManagedIntents(sponsorPool,buildManaged,connection,program,undefined,rentFunding,managedRecovery);
  const sol=options.solConfig?new SolPaymentProvider(documents.pool,documents.namespace,connection,options.solConfig.recipient,options.solConfig.prices):undefined;
  const usdc=options.usdcConfig?new UsdcPaymentProvider(documents.pool,documents.namespace,connection,options.usdcConfig.recipient,options.usdcConfig.prices,options.usdcConfig.mint):undefined;
  const usdcPayments=usdc?new PaymentReconciler(documents.pool,documents.namespace,usdc,chain,false):undefined;
  const dependencies={sol,payments:new PaymentReconciler(documents.pool,documents.namespace,sol??mock,chain,options.allowMockConfirmation),mock,usdc,usdcPayments,allowMockConfirmation:options.allowMockConfirmation};
- return {dependencies,chain,service:guardedService,rawService:service,managed,sponsorPool,connection,program,mint};
+ return {dependencies,chain,service:guardedService,rawService:service,managed,sponsorPool,connection,program,mint,rentFunding,managedRecovery,sponsor,genesis};
 }
 const required=(env:NodeJS.ProcessEnv,key:string)=>{const value=env[key];if(!value)throw new Error(`Missing ${key}`);return value;};
 const limit=(env:NodeJS.ProcessEnv,key:string)=>{const value=required(env,key);if(!/^(0|[1-9][0-9]*)$/.test(value)||value.length>20)throw new Error(`Invalid ${key}`);return BigInt(value);};

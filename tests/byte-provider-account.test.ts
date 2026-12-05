@@ -282,6 +282,27 @@ test('account stays final when Byte fails only for markets without bets of the w
   assert.equal(unread.readStatus,'confirming','the bets of the failing market are not reported as gone');
 }));
 
+test('a fresh process that cannot read the market of a bet keeps the account confirming',sqlOptions,()=>withDatabase(async database=>{
+  const failing=new Map<string,number>();
+  const failingFetch=(inner:typeof fetch)=>(async(input:string|URL|Request,init?:RequestInit)=>{
+    const pm=/^\/api\/partner\/markets\/([^/]+)$/.exec(new URL(String(input)).pathname)?.[1];
+    const status=pm&&(init?.method??'GET')==='GET'?failing.get(pm):undefined;
+    if(status)return new Response('{"error":"unavailable"}',{status});
+    return inner(input,init);
+  }) as typeof fetch;
+  const h=await harness(database,{},{wrapFetch:failingFetch});
+  const a=await h.market('a'),b=await h.market('b');
+  const bettor=Keypair.generate(),wallet=bettor.publicKey.toBase58();
+  await h.bet(bettor,a.chain.market,1,500_000n,0n);
+  await h.bet(bettor,b.chain.market,0,300_000n,0n);
+  // A restarted process has no cached market accounts, and Byte does not answer for A.
+  const fresh=createByteUsdcProvider({database,key:h.fixture.key,runtime:runtime(database,h.fixture.connection),env:{},fetch:failingFetch(h.fixture.fetch),now:()=>h.clock.now});
+  failing.set(a.id,503);
+  const account=await fresh.account(wallet,['a','b'].map(prediction=>({broadcaster:'b1',prediction})));
+  assert.deepEqual(account.positions.map(p=>p.marketId),['b1:b']);
+  assert.equal(account.readStatus,'confirming','the bet in A is not reported as gone');
+}));
+
 test('readMarkets lists a market of an unregistered provider without chain data',sqlOptions,()=>withDatabase(async database=>{
   await database.query(`INSERT INTO plot_private.plot_twitch_markets(namespace,broadcaster,prediction,wallet,outcomes,closes_at,timeout_at,provider_id)
     VALUES($1,'b1','ghost','streamer','["0","1"]',now()+interval '1 hour',now()+interval '2 hours','retired-provider')`,[database.namespace]);

@@ -13,7 +13,7 @@ import {PlotResolutionCard} from './components/plot-resolution-card.js';
 import {PhoneGlass as Glass} from './components/phone-glass.js';
 import {Button} from './components/button.js';
 import {BetSheet} from './components/bet-sheet.js';
-import {EmptyState,ErrorState,LoadingState} from './components/list-state.js';
+import {BusyNote,EmptyState,ErrorState,MarketSkeletons} from './components/list-state.js';
 import {groupByGame,plotChannelMatches,plotGameMatches} from '../plot/plot-read-client.js';
 import {formatAssetAmount,plotAsset} from '../markets/amount.js';
 import {useMarketProvider} from './use-market-provider.js';
@@ -44,7 +44,7 @@ function WalletNotice({kind,managed}:{kind:'phantom'|'managed';managed:ManagedSe
  if(managed.ready)return <div className="phone-wallet-notice"><p role="status">This browser is signed in to a different Plot wallet. Sign in with the Google account or email of this one to bet.</p><Button type="button" variant="secondary" onClick={()=>void managed.logout?.().catch(()=>{}).then(()=>managed.login?.())}>Sign in again</Button></div>;
  if(managed.status==='logged-out')return <div className="phone-wallet-notice"><p role="status">Your wallet session ended. Sign in again to bet.</p><Button type="button" variant="secondary" onClick={()=>managed.login?.()}>Sign in again</Button></div>;
  if(managed.status==='error'||managed.status==='disabled')return <div className="phone-wallet-notice"><p role="status">Your Plot wallet did not load, so you cannot bet right now. Your balance and bets are safe.</p><Button type="button" variant="secondary" onClick={()=>location.reload()}>Reload</Button></div>;
- return <p role="status">Connecting your Plot wallet…</p>;
+ return <BusyNote>Connecting your Plot wallet…</BusyNote>;
 }
 
 /** The game filter also survives leaving the section. */
@@ -162,20 +162,21 @@ export function PlotMarketExperience({wallet,canBet,managed,onAccount,initialQue
    {gameOptions.map(g=><button type="button" key={g.id} aria-pressed={game?.id===g.id} onClick={()=>setGame({id:g.id,name:g.name})}>{g.name} <small>{g.markets.length}</small></button>)}
   </div>}
   {tab==='active'?<div className="phone-feed">
-   {pending&&!liveMarkets.some(m=>m.marketIdentity===pendingBet?.marketIdentity)&&<p className="phone-feedback" role="status">Confirming your last transaction…</p>}
+   {pending&&!liveMarkets.some(m=>m.marketIdentity===pendingBet?.marketIdentity)&&<BusyNote>Confirming your last transaction…</BusyNote>}
    {shownGames.map(g=><Fragment key={g.id}>{segmented&&!game&&<h2 className="phone-game-title">{g.name}</h2>}{g.markets.map(m=>{
     const position=snapshot.account?.positions.find(p=>p.marketId===m.id);
     return <PlotMarketCard key={m.id} market={m} asset={asset} enabled={canBet&&!snapshot.readOnly&&!busy&&!pending&&predictionAvailable(snapshot.account,m)} chosenOutcome={position?.optionId} chosenStake={position?.stake} onChoose={optionId=>{setSelection({marketId:m.id,optionId});track('bet_sheet_opened',marketFact(m.id));controller.warmPrediction(m.id);}}>
-     {pendingBet?.marketIdentity===m.marketIdentity&&<p className="phone-feedback" role="status">Confirming your bet: {format(pendingBet.amount??'0')} {asset.symbol} on {m.options.find(o=>o.optionIndex===pendingBet.option)?.label??'your option'}…</p>}
+     {pendingBet?.marketIdentity===m.marketIdentity&&<BusyNote>Confirming your bet: {format(pendingBet.amount??'0')} {asset.symbol} on {m.options.find(o=>o.optionIndex===pendingBet.option)?.label??'your option'}…</BusyNote>}
     </PlotMarketCard>;
    })}</Fragment>)}
-   {snapshot.wallet&&!liveMarkets.length&&!error&&!loadError&&(search||game?<EmptyState action={<Button type="button" variant="secondary" onClick={()=>{setQuery('');setGame(null);}}>See all markets</Button>}>No open markets{search?` for “${search}”`:''}{game?` in ${game.name}`:''}.</EmptyState>:<EmptyState>No markets available.</EmptyState>)}
+   {!snapshot.marketsLoaded&&!loadError&&<MarketSkeletons/>}
+   {snapshot.marketsLoaded&&!liveMarkets.length&&!error&&!loadError&&(search||game?<EmptyState action={<Button type="button" variant="secondary" onClick={()=>{setQuery('');setGame(null);}}>See all markets</Button>}>No open markets{search?` for “${search}”`:''}{game?` in ${game.name}`:''}.</EmptyState>:<EmptyState>No markets available.</EmptyState>)}
   </div>:<div className="phone-bets">
    {ownPositions.map(position=>{
     const market=snapshot.markets.find(m=>m.id===position.marketId);
     return market&&<PlotResolutionCard key={position.marketId} market={market} asset={asset} network={config?.network} account={snapshot.account} position={position}/>;
    })}
-   {!snapshot.account?.positions.length&&(snapshot.account||loadError?<EmptyState>{snapshot.account?'No bets yet.':'We could not load your bets.'}</EmptyState>:<LoadingState>Loading your bets…</LoadingState>)}
+   {!snapshot.account?.positions.length&&(snapshot.account||loadError?<EmptyState>{snapshot.account?'No bets yet.':'We could not load your bets.'}</EmptyState>:<MarketSkeletons>Loading your bets…</MarketSkeletons>)}
   </div>}
   {selection&&selected&&<BetSheet key={`${selection.marketId}:${selection.optionId}`} market={selected} optionId={selection.optionId} asset={asset} balance={accountFinalized(snapshot.account)?BigInt(snapshot.account.balance):null} stake={BigInt(snapshot.account?.positions.find(p=>p.marketId===selection.marketId&&p.optionId===selection.optionId)?.stake??'0')} busy={busy} blocked={pending} onClose={()=>setSelection(null)} onConfirm={placeBet}/>}
  </>;

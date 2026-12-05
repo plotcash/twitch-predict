@@ -7,11 +7,13 @@ export type Asset={id:string;symbol:string;decimals:number};
 export type ProviderConfig={id:string;network:string;asset:Asset;execution:'solana'|'server'|'handoff';program?:string;mint?:string;handoffOrigins?:string[]};
 export type PurchaseOffer={id:string;amount:string;methods:{id:string;label:string;price:string}[]};
 export type PurchaseCatalog={offers:PurchaseOffer[]};
-export type ProviderAction='purchase.start'|'purchase.get'|'order.create'|'order.prepare'|'order.confirm'|'order.reconcile'|'order.recover'|'order.pending'|'order.mock-confirm'|'payment.broadcast'|'payment.expired-absent'|'intent.prepare'|'intent.warm'|'intent.submit'|'intent.get'|'intent.reconcile'|'intent.recover'|'action.prepare'|'action.submit'|'action.get';
+export type ProviderAction='purchase.start'|'purchase.get'|'order.create'|'order.prepare'|'order.confirm'|'order.reconcile'|'order.recover'|'order.pending'|'order.mock-confirm'|'payment.broadcast'|'payment.expired-absent'|'intent.prepare'|'intent.warm'|'intent.submit'|'intent.get'|'intent.reconcile'|'intent.recover'|'intent.broadcast'|'action.prepare'|'action.submit'|'action.get';
 export type MarketReference={broadcaster:string;prediction:string};
 export type ProviderInput={market?:MarketReference;id?:string;key?:string;managed?:boolean;currency?:'SOL'|'USDC';body:Record<string,unknown>};
 export type Execution={id:string;status:'prepared'|'pending'|'confirmed'|'failed';mode:'server'|'handoff';url?:string};
-export type MarketView={chainStatus:string;options:{id:string;optionIndex:number;stake:string}[];streamerBps:number;treasuryBps:number;streamerFee:string|null;treasuryFee:string|null};
+export type MarketView={chainStatus:string;options:{id:string;optionIndex:number;stake:string}[];streamerBps:number;treasuryBps:number;streamerFee:string|null;treasuryFee:string|null;
+ /** An external venue (Byte) and its bet limits, in base units of the market asset. */
+ venue?:{by:string;account:string;minBet:string;maxBet:string;maxPool:string}};
 export interface MarketProvider {
  config:ProviderConfig;
  packages():PurchaseCatalog & Record<string,unknown>;

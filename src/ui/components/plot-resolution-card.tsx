@@ -16,6 +16,7 @@ export function PlotResolutionCard({
  network='devnet',
  account,
  position,
+ paidBy,
  incentive,
 }:{
  market:PlotReadMarket;
@@ -23,11 +24,14 @@ export function PlotResolutionCard({
  network?:string;
  account:PlotAccount|null;
  position:PlotPosition;
+ /** External venue (Byte) that pays to the wallet; its fees are inside the payout. Absent for PLOT. */
+ paidBy?:string;
  /** USDC bounty on the optimistic option, when the server sends it. Shown apart from the personal result. */
  incentive?:MarketIncentive;
 }){
  const format=(value:bigint|string)=>formatAssetAmount(value,asset);
- const signed=(value:bigint)=>(value>0n?'+':'')+format(value);
+ // Typographic minus (U+2212) for losses, never a hyphen.
+ const signed=(value:bigint)=>(value>0n?'+':value<0n?'−':'')+format(value<0n?-value:value);
  const confirmed=accountFinalized(account)&&market.chainStatus===position.chainStatus;
  const canceled=market.chainStatus==='canceled';
  const resolved=market.chainStatus==='resolved';
@@ -42,7 +46,13 @@ export function PlotResolutionCard({
  const title=market.title??'Untitled market';
  const money=canceled?'Refund':'Payout';
  // The server sends it once the result is final; the viewer never has to claim.
- const delivery=payout===null||payout===0n?null:position.claimed?`${money} added to your balance`:`Sending your ${money.toLowerCase()} to your balance…`;
+ // A venue pays to the wallet on its own: a refund shows while it is on its way, a payout once it is observed.
+ const delivery=payout===null||payout===0n?null
+  :paidBy?(canceled?(position.claimed?'Refunded to your wallet':'Sending your refund to your wallet…'):position.claimed?'Paid to your wallet':null)
+  :position.claimed?`${money} added to your balance`:`Sending your ${money.toLowerCase()} to your balance…`;
+ // A won venue bet whose payout is not observed yet: the result is final, only the transfer is pending.
+ const payoutPending=!!paidBy&&confirmed&&resolved&&hit&&payout===null;
+ const unknown=paidBy?'Pending':'Confirming';
 
  if(!ended){
   return <div className="phone-position-receipt" role="group" aria-label={`Your bet on ${title}`}>
@@ -58,7 +68,9 @@ export function PlotResolutionCard({
 
  const state=canceled?'void':hit?'won':'lost';
  const PersonalIcon=canceled?RotateCcw:hit?Trophy:X;
- const personalHeading=payout===null
+ const personalHeading=payoutPending
+  ?'Payout pending'
+  :payout===null
   ?'Confirming settlement on-chain'
   :canceled
    ?'Bet refunded · No gain or loss'
@@ -98,18 +110,20 @@ export function PlotResolutionCard({
       <span className="resolution-net-unit">{asset.symbol}</span>
      </p>
     ):(
-     <p className="resolution-caption">Confirming your payout on Solana…</p>
+     <p className="resolution-caption">{payoutPending?`${paidBy} sends it to your wallet automatically.`:'Confirming your payout on Solana…'}</p>
     )}
    </section>
    <dl className="resolution-receipt" style={{display:'grid',gridTemplateColumns:'1fr auto',gap:'8px 16px'}}>
     <dt>Your choice</dt><dd>{chosenLabel}</dd>
     <dt>Your bet</dt><dd>{format(position.stake)} {asset.symbol}</dd>
     <dt>{canceled?'Total payout (refund)':'Total payout (includes stake)'}</dt>
-    <dd>{payout===null?'Confirming':`${format(payout.toString())} ${asset.symbol}`}</dd>
+    <dd>{payout===null?unknown:`${format(payout.toString())} ${asset.symbol}`}</dd>
     <dt>Net</dt>
-    <dd>{net===null?'Confirming':`${signed(net)} ${asset.symbol}`}</dd>
+    <dd>{net===null?unknown:`${signed(net)} ${asset.symbol}`}</dd>
+    {paidBy?<><dt>Fees</dt><dd>Included by {paidBy} in the payout</dd></>:<>
     <dt>Streamer / treasury fee</dt>
     <dd>{market.streamerFee===null||market.treasuryFee===null?'Confirming':`${format(market.streamerFee)} ${asset.symbol} / ${format(market.treasuryFee)} ${asset.symbol}`}</dd>
+    </>}
    </dl>
    {delivery&&<p className="resolution-delivery" role="status">{position.claimed&&<Check size={15} aria-hidden="true"/>}{delivery}</p>}
   </div>

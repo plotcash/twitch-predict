@@ -23,6 +23,7 @@ accounts. Preserve the shared three-second market cache if it reaches main.
 
 One provider factory serves the API and worker. `PLOT_MARKET_PROVIDER` selects the
 implementation; Solana devnet with PLOT is the only production implementation.
+Valid IDs: `solana-devnet` (default) and `byte-usdc-devnet` (see `BYTE_MARKETS.md`).
 Provider-neutral reads, actions, asset metadata and execution requests isolate
 Solana signing, transaction construction, verification and sponsor policies. Clients
 support Solana signing, server execution and an authorization handoff. A new native

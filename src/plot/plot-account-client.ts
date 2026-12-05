@@ -8,8 +8,8 @@ export function parsePlotAccount(input: unknown, wallet: string): PlotAccount {
 export interface PlotAuthenticatedTransport { request(path: string, init: RequestInit): Promise<unknown> }
 /** Token is held only by the injected session; never persisted with account data. */
 export class PlotAccountClient {
-  constructor(private readonly transport: PlotAuthenticatedTransport, private readonly wallet: string) {}
-  async read() { return parsePlotAccount(await this.transport.request('/api/plot/v1/account', { method: 'GET', signal: AbortSignal.timeout(20_000) }), this.wallet); }
+  constructor(private readonly transport: PlotAuthenticatedTransport, private readonly wallet: string, private readonly providerId?: string) {}
+  async read() { return parsePlotAccount(await this.transport.request(this.providerId ? `/api/plot/v1/account?providerId=${encodeURIComponent(this.providerId)}` : '/api/plot/v1/account', { method: 'GET', signal: AbortSignal.timeout(20_000) }), this.wallet); }
 }
 export function plotTransport(base: string, token: () => Promise<string>, request: typeof fetch = fetch): PlotAuthenticatedTransport {
   return { async request(path, init) {

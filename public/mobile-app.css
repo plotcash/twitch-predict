@@ -468,6 +468,9 @@ html,body{margin:0;min-width:0;background:#080808;color:#f2f2f2}*{box-sizing:bor
 .phone-bet-estimate b{font-weight:600;text-align:end;white-space:nowrap}
 .phone-bet-sheet .phone-bet-estimate b small{display:inline;margin:0;font-size:12px;font-weight:500;color:#b6b1ad}
 .phone-bet-sheet .phone-bet-estimate>small{margin:2px 0 0;text-align:start;font-size:11px;color:#98938f}
+/* Venue rows (limits, close, network fee) are longer than an amount: they wrap instead of overflowing at 320 px. */
+.phone-bet-venue>div>span{flex:none}.phone-bet-venue b{white-space:normal;overflow-wrap:anywhere}
+.bet-top-up-sheet>p{margin:12px 0 0;font-size:14px;line-height:1.5}.bet-top-up-sheet>.onramp-frame{margin-top:12px}.bet-top-up-sheet .phone-confirm{margin-top:16px}
 .phone-estimate-win{color:#91e9bd}
 .phone-estimate-loss{color:#ff9aa8}
 .phone-logout{display:block;min-height:44px;margin:24px auto 0;padding:0 20px;border:1px solid #ffffff24;border-radius:999px;background:none;color:inherit;font-size:14px}

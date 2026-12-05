@@ -1,29 +1,49 @@
-import {Fragment,useEffect,useMemo,useRef,useState} from 'react';
+import {Fragment,useEffect,useMemo,useRef,useState,type ReactNode} from 'react';
 import type {PlotAccount} from '../plot/plot-account-client.js';
 import {Search} from 'lucide-react';
 import {PlotBrowserWallet,plotBrowserWallets} from '../plot/browser-wallet.js';
 import {PlotClientController,type PlotControllerSnapshot} from '../plot/client-controller.js';
 import {getWallets} from '@wallet-standard/app';
 import {mobileBrowser,phantomBrowseUrl} from './lib/phantom-browser.js';
-import {useManagedWallet,type ManagedWalletState} from './managed-wallet-provider.js';
+import {useManagedWallet,type ManagedWalletState,type OnrampOrder} from './managed-wallet-provider.js';
 import type {ManagedWalletClient} from '../plot/managed-wallet.js';
-import {accountFinalized,intentPending,predictionAvailable} from '../plot/plot-action-guards.js';
+import {accountFinalized,intentPending,marketPastClose} from '../plot/plot-action-guards.js';
 import {PlotMarketCard} from './components/plot-market-card.js';
 import {PlotResolutionCard} from './components/plot-resolution-card.js';
 import {PhoneGlass as Glass} from './components/phone-glass.js';
 import {Button} from './components/button.js';
 import {BetSheet} from './components/bet-sheet.js';
+import {BetTopUpSheet,type BetTopUpStage} from './components/bet-top-up-sheet.js';
 import {BusyNote,EmptyState,ErrorState,MarketSkeletons} from './components/list-state.js';
-import {groupByGame,plotChannelMatches,plotGameMatches} from '../plot/plot-read-client.js';
+import {groupByGame,plotChannelMatches,plotGameMatches,type PlotReadMarket} from '../plot/plot-read-client.js';
 import {formatAssetAmount,plotAsset} from '../markets/amount.js';
 import {useMarketProvider} from './use-market-provider.js';
 import {prefetchingFetch} from './lib/markets-prefetch.js';
 import {poll} from './lib/poll.js';
 import {track,trackFailure} from './lib/analytics.js';
-import {browserStore,sessionToken} from './lib/session.js';
+import {apiRequest,browserStore,sessionToken} from './lib/session.js';
 
 
-type ManagedSession={ready:boolean;wallet?:string;client:ManagedWalletClient|null;status?:ManagedWalletState['status'];login?:()=>void;logout?:()=>Promise<void>};
+type ManagedSession={ready:boolean;wallet?:string;client:ManagedWalletClient|null;status?:ManagedWalletState['status'];login?:()=>void;logout?:()=>Promise<void>;/** Card receipt address; without it there is no top-up. */email?:string;/** The provider's card checkout for an on-ramp order. */checkout?:(order:OnrampOrder)=>ReactNode};
+const PREPARE_FAILED='Could not prepare your bet. Nothing was charged.';
+const CLOSED_DURING_TOP_UP='This market closed before your USDC arrived. The USDC stays in your wallet.';
+const TOP_UP_POLL_MS=4000,TOP_UP_WAIT_MS=30*60_000;
+/** Asks for the card top-up of a prepared bet. The server computes what is missing and returns one order per bet. */
+async function requestBetTopUp(market:PlotReadMarket,intentId:string,receiptEmail:string):Promise<OnrampOrder|'enough_usdc'>{
+ const response=await fetch(`/api/plot/v1/markets/${encodeURIComponent(market.broadcasterId)}/${encodeURIComponent(market.predictionId)}/actions/${encodeURIComponent(intentId)}/onramp`,{method:'POST',headers:{'Content-Type':'application/json',Authorization:`Bearer ${sessionToken()}`},body:JSON.stringify({receiptEmail}),signal:AbortSignal.timeout(20_000)});
+ const body=await response.json().catch(()=>null) as (Partial<OnrampOrder>&{error?:unknown;code?:unknown})|null;
+ if(response.status===409&&body?.code==='enough_usdc')return 'enough_usdc';
+ if(response.status===409&&body?.error==='Market is closed')throw new Error(CLOSED_DURING_TOP_UP);
+ if(!response.ok||typeof body?.orderId!=='string'||typeof body.clientSecret!=='string'||typeof body.amountUsd!=='string'||typeof body.amountUsdc!=='string')throw new Error('Could not start the card top-up.');
+ return {orderId:body.orderId,clientSecret:body.clientSecret,amountUsd:body.amountUsd,amountUsdc:body.amountUsdc};
+}
+/** The session wallet's USDC, in base units, read on chain by our server. */
+async function usdcUnits():Promise<bigint>{
+ const body=await apiRequest<{units?:unknown}>('/api/managed-wallet/usdc-balance');
+ if(typeof body.units!=='string'||!/^[0-9]{1,20}$/.test(body.units))throw new Error('Could not check your USDC balance.');
+ return BigInt(body.units);
+}
+const marketOpen=(market:PlotReadMarket)=>market.chainStatus==='open'&&market.twitchStatus==='open'&&!marketPastClose(market);
 /** Leaving the section and coming back keeps the session, the balance and any operation in progress. */
 let shared:{wallet:string;controller:PlotClientController}|null=null;
 function controllerFor(wallet:string){
@@ -53,7 +73,6 @@ let lastGame:{id:string;name:string}|null=null;
 export function PlotMarketExperience({wallet,canBet,managed,onAccount,initialQuery='',onQuery}:{wallet:string;canBet:boolean;managed:ManagedSession;onAccount?:(account:PlotAccount|null)=>void;/** Channel the viewer arrived for. */initialQuery?:string;onQuery?:(query:string)=>void}){
  const {config}=useMarketProvider();
  const asset=config?.asset??plotAsset;
- const format=(value:string|bigint)=>formatAssetAmount(value,asset);
  const loginMethod=localStorage.getItem('plotLoginMethod');
  // A Google/email session never falls back to Phantom, and a Phantom one never uses another wallet.
  const managedSession=loginMethod==='crossmint'||loginMethod!=='phantom'&&managed.wallet===wallet;
@@ -68,6 +87,8 @@ export function PlotMarketExperience({wallet,canBet,managed,onAccount,initialQue
  const [selection,setSelection]=useState<{marketId:string;optionId:string}|null>(null);
  /** A confirmed bet that is not signed yet. */
  const [placing,setPlacing]=useState<{marketIdentity:string;option:number|null;amount:string}|null>(null);
+ /** A bet waiting for its card top-up. Once the USDC arrives it is prepared and validated again before signing. */
+ const [topUp,setTopUp]=useState<{marketId:string;optionId:string;amount:string;order:OnrampOrder;stage:BetTopUpStage;since:number}|null>(null);
  const working=useRef(false),loaded=useRef(false);
  const setQuery=(value:string)=>{setQueryState(value);onQuery?.(value);};
  // Reads start right away; the same session gains its signer once the wallet is ready.
@@ -118,8 +139,25 @@ export function PlotMarketExperience({wallet,canBet,managed,onAccount,initialQue
   return()=>{active=false;stop();};
  },[controller,snapshot.wallet,pending]);
  useEffect(()=>{onAccount?.(snapshot.account);},[onAccount,snapshot.account]);
+ // While the card USDC is on its way: a market that closes ends the wait; a balance that covers the bet offers to confirm.
+ useEffect(()=>{
+  if(topUp?.stage!=='waiting')return;
+  let live=true,timer:ReturnType<typeof setTimeout>|undefined;
+  const settle=(stage:BetTopUpStage)=>setTopUp(current=>current?.order.orderId===topUp.order.orderId?{...current,stage}:current);
+  const tick=async()=>{
+   const market=controller.snapshot().markets.find(m=>m.id===topUp.marketId);
+   if(!market||!marketOpen(market)){settle('closed');return;}
+   if(Date.now()-topUp.since>TOP_UP_WAIT_MS){settle('timeout');return;}
+   const balance=await usdcUnits().catch(()=>null);
+   if(!live)return;
+   if(balance!==null&&balance>=BigInt(topUp.amount)){settle('arrived');return;}
+   timer=setTimeout(()=>void tick(),TOP_UP_POLL_MS);
+  };
+  timer=setTimeout(()=>void tick(),TOP_UP_POLL_MS);
+  return()=>{live=false;if(timer)clearTimeout(timer);};
+ },[controller,topUp]);
  const run=async(work:()=>Promise<unknown>,action?:'bet')=>{
-  if(busy)return;
+  if(busy||working.current)return;
   working.current=true;setBusy(true);setError('');
   try{await work();}
   catch(e){
@@ -134,14 +172,47 @@ export function PlotMarketExperience({wallet,canBet,managed,onAccount,initialQue
  };
  const selected=selection?snapshot.markets.find(m=>m.id===selection.marketId):undefined;
  const marketFact=(marketId:string)=>{const channel=snapshot.markets.find(m=>m.id===marketId)?.broadcasterLogin;return {market_id:marketId,...(channel?{channel}:{})};};
- const placeBet=(amount:string)=>{if(!selection||!selected||busy)return;track('bet_confirm_tapped',{...marketFact(selection.marketId),amount_plot:Number(amount)});
- // The wallet may ask for a code in its own dialog. The sheet is modal and would cover it, so it closes first
+ /** The account of the lane that holds a market's bets: the default one, or its provider's (Byte). */
+ const accountOf=(market:PlotReadMarket)=>market.providerId&&market.providerId!==config?.id?snapshot.accounts[market.providerId]??null:snapshot.account;
+ const assetOf=(market:PlotReadMarket)=>market.asset??asset;
+ /** An instruction that differs from the bet is never signed; the viewer only needs to know nothing was charged. */
+ const prepare=(choice:{marketId:string;optionId:string},amount:string)=>controller.preparePrediction({...choice,amount}).catch((e:unknown)=>{throw e instanceof Error&&e.message==='Invalid Byte instruction.'?new Error(PREPARE_FAILED):e;});
+ // The wallet may ask for a code in its own dialog. Sheets are modal and would cover it, so they close first
  // and the card says what is going on.
- setSelection(null);setPlacing({marketIdentity:selected.marketIdentity,option:selected.options.find(o=>o.id===selection.optionId)?.optionIndex??null,amount});
- void run(async()=>{try{
-  await controller.preparePrediction({...selection,amount});
-  setSnapshot(await controller.signAndSubmitIntent(signed=>{setSnapshot(signed);setPlacing(null);}));
- }finally{setPlacing(null);}},'bet');};
+ const submitBet=async(choice:{marketId:string;optionId:string},market:PlotReadMarket,amount:string)=>{
+  setPlacing({marketIdentity:market.marketIdentity,option:market.options.find(o=>o.id===choice.optionId)?.optionIndex??null,amount});
+  try{
+   await prepare(choice,amount);
+   setSnapshot(await controller.signAndSubmitIntent(signed=>{setSnapshot(signed);setPlacing(null);}));
+  }finally{setPlacing(null);}
+ };
+ const placeBet=(amount:string)=>{if(!selection||!selected||busy)return;track('bet_confirm_tapped',{...marketFact(selection.marketId),amount_plot:Number(amount)});
+ const choice=selection,market=selected;
+ setSelection(null);
+ void run(()=>submitBet(choice,market,amount),'bet');};
+ /** Short on USDC: prepares the bet, asks for the card top-up of that bet, then waits for the USDC. */
+ const startTopUp=(amount:string)=>{
+  const choice=selection,market=selected,email=managed.email;
+  if(!choice||!market||!email||busy)return;
+  void run(async()=>{
+   let order:OnrampOrder|'enough_usdc';
+   try{
+    await prepare(choice,amount);
+    const intentId=controller.snapshot().intent?.id;
+    if(!intentId)throw new Error(PREPARE_FAILED);
+    order=await requestBetTopUp(market,intentId,email);
+   }finally{setSelection(null);}
+   // The wallet already had enough: confirm right away, preparing the bet again.
+   if(order==='enough_usdc'){await submitBet(choice,market,amount);return;}
+   setTopUp({...choice,amount,order,stage:'waiting',since:Date.now()});
+  },'bet');
+ };
+ const confirmTopUp=()=>{
+  const waiting=topUp,market=waiting&&snapshot.markets.find(m=>m.id===waiting.marketId);
+  if(!waiting||!market||busy)return;
+  setTopUp(null);
+  void run(()=>submitBet(waiting,market,waiting.amount),'bet');
+ };
  const pendingBet=placing??(pending&&snapshot.intent?.request.operation==='place_prediction'?snapshot.intent.request.parameters:null);
  const progress=placing?'Placing':'Confirming';
  const search=query.trim();
@@ -153,7 +224,8 @@ export function PlotMarketExperience({wallet,canBet,managed,onAccount,initialQue
  const liveMarkets=shownGames.flatMap(g=>g.markets);
  const segmented=gameOptions.some(g=>g.id!=='other');
  const marketDates=new Map(snapshot.markets.map(m=>[m.id,Date.parse(m.closesAt)||0]));
- const ownPositions=[...(snapshot.account?.positions??[])].sort((a,b)=>(marketDates.get(b.marketId)??0)-(marketDates.get(a.marketId)??0));
+ // Bets of every lane, each with the account it came from, newest market first.
+ const ownPositions=Object.entries(snapshot.accounts).flatMap(([lane,account])=>(account?.positions??[]).map(position=>({lane,account,position}))).sort((a,b)=>(marketDates.get(b.position.marketId)??0)-(marketDates.get(a.position.marketId)??0));
  return <>
   <div className="phone-search-wrap"><Glass className="phone-search"><Search size={18}/><input aria-label="Search streamers or games" placeholder="Search streamers or games" value={query} onChange={e=>setQuery(e.target.value)}/></Glass></div>
   <div className="phone-feed-tabs" role="group" aria-label="View bets">
@@ -170,24 +242,33 @@ export function PlotMarketExperience({wallet,canBet,managed,onAccount,initialQue
   {tab==='active'?<div className="phone-feed">
    {(pending||placing)&&!liveMarkets.some(m=>m.marketIdentity===pendingBet?.marketIdentity)&&<BusyNote>{placing?'Placing your bet…':'Confirming your last transaction…'}</BusyNote>}
    {shownGames.map(g=><Fragment key={g.id}>{segmented&&!game&&<h2 className="phone-game-title">{g.name}</h2>}{g.markets.map(m=>{
-    const position=snapshot.account?.positions.find(p=>p.marketId===m.id);
-    return <PlotMarketCard key={m.id} market={m} asset={asset} enabled={canBet&&!snapshot.readOnly&&!busy&&!pending&&predictionAvailable(snapshot.account,m)} chosenOutcome={position?.optionId} chosenStake={position?.stake} onChoose={optionId=>{setSelection({marketId:m.id,optionId});track('bet_sheet_opened',marketFact(m.id));controller.warmPrediction(m.id);}}>
-     {pendingBet?.marketIdentity===m.marketIdentity&&<BusyNote>{progress} your bet: {format(pendingBet.amount??'0')} {asset.symbol} on {m.options.find(o=>o.optionIndex===pendingBet.option)?.label??'your option'}…</BusyNote>}
+    const position=accountOf(m)?.positions.find(p=>p.marketId===m.id),marketAsset=assetOf(m);
+    return <PlotMarketCard key={m.id} market={m} asset={marketAsset} enabled={canBet&&!snapshot.readOnly&&!busy&&!pending&&controller.predictionAvailable(m.id)} chosenOutcome={position?.optionId} chosenStake={position?.stake} onChoose={optionId=>{setSelection({marketId:m.id,optionId});track('bet_sheet_opened',marketFact(m.id));controller.warmPrediction(m.id);}}>
+     {pendingBet?.marketIdentity===m.marketIdentity&&<BusyNote>{progress} your bet: {formatAssetAmount(pendingBet.amount??'0',marketAsset)} {marketAsset.symbol} on {m.options.find(o=>o.optionIndex===pendingBet.option)?.label??'your option'}…</BusyNote>}
     </PlotMarketCard>;
    })}</Fragment>)}
    {!snapshot.marketsLoaded&&!loadError&&<MarketSkeletons/>}
    {snapshot.marketsLoaded&&!liveMarkets.length&&!error&&!loadError&&(search||game?<EmptyState action={<Button type="button" variant="secondary" onClick={()=>{setQuery('');setGame(null);}}>See all markets</Button>}>No open markets{search?` for “${search}”`:''}{game?` in ${game.name}`:''}.</EmptyState>:<EmptyState>No markets available.</EmptyState>)}
   </div>:<div className="phone-bets">
-   {ownPositions.map(position=>{
+   {ownPositions.map(({lane,account,position})=>{
     const market=snapshot.markets.find(m=>m.id===position.marketId);
-    return market&&<PlotResolutionCard key={position.marketId} market={market} asset={asset} network={config?.network} account={snapshot.account} position={position}/>;
+    return market&&<PlotResolutionCard key={`${lane}:${position.marketId}`} market={market} asset={assetOf(market)} network={config?.network} account={account} position={position} paidBy={market.venue?.by}/>;
    })}
-   {!snapshot.account?.positions.length&&(snapshot.account||loadError?<EmptyState>{snapshot.account?'No bets yet.':'We could not load your bets.'}</EmptyState>:<MarketSkeletons>Loading your bets…</MarketSkeletons>)}
+   {!ownPositions.length&&(snapshot.account||loadError?<EmptyState>{snapshot.account?'No bets yet.':'We could not load your bets.'}</EmptyState>:<MarketSkeletons>Loading your bets…</MarketSkeletons>)}
   </div>}
-  {selection&&selected&&<BetSheet key={`${selection.marketId}:${selection.optionId}`} market={selected} optionId={selection.optionId} asset={asset} balance={accountFinalized(snapshot.account)?BigInt(snapshot.account.balance):null} stake={BigInt(snapshot.account?.positions.find(p=>p.marketId===selection.marketId&&p.optionId===selection.optionId)?.stake??'0')} busy={busy} blocked={pending} onClose={()=>setSelection(null)} onConfirm={placeBet}/>}
+  {selection&&selected&&(()=>{
+   const account=accountOf(selected);
+   // Only a managed wallet with a receipt email tops up by card; Phantom pays from what it has.
+   const canTopUp=!!selected.venue&&!!managedClient&&!!managed.email&&!!managed.checkout;
+   return <BetSheet key={`${selection.marketId}:${selection.optionId}`} market={selected} optionId={selection.optionId} asset={assetOf(selected)} balance={accountFinalized(account)?BigInt(account.balance):null} stake={BigInt(account?.positions.find(p=>p.marketId===selection.marketId&&p.optionId===selection.optionId)?.stake??'0')} busy={busy} blocked={pending} onClose={()=>setSelection(null)} onConfirm={placeBet} onTopUp={canTopUp?startTopUp:undefined}/>;
+  })()}
+  {topUp&&(()=>{
+   const market=snapshot.markets.find(m=>m.id===topUp.marketId);
+   return <BetTopUpSheet key={topUp.order.orderId} order={topUp.order} amount={formatAssetAmount(topUp.amount,market?assetOf(market):asset)} tone={market?.options.findIndex(o=>o.id===topUp.optionId)===1?'negative':'positive'} stage={topUp.stage} busy={busy} onConfirm={confirmTopUp} onClose={()=>setTopUp(null)}>{managed.checkout?.(topUp.order)}</BetTopUpSheet>;
+  })()}
  </>;
 }
 export function PlotMarketPanel({wallet,canBet,onAccount,initialQuery,onQuery}:{wallet:string;canBet:boolean;onAccount?:(account:PlotAccount|null)=>void;initialQuery?:string;onQuery?:(query:string)=>void}){
  const managed=useManagedWallet();
- return <PlotMarketExperience key={wallet} wallet={wallet} canBet={canBet} onAccount={onAccount} initialQuery={initialQuery} onQuery={onQuery} managed={{ready:managed.status==='ready',wallet:managed.address,client:managed.client,status:managed.status,login:managed.login,logout:managed.logout}}/>;
+ return <PlotMarketExperience key={wallet} wallet={wallet} canBet={canBet} onAccount={onAccount} initialQuery={initialQuery} onQuery={onQuery} managed={{ready:managed.status==='ready',wallet:managed.address,client:managed.client,status:managed.status,login:managed.login,logout:managed.logout,email:managed.email,checkout:managed.checkout}}/>;
 }

@@ -1,5 +1,5 @@
 import {useState} from 'react';
-import type {PlotReadMarket} from '../../plot/plot-read-client.js';
+import type {PlotReadMarket,PlotVenue} from '../../plot/plot-read-client.js';
 import {plotEstimate} from '../../plot/plot-estimate.js';
 import {formatAssetAmount,parseAssetAmount} from '../../markets/amount.js';
 import type {Asset} from '../../markets/provider.js';
@@ -7,20 +7,52 @@ import {AmountField} from './amount-field.js';
 import {Button} from './button.js';
 import {Sheet} from './sheet.js';
 
-/** Amount and consequences of one bet. `stake` is what the viewer already has on this option. */
-export function BetSheet({market,optionId,asset,balance,stake,busy,blocked,onClose,onConfirm}:{market:PlotReadMarket;optionId:string;asset:Asset;balance:bigint|null;stake:bigint;busy:boolean;blocked:boolean;onClose:()=>void;onConfirm:(amount:string)=>void}){
+/** Why an amount does not fit the venue's limits, or null. Same copy as the controller, which checks it again. */
+function venueLimit(market:PlotReadMarket,venue:PlotVenue,value:bigint,format:(value:bigint)=>string):string|null{
+ if(value<1n)return null;
+ const total=market.options.reduce((sum,o)=>sum+BigInt(o.stake??'0'),0n),pool=BigInt(venue.maxPool),left=pool>total?pool-total:0n;
+ if(value<BigInt(venue.minBet))return `Minimum bet is ${format(BigInt(venue.minBet))}.`;
+ if(value>BigInt(venue.maxBet))return `Maximum bet is ${format(BigInt(venue.maxBet))}.`;
+ if(value>left)return `This market can take up to ${format(left)} more.`;
+ return null;
+}
+
+/** Up to three quick amounts within the venue's per-bet limits. */
+function venueQuick(venue:PlotVenue,asset:Asset):string[]{
+ const one=10n**BigInt(asset.decimals),min=BigInt(venue.minBet),max=BigInt(venue.maxBet);
+ return [1n,5n,10n,25n,50n,100n].filter(n=>n*one>=min&&n*one<=max).slice(0,3).map(String);
+}
+
+/**
+ * Amount and consequences of one bet. `stake` is what the viewer already has on this option.
+ * On a venue market (Byte) there is no estimate: the venue sets the payout. With `onTopUp`, an amount over
+ * the balance offers a card top-up instead of confirming.
+ */
+export function BetSheet({market,optionId,asset,balance,stake,busy,blocked,onClose,onConfirm,onTopUp}:{market:PlotReadMarket;optionId:string;asset:Asset;balance:bigint|null;stake:bigint;busy:boolean;blocked:boolean;onClose:()=>void;onConfirm:(amount:string)=>void;onTopUp?:(amount:string)=>void}){
  const [amount,setAmount]=useState('');
  const format=(value:bigint)=>`${formatAssetAmount(value,asset)} ${asset.symbol}`;
  const index=market.options.findIndex(option=>option.id===optionId),label=market.options[index]?.label??optionId;
  const tone=index===0?'positive':'negative';
+ const venue=market.venue??null;
  const value=parseAssetAmount(amount,asset.decimals)??0n,overBalance=balance!==null&&value>balance;
- const estimate=value>0n&&!overBalance?plotEstimate(market,optionId,value.toString(),stake.toString()):null;
+ const limit=venue?venueLimit(market,venue,value,format):null;
+ const estimate=!venue&&value>0n&&!overBalance?plotEstimate(market,optionId,value.toString(),stake.toString()):null;
  const net=estimate?BigInt(estimate.net):0n;
  const feePct=market.treasuryBps!==null&&market.streamerBps!==null?(market.treasuryBps+market.streamerBps)/100:null;
- const disabled=blocked||balance===null||value<1n||overBalance;
- return <Sheet label="Confirm bet" title="Your bet" tone={tone} locked={busy} onClose={onClose}><form onSubmit={event=>{event.preventDefault();if(!disabled&&!busy)onConfirm(value.toString());}}>
+ // The server computes what is really missing; this is only an estimate, at least 1 whole unit.
+ const one=10n**BigInt(asset.decimals),topUp=!!onTopUp&&overBalance&&!limit,missing=topUp&&balance!==null?(value-balance>one?value-balance:one):0n;
+ const disabled=blocked||balance===null||value<1n||(overBalance&&!onTopUp)||!!limit;
+ const closes=new Date(market.closesAt).toLocaleString('en-US',{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'});
+ return <Sheet label="Confirm bet" title="Your bet" tone={tone} locked={busy} onClose={onClose}><form onSubmit={event=>{event.preventDefault();if(disabled||busy)return;if(topUp)onTopUp!(value.toString());else onConfirm(value.toString());}}>
   <p>{market.title&&<>{market.title} · </>}<strong className="phone-bet-choice">{label}</strong></p>
-  <AmountField asset={asset} label={`${asset.symbol} to bet`} value={amount} balance={balance} onChange={setAmount}/>
+  <AmountField asset={asset} label={`${asset.symbol} to bet`} value={amount} balance={balance} onChange={setAmount} {...venue&&{quick:venueQuick(venue,asset),cap:BigInt(venue.maxBet),topUp:!!onTopUp}}/>
+  {venue&&<div className="phone-bet-estimate phone-bet-venue" aria-live="polite">
+   {value>0n&&!limit&&<div><span>Your bet</span><b>{format(value)}{stake>0n&&<small> · position {format(stake+value)}</small>}</b></div>}
+   <div><span>Limits</span><b>Min {formatAssetAmount(venue.minBet,asset)} · max {formatAssetAmount(venue.maxBet,asset)} {asset.symbol} per bet</b></div>
+   <div><span>Closes</span><b>{closes}</b></div>
+   <div><span>Network fee</span><b>Paid in SOL · Plot adds the SOL if your wallet has none</b></div>
+   <small>{venue.by} sets the payout from the final pool and when you bet. You see it after the result.</small>
+  </div>}
   {estimate&&<div className="phone-bet-estimate" aria-live="polite">
    <div><span>Your bet</span><b>{format(value)}{stake>0n&&<small> · position {format(stake+value)}</small>}</b></div>
    {estimate.refund?<>
@@ -32,7 +64,8 @@ export function BetSheet({market,optionId,asset,balance,stake,busy,blocked,onClo
     <small>Estimate from the current pool{feePct!==null?`, after ${feePct}% fees`:''}. It changes as others bet.</small>
    </>}
   </div>}
-  {overBalance&&<p role="alert">Exceeds your balance of {format(balance)}.</p>}
-  <Button type="submit" className="phone-confirm" tone={tone} loading={busy} disabled={disabled}><span>Confirm bet</span>{value>0n&&!overBalance&&<span>{format(value)}</span>}</Button>
+  {limit&&<p role="alert">{limit}</p>}
+  {overBalance&&!onTopUp&&!limit&&<p role="alert">Exceeds your balance of {format(balance)}.</p>}
+  <Button type="submit" className="phone-confirm" tone={tone} loading={busy} disabled={disabled}>{topUp?<span>Add {format(missing)} by card</span>:<><span>Confirm bet</span>{value>0n&&!overBalance&&!limit&&<span>{format(value)}</span>}</>}</Button>
  </form></Sheet>;
 }

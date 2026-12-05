@@ -35,6 +35,8 @@ export type FactEvents={
  bet_placed:MarketFact&{option:number;amount_plot:number;wallet_kind:'managed'|'phantom'};
  points_purchased:{amount_plot:number;currency:'USDC'|'SOL'};
  market_created:MarketFact&{origin:'streamer'|'lol'};
+ /** Byte may or may not have created the market: the operator has to resolve it. */
+ market_create_ambiguous:MarketFact;
  market_settled:MarketFact&{result:'resolved'|'canceled'|'never_created'};
  /** Nothing is owed any more. `attempts` counts the earlier rounds that left something unpaid. */
  market_paid_out:MarketFact&{attempts:number};

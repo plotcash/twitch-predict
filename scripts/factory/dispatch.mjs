@@ -7,7 +7,7 @@ import {join} from 'node:path';
 import {homedir} from 'node:os';
 import {MODELS,complexity,recover,toStart} from './plan.mjs';
 
-const repo=process.env.FACTORY_REPO??'ram4-dev/twitch-predict',owner=repo.split('/')[0];
+const repo=process.env.FACTORY_REPO??'plotcash/twitch-predict',owner=repo.split('/')[0];
 const project=process.env.FACTORY_PROJECT??'/data/home/projects/twitch-predict';
 const max=Number(process.env.FACTORY_MAX_WORKERS??2),dry=process.env.DRY_RUN==='1';
 const dir=process.env.FACTORY_STATE??join(homedir(),'.local/state/issue-factory'),file=join(dir,'state.json');

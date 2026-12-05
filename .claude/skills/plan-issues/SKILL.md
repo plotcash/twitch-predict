@@ -5,7 +5,7 @@ description: Dimensiona un problema o feature nueva y decide si se hace en esta 
 
 # Dimensionar y repartir
 
-Requiere un repo con `docs/issue-workflow.md` (hoy, `ram4-dev/twitch-predict`). En otro repo, decilo y no crees issues.
+Requiere un repo con `docs/issue-workflow.md` (hoy, `plotcash/twitch-predict`). En otro repo, decilo y no crees issues.
 
 ## 1. Entender
 

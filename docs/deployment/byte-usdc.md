@@ -22,6 +22,7 @@ Funcionamiento: [BYTE_MARKETS.md](../../BYTE_MARKETS.md).
 2. **OK explícito del usuario** para cambiar el proveedor en producción. Sin ese OK no se sigue.
 3. **Cambio por el operador:** en el entorno seguro de API y worker, carga `PLOT_BYTE_API_KEY`, cambia `PLOT_MARKET_PROVIDER=byte-usdc-devnet` y reinicia API y worker juntos.
 4. **Verificación:** el arranque no falla y un mercado nuevo queda con `provider_id='byte-usdc-devnet'` y un `pm_…`. Los mercados PLOT abiertos se siguen resolviendo y pagando con PLOT.
+5. **Live suite:** después de `PLOT_BYTE_INCENTIVES=1` en la API y en el worker (ver Bounties), el operador corre el flujo Byte del live suite (`npm run test:live -- byte-live`, ver [tests/live/README.md](../../tests/live/README.md)) y adjunta `test-results/plot-live.json` o capturas en el issue o la PR. Gasta USDC y SOL de devnet y nunca corre en CI.
 
 Si la evidencia muestra que Byte rechaza Swig como bettor, se documenta en el issue y Byte no se habilita para wallets gestionadas.
 

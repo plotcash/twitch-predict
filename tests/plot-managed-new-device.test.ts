@@ -1,6 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {Keypair} from '@solana/web3.js';
+import bs58 from 'bs58';
+import {Keypair,VersionedTransaction} from '@solana/web3.js';
 import {ManagedIntentClient,ManagedPurchaseClient,NotSubmittedError,type ManagedWalletClient} from '../src/plot/managed-wallet.js';
 import {crossmintWallet} from '../src/plot/crossmint-wallet.js';
 
@@ -89,4 +90,60 @@ test('a purchase is marked submitted with the provider id once the transaction e
 test('a blockhash failure is reported as not submitted',async()=>{
  const adapter=crossmintWallet({address:wallet,sendTransaction:async()=>{throw new Error('should not prepare');},approve:async()=>({}),transaction:async()=>null} as never,{blockhash:async()=>{throw new Error('rpc down');}});
  await assert.rejects(adapter.executeInstructions([{programId:program,accounts:[],data:'AQ=='}],{idempotencyKey:'k'}),(e:unknown)=>e instanceof NotSubmittedError&&/rpc down/.test(e.message));
+});
+
+// The device code can take longer than a blockhash lives (~37 s on devnet): the first prepare expires.
+const EXPIRED='The transaction expired before it could be submitted. Create a new transaction.';
+/** A real intent client and Crossmint adapter over a fake wallet whose prepares follow `sends`. The clock is faked
+ *  so an 'expire' step advances it 60 s, as if the user typed the code; call `restore()` in a `finally`. */
+function newDevice(sends:('expire'|'ok')[]){
+ const real=Date.now;let offset=0;Date.now=()=>real()+offset;
+ const calls:{path:string;method?:string;headers?:Record<string,string>}[]=[],used:string[]=[],approved:string[]=[];
+ const api={request:async(path:string,init:RequestInit)=>{calls.push({path,method:init.method,headers:init.headers as Record<string,string>|undefined});
+  return path.endsWith('/submit')?{status:'confirmed'}:{id:'intent',instruction:{programId:program,accounts:[],data:'AQ=='},expiresAt:new Date(Date.now()+300_000).toISOString()};}};
+ const adapter=crossmintWallet({address:wallet,
+  sendTransaction:async({serializedTransaction})=>{used.push(VersionedTransaction.deserialize(bs58.decode(serializedTransaction)).message.recentBlockhash);
+   if(sends[used.length-1]==='expire'){offset+=60_000;throw new Error(EXPIRED);}return {transactionId:`tx-${used.length}`};},
+  approve:async({transactionId})=>{approved.push(transactionId);return {hash:'5'.repeat(88)};},
+  transaction:async()=>({status:'success'})},
+ {blockhash:async()=>Keypair.generate().publicKey.toBase58()});
+ const store=memory();
+ const client=new ManagedIntentClient(store,api as never,'test',wallet,adapter,()=>{});
+ return {client,store,calls,used,approved,restore:()=>{Date.now=real;}};
+}
+
+test('a first bet whose device code takes 60 s is confirmed without a retry from the user',async()=>{
+ const device=newDevice(['expire','ok']);
+ try{
+  await device.client.start('key',request);
+  assert.equal((await device.client.signAndSubmit()).stage,'confirmed');
+  assert.equal(device.used.length,2);assert.notEqual(device.used[0],device.used[1]);
+  assert.deepEqual(device.approved,['tx-2']);
+  assert.equal(stored(device.store).stage,'confirmed');assert.equal(stored(device.store).providerRef,'tx-2');
+ }finally{device.restore();}
+});
+
+test('the automatic retry keeps the same intent and Idempotency-Key',async()=>{
+ const device=newDevice(['expire','ok']);
+ try{
+  await device.client.start('key',request);
+  await device.client.signAndSubmit();
+  const created=device.calls.filter(call=>call.path==='/api/plot/v1/managed-intents');
+  assert.equal(created.length,1);assert.equal(created[0].method,'POST');assert.equal(created[0].headers?.['Idempotency-Key'],'key');
+  const submitted=device.calls.filter(call=>call.path==='/api/plot/v1/managed-intents/intent/submit');
+  assert.equal(submitted.length,1);assert.equal(submitted[0].method,'POST');
+  assert.equal(device.calls.length,2);
+ }finally{device.restore();}
+});
+
+test('two expiries in a row leave the bet prepared and the next try confirms it',async()=>{
+ const device=newDevice(['expire','expire','ok']);
+ try{
+  await device.client.start('key',request);
+  await assert.rejects(device.client.signAndSubmit(),(e:unknown)=>e instanceof NotSubmittedError&&/expired before it could be sent/.test(e.message));
+  assert.equal(stored(device.store).stage,'prepared');assert.equal(stored(device.store).providerRef,undefined);
+  assert.equal(device.used.length,2);assert.equal(device.approved.length,0);
+  assert.equal((await device.client.signAndSubmit()).stage,'confirmed');
+  assert.equal(device.used.length,3);assert.deepEqual(device.approved,['tx-3']);
+ }finally{device.restore();}
 });

@@ -10,11 +10,19 @@ origin=http://twitch-predict.localhost:1358
 out=${BOMBADIL_OUTPUT:-bombadil-output/run.trace}
 mkdir -p "$(dirname "$out")"
 
-npx tsx scripts/e2e-server.ts >"$(dirname "$out")/server.log" 2>&1 &
+log="${out%.trace}.server.log"
+rm -f .e2e-fixtures/server.pid
+npx tsx scripts/e2e-server.ts >"$log" 2>&1 &
 server=$!
-stop(){ kill -TERM "$server" 2>/dev/null; wait "$server" 2>/dev/null; }
+# npx does not pass signals on to the server on Linux, so stop the process that wrote the pid file
+# and wait until port 1358 is free for the next run.
+stop(){
+  local pid; pid=$(cat .e2e-fixtures/server.pid 2>/dev/null) && kill -TERM "$pid" 2>/dev/null
+  for _ in $(seq 30); do curl -sf -m 1 "$origin/api/health" >/dev/null || break; sleep 0.5; done
+  kill -TERM "$server" 2>/dev/null; wait "$server" 2>/dev/null
+}
 trap stop EXIT
-for _ in $(seq 60); do curl -sf "$origin/api/health" >/dev/null && break; kill -0 "$server" 2>/dev/null || { cat "$(dirname "$out")/server.log" >&2; exit 1; }; sleep 1; done
+for _ in $(seq 60); do curl -sf "$origin/api/health" >/dev/null && break; kill -0 "$server" 2>/dev/null || { cat "$log" >&2; exit 1; }; sleep 1; done
 npx tsx scripts/bombadil-session.ts "$origin" || exit 1
 
 npx bombadil browser test --headless \

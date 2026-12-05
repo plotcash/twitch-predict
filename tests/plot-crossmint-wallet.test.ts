@@ -68,10 +68,10 @@ const EXPIRED='The transaction expired before it could be submitted. Create a ne
 const program=Keypair.generate().publicKey.toBase58();
 const instruction={programId:program,accounts:[],data:Buffer.from([1]).toString('base64')};
 /** Each prepare follows `script`: an Error rejects it, anything else resolves with a new transaction id. */
-function scripted(script:(Error|'ok')[],opts:{hashes?:(()=>Promise<string>)[];approve?:()=>Promise<{hash?:string}>;transaction?:()=>Promise<{status?:string}>}={}){
+function scripted(script:(Error|'ok')[],opts:{hashes?:(()=>Promise<string>)[];approve?:()=>Promise<{hash?:string}>;transaction?:()=>Promise<{status?:string}>;beforeSend?:(attempt:number)=>void}={}){
   const used:string[]=[],approved:string[]=[],hashes=[0,1,2,3].map(()=>Keypair.generate().publicKey.toBase58());let reads=0;
   const client=crossmintWallet({address:wallet,
-    sendTransaction:async({serializedTransaction})=>{used.push(VersionedTransaction.deserialize(bs58.decode(serializedTransaction)).message.recentBlockhash);const step=script[used.length-1];if(step instanceof Error)throw step;return {transactionId:`tx-${used.length}`};},
+    sendTransaction:async({serializedTransaction})=>{used.push(VersionedTransaction.deserialize(bs58.decode(serializedTransaction)).message.recentBlockhash);opts.beforeSend?.(used.length);const step=script[used.length-1];if(step instanceof Error)throw step;return {transactionId:`tx-${used.length}`};},
     approve:async({transactionId})=>{approved.push(transactionId);return opts.approve?opts.approve():{hash:'5'.repeat(88)};},
     transaction:async()=>opts.transaction?opts.transaction():{status:'success'}},
   {blockhash:async()=>{const read=reads++;const custom=opts.hashes?.[read];return custom?custom():hashes[read];}});
@@ -79,10 +79,11 @@ function scripted(script:(Error|'ok')[],opts:{hashes?:(()=>Promise<string>)[];ap
 }
 
 test('an expired prepare is retried once with a newly fetched blockhash',async()=>{
-  const {client,used,approved,hashes,reads}=scripted([new Error(EXPIRED),'ok']);const prepared:string[]=[];
+  // A prefetch made while the code was awaited must not be reused by the retry: it asks for a new blockhash.
+  const {client,used,approved,hashes,reads}=scripted([new Error(EXPIRED),'ok'],{beforeSend:attempt=>{if(attempt===1)client.prefetch!();}});const prepared:string[]=[];
   client.prefetch!();
   const outcome=await client.executeInstructions([instruction],{idempotencyKey:'k',onPrepared:async id=>{prepared.push(id);}});
-  assert.equal(used.length,2);assert.notEqual(used[0],used[1]);assert.equal(used[1],hashes[1]);assert.equal(reads(),2);
+  assert.equal(used.length,2);assert.equal(used[0],hashes[0]);assert.notEqual(used[1],hashes[1]);assert.equal(used[1],hashes[2]);assert.equal(reads(),3);
   assert.deepEqual(prepared,['tx-2']);assert.deepEqual(approved,['tx-2']);assert.equal(outcome.hash,'5'.repeat(88));
 });
 

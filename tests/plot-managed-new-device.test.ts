@@ -98,7 +98,7 @@ const EXPIRED='The transaction expired before it could be submitted. Create a ne
  *  so an 'expire' step advances it 60 s, as if the user typed the code; call `restore()` in a `finally`. */
 function newDevice(sends:('expire'|'ok')[]){
  const real=Date.now;let offset=0;Date.now=()=>real()+offset;
- const calls:{path:string;method?:string;headers?:Record<string,string>}[]=[],used:string[]=[],approved:string[]=[];
+ const calls:{path:string;method?:string;headers?:Record<string,string>}[]=[],used:string[]=[],approved:string[]=[],executed:string[]=[];
  const api={request:async(path:string,init:RequestInit)=>{calls.push({path,method:init.method,headers:init.headers as Record<string,string>|undefined});
   return path.endsWith('/submit')?{status:'confirmed'}:{id:'intent',instruction:{programId:program,accounts:[],data:'AQ=='},expiresAt:new Date(Date.now()+300_000).toISOString()};}};
  const adapter=crossmintWallet({address:wallet,
@@ -108,8 +108,12 @@ function newDevice(sends:('expire'|'ok')[]){
   transaction:async()=>({status:'success'})},
  {blockhash:async()=>Keypair.generate().publicKey.toBase58()});
  const store=memory();
- const client=new ManagedIntentClient(store,api as never,'test',wallet,adapter,()=>{});
- return {client,store,calls,used,approved,restore:()=>{Date.now=real;}};
+ // Counts the adapter calls and the idempotencyKey each one receives.
+ const counted=new Proxy(adapter,{get:(target,key,receiver)=>key==='executeInstructions'
+  ?(...args:Parameters<ManagedWalletClient['executeInstructions']>)=>{executed.push(args[1].idempotencyKey);return target.executeInstructions(...args);}
+  :Reflect.get(target,key,receiver)});
+ const client=new ManagedIntentClient(store,api as never,'test',wallet,counted,()=>{});
+ return {client,store,calls,used,approved,executed,restore:()=>{Date.now=real;}};
 }
 
 test('a first bet whose device code takes 60 s is confirmed without a retry from the user',async()=>{
@@ -133,6 +137,7 @@ test('the automatic retry keeps the same intent and Idempotency-Key',async()=>{
   const submitted=device.calls.filter(call=>call.path==='/api/plot/v1/managed-intents/intent/submit');
   assert.equal(submitted.length,1);assert.equal(submitted[0].method,'POST');
   assert.equal(device.calls.length,2);
+  assert.deepEqual(device.executed,['plot-intent-intent']);assert.equal(device.used.length,2);
  }finally{device.restore();}
 });
 

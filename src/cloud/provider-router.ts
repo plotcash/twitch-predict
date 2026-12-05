@@ -11,18 +11,20 @@ import type {Database} from './database.js';
 import {TwitchProjection} from './plot/twitch.js';
 export function providerRouter(providers:MarketProviders,database:Database,accounts:Accounts){
  const provider=providers.current;
+ // Point purchases, the public config and the default account stay PLOT even when new markets go to another provider.
+ const plot=providers.plot??provider;
  const router=Router(),projection=new TwitchProjection(database.pool,database.namespace,provider.config.id);
  const marketCache=new Map<string,{expires:number;value:Promise<Awaited<ReturnType<typeof readMarkets>>>}>();
  const cachedMarkets=(filter?:string)=>{const key=filter??'',previous=marketCache.get(key);if(previous&&previous.expires>Date.now())return previous.value;const value=readMarkets(database,providers,filter).catch(error=>{marketCache.delete(key);throw error;});if(marketCache.size>=100)marketCache.delete(marketCache.keys().next().value!);marketCache.set(key,{expires:Date.now()+3000,value});return value;};
  const actor=(request:Request)=>accounts.me(request.get('authorization')?.replace(/^Bearer /,'')??'');
- router.get('/config',(_req,res)=>res.json(provider.config));
- router.get('/packages',(_req,res)=>res.json(provider.packages()));
+ router.get('/config',(_req,res)=>res.json(plot.config));
+ router.get('/packages',(_req,res)=>res.json(plot.packages()));
  router.get('/account',async(req,res)=>{
   try{
    const user=await actor(req);
    if(!user.wallet)throw new ProviderError('Wallet not verified',403);
    const id=z.string().min(1).max(128).optional().parse(req.query.providerId);
-   const target=id?providers.get(id):provider;
+   const target=id?providers.get(id):plot;
    const {rows}=await database.query<{broadcaster:string;prediction:string}>(
     'SELECT broadcaster,prediction FROM plot_private.plot_twitch_markets WHERE namespace=$1 AND provider_id=$2',
     [database.namespace,target.config.id],

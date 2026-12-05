@@ -506,6 +506,12 @@ html,body{margin:0;min-width:0;background:#080808;color:#f2f2f2}*{box-sizing:bor
 .phone-incentive-summary dd{margin:0;text-align:right;font-weight:600}
 .phone-incentive-ink{color:var(--incentive-ink)}
 .phone-incentive-result{margin-top:12px}
+/* Amounts in tabular Space Grotesk; the sheet keeps its button above the bottom safe area. */
+.phone-incentive-row strong,.phone-incentive-summary dd,.phone-incentive-limits{font-family:'Space Grotesk',Inter,sans-serif;font-variant-numeric:tabular-nums}
+.phone-incentive-sheet{padding-bottom:max(16px,env(safe-area-inset-bottom))}
+.phone-bet-sheet form>p.phone-incentive-limits{margin-block:-12px 16px;font-size:13px}
+.phone-incentive-result div:first-child{flex-direction:column;gap:4px}.phone-incentive-result div:first-child dd{text-align:start}
+.phone-incentive-result dd svg{display:inline;vertical-align:-2px;margin-inline-end:4px}
 .match-evidence{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:0 12px;font-size:13px}
 .match-evidence p{margin:0;color:#b8aca4;font-variant-numeric:tabular-nums}
 .match-evidence a{display:inline-flex;align-items:center;gap:6px;min-height:44px;color:#ffb089;text-decoration:underline;text-underline-offset:3px}

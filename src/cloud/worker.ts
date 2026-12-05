@@ -8,6 +8,7 @@ import {TwitchProjection,payFinishedMarkets,reconcileTwitchMarkets} from './plot
 import {analyticsFromEnv,marketFact} from './analytics.js';
 import {createMarketProviders} from '../markets/factory.js';
 import {readMarkets} from '../markets/read.js';
+import {BYTE_PROVIDER_ID} from '../markets/byte/program.js';
 import {LolCreation,lolMarketWallet} from './lol-creation.js';
 import {LolResolution} from './lol-resolution.js';
 const config=cloudConfig(),database=new Database(config.database,config.namespace,{directUrl:config.directDatabase}),owner=randomUUID(),analytics=analyticsFromEnv();
@@ -29,11 +30,14 @@ async function loop(name:string,work:(canRun:()=>Promise<boolean>)=>Promise<void
 }
 const lol=process.env.PLOT_LOL_CREATION_ENABLED==='true'?new LolCreation(database,undefined,undefined,lolMarketWallet(process.env),providers.current.config.id,analytics):undefined;
 const lolResolution=new LolResolution(database);
+// Registers verified Byte bounties with Byte; only when the operator enabled them (PLOT_BYTE_INCENTIVES).
+const byte=(()=>{try{return providers.get(BYTE_PROVIDER_ID);}catch{return null;}})();
 await Promise.all([
  ...(lol?[loop('lol-creation-worker',canRun=>lol.tick(canRun))]:[]),
  // Its own loop: paying a large market never delays closing or resolving another.
  loop('payout-worker',canRun=>payFinishedMarkets(database.pool,database.namespace,id=>providers.get(id).lifecycle,canRun,undefined,(market,attempts)=>analytics.fact('market_paid_out',{...marketFact(market),attempts},{operation:`${market.broadcaster}:${market.prediction}`}))),
  loop('lol-resolution-worker',canRun=>lolResolution.tick(canRun)),
+ ...(byte?.incentives?[loop('byte-incentive-worker',canRun=>byte.incentives!.registerPending(canRun))]:[]),
  loop('twitch-chat-worker',canRun=>bot.sync(async channel=>{
   const markets=await readMarkets(database,providers,channel);
   return markets.filter(market=>market.chainStatus==='open'&&Date.parse(market.closesAt)>Date.now()).map(market=>({id:market.id,title:market.title??'Prediction'}));

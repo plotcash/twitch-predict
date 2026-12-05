@@ -40,6 +40,8 @@ export type FactEvents={
  market_settled:MarketFact&{result:'resolved'|'canceled'|'never_created'};
  /** Nothing is owed any more. `attempts` counts the earlier rounds that left something unpaid. */
  market_paid_out:MarketFact&{attempts:number};
+ /** Byte did not record a verified bounty: the operator refunds it by hand. */
+ incentive_rejected:MarketFact;
 };
 
 export type IntentEvent=keyof typeof intentSchemas;

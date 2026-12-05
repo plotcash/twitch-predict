@@ -23,6 +23,8 @@ export function createPlotSponsorBuilder(options: {connection:Connection; expect
   // A cluster's genesis never changes, and position rent only moves with a runtime upgrade: check once.
   let genesisVerified = false; let positionRent: number | undefined;
   return async (request: SponsorRequest) => {
+    // Byte bounties have their own builder; PLOT never builds one.
+    if (request.operation === 'add_incentive') throw new Error('Invalid request');
     if (!genesisVerified) { if (await connection.getGenesisHash() !== expectedGenesis) throw new Error('Unexpected network genesis'); genesisVerified = true; }
     // Independent of the accounts below; started now so they run in parallel with the account read.
     const clock = connection.getSlot('confirmed').then(slot => connection.getBlockTime(slot));

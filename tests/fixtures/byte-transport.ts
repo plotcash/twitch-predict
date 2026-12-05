@@ -77,6 +77,9 @@ export function byteFixture(initial:Partial<ByteFixtureState>={}):{state:ByteFix
   const balance=(address:string)=>state.balances[address]??0n;
   const credit=(address:string,amount:bigint)=>{state.balances[address]=balance(address)+amount;};
   const limits=()=>({maxBet:BigInt(state.config?.maxBet??DEFAULT_MAX_BET),maxPool:BigInt(state.config?.maxPool??DEFAULT_MAX_POOL)});
+  // Byte's escrow holds bounties in its USDC token account (tests delete it to pause bounties).
+  if(!state.accounts.has(ata(BYTE_ESCROW)))state.accounts.set(ata(BYTE_ESCROW),{owner:BYTE_TOKEN_PROGRAM});
+  tokenOwners.set(ata(BYTE_ESCROW),BYTE_ESCROW);
 
   const fetchFixture=async(input:string|URL|Request,init?:RequestInit):Promise<Response>=>{
     const url=new URL(input instanceof Request?input.url:String(input));
@@ -232,9 +235,25 @@ export function byteFixture(initial:Partial<ByteFixtureState>={}):{state:ByteFix
     return ()=>{tokenOwners.set(account,owner);if(!state.accounts.has(account))state.accounts.set(account,{owner:BYTE_TOKEN_PROGRAM});};
   };
 
+  // A bounty: Tokenkeg transferChecked of USDC from the owner's token account to an existing token account.
+  const transferChecked=(ix:TransactionInstruction):Effect=>{
+    const data=Buffer.from(ix.data);
+    if(data.length!==10||data[0]!==12)reject('only Tokenkeg transferChecked is allowed');
+    if(ix.keys.length!==4)reject('transferChecked needs 4 accounts');
+    const source=keyAt(ix,0)!,destination=keyAt(ix,2)!,owner=keyAt(ix,3)!,amount=data.readBigUInt64LE(1);
+    if(keyAt(ix,1)!==BYTE_USDC_MINT)reject('wrong mint');
+    if(data[9]!==BYTE_USDC_DECIMALS)reject('wrong decimals');
+    if(source!==ata(owner))reject('source is not the owner token account');
+    if(state.accounts.get(destination)?.owner!==BYTE_TOKEN_PROGRAM)reject('destination token account does not exist');
+    if(!flags(ix,[[false,true],[false,false],[false,true],[true,false]]))reject('owner must sign; missing writable accounts');
+    if(balance(source)<amount)reject('insufficient USDC');
+    return ()=>{tokenOwners.set(source,owner);credit(source,-amount);credit(destination,amount);};
+  };
+
   const effectOf=(ix:TransactionInstruction):Effect=>{
     const program=ix.programId.toBase58();
     if(program===ATA_PROGRAM)return createAta(ix);
+    if(program===BYTE_TOKEN_PROGRAM)return transferChecked(ix);
     if(program!==BYTE_PROGRAM)return reject(`unexpected program ${program}`);
     const discriminator=Buffer.from(ix.data.subarray(0,8));
     if(discriminator.equals(PLACE_BET_TOKEN))return placeBet(ix);

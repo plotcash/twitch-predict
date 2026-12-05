@@ -8,6 +8,8 @@ const discriminator={place_prediction:Buffer.from([79,46,195,197,50,91,88,229]),
 export type PlotSigningPolicy = {program:PublicKey;mint:PublicKey};
 /** Pin program/mint and bind every instruction account and argument to the reviewed request. */
 export function validatePlotTransaction(tx:Transaction, request:PlotRequest, policy:PlotSigningPolicy,options:{managed?:boolean}={}) {
+ // A Byte bounty is never a PLOT instruction.
+ if(request.operation==='add_incentive')throw new Error('Unrecognized PLOT instruction.');
  const owner=new PublicKey(request.wallet), ix=tx.instructions[0];
  if(tx.instructions.length!==1||!ix||!ix.programId.equals(policy.program)||!tx.feePayer||(options.managed?!tx.feePayer.equals(owner):tx.feePayer.equals(owner)))throw new Error('The transaction does not target the configured PLOT program.');
  const pda=(...seeds:Buffer[])=>PublicKey.findProgramAddressSync(seeds,policy.program)[0];

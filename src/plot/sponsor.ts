@@ -3,7 +3,8 @@ import { Keypair, PublicKey, Transaction } from '@solana/web3.js';
 import { Pool, type PoolClient } from 'pg';
 import { requireTransactionSigner, validateWalletTransaction } from '../plot-wallet-validation.js';
 
-export type SponsorOperation = 'place_prediction' | 'claim';
+/** `add_incentive`: a Byte bounty transfer, prepared only as a managed intent; this sponsor never builds it. */
+export type SponsorOperation = 'place_prediction' | 'claim' | 'add_incentive';
 export interface SponsorRequest { userId: string; idempotencyKey: string; wallet: string; operation: SponsorOperation; parameters: unknown }
 export interface PreparedIntent { id: string; transaction: string; lastValidBlockHeight: number; status: string }
 /** Builder and estimator are server-owned. They must validate identity, authorization, chain,
@@ -17,7 +18,7 @@ export interface SponsorDependencies {
   /** Finalized block height from the configured chain, never an optimistic height. */
   finalizedBlockHeight(): Promise<number>;
 }
-export interface SponsorPolicy { programId: PublicKey; maxFee: bigint; maxRent: bigint; maxPerUser: bigint; maxGlobal: bigint; maxNewAccounts: number; maxAccountsPerUser: number; maxAccountsGlobal: number; maxRequestsPerHour: number; discriminators: Record<SponsorOperation, Buffer> }
+export interface SponsorPolicy { programId: PublicKey; maxFee: bigint; maxRent: bigint; maxPerUser: bigint; maxGlobal: bigint; maxNewAccounts: number; maxAccountsPerUser: number; maxAccountsGlobal: number; maxRequestsPerHour: number; discriminators: Record<Exclude<SponsorOperation, 'add_incentive'>, Buffer> }
 
 const hash = (bytes: Buffer | string) => createHash('sha256').update(bytes).digest('hex');
 // Stable, unambiguous JSON for idempotency, excluding prototype tricks and non-JSON values.
@@ -51,7 +52,7 @@ export class PlotSponsor {
     catch (e) { await c.query('ROLLBACK'); throw e; } finally { c.release(); }
   }
   private validateInstruction(tx: Transaction, operation: SponsorOperation): void {
-    const discriminator = this.policy.discriminators[operation];
+    const discriminator = (this.policy.discriminators as Partial<Record<SponsorOperation, Buffer>>)[operation];
     if (!discriminator || discriminator.length !== 8 || tx.instructions.length !== 1 || !tx.instructions[0].programId.equals(this.policy.programId) || !tx.instructions[0].data.subarray(0, 8).equals(discriminator)) throw new Error('Program or instruction not allowed');
   }
   async prepare(request: SponsorRequest): Promise<PreparedIntent> {

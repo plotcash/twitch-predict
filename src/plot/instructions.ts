@@ -9,7 +9,7 @@ export type PlotIdl = { address: string; instructions: IdlInstruction[] };
 export type VettedPlotOperation = {
   /** Managed wallets pay the position rent themselves; the sponsor path keeps a distinct payer. */
   allowOwnerPayer?: boolean;
-  operation: SponsorOperation; owner: PublicKey; payer?: PublicKey; mint: PublicKey; marketIdentity: Uint8Array;
+  operation: Exclude<SponsorOperation, 'add_incentive'>; owner: PublicKey; payer?: PublicKey; mint: PublicKey; marketIdentity: Uint8Array;
   /** The backend must obtain this from authoritative RPC, not from the client. */
   existingPosition: boolean;
   option?: number; amount?: bigint; sequence?: bigint;

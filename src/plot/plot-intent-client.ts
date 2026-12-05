@@ -1,6 +1,6 @@
 import type { PlotAuthenticatedTransport } from './plot-account-client.js';
 import type { PlotStorage } from './storage.js';
-export type PlotOperation = 'place_prediction' | 'claim';
+export type PlotOperation = 'place_prediction' | 'claim' | 'add_incentive';
 export type PlotRequest = { wallet: string; operation: PlotOperation; parameters: { marketIdentity: string; option?: number; amount?: string; sequence?: string } };
 export type IntentStatus = 'prepared' | 'submitted' | 'confirmed' | 'failed' | 'expired_absent';
 export type Prepared = { id: string; transaction: string; lastValidBlockHeight: number; status: IntentStatus };

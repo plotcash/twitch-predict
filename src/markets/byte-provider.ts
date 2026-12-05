@@ -11,6 +11,7 @@ import {ManagedIntents,verifyManagedIntent,type ManagedIntentRecovery,type Manag
 import {usdcBalanceUnits} from '../cloud/plot/onramp.js';
 import type {PlotAccount} from '../plot/plot-account-client.js';
 import {buildBytePlaceBet,bytePlaceBetRequest} from './byte/bet-builder.js';
+import {byteIncentives} from './byte/incentives.js';
 import {byteLifecycle,type ByteAlert} from './byte/lifecycle.js';
 import {BytePartnerClient} from './byte/partner-client.js';
 import {bytePayout} from './byte/payout.js';
@@ -290,6 +291,8 @@ export function createByteUsdcProvider(d:{database:Database;key:string;runtime:B
       const bet=decodePlaceBetToken({programId:intent.program_id,accounts:intent.accounts,data:intent.instruction});
       return {mint:BYTE_USDC_MINT,requiredUnits:bet.amount};
     },
+    // Off unless the operator enables it in API and worker (CA-8).
+    incentives:d.env.PLOT_BYTE_INCENTIVES==='1'?byteIncentives({database,sponsorPool,partner,connection,accounts,analytics,recovery:runtime.managedRecovery,now:d.now}):undefined,
     managedWalletConfig(){throw notFound();},
     paymentBalance:async wallet=>String(await usdcBalanceUnits(connection,wallet)),
     blockhash:()=>connection.getLatestBlockhash('confirmed'),

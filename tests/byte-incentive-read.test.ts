@@ -1,6 +1,10 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
+import {randomUUID} from 'node:crypto';
+import {once} from 'node:events';
+import type {AddressInfo} from 'node:net';
 import {Keypair,type Connection} from '@solana/web3.js';
+import {cloudApp} from '../src/cloud/app.js';
 import type {Database} from '../src/cloud/database.js';
 import {initializeManagedIntents} from '../src/cloud/plot/managed-intents.js';
 import {createByteUsdcProvider,type ByteRuntime} from '../src/markets/byte-provider.js';
@@ -46,6 +50,30 @@ test('PLOT markets read incentives null',sqlOptions,()=>withDatabase(async datab
   const [market]=await readMarkets(database,new MarketProviders(plot));
   assert.equal(market.chainStatus,'open');
   assert.equal(market.incentives,null);
+}));
+
+test('incentive routes on PLOT answer 404 incentives_unavailable',sqlOptions,()=>withDatabase(async(database,accounts)=>{
+  await database.query(`INSERT INTO plot_private.plot_twitch_markets(namespace,broadcaster,prediction,wallet,outcomes,closes_at,timeout_at,provider_id,backed_outcome)
+    VALUES($1,'b1','plot-1','streamer','["0","1"]',now()+interval '1 hour',now()+interval '2 hours','solana-devnet','0')`,[database.namespace]);
+  const h=await harness(database);
+  await h.market('byte-off','o1');
+  const plot=fixtureProvider({config:{...fixtureProvider().config,id:'solana-devnet'}});
+  const server=cloudApp(database,{AUTH_ORIGIN:'https://plot.example',DATABASE_URL:'postgres://unused@localhost/test'},new MarketProviders(plot,[h.provider])).listen(0,'127.0.0.1');
+  await once(server,'listening');
+  try{
+    const root=`http://127.0.0.1:${(server.address() as AddressInfo).port}/api/plot/v1`,{token}=await accounts.walletLogin(Keypair.generate().publicKey.toBase58());
+    const call=async(method:string,path:string)=>{
+      const response=await fetch(root+path,{method,headers:{authorization:`Bearer ${token}`,'content-type':'application/json','idempotency-key':randomUUID()},body:method==='POST'?'{}':undefined});
+      return {status:response.status,body:await response.json() as Record<string,unknown>};
+    };
+    // PLOT, and Byte without PLOT_BYTE_INCENTIVES: no bounties.
+    for(const [method,path] of [['GET','/markets/b1/plot-1/incentive-quote?option=0'],['POST','/providers/solana-devnet/incentive-intents'],
+      ['GET',`/providers/solana-devnet/incentive-intents/${randomUUID()}`],['GET','/markets/b1/byte-off/incentive-quote?option=o1'],['POST','/providers/byte-usdc-devnet/incentive-intents']]){
+      const response=await call(method,path);
+      assert.equal(response.status,404,`${method} ${path}`);
+      assert.deepEqual(response.body,{error:'Bounties are not available for this market.',code:'incentives_unavailable'});
+    }
+  }finally{await new Promise(resolve=>server.close(resolve));}
 }));
 
 test('partner market maps incentiveTotals to outcomes in base units with backers',sqlOptions,()=>withDatabase(async database=>{

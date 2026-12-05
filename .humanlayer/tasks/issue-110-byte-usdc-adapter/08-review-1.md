@@ -1,6 +1,6 @@
 # Review 1 · hallazgos (factory-reviewer, diff f4c798f...HEAD)
 
-Repros en `review-1-repros/` (tests ad hoc del reviewer; no son parte de la suite).
+Repros del reviewer usados para confirmar los hallazgos; se borraron tras los arreglos (commit "Fix Byte payout totals…" y siguientes).
 
 ## Bloqueantes
 1. `src/markets/byte/lifecycle.ts:73-75` — Si `partner.create` devolvió un mercado pero después falla algo que no es `ByteError mismatch` (RPC `getAccountInfo`, `chain.market` que pasa la regex pero no es PublicKey válida, `UPDATE` en base), el error se relanza, `send()` deja `signature=NULL` y a los 120 s hay un segundo `POST` (repro-create: `POSTS 2`). Rompe CA-6/CA-8. Arreglo: una vez que `partner.create` devolvió, ningún error posterior deja la firma vacía; alertar y devolver `ambiguous:<requestId>` (o `rejected:<pm>` si el mercado es inválido). Test que lo cubra.

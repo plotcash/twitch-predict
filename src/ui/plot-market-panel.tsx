@@ -15,6 +15,8 @@ import {Button} from './components/button.js';
 import {BetSheet} from './components/bet-sheet.js';
 import {BetTopUpSheet,type BetTopUpStage} from './components/bet-top-up-sheet.js';
 import {BusyNote,EmptyState,ErrorState,MarketSkeletons} from './components/list-state.js';
+import {IncentiveSheet} from './components/optimistic-incentive.js';
+import type {IncentiveQuote} from '../markets/provider.js';
 import {groupByGame,plotChannelMatches,plotGameMatches,type PlotReadMarket} from '../plot/plot-read-client.js';
 import {formatAssetAmount,plotAsset} from '../markets/amount.js';
 import {useMarketProvider} from './use-market-provider.js';
@@ -26,6 +28,7 @@ import {apiRequest,browserStore,sessionToken} from './lib/session.js';
 
 type ManagedSession={ready:boolean;wallet?:string;client:ManagedWalletClient|null;status?:ManagedWalletState['status'];login?:()=>void;logout?:()=>Promise<void>;/** Card receipt address; without it there is no top-up. */email?:string;/** The provider's card checkout for an on-ramp order. */checkout?:(order:OnrampOrder)=>ReactNode};
 const PREPARE_FAILED='Could not prepare your bet. Nothing was charged.';
+const BOUNTY_FAILED='Your bounty was not added. Nothing was charged; you can try again.';
 const CLOSED_DURING_TOP_UP='This market closed before your USDC arrived. The USDC stays in your wallet.';
 const TOP_UP_POLL_MS=4000,TOP_UP_WAIT_MS=30*60_000;
 /** Asks for the card top-up of a prepared bet. The server computes what is missing and returns one order per bet. */
@@ -89,6 +92,11 @@ export function PlotMarketExperience({wallet,canBet,managed,onAccount,initialQue
  const [placing,setPlacing]=useState<{marketIdentity:string;option:number|null;amount:string}|null>(null);
  /** A bet waiting for its card top-up. Once the USDC arrives it is prepared and validated again before signing. */
  const [topUp,setTopUp]=useState<{marketId:string;optionId:string;amount:string;order:OnrampOrder;stage:BetTopUpStage;since:number}|null>(null);
+ /** The bounty sheet: its market and backable option, and the window Byte quotes for it (null while it loads). */
+ const [bounty,setBounty]=useState<{marketId:string;outcomeId:string;quote:IncentiveQuote|null;quoteError:string|null}|null>(null);
+ /** A bounty being added, and then how its registration went, shown in its card. */
+ const [adding,setAdding]=useState<{marketId:string;amount:string;label:string}|null>(null);
+ const [bountyNote,setBountyNote]=useState<{marketId:string;text:string}|null>(null);
  const working=useRef(false),loaded=useRef(false);
  const setQuery=(value:string)=>{setQueryState(value);onQuery?.(value);};
  // Reads start right away; the same session gains its signer once the wallet is ready.
@@ -213,6 +221,27 @@ export function PlotMarketExperience({wallet,canBet,managed,onAccount,initialQue
   setTopUp(null);
   void run(()=>submitBet(waiting,market,waiting.amount),'bet');
  };
+ const openBounty=(market:PlotReadMarket,outcomeId:string)=>{
+  setBounty({marketId:market.id,outcomeId,quote:null,quoteError:null});setBountyNote(null);
+  void controller.incentiveQuote(market.id,outcomeId).then(quote=>({quote,quoteError:null}),(e:unknown)=>({quote:null,quoteError:e instanceof Error?e.message:'Byte is unavailable. Nothing was charged.'}))
+   .then(found=>setBounty(current=>current?.marketId===market.id&&current.outcomeId===outcomeId?{...current,...found}:current));
+ };
+ // Like a bet, the wallet may ask for a code in its own dialog: the sheet closes first and the card says what is going on.
+ const addBounty=(units:bigint)=>{
+  const choice=bounty,market=choice&&snapshot.markets.find(m=>m.id===choice.marketId);
+  if(!choice||!market||busy)return;
+  const label=market.options.find(o=>o.id===choice.outcomeId)?.label??choice.outcomeId,amount=`${formatAssetAmount(units,assetOf(market))} ${assetOf(market).symbol}`;
+  setBounty(null);
+  void run(async()=>{
+   setAdding({marketId:market.id,amount,label});
+   try{
+    const {registration}=await controller.addIncentive({marketId:market.id,outcomeId:choice.outcomeId,amount:units.toString()});
+    setSnapshot(controller.snapshot());
+    if(registration==='failed')throw new Error(BOUNTY_FAILED);
+    setBountyNote({marketId:market.id,text:registration==='registered'?`Bounty added: ${amount} on ${label}.`:registration==='rejected'?`Byte did not record this bounty. We're getting your ${amount} back; no action needed.`:'Registering your bounty with Byte…'});
+   }finally{setAdding(null);}
+  });
+ };
  const pendingBet=placing??(pending&&snapshot.intent?.request.operation==='place_prediction'?snapshot.intent.request.parameters:null);
  const progress=placing?'Placing':'Confirming';
  const search=query.trim();
@@ -243,8 +272,11 @@ export function PlotMarketExperience({wallet,canBet,managed,onAccount,initialQue
    {(pending||placing)&&!liveMarkets.some(m=>m.marketIdentity===pendingBet?.marketIdentity)&&<BusyNote>{placing?'Placing your bet…':'Confirming your last transaction…'}</BusyNote>}
    {shownGames.map(g=><Fragment key={g.id}>{segmented&&!game&&<h2 className="phone-game-title">{g.name}</h2>}{g.markets.map(m=>{
     const position=accountOf(m)?.positions.find(p=>p.marketId===m.id),marketAsset=assetOf(m);
-    return <PlotMarketCard key={m.id} market={m} asset={marketAsset} enabled={canBet&&!snapshot.readOnly&&!busy&&!pending&&controller.predictionAvailable(m.id)} chosenOutcome={position?.optionId} chosenStake={position?.stake} onChoose={optionId=>{setSelection({marketId:m.id,optionId});track('bet_sheet_opened',marketFact(m.id));controller.warmPrediction(m.id);}}>
+    const enabled=canBet&&!snapshot.readOnly&&!busy&&!pending&&controller.predictionAvailable(m.id);
+    return <PlotMarketCard key={m.id} market={m} asset={marketAsset} enabled={enabled} chosenOutcome={position?.optionId} chosenStake={position?.stake} onChoose={optionId=>{setSelection({marketId:m.id,optionId});track('bet_sheet_opened',marketFact(m.id));controller.warmPrediction(m.id);}} onAddIncentive={enabled&&controller.incentiveAvailable(m.id)?outcomeId=>openBounty(m,outcomeId):undefined}>
      {pendingBet?.marketIdentity===m.marketIdentity&&<BusyNote>{progress} your bet: {formatAssetAmount(pendingBet.amount??'0',marketAsset)} {marketAsset.symbol} on {m.options.find(o=>o.optionIndex===pendingBet.option)?.label??'your option'}…</BusyNote>}
+     {adding?.marketId===m.id&&<BusyNote>Adding your bounty: {adding.amount} on {adding.label}…</BusyNote>}
+     {!adding&&bountyNote?.marketId===m.id&&<p className="phone-feedback phone-bounty-note" role="status">{bountyNote.text}</p>}
     </PlotMarketCard>;
    })}</Fragment>)}
    {!snapshot.marketsLoaded&&!loadError&&<MarketSkeletons/>}
@@ -261,6 +293,12 @@ export function PlotMarketExperience({wallet,canBet,managed,onAccount,initialQue
    // Only a managed wallet with a receipt email tops up by card; Phantom pays from what it has.
    const canTopUp=!!selected.venue&&!!managedClient&&!!managed.email&&!!managed.checkout;
    return <BetSheet key={`${selection.marketId}:${selection.optionId}`} market={selected} optionId={selection.optionId} asset={assetOf(selected)} balance={accountFinalized(account)?BigInt(account.balance):null} stake={BigInt(account?.positions.find(p=>p.marketId===selection.marketId&&p.optionId===selection.optionId)?.stake??'0')} busy={busy} blocked={pending} onClose={()=>setSelection(null)} onConfirm={placeBet} onTopUp={canTopUp?startTopUp:undefined}/>;
+  })()}
+  {bounty&&(()=>{
+   const market=snapshot.markets.find(m=>m.id===bounty.marketId),incentive=market?.incentives?.options.find(o=>o.outcomeId===bounty.outcomeId);
+   if(!market||!incentive)return null;
+   const account=accountOf(market);
+   return <IncentiveSheet key={`${bounty.marketId}:${bounty.outcomeId}`} title={market.title??'Untitled market'} outcomeTitle={market.options.find(o=>o.id===bounty.outcomeId)?.label??bounty.outcomeId} paidBy={market.venue?.by??'Byte'} incentive={incentive} asset={assetOf(market)} balance={accountFinalized(account)?BigInt(account.balance):null} quote={bounty.quote} quoteError={bounty.quoteError} busy={busy} onClose={()=>setBounty(null)} onAdd={addBounty}/>;
   })()}
   {topUp&&(()=>{
    const market=snapshot.markets.find(m=>m.id===topUp.marketId);

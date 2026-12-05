@@ -44,6 +44,29 @@ jobs:
       - if: failure()
         uses: actions/upload-artifact@v4
         with: {name: playwright, path: test-results, retention-days: 7}
+  bombadil:
+    name: Bombadil
+    # Short property-based exploration (docs/bombadil.md); bombadil.yml explores longer every night.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      # Hosted Ubuntu runners restrict the namespaces Chrome's sandbox needs.
+      BOMBADIL_ARGS: --no-sandbox
+      BOMBADIL_TIME_LIMIT: 2m
+    steps:
+      - *checkout
+      - *node
+      - *install
+      - run: echo '127.0.0.1 twitch-predict.localhost' | sudo tee -a /etc/hosts
+      - run: npm run build
+      - name: Explore the signed-in app
+        run: CHROME="$(command -v google-chrome)" BOMBADIL_OUTPUT=bombadil-output/app.trace npm run test:explore
+      - name: Explore the landing
+        if: success() || failure()
+        run: CHROME="$(command -v google-chrome)" BOMBADIL_PATH=/ BOMBADIL_OUTPUT=bombadil-output/landing.trace npm run test:explore
+      - if: failure()
+        uses: actions/upload-artifact@v4
+        with: {name: bombadil-output, path: bombadil-output, retention-days: 7}
   images:
     name: Release images
     runs-on: ubuntu-24.04

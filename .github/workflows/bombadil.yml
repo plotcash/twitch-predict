@@ -1,0 +1,37 @@
+name: Bombadil
+# Explores the app with Bombadil, Antithesis's property-based UI tester (docs/bombadil.md).
+# Nightly and on demand, not on pull requests: each run explores different paths, so a failure is
+# a finding to reproduce with the uploaded trace, not a regression of one change.
+on:
+  schedule:
+    - cron: '17 6 * * *'
+  workflow_dispatch:
+    inputs:
+      time-limit: {description: 'Exploration time (30s, 5m, 1h)', default: '20m'}
+permissions:
+  contents: read
+concurrency:
+  group: bombadil
+  cancel-in-progress: true
+jobs:
+  explore:
+    runs-on: ubuntu-24.04
+    # Longer than the time limit, so Bombadil exits and writes its trace first.
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - uses: actions/setup-node@v4
+        with: {node-version: 24, cache: npm}
+      - run: npm ci --no-audit --no-fund
+      - run: echo '127.0.0.1 twitch-predict.localhost' | sudo tee -a /etc/hosts
+      - run: npm run build
+      - name: Explore
+        env:
+          BOMBADIL_TIME_LIMIT: ${{ inputs.time-limit || '20m' }}
+          # Hosted Ubuntu runners restrict the namespaces Chrome's sandbox needs.
+          BOMBADIL_ARGS: --no-sandbox
+        run: CHROME="$(command -v google-chrome)" npm run test:explore
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with: {name: bombadil-output, path: bombadil-output, retention-days: 14}

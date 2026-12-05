@@ -32,3 +32,7 @@ public/streamer-ui.js
 public/chunks/
 # Local PostgreSQL for scripts/dev-cloud-devnet.mjs.
 .plot-dev-pg/
+
+# Bombadil: per-run session and results (scripts/bombadil.sh).
+bombadil/session.gen.ts
+bombadil-output/

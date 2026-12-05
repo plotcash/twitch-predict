@@ -176,3 +176,81 @@ test('the controller frees the Byte lane when the server refuses the broadcast',
  // The viewer can bet again right away.
  assert.equal((await controller.preparePrediction({marketId:byteMarket.id,optionId:'yes',amount:'500000'})).intent?.stage,'prepared');
 });
+
+test('a Byte bet that landed but failed on-chain ends failed and frees the lane, even after a refused submit',async()=>{
+ const future=new Date(Date.now()+3_600_000).toISOString();
+ const venue={by:'Byte',account:marketAccount,minBet:'100000',maxBet:'5000000',maxPool:'10000000'};
+ const byteMarket={id:'b1:p1',broadcasterId:'b1',predictionId:'p1',marketIdentity:'cd'.repeat(32),title:'Byte market',options:[{id:'yes',label:'Yes',optionIndex:0,stake:'2000000'},{id:'no',label:'No',optionIndex:1,stake:'1000000'}],twitchStatus:'open',winnerId:null,chainStatus:'open',streamerBps:0,treasuryBps:0,streamerFee:null,treasuryFee:null,closesAt:future,timeoutAt:future,providerId:BYTE_PROVIDER_ID,asset:{id:BYTE_USDC_MINT,symbol:'USDC',decimals:6},venue};
+ const plotConfig={id:'solana-devnet',network:'devnet',asset:{id:'plot',symbol:'PLOT',decimals:0},execution:'solana',program:Keypair.generate().publicKey.toBase58(),mint:Keypair.generate().publicKey.toBase58()};
+ const byteAccount={wallet,balance:'20000000',readStatus:'finalized',positions:[{marketId:byteMarket.id,optionId:'yes',optionIndex:0,sequence:'2',stake:'300000',payout:null,claimed:false,chainStatus:'open'}]};
+ const calls:{method:string;path:string;body:unknown}[]=[];
+ const values=new Map<string,string>();
+ // Until the server learns the failure it cannot verify the signature (409); then it answers `failed`.
+ let known=false,ids=0;
+ const fetchImpl=(async(url:string|URL|Request,init?:RequestInit)=>{
+  const {pathname,search}=new URL(String(url)),path=pathname+search,method=init?.method??'GET';
+  const body=typeof init?.body==='string'?JSON.parse(init.body):undefined;
+  calls.push({method,path,body});
+  const json=(value:unknown,status=200)=>new Response(JSON.stringify(value),{status});
+  if(path==='/api/plot/v1/config')return json(plotConfig);
+  if(path==='/api/plot/v1/markets')return json({markets:[byteMarket]});
+  if(path==='/api/plot/v1/account')return json({wallet,balance:'0',readStatus:'finalized',positions:[]});
+  if(path===`/api/plot/v1/account?providerId=${BYTE_PROVIDER_ID}`)return json(byteAccount);
+  if(path==='/api/managed-wallet/blockhash')return json({blockhash,lastValidBlockHeight:100});
+  if(path===BYTE_INTENTS&&method==='POST')return json({id:`intent-${++ids}`,status:'prepared',expiresAt:future,instruction:placeBet()});
+  if(path===`${BYTE_INTENTS}/intent-1/broadcast`)return json({signature:'ok'});
+  if(path===`${BYTE_INTENTS}/intent-1/submit`)return known?json({signature:body.signature,status:'failed'}):json({error:'Operation pending verification or unavailable'},409);
+  if(path===`${BYTE_INTENTS}/intent-1/reconcile`)return json({id:'intent-1',status:known?'failed':'prepared',signature:null,expiresAt:future});
+  return json({error:'not found'},404);
+ }) as typeof fetch;
+ const signer={async connect(){return {publicKey:keypair.publicKey};},async signMessage():Promise<Uint8Array>{throw new Error('unused');},async signTransaction(tx:Transaction){tx.sign(keypair);return tx;}};
+ const controller=new PlotClientController({base:'https://plot.test',stateStore:{getItem:async k=>values.get(k)??null,setItem:async(k,v)=>{values.set(k,v);}},randomId:()=>`key-${ids}`,fetchImpl});
+ await controller.loginWithSession({wallet,token:'ab'.repeat(32),signer});
+ await controller.refresh();
+ await controller.preparePrediction({marketId:byteMarket.id,optionId:'yes',amount:'500000'});
+ await assert.rejects(controller.signAndSubmitIntent());
+ const pending=controller.snapshot().intent;
+ assert.equal(pending?.stage,'submitting');
+ assert.ok(pending?.signature);
+ await assert.rejects(controller.preparePrediction({marketId:byteMarket.id,optionId:'yes',amount:'500000'}),/still being reconciled/);
+
+ known=true;
+ const failed=await controller.reconcileIntent();
+ assert.equal(failed.intent?.stage,'failed');
+ assert.deepEqual(calls.filter(c=>c.path===`${BYTE_INTENTS}/intent-1/submit`).map(c=>c.body),[{signature:pending.signature},{signature:pending.signature}],'the same signature, never another');
+ assert.equal(controller.predictionAvailable(byteMarket.id),true);
+ assert.equal((await controller.preparePrediction({marketId:byteMarket.id,optionId:'yes',amount:'500000'})).intent?.id,'intent-2');
+});
+
+test('a Byte submit that answers failed is reconciled to failed, never to placed',async()=>{
+ const future=new Date(Date.now()+3_600_000).toISOString();
+ const venue={by:'Byte',account:marketAccount,minBet:'100000',maxBet:'5000000',maxPool:'10000000'};
+ const byteMarket={id:'b1:p1',broadcasterId:'b1',predictionId:'p1',marketIdentity:'cd'.repeat(32),title:'Byte market',options:[{id:'yes',label:'Yes',optionIndex:0,stake:'2000000'},{id:'no',label:'No',optionIndex:1,stake:'1000000'}],twitchStatus:'open',winnerId:null,chainStatus:'open',streamerBps:0,treasuryBps:0,streamerFee:null,treasuryFee:null,closesAt:future,timeoutAt:future,providerId:BYTE_PROVIDER_ID,asset:{id:BYTE_USDC_MINT,symbol:'USDC',decimals:6},venue};
+ const plotConfig={id:'solana-devnet',network:'devnet',asset:{id:'plot',symbol:'PLOT',decimals:0},execution:'solana',program:Keypair.generate().publicKey.toBase58(),mint:Keypair.generate().publicKey.toBase58()};
+ const byteAccount={wallet,balance:'20000000',readStatus:'finalized',positions:[{marketId:byteMarket.id,optionId:'yes',optionIndex:0,sequence:'2',stake:'300000',payout:null,claimed:false,chainStatus:'open'}]};
+ const values=new Map<string,string>();
+ const fetchImpl=(async(url:string|URL|Request,init?:RequestInit)=>{
+  const {pathname,search}=new URL(String(url)),path=pathname+search,method=init?.method??'GET';
+  const body=typeof init?.body==='string'?JSON.parse(init.body):undefined;
+  const json=(value:unknown,status=200)=>new Response(JSON.stringify(value),{status});
+  if(path==='/api/plot/v1/config')return json(plotConfig);
+  if(path==='/api/plot/v1/markets')return json({markets:[byteMarket]});
+  if(path==='/api/plot/v1/account')return json({wallet,balance:'0',readStatus:'finalized',positions:[]});
+  if(path===`/api/plot/v1/account?providerId=${BYTE_PROVIDER_ID}`)return json(byteAccount);
+  if(path==='/api/managed-wallet/blockhash')return json({blockhash,lastValidBlockHeight:100});
+  if(path===BYTE_INTENTS&&method==='POST')return json({id:'intent-1',status:'prepared',expiresAt:future,instruction:placeBet()});
+  if(path===`${BYTE_INTENTS}/intent-1/broadcast`)return json({signature:'ok'});
+  if(path===`${BYTE_INTENTS}/intent-1/submit`)return json({signature:body.signature,status:'failed'});
+  if(path===`${BYTE_INTENTS}/intent-1/reconcile`)return json({id:'intent-1',status:'failed',signature:body?.signature??null,expiresAt:future});
+  return json({error:'not found'},404);
+ }) as typeof fetch;
+ const signer={async connect(){return {publicKey:keypair.publicKey};},async signMessage():Promise<Uint8Array>{throw new Error('unused');},async signTransaction(tx:Transaction){tx.sign(keypair);return tx;}};
+ const controller=new PlotClientController({base:'https://plot.test',stateStore:{getItem:async k=>values.get(k)??null,setItem:async(k,v)=>{values.set(k,v);}},randomId:()=>'key-1',fetchImpl});
+ await controller.loginWithSession({wallet,token:'ab'.repeat(32),signer});
+ await controller.refresh();
+ await controller.preparePrediction({marketId:byteMarket.id,optionId:'yes',amount:'500000'});
+ // Still pending, so the market panel keeps reconciling and then shows "Your last bet was not placed…".
+ assert.notEqual((await controller.signAndSubmitIntent()).intent?.stage,'confirmed');
+ assert.equal((await controller.reconcileIntent()).intent?.stage,'failed');
+ assert.equal(controller.predictionAvailable(byteMarket.id),true);
+});

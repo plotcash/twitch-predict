@@ -21,10 +21,10 @@ function runtime(database:Database,connection:unknown,genesis=DEVNET_GENESIS):By
     rentFunding:{payer:Keypair.generate(),policy:{maxRent:0n,maxPerUser:0n,maxGlobal:0n,maxAccountsPerUser:0,maxAccountsGlobal:0}}};
 }
 
-async function harness(database:Database,initial:Setup={},o:{analytics?:Analytics;fetch?:typeof fetch;wrapFetch?:(inner:typeof fetch)=>typeof fetch}={}){
+async function harness(database:Database,initial:Setup={},o:{analytics?:Analytics;fetch?:typeof fetch;wrapFetch?:(inner:typeof fetch)=>typeof fetch;wrapConnection?:(inner:ReturnType<typeof byteFixture>['connection'])=>unknown}={}){
   await initializeManagedIntents(database.pool);
   const fixture=byteFixture(initial),clock={now:Date.now()};
-  const provider=createByteUsdcProvider({database,key:fixture.key,runtime:runtime(database,fixture.connection),env:{},fetch:o.fetch??o.wrapFetch?.(fixture.fetch)??fixture.fetch,now:()=>clock.now,analytics:o.analytics});
+  const provider=createByteUsdcProvider({database,key:fixture.key,runtime:runtime(database,o.wrapConnection?.(fixture.connection)??fixture.connection),env:{},fetch:o.fetch??o.wrapFetch?.(fixture.fetch)??fixture.fetch,now:()=>clock.now,analytics:o.analytics});
   const later=()=>{clock.now+=4_000;}; // past the 3 s market cache
   /** Registers a Byte market in Plot and creates it on Byte through the provider lifecycle. */
   const market=async(prediction:string)=>{
@@ -215,7 +215,47 @@ test('account reads Byte only for markets with bets, caches their accounts and i
   failing.add(old.id);h.later();reads.clear();
   const account=await h.provider.account(wallet,markets);
   assert.deepEqual(account.positions.map(p=>[p.marketId,p.stake]),[['b1:live','500000']],'a failing market does not take the account down');
+  assert.equal(account.readStatus,'confirming','the bets of the failing market are not reported as gone');
   assert.equal(reads.get(idle.id),undefined,'the market account is cached');
+}));
+
+test('account reads only markets open when the wallet bet, and retries a failing one after a short pause',sqlOptions,()=>withDatabase(async database=>{
+  const reads=new Map<string,number>(),failing=new Set<string>();
+  const h=await harness(database,{},{wrapFetch:inner=>(async(input:string|URL|Request,init?:RequestInit)=>{
+    const pm=/^\/api\/partner\/markets\/([^/]+)$/.exec(new URL(String(input)).pathname)?.[1];
+    if(pm&&(init?.method??'GET')==='GET'){
+      reads.set(pm,(reads.get(pm)??0)+1);
+      if(failing.has(pm))return new Response('{"error":"down"}',{status:503});
+    }
+    return inner(input,init);
+  }) as typeof fetch});
+  // Markets that closed before this wallet ever bet cannot hold its bets: however many there are, Byte is not asked about them.
+  for(let i=0;i<20;i++)await database.query(`INSERT INTO plot_private.plot_twitch_markets(namespace,broadcaster,prediction,wallet,outcomes,closes_at,timeout_at,provider_id,provider_market_id,created_at)
+    VALUES($1,'b1',$2,'streamer','["o1","o2"]',now()-interval '1 day',now()-interval '23 hours','byte-usdc-devnet',$3,now()-interval '2 days')`,[database.namespace,`past${i}`,`pm_past${i}`]);
+  const live=await h.market('live');
+  const bettor=Keypair.generate(),wallet=bettor.publicKey.toBase58();
+  await h.bet(bettor,live.chain.market,1,500_000n,0n);
+  const markets=(await database.query<{broadcaster:string;prediction:string}>('SELECT broadcaster,prediction FROM plot_private.plot_twitch_markets WHERE namespace=$1',[database.namespace])).rows;
+  h.later();reads.clear();
+  const first=await h.provider.account(wallet,markets);
+  assert.deepEqual(first.positions.map(p=>p.marketId),['b1:live']);
+  assert.equal(first.readStatus,'finalized');
+  assert.deepEqual([...reads.keys()],[live.id],'only the market the bet could be in');
+
+  failing.add(live.id);h.later();reads.clear();
+  const down=await h.provider.account(wallet,markets);
+  assert.deepEqual(down.positions,[]);
+  assert.equal(down.readStatus,'confirming','a bet Byte could not read is not reported as gone');
+  assert.equal(reads.get(live.id),1);
+  h.later();
+  assert.equal((await h.provider.account(wallet,markets)).readStatus,'confirming');
+  assert.equal(reads.get(live.id),1,'a failure is not asked again right away');
+
+  failing.delete(live.id);h.clock.now+=30_000;
+  const back=await h.provider.account(wallet,markets);
+  assert.equal(reads.get(live.id),2,'asked again after the pause');
+  assert.equal(back.readStatus,'finalized');
+  assert.deepEqual(back.positions.map(p=>[p.marketId,p.stake]),[['b1:live','500000']]);
 }));
 
 test('readMarkets lists a market of an unregistered provider without chain data',sqlOptions,()=>withDatabase(async database=>{
@@ -258,4 +298,21 @@ test('the provider lifecycle alerts the operator without the key and reports an 
   assert.deepEqual(logged.map(line=>JSON.parse(line)),[{event:'byte_create_ambiguous',broadcaster:'b1',prediction:'lost'}]);
   assert.ok(!logged.join('').includes(h.fixture.key));
   assert.deepEqual(facts,[{event:'market_create_ambiguous',properties:{market_id:'b1:lost'}}]);
+}));
+
+test('an ambiguous create after Byte answered logs its pm for the operator',sqlOptions,()=>withDatabase(async database=>{
+  // Byte created the market, then the RPC check failed: only the operator can link it, with byte-ambiguous.ts associate.
+  const h=await harness(database,{},{wrapConnection:inner=>({...inner,getAccountInfo:async()=>{throw new Error('fetch failed');}})});
+  const logged:string[]=[],original=console.error;
+  console.error=(...args:unknown[])=>{logged.push(args.map(String).join(' '));};
+  try{
+    const close=new Date(h.clock.now+600_000);
+    await database.query(`INSERT INTO plot_private.plot_twitch_markets(namespace,broadcaster,prediction,wallet,outcomes,closes_at,timeout_at,title,outcome_labels,provider_id)
+      VALUES($1,'b1','unverified','streamer-wallet','["o1","o2"]',$2,$3,'Who wins?','{"o1":"Win","o2":"Lose"}'::jsonb,'byte-usdc-devnet')`,[database.namespace,close,new Date(close.getTime()+3_600_000)]);
+    assert.match(await h.provider.lifecycle.create!({broadcaster:'b1',prediction:'unverified',outcomes:['o1','o2'],close:Math.floor(close.getTime()/1000),timeout:0,wallet:'streamer-wallet'}),/^ambiguous:/);
+  }finally{console.error=original;}
+  const pm=h.fixture.state.markets[0].id;
+  assert.match(pm,/^pm_/);
+  assert.deepEqual(logged.map(line=>JSON.parse(line)),[{event:'byte_create_ambiguous',broadcaster:'b1',prediction:'unverified',pm}]);
+  assert.ok(!logged.join('').includes(h.fixture.key));
 }));

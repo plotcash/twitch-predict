@@ -25,7 +25,7 @@ function placeBet(overrides:Partial<{market:string;option:number;amount:bigint;n
  return managed({programId:ix.programId.toBase58(),accounts:ix.keys.map(k=>({pubkey:k.pubkey.toBase58(),isSigner:k.isSigner,isWritable:k.isWritable})),data:Buffer.from(ix.data).toString('base64')});
 }
 
-function setup(options:{markets:unknown[];instruction?:ManagedInstruction}){
+function setup(options:{markets:unknown[];instruction?:ManagedInstruction;byteAccount?:unknown}){
  const calls:{method:string;path:string;body:unknown}[]=[];
  const values=new Map<string,string>();
  const fetchImpl=(async(url:string|URL|Request,init?:RequestInit)=>{
@@ -36,7 +36,7 @@ function setup(options:{markets:unknown[];instruction?:ManagedInstruction}){
   if(path==='/api/plot/v1/config')return json(plotConfig);
   if(path==='/api/plot/v1/markets')return json({markets:options.markets});
   if(path==='/api/plot/v1/account')return json(plotAccount);
-  if(path===`/api/plot/v1/account?providerId=${BYTE_PROVIDER_ID}`)return json(byteAccount);
+  if(path===`/api/plot/v1/account?providerId=${BYTE_PROVIDER_ID}`)return json(options.byteAccount??byteAccount);
   if(path===BYTE_INTENTS&&method==='POST')return json({id:'intent-1',status:'prepared',expiresAt:future,instruction:options.instruction??placeBet()});
   if(path===`${BYTE_INTENTS}/intent-1/submit`)return json({status:'confirmed'});
   return json({error:'not found'},404);
@@ -117,6 +117,18 @@ test('a Phantom session without a signer reads the Byte lane but cannot bet',asy
  const snapshot=await controller.refresh();
  assert.equal(snapshot.readOnly,true);
  assert.deepEqual(snapshot.accounts[BYTE_PROVIDER_ID],byteAccount);
+ assert.equal(controller.predictionAvailable(byteMarket.id),false);
+ await assert.rejects(()=>controller.preparePrediction({marketId:byteMarket.id,optionId:'yes',amount:'500000'}),/Market not confirmed yet/);
+ assert.deepEqual(posts(calls),[]);
+});
+
+test('a Byte account read that missed a market blocks Byte bets instead of starting over at nonce 0',async()=>{
+ // The server could not read the market that holds the bet: no position, and the read is not final.
+ const incomplete={...byteAccount,readStatus:'confirming',positions:[]};
+ const {calls,client,controller}=setup({markets:[byteMarket],byteAccount:incomplete});
+ await controller.loginWithSession({wallet,token,client});
+ const snapshot=await controller.refresh();
+ assert.deepEqual(snapshot.accounts[BYTE_PROVIDER_ID],incomplete);
  assert.equal(controller.predictionAvailable(byteMarket.id),false);
  await assert.rejects(()=>controller.preparePrediction({marketId:byteMarket.id,optionId:'yes',amount:'500000'}),/Market not confirmed yet/);
  assert.deepEqual(posts(calls),[]);

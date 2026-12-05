@@ -332,6 +332,48 @@ test('an unsigned bet that can no longer land becomes failed on submit or reconc
   }finally{await h.close();}
 }));
 
+test('a signed bet that lands but fails on-chain becomes failed and frees the next bet at the same nonce',sqlOptions,()=>withDatabase(async(database,accounts)=>{
+  const h=await harness(database,accounts);
+  try{
+    const {identity}=await h.market('failedonchain');
+    const who=await h.bettor();
+    const intent=await h.prepared(who,identity,{amount:'1000000'});
+    const tx=await h.signed(who,[toInstruction(intent.instruction)]);
+    const relayed=await h.call('POST',`${BYTE}/${intent.id}/broadcast`,who.token,{transaction:tx.serialize().toString('base64')});
+    assert.equal(relayed.status,200,JSON.stringify(relayed.body));
+    const signature=relayed.body.signature as string;
+    // Preflight passed, then the pool filled before it ran (6016): it landed with an error and charged nothing.
+    (h.fixture.state.transactions.get(signature) as {meta:{err:unknown}}).meta.err={InstructionError:[0,{Custom:6016}]};
+    h.fixture.state.accounts.delete(intent.instruction.accounts[4].pubkey);
+    const reconcile=(target:Intent)=>h.call('POST',`${BYTE}/${target.id}/reconcile`,who.token);
+
+    // Another intent cannot claim that failed transaction: it carries a different instruction.
+    const other=await h.prepared(who,identity,{amount:'2000000'});
+    assert.equal((await h.submit(who,other,signature)).status,409);
+    assert.equal(await h.status(who,other),'prepared');
+
+    const submitted=await h.submit(who,intent,signature);
+    assert.equal(submitted.status,200,JSON.stringify(submitted.body));
+    assert.deepEqual(submitted.body,{signature,status:'failed'});
+    assert.equal(await h.status(who,intent),'failed');
+    assert.equal((await reconcile(intent)).body.status,'failed');
+    assert.equal((await h.submit(who,intent,signature)).body.status,'failed','asking again keeps the answer');
+    assert.equal((await h.submit(who,intent,fakeSignature())).status,409,'another signature never replaces it');
+    // A failed bet is no position and does not move the nonce.
+    assert.deepEqual((await h.call('GET','/account?providerId=byte-usdc-devnet',who.token)).body.positions,[]);
+
+    // The next bet reuses nonce 0. Unsigned and past its blockhash, the failed transaction on its bet account is no proof it landed.
+    const unsigned=await h.prepared(who,identity,{amount:'1000000',sequence:'0'});
+    await database.pool.query(`UPDATE plot_managed_intents SET expires_at=now()-interval '4 minutes' WHERE id=$1`,[unsigned.id]);
+    assert.equal((await reconcile(unsigned)).body.status,'failed');
+
+    const retry=await h.prepared(who,identity,{amount:'1500000',sequence:'0'});
+    const landed=await h.submit(who,retry,await h.land(who,retry));
+    assert.equal(landed.status,200,JSON.stringify(landed.body));
+    assert.equal(await h.status(who,retry),'confirmed');
+  }finally{await h.close();}
+}));
+
 test('PLOT managed-intent routes still go to PLOT',sqlOptions,()=>withDatabase(async(database,accounts)=>{
   const h=await harness(database,accounts);
   try{

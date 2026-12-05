@@ -27,6 +27,7 @@ const statusText:Record<string,string>={
  changed:'La configuración cambió. Volvé a intentar.',
  disabled:'Primero guardá las cuentas vinculadas.',
  operator_wallet_unavailable:'Falta configurar la wallet de Plot para publicar mercados.',
+ upstream_unavailable:'Twitch u OP.GG no responden. Reintentá en un minuto.',
  twitch_channel_changed:'El nombre del canal ahora pertenece a otra cuenta de Twitch.',
 };
 const liveStatusText:Record<Verification['accounts'][number]['state'],string>={

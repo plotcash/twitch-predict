@@ -45,6 +45,27 @@ export function lolMarketWallet(env:NodeJS.ProcessEnv){
  return wallet.toBase58();
 }
 
+const LOG_DEDUPE_MS=30*60_000;
+const MAX_LOG_MESSAGE=300;
+export function sanitizeErrorMessage(message:string){
+ return message
+  .replace(/(?<![A-Za-z0-9])([a-z][a-z0-9+.-]*:\/\/)[^\s/@]*@/gi,'$1[redacted]@')
+  .replace(/(https?:\/\/[^\s?#]+)\?[^\s]*/gi,'$1?[redacted]')
+  .replace(/(?<![A-Za-z0-9])(Bearer|Basic)\s+[^\s,;]+/gi,'$1 [redacted]')
+  .replace(/(?<![A-Za-z0-9])([\w-]*(?:authorization|api[_-]?key|token|key|secret|password))(["']?\s*[=:]\s*)(?:(?:Bearer|Basic)\s+)?["']?[^\s,;&"']+/gi,'$1$2[redacted]')
+  .replace(/[A-Za-z0-9+/_-]{32,}={0,2}/g,'[redacted]')
+  .slice(0,MAX_LOG_MESSAGE);
+}
+export function describeError(error:unknown){
+ const generic=(name:string)=>!name||name==='Error'||name===name.toLowerCase();
+ const type=error instanceof Error?(generic(error.name)?error.constructor?.name||error.name:error.name):typeof error;
+ const code=(error as {code?:unknown}|null)?.code;
+ return {errorType:type||'Error',...typeof code==='string'&&/^[\w.-]{1,20}$/.test(code)?{code}:{},
+  message:sanitizeErrorMessage(error instanceof Error?error.message:String(error))};
+}
+
+const upstreamUnavailable=(source:'twitch'|'opgg',error:unknown)=>({status:'upstream_unavailable' as const,source,cause:describeError(error)});
+
 const instructions='Betting applies to the next ranked game that starts after this market closes';
 
 export function rankedTemplates(name:string,matches:readonly LolMatch[]){
@@ -204,12 +225,17 @@ export class LolCreation {
   const subscription=await this.config(channel);
   if(!subscription||automatic&&!subscription.settings.autoOpen)return {status:'disabled'};
   const {settings,last_opened_at:lastOpened,last_closes_at:lastClose}=subscription;
-  const stream=await this.sources.stream.info(channel);
+  let stream:TwitchStreamInfo;
+  try{stream=await this.sources.stream.info(channel);}
+  catch(error){return upstreamUnavailable('twitch',error);}
   if(!stream.live||stream.gameId!==LOL_TWITCH_GAME_ID)return {status:'not_streaming_lol'};
   const profile=twitchProfile(channel,stream);
   if(subscription.twitch_id&&subscription.twitch_id!==profile.id)return {status:'twitch_channel_changed'};
   const accounts=settings.accounts.map(account=>({...account,player:parseRiotId(account.riotId)}));
-  const live=await Promise.all(accounts.map(account=>this.sources.live.status(account.player,account.region)));
+  const liveResults=await Promise.allSettled(accounts.map(account=>this.sources.live.status(account.player,account.region)));
+  const live=liveResults.flatMap(result=>result.status==='fulfilled'?[result.value]:[]);
+  const liveFailure=liveResults.find((result):result is PromiseRejectedResult=>result.status==='rejected');
+  if(liveFailure)return upstreamUnavailable('opgg',liveFailure.reason);
   if(live.some(status=>status.inGame||!fresh(status.fetchedAt)))return {status:'match_in_progress_or_unknown'};
   const history=await Promise.allSettled(accounts.map(account=>this.sources.history.recentMatches(account.player,account.region,20)));
   const matches=history.flatMap(result=>result.status==='fulfilled'?result.value:[]);
@@ -252,12 +278,29 @@ export class LolCreation {
   return result;
  }
 
+ private readonly logged=new Map<string,{key:string;at:number}>();
+ private logOnce(channel:string,key:string,write:()=>void){
+  const previous=this.logged.get(channel),now=Date.now();
+  if(previous?.key===key&&now-previous.at<LOG_DEDUPE_MS)return;
+  this.logged.set(channel,{key,at:now});
+  write();
+ }
+
  async tick(canRun:()=>Promise<boolean>){
   const {rows}=await this.database.query<{channel:string}>("SELECT channel FROM plot_private.lol_market_creation WHERE namespace=$1 AND settings->>'autoOpen'='true' AND channel NOT LIKE 'disconnected:%'",[this.database.namespace]);
   for(const {channel} of rows){
    if(!await canRun())return;
-   try{await this.create(channel,true,canRun);}
-   catch{console.error('LoL market creation unavailable for a configured streamer');}
+   try{
+    const result=await this.create(channel,true,canRun);
+    if(result.status==='upstream_unavailable'&&'source' in result){
+     const {source,cause}=result;
+     this.logOnce(channel,`${result.status}:${source}`,()=>console.warn(JSON.stringify({event:'lol_market_creation_upstream_unavailable',channel,source,...cause})));
+    }
+    else this.logged.delete(channel);
+   }catch(error){
+    const cause=describeError(error);
+    this.logOnce(channel,`${cause.errorType}:${cause.message}`,()=>console.error(JSON.stringify({event:'lol_market_creation_failed',channel,...cause})));
+   }
   }
  }
 }

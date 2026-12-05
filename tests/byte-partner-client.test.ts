@@ -116,7 +116,7 @@ test('config is cached for 60 seconds and pinned to the devnet USDC program',asy
   const {calls,fetch}=stub(json(config()));
   const client=new BytePartnerClient({key:KEY,fetch,now:()=>now});
   const first=await client.config();
-  assert.deepEqual(first,{programId:PROGRAM,cluster:'devnet',usdc:{mint:MINT,decimals:6,tokenProgram:TOKEN},maxBet:25_000_000n,maxPool:500_000_000n});
+  assert.deepEqual(first,{programId:PROGRAM,cluster:'devnet',usdc:{mint:MINT,decimals:6,tokenProgram:TOKEN},maxBet:25_000_000n,maxPool:500_000_000n,escrow:null});
   assert.equal(calls[0].url,'https://app.bytearena.fun/api/bets/open');
   assert.equal(header(calls[0],'authorization'),null);
   now+=59_999;
@@ -219,4 +219,67 @@ test('chainSync is best effort, unauthenticated and never throws',async()=>{
     stub(new Response('<html>',{status:200})).fetch,
   ];
   for(const failing of failures)await assert.doesNotReject(new BytePartnerClient({key:KEY,fetch:failing}).chainSync('pm_abc123','wallet'));
+});
+
+const ESCROW='BUKuDvwaLNjBSe9QhXEYvedBz9NBucvkFVwQ2GJX7cQQ';
+const quote=(overrides:Record<string,unknown>={})=>({open:true,min:'1000000',room:25_000_000,max:'50000000',deadline:1_800_000,reason:`ok ${SECRET_BODY}`,...overrides});
+
+test('config reads the Byte escrow when present',async()=>{
+  assert.equal((await new BytePartnerClient({key:KEY,fetch:stub(json(config({escrow:ESCROW}))).fetch}).config()).escrow,ESCROW);
+  assert.equal((await new BytePartnerClient({key:KEY,fetch:stub(json(config())).fetch}).config()).escrow,null);
+  await rejectsWith(new BytePartnerClient({key:KEY,fetch:stub(json(config({escrow:'not an address'}))).fetch}).config(),'mismatch',503);
+});
+
+test('incentiveQuote reads base units, unauthenticated and never cached',async()=>{
+  // The clock never moves: every read still goes to Byte.
+  const {calls,fetch}=stub(json(quote()),json(quote({open:false,max:null,deadline:0})),json(quote({max:undefined})));
+  const client=new BytePartnerClient({key:KEY,fetch,now:()=>0});
+  assert.deepEqual(await client.incentiveQuote('pm_abc123',1),{open:true,min:1_000_000n,room:25_000_000n,max:50_000_000n,deadline:1_800_000});
+  assert.equal(calls[0].url,'https://app.bytearena.fun/api/predictions/pm_abc123/incentive-quote?option=1&bet=0');
+  assert.equal(calls[0].init.method,'GET');
+  assert.equal(header(calls[0],'authorization'),null);
+  assert.deepEqual(await client.incentiveQuote('pm_abc123',1),{open:false,min:1_000_000n,room:25_000_000n,max:null,deadline:0});
+  assert.equal((await client.incentiveQuote('pm_abc123',0)).max,null);
+  assert.equal(calls.length,3);
+});
+
+test('incentiveQuote: unreadable is ambiguous, 4xx rejected, 5xx and timeout ambiguous',async()=>{
+  for(const body of [quote({min:'1.5'}),quote({open:'yes'}),quote({deadline:-1}),{error:SECRET_BODY}])
+    await rejectsWith(new BytePartnerClient({key:KEY,fetch:stub(json(body)).fetch}).incentiveQuote('pm_abc123',0),'ambiguous',null);
+  await rejectsWith(new BytePartnerClient({key:KEY,fetch:stub(json({error:SECRET_BODY},404)).fetch}).incentiveQuote('pm_abc123',0),'rejected',404);
+  await rejectsWith(new BytePartnerClient({key:KEY,fetch:stub(new Response(SECRET_BODY,{status:503})).fetch}).incentiveQuote('pm_abc123',0),'ambiguous',503);
+  const offline=(async()=>{throw new TypeError(`fetch failed ${SECRET_BODY}`);}) as typeof fetch;
+  await rejectsWith(new BytePartnerClient({key:KEY,fetch:offline}).incentiveQuote('pm_abc123',0),'ambiguous',null);
+});
+
+test('addIncentive posts the option and signature with the partner key and idempotency key',async()=>{
+  const {calls,fetch}=stub(json({market:market()}));
+  const client=new BytePartnerClient({key:KEY,fetch});
+  await client.addIncentive('pm_abc123',{option:1,tx:'5igSignature'},{idempotencyKey:'intent-1'});
+  assert.equal(calls.length,1);
+  assert.equal(calls[0].url,'https://app.bytearena.fun/api/partner/markets/pm_abc123/incentives');
+  assert.equal(calls[0].init.method,'POST');
+  assert.equal(header(calls[0],'authorization'),`Bearer ${KEY}`);
+  assert.equal(header(calls[0],'idempotency-key'),'intent-1');
+  assert.deepEqual(JSON.parse(String(calls[0].init.body)),{option:1,tx:'5igSignature'});
+});
+
+test('addIncentive: 4xx rejected, 5xx and timeout ambiguous, never relaying the body',async()=>{
+  const add=(fetch:typeof globalThis.fetch,timeoutMs?:number)=>new BytePartnerClient({key:KEY,fetch,timeoutMs}).addIncentive('pm_abc123',{option:0,tx:'sig'},{idempotencyKey:'intent-1'});
+  for(const status of [400,401,404,409])await rejectsWith(add(stub(json({error:`${SECRET_BODY} ${KEY}`},status)).fetch),'rejected',status);
+  for(const status of [500,502,503])await rejectsWith(add(stub(new Response(`${SECRET_BODY} ${KEY}`,{status})).fetch),'ambiguous',status);
+  const hanging=(async(_input:string|URL|Request,init:RequestInit={})=>new Promise<Response>((_resolve,reject)=>{
+    const alive=setTimeout(()=>reject(new Error('timeout never fired')),5_000);
+    init.signal?.addEventListener('abort',()=>{clearTimeout(alive);reject(init.signal?.reason);});
+  })) as typeof fetch;
+  await rejectsWith(add(hanging,10),'ambiguous',null);
+});
+
+test('a market with incentives is read again after adding one',async()=>{
+  const {calls,fetch}=stub(json({market:market({incentiveTotals:[0,0]})}),json({market:market()}),json({market:market({incentiveTotals:[0,1_000_000]})}));
+  const client=new BytePartnerClient({key:KEY,fetch,now:()=>0});
+  assert.deepEqual((await client.market('pm_abc123')).incentives?.totals,[0n,0n]);
+  await client.addIncentive('pm_abc123',{option:1,tx:'sig'},{idempotencyKey:'intent-1'});
+  assert.deepEqual((await client.market('pm_abc123')).incentives?.totals,[0n,1_000_000n]);
+  assert.equal(calls.length,3);
 });

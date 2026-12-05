@@ -6,8 +6,12 @@ export class ByteError extends Error {
 }
 
 export type ByteMarket={id:string;title:string;options:string[];currency:string;status:'open'|'resolved'|'invalid';openMs:number;closeMs:number;
-  chain:{market:string;settled:boolean};pools:bigint[];total:bigint;winner:number|null;weightNow:bigint|null};
-export type ByteConfig={programId:string;cluster:'devnet';usdc:{mint:string;decimals:number;tokenProgram:string};maxBet:bigint;maxPool:bigint};
+  chain:{market:string;settled:boolean};pools:bigint[];total:bigint;winner:number|null;weightNow:bigint|null;incentives:ByteIncentives|null};
+export type ByteConfig={programId:string;cluster:'devnet';usdc:{mint:string;decimals:number;tokenProgram:string};maxBet:bigint;maxPool:bigint;escrow:string|null};
+/** Bounty per option in base units; backers per option when Byte's list can be read. */
+export type ByteIncentives={totals:bigint[];backers:number[]|null};
+/** Byte's window for a bounty on one option, in base units; `deadline` in ms. */
+export type ByteIncentiveQuote={open:boolean;min:bigint;room:bigint;max:bigint|null;deadline:number};
 
 const DEFAULT_BASE='https://app.bytearena.fun';
 const CONFIG_TTL_MS=60_000;
@@ -36,9 +40,12 @@ const marketSchema=z.object({
   winner:z.number().int().min(0).max(5).nullable(),weightNow:amount.nullable().optional(),
 }).refine(market=>market.pools.length===market.options.length&&(market.winner===null||market.winner<market.options.length));
 const configSchema=z.object({sol:z.object({
-  programId:z.string(),cluster:z.string(),usdcMaxBet:amount,usdcMaxPool:amount,
+  programId:z.string(),cluster:z.string(),usdcMaxBet:amount,usdcMaxPool:amount,escrow:address.optional(),
   usdc:z.object({mint:z.string(),decimals:z.number().int(),tokenProgram:z.string()}),
 })});
+
+const quoteSchema=z.object({open:z.boolean(),min:amount,room:amount,max:amount.nullable().optional(),deadline:z.number().int().nonnegative()});
+const backerSchema=z.array(z.object({option:z.number().int().min(0).max(5)}));
 
 export class BytePartnerClient {
   private readonly key:string;
@@ -67,10 +74,10 @@ export class BytePartnerClient {
     const paused=()=>new ByteError('mismatch',503,PAUSED);
     const parsed=configSchema.safeParse(await this.request('/api/bets/open',{authenticated:false,unreadable:paused}));
     if(!parsed.success)throw paused();
-    const {programId,cluster,usdc,usdcMaxBet,usdcMaxPool}=parsed.data.sol;
+    const {programId,cluster,usdc,usdcMaxBet,usdcMaxPool,escrow}=parsed.data.sol;
     if(programId!==BYTE_PROGRAM||cluster!=='devnet'||usdc.mint!==BYTE_USDC_MINT||usdc.tokenProgram!==BYTE_TOKEN_PROGRAM||usdc.decimals!==BYTE_USDC_DECIMALS)
       throw paused();
-    const config:ByteConfig={programId,cluster,usdc:{mint:usdc.mint,decimals:usdc.decimals,tokenProgram:usdc.tokenProgram},maxBet:usdcMaxBet,maxPool:usdcMaxPool};
+    const config:ByteConfig={programId,cluster,usdc:{mint:usdc.mint,decimals:usdc.decimals,tokenProgram:usdc.tokenProgram},maxBet:usdcMaxBet,maxPool:usdcMaxPool,escrow:escrow??null};
     this.cachedConfig={at:this.now(),config};
     return config;
   }
@@ -98,6 +105,20 @@ export class BytePartnerClient {
     await this.request(`/api/partner/markets/${encodeURIComponent(id)}/invalidate`,{body:{reason}});
   }
 
+  /** Byte's current window for a bounty on one option. Never cached: it moves with every bet. */
+  async incentiveQuote(pm:string,option:number):Promise<ByteIncentiveQuote>{
+    const parsed=quoteSchema.safeParse(await this.request(`/api/predictions/${encodeURIComponent(pm)}/incentive-quote?option=${option}&bet=0`,{authenticated:false}));
+    if(!parsed.success)throw new ByteError('ambiguous',null,UNVERIFIABLE);
+    const {open,min,room,max,deadline}=parsed.data;
+    return {open,min,room,max:max??null,deadline};
+  }
+
+  /** Registers a bounty transfer already confirmed on-chain. Byte dedupes by the idempotency key and the signature. */
+  async addIncentive(pm:string,body:{option:number;tx:string},o:{idempotencyKey:string}):Promise<void>{
+    this.markets.delete(pm);
+    await this.request(`/api/partner/markets/${encodeURIComponent(pm)}/incentives`,{body:{option:body.option,tx:body.tx},headers:{'idempotency-key':o.idempotencyKey}});
+  }
+
   async chainSync(id:string,wallet:string):Promise<void>{
     try{await this.request(`/api/predictions/${encodeURIComponent(id)}/chain-sync?wallet=${encodeURIComponent(wallet)}`,{body:{},authenticated:false});}
     catch{/* Best effort: Byte also indexes the transaction on its own. */}
@@ -107,7 +128,18 @@ export class BytePartnerClient {
     const parsed=z.object({market:marketSchema}).safeParse(data);
     if(!parsed.success)throw new ByteError('ambiguous',null,UNVERIFIABLE);
     const {weightNow,...market}=parsed.data.market;
-    return {...market,weightNow:weightNow??null};
+    return {...market,weightNow:weightNow??null,incentives:this.parseIncentives(data,market.options.length)};
+  }
+
+  /** Read apart from the market: a missing or broken bounty never stops bets. */
+  private parseIncentives(data:unknown,options:number):ByteIncentives|null{
+    const raw=(data as {market:{incentiveTotals?:unknown;incentives?:unknown}}).market;
+    const totals=z.array(amount).length(options).safeParse(raw.incentiveTotals);
+    if(!totals.success)return null;
+    const list=backerSchema.safeParse(raw.incentives);
+    const backers=list.success&&list.data.every(entry=>entry.option<options)
+      ?totals.data.map((_,option)=>list.data.filter(entry=>entry.option===option).length):null;
+    return {totals:totals.data,backers};
   }
 
   private async request(path:string,o:{body?:unknown;headers?:Record<string,string>;authenticated?:boolean;unreadable?:()=>ByteError}={}):Promise<unknown>{

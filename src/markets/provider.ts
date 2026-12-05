@@ -11,9 +11,22 @@ export type ProviderAction='purchase.start'|'purchase.get'|'order.create'|'order
 export type MarketReference={broadcaster:string;prediction:string};
 export type ProviderInput={market?:MarketReference;id?:string;key?:string;managed?:boolean;currency?:'SOL'|'USDC';body:Record<string,unknown>};
 export type Execution={id:string;status:'prepared'|'pending'|'confirmed'|'failed';mode:'server'|'handoff';url?:string};
+/** Amounts in base units of the market asset (USDC: 6 decimals) as decimal strings. backers null = unknown, never shown. */
+export type MarketIncentive={outcomeId:string;amount:string;backers:number|null;goal?:string};
+export type IncentiveQuote={outcomeId:string;open:boolean;minUnits:string;maxUnits:string;deadline:string /* ISO */};
+export type IncentiveAction='incentive.prepare'|'incentive.get'|'incentive.submit'|'incentive.reconcile'|'incentive.broadcast';
+export type IncentiveRegistration='prepared'|'pending'|'registered'|'rejected';
+/** Bounties a venue takes from viewers: the window it allows, the intents to add one, and their registration with the venue. */
+export interface IncentiveCapability {
+ quote(actor:MarketActor,market:MarketReference,outcomeId:string):Promise<IncentiveQuote>;
+ invoke(action:IncentiveAction,actor:MarketActor,input:ProviderInput):Promise<unknown>;
+ registerPending(canRun:()=>Promise<boolean>):Promise<void>;
+}
 export type MarketView={chainStatus:string;options:{id:string;optionIndex:number;stake:string}[];streamerBps:number;treasuryBps:number;streamerFee:string|null;treasuryFee:string|null;
  /** An external venue (Byte) and its bet limits, in base units of the market asset. */
- venue?:{by:string;account:string;minBet:string;maxBet:string;maxPool:string}};
+ venue?:{by:string;account:string;minBet:string;maxBet:string;maxPool:string};
+ /** Bounty per option as the venue reports it. Absent: unknown, so nothing is shown. */
+ incentives?:MarketIncentive[]};
 export interface MarketProvider {
  config:ProviderConfig;
  packages():PurchaseCatalog & Record<string,unknown>;
@@ -29,6 +42,8 @@ export interface MarketProvider {
  fundingTarget?(actor:MarketActor,market:MarketReference,intentId:string):Promise<{mint:string;requiredUnits:bigint}>;
  topUpUsdc?(wallet:string,receiptEmail:string,requiredUnits:bigint):Promise<OnrampOrder>;
  onramp(wallet:string,input:{package:string;receiptEmail:string}):Promise<unknown>;
+ /** Absent: the provider takes no bounties (PLOT, or Byte without PLOT_BYTE_INCENTIVES). */
+ incentives?:IncentiveCapability;
  close():Promise<void>;
 }
 export class ProviderError extends Error {constructor(message:string,readonly status=400,readonly code='provider_error'){super(message);}}

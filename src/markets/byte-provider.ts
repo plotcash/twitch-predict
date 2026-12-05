@@ -225,7 +225,8 @@ export function createByteUsdcProvider(d:{database:Database;key:string;runtime:B
       const [state,config]=await Promise.all([lifecycle.read(broadcaster,prediction),partner.config()]);
       return {chainStatus:state.phase,options:outcomes.map((id,optionIndex)=>({id,optionIndex,stake:market.pools[optionIndex].toString()})),
         streamerBps:0,treasuryBps:0,streamerFee:null,treasuryFee:null,
-        venue:{by:'Byte',account:market.chain.market,minBet:BYTE_MIN_BET.toString(),maxBet:config.maxBet.toString(),maxPool:config.maxPool.toString()}};
+        venue:{by:'Byte',account:market.chain.market,minBet:BYTE_MIN_BET.toString(),maxBet:config.maxBet.toString(),maxPool:config.maxPool.toString()},
+        ...(market.incentives?{incentives:outcomes.map((outcomeId,i)=>({outcomeId,amount:market.incentives!.totals[i].toString(),backers:market.incentives!.backers?.[i]??null}))}:{})};
     },
     async account(wallet,markets){
       const [placed,balance]=await Promise.all([bets(wallet),usdcBalanceUnits(connection,wallet)]);

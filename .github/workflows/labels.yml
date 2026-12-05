@@ -1,29 +1,102 @@
 name: Labels
 # Reacts to the labels of the issue workflow (docs/issue-workflow.md). Never checks out pull request code.
 # GitHub blocks `pull_request_target` on public repositories. `pull_request` is enough for this repository's own
-# branches, but it does not run while a PR has conflicts: the queue's schedule covers that.
+# branches. It does not run while a PR has conflicts, but such a PR cannot enter the queue either: fixing them
+# pushes a commit, and that cancels the approval.
 on:
   pull_request:
-    types: [labeled, synchronize]
+    types: [labeled, unlabeled, synchronize, dequeued, closed]
   issues:
     types: [labeled]
 permissions: {}
 jobs:
   queue:
-    if: github.event_name == 'pull_request' && github.event.action == 'labeled' && github.event.label.name == 'merge:ok'
+    name: Enter the merge queue
+    # GitHub's merge queue (ruleset on main) tests the PR on top of main and the PRs ahead of it, then merges it.
+    # With checks still running, auto-merge enqueues it when they pass.
+    if: github.event.action == 'labeled' && github.event.label.name == 'merge:ok'
     runs-on: ubuntu-24.04
-    permissions: {actions: write}
+    permissions: {contents: write, pull-requests: write}
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      PR: ${{ github.event.pull_request.number }}
+      NOTIFY: ${{ vars.NOTIFY_USER || 'ram4-dev' }}
     steps:
-      - env: {GH_TOKEN: '${{ github.token }}', GH_REPO: '${{ github.repository }}'}
-        run: gh workflow run merge-queue.yml --ref main
+      # The "PR demo" rules as they are on main, not as the PR left them.
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          persist-credentials: false
+          sparse-checkout: scripts/pr-demo.*
+          sparse-checkout-cone-mode: false
+      - name: Without a demo it does not enter
+        run: |
+          # Until scripts/pr-demo.mjs reaches main there is nothing to apply.
+          [ -f scripts/pr-demo.sh ] || exit 0
+          reason=$(bash scripts/pr-demo.sh "$PR") && exit 0
+          echo "$reason"
+          # No reason means the check itself broke (gh or Node), not that the demo is missing.
+          [ -n "$reason" ] || exit 1
+          gh pr edit "$PR" --remove-label merge:ok
+          gh pr comment "$PR" --body "@$NOTIFY no entra a la cola de merge: $reason Al corregirlo, volvé a poner \`merge:ok\`."
+          exit 1
+      - run: gh pr merge "$PR" --merge --auto
+  leave-queue:
+    name: Removing the approval leaves the queue
+    if: github.event.action == 'unlabeled' && github.event.label.name == 'merge:ok' && !github.event.pull_request.merged
+    runs-on: ubuntu-24.04
+    permissions: {contents: write, pull-requests: write}
+    steps:
+      - env: {GH_TOKEN: '${{ github.token }}', GH_REPO: '${{ github.repository }}', ID: '${{ github.event.pull_request.node_id }}'}
+        run: |
+          gh api graphql -f query='mutation($id: ID!) { disablePullRequestAutoMerge(input: {pullRequestId: $id}) { clientMutationId } }' -f id="$ID" || true
+          gh api graphql -f query='mutation($id: ID!) { dequeuePullRequest(input: {id: $id}) { clientMutationId } }' -f id="$ID" || true
+  dequeued:
+    name: A failed queue run cancels the approval
+    if: github.event.action == 'dequeued' && contains(github.event.pull_request.labels.*.name, 'merge:ok')
+    runs-on: ubuntu-24.04
+    permissions: {pull-requests: write}
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      PR: ${{ github.event.pull_request.number }}
+      REASON: ${{ github.event.reason }}
+      NOTIFY: ${{ vars.NOTIFY_USER || 'ram4-dev' }}
+    steps:
+      - run: |
+          # A merged PR also leaves the queue.
+          [ "$(gh pr view "$PR" --json state --jq .state)" = MERGED ] && exit 0
+          case $REASON in
+            CI_FAILURE) why="los tests fallan sobre el main actual" ;;
+            CI_TIMEOUT) why="los tests tardaron demasiado" ;;
+            MERGE_CONFLICT) why="tiene conflictos con el main actual" ;;
+            *) why="GitHub la sacó (${REASON:-sin motivo})" ;;
+          esac
+          gh pr edit "$PR" --remove-label merge:ok
+          gh pr comment "$PR" --body "@$NOTIFY sale de la cola de merge: $why. Al corregirlo, volvé a poner \`merge:ok\`."
+  merged:
+    name: Close the issues of a merged PR
+    if: github.event.action == 'closed' && github.event.pull_request.merged
+    runs-on: ubuntu-24.04
+    permissions: {issues: write, pull-requests: read}
+    env: {GH_TOKEN: '${{ github.token }}', GH_REPO: '${{ github.repository }}', PR: '${{ github.event.pull_request.number }}'}
+    steps:
+      - run: |
+          for issue in $(gh pr view "$PR" --json closingIssuesReferences --jq '.closingIssuesReferences[].number'); do
+            gh issue close "$issue" --reason completed --comment "Resuelto en #$PR." || true
+            gh issue edit "$issue" --remove-label agent:review || true
+          done
   stale-approval:
     name: New commits cancel the approval
     if: github.event.action == 'synchronize' && contains(github.event.pull_request.labels.*.name, 'merge:ok')
     runs-on: ubuntu-24.04
-    permissions: {pull-requests: write}
+    permissions: {contents: write, pull-requests: write}
     steps:
       - env: {GH_TOKEN: '${{ github.token }}', GH_REPO: '${{ github.repository }}', PR: '${{ github.event.pull_request.number }}'}
         run: |
+          # The push already took it out of the queue; auto-merge would put it back.
+          gh pr merge "$PR" --disable-auto || true
           gh pr edit "$PR" --remove-label merge:ok
           gh pr comment "$PR" --body "Hay commits nuevos después del OK: saqué \`merge:ok\`."
   notify:

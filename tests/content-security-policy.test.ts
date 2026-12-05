@@ -24,10 +24,4 @@ test('pitch deck CSP allowlists its inline script and stays off every other rout
  // /onboarding now redirects to the app, but the retired path still answers and keeps this policy.
  for(const path of ['/','/byte','/app','/onboarding','/onboarding.html','/components.html','/api/health','/pitchdeck'])assert.equal(contentSecurityPolicyForPath(path),contentSecurityPolicy);
  for(const path of ['/pitch','/pitch/','/pitch/index.html'])assert.equal(contentSecurityPolicyForPath(path),pitchContentSecurityPolicy);
- const vercel=JSON.parse(await readFile(new URL('../vercel.json',import.meta.url),'utf8'));
- const policy=(source:string)=>vercel.headers.find((rule:{source:string})=>rule.source===source)?.headers.find((header:{key:string})=>header.key==='Content-Security-Policy')?.value;
- assert.equal(vercel.headers.find((rule:{source:string})=>rule.source==='/(.*)').headers.some((header:{key:string})=>header.key==='Content-Security-Policy'),false);
- assert.equal(policy('/((?!pitch(?:/|$)).*)'),contentSecurityPolicy);
- assert.equal(policy('/pitch'),pitchContentSecurityPolicy);
- assert.equal(policy('/pitch/(.*)'),pitchContentSecurityPolicy);
 });

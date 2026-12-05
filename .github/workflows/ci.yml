@@ -2,15 +2,12 @@ name: CI
 on:
   pull_request:
     branches: [main]
-  # The merge queue calls this with both commits, to test exactly what main will be.
-  workflow_call:
-    inputs:
-      head: {type: string, required: true}
-      base: {type: string, required: true}
+  # GitHub's merge queue tests the commit main will become, with the PRs ahead of it.
+  merge_group:
 permissions:
   contents: read
 concurrency:
-  group: ci-${{ github.workflow }}-${{ inputs.head || github.ref }}
+  group: ci-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 jobs:
   check:
@@ -21,14 +18,8 @@ jobs:
       - &checkout
         uses: actions/checkout@v4
         with:
-          ref: ${{ inputs.head || github.sha }}
           fetch-depth: 0
           persist-credentials: false
-      - &merge
-        name: Merge the current main
-        if: inputs.base
-        env: {BASE: '${{ inputs.base }}'}
-        run: git -c user.name=ci -c user.email=ci@localhost merge --no-edit "$BASE"
       - &node
         uses: actions/setup-node@v4
         with: {node-version: 24, cache: npm}
@@ -44,7 +35,6 @@ jobs:
     timeout-minutes: 45
     steps:
       - *checkout
-      - *merge
       - *node
       - *install
       - run: npx playwright install --with-deps chromium
@@ -54,13 +44,35 @@ jobs:
       - if: failure()
         uses: actions/upload-artifact@v4
         with: {name: playwright, path: test-results, retention-days: 7}
+  bombadil:
+    name: Bombadil
+    # Short property-based exploration (docs/bombadil.md); bombadil.yml explores longer every night.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      # Hosted Ubuntu runners restrict the namespaces Chrome's sandbox needs.
+      BOMBADIL_ARGS: --no-sandbox
+      BOMBADIL_TIME_LIMIT: 2m
+    steps:
+      - *checkout
+      - *node
+      - *install
+      - run: echo '127.0.0.1 twitch-predict.localhost' | sudo tee -a /etc/hosts
+      - run: npm run build
+      - name: Explore the signed-in app
+        run: CHROME="$(command -v google-chrome)" BOMBADIL_OUTPUT=bombadil-output/app.trace npm run test:explore
+      - name: Explore the landing
+        if: success() || failure()
+        run: CHROME="$(command -v google-chrome)" BOMBADIL_PATH=/ BOMBADIL_OUTPUT=bombadil-output/landing.trace npm run test:explore
+      - if: failure()
+        uses: actions/upload-artifact@v4
+        with: {name: bombadil-output, path: bombadil-output, retention-days: 7}
   images:
     name: Release images
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
       - *checkout
-      - *merge
       - uses: docker/setup-buildx-action@v3
       - uses: docker/build-push-action@v6
         with: {context: ., load: true, tags: 'plot:ci', cache-from: type=gha}

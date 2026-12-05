@@ -13,7 +13,8 @@ import {LolCreation,lolMarketWallet} from './lol-creation.js';
 import {LolResolution} from './lol-resolution.js';
 const config=cloudConfig(),database=new Database(config.database,config.namespace,{directUrl:config.directDatabase}),owner=randomUUID(),analytics=analyticsFromEnv();
 await database.migrate();
-const providers=await createMarketProviders(database,process.env),projection=new TwitchProjection(database.pool,database.namespace);
+// Analytics too: the bounty worker reports `incentive_rejected` for registrations Byte refuses on a retry.
+const providers=await createMarketProviders(database,process.env,analytics),projection=new TwitchProjection(database.pool,database.namespace);
 const bot=new CloudTwitchBot(database,{clientId:process.env.TWITCH_CLIENT_ID??'',clientSecret:process.env.TWITCH_CLIENT_SECRET??'',origin:config.origin});
 let stopping=false,lastSubscriptionCheck=0;
 process.on('SIGTERM',()=>{stopping=true;});process.on('SIGINT',()=>{stopping=true;});

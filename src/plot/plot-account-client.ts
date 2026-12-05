@@ -15,7 +15,8 @@ export function plotTransport(base: string, token: () => Promise<string>, reques
   return { async request(path, init) {
     const session = await token(); if (!session) throw new Error('Sign in to Plot.');
     const response = await request(`${base}${path}`, { ...init, headers: { ...init.headers, authorization: `Bearer ${session}`, accept: 'application/json', 'content-type': 'application/json' } });
-    if (!response.ok) throw new Error(`PLOT request pending or rejected (${response.status}).`);
+    // The server's own `code` travels with the error so callers can tell apart answers that share a status.
+    if (!response.ok) { const body = await Promise.resolve().then(() => response.json()).catch(() => null) as { code?: unknown } | null; throw Object.assign(new Error(`PLOT request pending or rejected (${response.status}).`), { code: typeof body?.code === 'string' ? body.code : undefined }); }
     return response.json();
   } };
 }

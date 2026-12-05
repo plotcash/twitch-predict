@@ -28,6 +28,12 @@ const INTENT_LIFETIME_MS=120_000,DEADLINE_MARGIN_MS=135_000;
 const MAX_ATTEMPTS=10,BATCH=20;
 /** A blockhash lasts about a minute and the wallet got it before the intent expired; this leaves room for slow slots. */
 const ABANDONED_AFTER='3 minutes';
+/** What `verifyManagedIntent` says about a transfer that has not confirmed yet (or landed with an error). */
+const UNCONFIRMED='The transaction is not confirmed.';
+/** What proves a confirmed transaction is not this bounty, or that its signature belongs to another intent: never retried. */
+const REFUSALS=new Set(['The transaction is outside its validity window.','The wallet did not sign the transaction.','The transaction did not run the expected instruction.',
+  'The arguments do not match.','The accounts do not match.','Signature already used','Intent already submitted','Invalid signature']);
+const message=(error:unknown)=>error instanceof Error?error.message:'';
 
 const usdc=(units:bigint)=>decimalAmount(units,BYTE_USDC_DECIMALS);
 const closed=()=>new ProviderError('This market is closed.',409,'market_closed');
@@ -93,39 +99,50 @@ export function byteIncentives(d:Deps&{accounts:Accounts;analytics?:Analytics;re
   const managed=new ManagedIntents(sponsorPool,buildByteIncentive(d),connection,new PublicKey(BYTE_TOKEN_PROGRAM),INTENT_LIFETIME_MS,undefined,d.recovery);
 
   const requireWallet=async(actor:MarketActor)=>{if(!actor.wallet||!await accounts.ownsWallet(actor.id,actor.wallet))throw new ProviderError('Wallet no longer linked',403);return actor.wallet;};
+  type Intent={id:string;user_id:string;wallet:string;status:string;signature:string|null;program_id:string;instruction:string;accounts:StoredAccount[];
+    created_at:Date;expires_at:Date;open:boolean;stale:boolean;registration:IncentiveRegistration;
+    /** A signature the wallet produced that is not verified yet (see `remember`). */
+    candidate:string|null};
+  const findIntent=async(id:string)=>(await sponsorPool.query<Intent>(
+    `SELECT i.id,i.user_id,i.wallet,i.status,i.signature,i.program_id,i.instruction,i.accounts,i.created_at,i.expires_at,i.expires_at>now() AS open,
+      i.expires_at<now()-interval '${ABANDONED_AFTER}' AS stale,b.status AS registration,b.candidate_signature AS candidate
+      FROM plot_managed_intents i JOIN plot_byte_incentives b ON b.intent_id=i.id
+      WHERE i.id=$1 AND i.program_id=$2 AND i.operation='add_incentive'`,[id,BYTE_TOKEN_PROGRAM])).rows[0]??null;
   /** Only bounty intents of this wallet; bets share the table. */
   const ownIncentive=async(wallet:string,rawId:unknown)=>{
-    const id=z.string().uuid().parse(rawId);
-    const {rows}=await sponsorPool.query<{id:string;user_id:string;status:string;signature:string|null;program_id:string;instruction:string;accounts:StoredAccount[];
-      created_at:Date;expires_at:Date;open:boolean;stale:boolean;registration:IncentiveRegistration}>(
-      `SELECT i.id,i.user_id,i.status,i.signature,i.program_id,i.instruction,i.accounts,i.created_at,i.expires_at,i.expires_at>now() AS open,
-        i.expires_at<now()-interval '${ABANDONED_AFTER}' AS stale,b.status AS registration
-        FROM plot_managed_intents i JOIN plot_byte_incentives b ON b.intent_id=i.id
-        WHERE i.id=$1 AND i.wallet=$2 AND i.program_id=$3 AND i.operation='add_incentive'`,[id,wallet,BYTE_TOKEN_PROGRAM]);
-    if(!rows[0])throw new ProviderError('Intent not found',404);
-    return rows[0];
+    const intent=await findIntent(z.string().uuid().parse(rawId));
+    if(!intent||intent.wallet!==wallet)throw new ProviderError('Intent not found',404);
+    return intent;
   };
-  type Intent=Awaited<ReturnType<typeof ownIncentive>>;
   const registration=async(id:string)=>(await sponsorPool.query<{status:IncentiveRegistration}>('SELECT status FROM plot_byte_incentives WHERE intent_id=$1',[id])).rows[0].status;
-  const proof=(wallet:string,intent:Intent)=>({programId:intent.program_id,data:intent.instruction,wallet,
+  const proof=(intent:Intent)=>({programId:intent.program_id,data:intent.instruction,wallet:intent.wallet,
     accounts:intent.accounts.map(account=>({pubkey:account.pubkey,isSigner:account.isSigner})),createdAt:new Date(intent.created_at).getTime(),expiresAt:new Date(intent.expires_at).getTime()});
 
-  /** An unsigned bounty whose blockhash can no longer land, and whose signature the network never saw, failed. */
+  /**
+   * A signature the wallet produced for an unverified bounty: the one the server broadcast, or one the client submitted
+   * before it confirmed. Kept so the worker verifies it on-chain even if the client never comes back; it proves nothing.
+   */
+  const remember=(id:string,signature:string)=>sponsorPool.query("UPDATE plot_byte_incentives SET candidate_signature=$2 WHERE intent_id=$1 AND status='prepared'",[id,signature]);
+  const forget=(id:string,signature:string)=>sponsorPool.query('UPDATE plot_byte_incentives SET candidate_signature=NULL WHERE intent_id=$1 AND candidate_signature=$2',[id,signature]);
+
+  /** An unsigned bounty whose blockhash can no longer land, and whose signatures the network never saw, failed. */
   const abandoned=async(intent:Intent,signature:string)=>{
     if(intent.status==='failed'&&!intent.signature)return true;
     if(intent.status!=='prepared'||intent.signature||!intent.stale)return false;
-    const {value:[status]}=await connection.getSignatureStatuses([signature],{searchTransactionHistory:true});
-    if(status)return false;
+    // Neither this signature nor the one kept for the bounty (a broadcast) reached the network.
+    const signatures=[...new Set([signature,intent.candidate].filter((value):value is string=>!!value))];
+    const {value}=await connection.getSignatureStatuses(signatures,{searchTransactionHistory:true});
+    if(value.some(Boolean))return false;
     const {rowCount}=await sponsorPool.query("UPDATE plot_managed_intents SET status='failed' WHERE id=$1 AND status='prepared' AND signature IS NULL",[intent.id]);
     return !!rowCount;
   };
   /** A signed bounty that landed with an error charged nothing and can never land again: it fails with its signature. */
-  const failedOnChain=async(wallet:string,intent:Intent,signature:string)=>{
+  const failedOnChain=async(intent:Intent,signature:string)=>{
     if(intent.status==='failed')return intent.signature===signature;
     if(intent.status!=='prepared'||intent.signature)return false;
     const tx=await connection.getTransaction(signature,{commitment:'confirmed',maxSupportedTransactionVersion:0});
     if(!tx?.meta?.err)return false;
-    try{verifyManagedIntent({...tx,meta:{...tx.meta,err:null}},proof(wallet,intent));}catch{return false;}
+    try{verifyManagedIntent({...tx,meta:{...tx.meta,err:null}},proof(intent));}catch{return false;}
     await sponsorPool.query(`UPDATE plot_managed_intents SET status='failed',signature=$2 WHERE id=$1 AND status='prepared' AND signature IS NULL
       AND NOT EXISTS (SELECT 1 FROM plot_managed_intents WHERE signature=$2)`,[intent.id,signature]);
     const {rows}=await sponsorPool.query<{status:string;signature:string|null}>('SELECT status,signature FROM plot_managed_intents WHERE id=$1',[intent.id]);
@@ -145,11 +162,14 @@ export function byteIncentives(d:Deps&{accounts:Accounts;analytics?:Analytics;re
         &&(key.isWritable===intent.accounts[i].isWritable||intent.accounts[i].pubkey===wallet));
     if(!same)throw invalid();
     const signature=bs58.encode(tx.signature!);
+    // Kept before sending: if the answer is lost or the submit arrives before it confirms, the worker still registers it.
+    await remember(intent.id,signature);
     try{return {signature:await connection.sendRawTransaction(tx.serialize(),{preflightCommitment:'confirmed'})};}
     catch(error){
       if(!(error instanceof SendTransactionError))throw error;
       const {value:[status]}=await connection.getSignatureStatuses([signature],{searchTransactionHistory:true});
       if(status)return {signature};
+      await forget(intent.id,signature);
       throw new ProviderError('The network rejected this bounty. Nothing was charged.',422,'preflight_rejected');
     }
   };
@@ -161,7 +181,7 @@ export function byteIncentives(d:Deps&{accounts:Accounts;analytics?:Analytics;re
   };
   /** A verified transfer waits for its registration with Byte. */
   const toPending=(id:string,signature:string)=>sponsorPool.query(
-    "UPDATE plot_byte_incentives SET status='pending',signature=$2,next_attempt_at=$3 WHERE intent_id=$1 AND status='prepared'",[id,signature,new Date(now())]);
+    "UPDATE plot_byte_incentives SET status='pending',signature=$2,candidate_signature=NULL,next_attempt_at=$3 WHERE intent_id=$1 AND status='prepared'",[id,signature,new Date(now())]);
   /**
    * One registration attempt, when it is due. The lease is `next_attempt_at` (no lock held during HTTP): a concurrent call finds
    * nothing due. Byte dedupes by the idempotency key (the intent id) and the signature.
@@ -185,6 +205,31 @@ export function byteIncentives(d:Deps&{accounts:Accounts;analytics?:Analytics;re
       }
     }
     return registration(id);
+  };
+
+  /**
+   * What a signature proves for a bounty: it failed (never landed, or landed with an error), or the transfer is verified
+   * on-chain against the intent and waits for its registration. One not confirmed yet is kept for the worker, and refused.
+   */
+  const settle=async(intent:Intent,signature:string):Promise<{signature:string|null;status:string}>=>{
+    if(await abandoned(intent,signature))return {signature:null,status:'failed'};
+    if(await failedOnChain(intent,signature))return {signature,status:'failed'};
+    const submitted=await managed.submit(intent.user_id,intent.id,signature).catch(async(error:unknown)=>{
+      if(message(error)===UNCONFIRMED)await remember(intent.id,signature);
+      throw error;
+    });
+    await toPending(intent.id,submitted.signature);
+    return submitted;
+  };
+  /** A kept signature: registered once verified, the bounty failed, or dropped once it proves to be another transfer. */
+  const settleKept=async(intent:Intent)=>{
+    const signature=intent.candidate;
+    if(!signature||intent.status!=='prepared'||intent.signature)return;
+    try{if((await settle(intent,signature)).status!=='failed')await registerOne(intent.id);}
+    catch(error){
+      // Not confirmed yet, or the RPC failed: the next turn checks it again.
+      if(REFUSALS.has(message(error)))await forget(intent.id,signature);
+    }
   };
 
   return {
@@ -221,26 +266,29 @@ export function byteIncentives(d:Deps&{accounts:Accounts;analytics?:Analytics;re
       if(action==='incentive.get')return {...await managed.getIntent(intent.user_id,intent.id),registration:intent.registration};
       if(action==='incentive.broadcast')return broadcast(wallet,intent,z.string().min(1).max(2000).parse(body.transaction));
       if(action==='incentive.reconcile'){
+        await settleKept(intent);
         const reconciled=await managed.reconcile(intent.user_id,intent.id);
         if((reconciled.status==='submitted'||reconciled.status==='confirmed')&&reconciled.signature){await toPending(intent.id,reconciled.signature);await registerOne(intent.id);}
         return {...await managed.getIntent(intent.user_id,intent.id),registration:await registration(intent.id)};
       }
       if(action!=='incentive.submit')throw new ProviderError('Not supported by this provider',404);
       const signature=z.string().min(64).max(90).parse(body.signature);
-      if(await abandoned(intent,signature))return {signature:null,status:'failed',registration:intent.registration};
-      if(await failedOnChain(wallet,intent,signature))return {signature,status:'failed',registration:intent.registration};
-      const submitted=await managed.submit(intent.user_id,intent.id,signature);
-      await toPending(intent.id,submitted.signature);
-      return {...submitted,registration:await registerOne(intent.id)};
+      const settled=await settle(intent,signature);
+      return {...settled,registration:settled.status==='failed'?intent.registration:await registerOne(intent.id)};
     },
-    /** Registers what is due, oldest first; also bounties that reached the chain another way (Crossmint recovery, a reconcile). */
+    /**
+     * Registers what is due, oldest first; also bounties that reached the chain another way (Crossmint recovery, a reconcile),
+     * and verifies the signatures kept for bounties nobody submitted successfully (a lost answer, a submit before confirming).
+     */
     async registerPending(canRun){
       const {rows}=await sponsorPool.query<{intent_id:string;status:string;signature:string|null}>(
         `SELECT b.intent_id,b.status,i.signature FROM plot_byte_incentives b JOIN plot_managed_intents i ON i.id=b.intent_id
           WHERE (b.status='prepared' AND i.status IN ('submitted','confirmed') AND i.signature IS NOT NULL) OR (b.status='pending' AND b.next_attempt_at<=$1)
+            OR (b.status='prepared' AND i.status='prepared' AND i.signature IS NULL AND b.candidate_signature IS NOT NULL)
           ORDER BY b.created_at LIMIT ${BATCH}`,[new Date(now())]);
       for(const row of rows){
         if(!await canRun())return;
+        if(row.status==='prepared'&&!row.signature){const intent=await findIntent(row.intent_id);if(intent)await settleKept(intent);continue;}
         if(row.status==='prepared')await toPending(row.intent_id,row.signature!);
         await registerOne(row.intent_id);
       }

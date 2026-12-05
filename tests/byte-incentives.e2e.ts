@@ -24,6 +24,8 @@ type State={
  quote:Quote|503;
  /** Status the prepare route answers instead of the transfer (closed market 409, Byte down 503). */
  prepareStatus:number|null;
+ /** The server's `code` with that status. */
+ prepareCode?:string;
  /** The server returns a transfer of one more base unit than asked. */
  tamper:boolean;
  /** How Byte's registration went, as the intent reports it. */
@@ -59,7 +61,7 @@ async function open(page:Page,state:State,size:{width:number;height:number}){
   if(path.endsWith('/incentive-quote'))return state.quote===503?route.fulfill({status:503,json:{error:'Byte is unavailable. Nothing was charged.',code:'byte_unavailable'}}):route.fulfill({json:state.quote});
   if(path.endsWith('/providers/byte-usdc-devnet/incentive-intents')&&method==='POST'){
    state.prepares++;
-   if(state.prepareStatus)return route.fulfill({status:state.prepareStatus,json:{error:'refused'}});
+   if(state.prepareStatus)return route.fulfill({status:state.prepareStatus,json:{error:'refused',...state.prepareCode?{code:state.prepareCode}:{}}});
    const body=route.request().postDataJSON() as {parameters:{amount:string}};
    const id=`bounty-${state.prepares}`,units=BigInt(body.parameters.amount);
    prepared.set(id,units);
@@ -215,6 +217,24 @@ for(const size of sizes){
   await fits(page);await shot(page,`bounty-rejected-${at}`);
  });
 
+ test(`a bounty still registering is followed after a reload until Byte records it (${at})`,async({page})=>{
+  const state=newState({registration:'pending'});
+  await open(page,state,size);
+  const byte=card(page,'USDC market open?');
+  await (await openSheet(page,'2')).getByRole('button',{name:/^Add 2 USDC/}).click();
+  await expect(byte.getByRole('status').filter({hasText:'Registering your bounty with Byte…'})).toBeVisible({timeout:15000});
+  // The page reloads: the signed bounty is checked again and its card says it is still registering.
+  await page.reload();
+  await expect(byte.getByRole('status').filter({hasText:'Registering your bounty with Byte…'})).toBeVisible({timeout:15000});
+  await fits(page);
+  // Byte records it: the card says so without another tap.
+  state.registration='registered';
+  await expect(byte.getByRole('status').filter({hasText:'Bounty added: 2 USDC on Yes.'})).toBeVisible({timeout:15000});
+  expect(await signed(page)).toBe(0);
+  expect(state.prepares).toBe(1);
+  await fits(page);await shot(page,`bounty-followed-${at}`);
+ });
+
  test(`closed market has no Add; closing while the sheet is open never signs; Byte down shows nothing charged (${at})`,async({page})=>{
   const state=newState({markets:[byteMarket('open'),byteMarket('locked',{twitchStatus:'locked',chainStatus:'locked'}),plotMarket()]});
   await open(page,state,size);
@@ -247,6 +267,11 @@ for(const size of sizes){
   state.quote=window_();state.prepareStatus=503;
   await (await openSheet(page,'2')).getByRole('button',{name:/^Add 2 USDC/}).click();
   await expect(page.getByRole('alert')).toContainText('Byte is unavailable. Nothing was charged.');
+  expect(await signed(page)).toBe(0);
+  // Bounties paused (Byte reports another escrow): said apart from Byte being down.
+  state.prepareCode='incentives_paused';
+  await (await openSheet(page,'2')).getByRole('button',{name:/^Add 2 USDC/}).click();
+  await expect(page.getByRole('alert')).toContainText('Bounties are paused. Nothing was charged.');
   expect(await signed(page)).toBe(0);
  });
 

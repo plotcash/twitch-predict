@@ -32,6 +32,7 @@ export async function initializeManagedIntents(pool:Pool):Promise<void>{
     await client.query(readFileSync('migrations/007-plot-managed-intents.sql','utf8'));
     await client.query(readFileSync('migrations/012-plot-managed-rent-grants.sql','utf8'));
     await client.query(readFileSync('migrations/022-plot-byte-incentives.sql','utf8'));
+    await client.query(readFileSync('migrations/023-plot-byte-incentive-candidates.sql','utf8'));
     await client.query('COMMIT');
   }catch(error){await client.query('ROLLBACK').catch(()=>{});throw error;}
   finally{client.release();}

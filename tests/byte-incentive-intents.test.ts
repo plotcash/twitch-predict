@@ -392,6 +392,114 @@ test('a transfer submitted through recovery is registered by the worker',sqlOpti
   }finally{await h.close();}
 }));
 
+/** Transfers that landed but the RPC does not return yet, as before they confirm. */
+function unconfirmed(connection:{getTransaction:Connection['getTransaction']}){
+  const hidden=new Set<string>(),getTransaction=connection.getTransaction.bind(connection);
+  connection.getTransaction=(async(signature:string,config?:unknown)=>hidden.has(signature)?null:getTransaction(signature,config as never)) as Connection['getTransaction'];
+  return hidden;
+}
+const candidate=async(database:Database,intent:Intent)=>(await database.pool.query<{candidate_signature:string|null}>('SELECT candidate_signature FROM plot_byte_incentives WHERE intent_id=$1',[intent.id])).rows[0].candidate_signature;
+
+test('a signed bounty that confirms late is verified and registered: Phantom broadcast without submit, a submit before it confirmed, and a reconcile',sqlOptions,()=>withDatabase(async(database,accounts)=>{
+  const h=await harness(database,accounts);
+  try{
+    const {m,identity}=await h.market('late');
+    const who=await h.viewer();
+    const hidden=unconfirmed(h.fixture.connection as unknown as {getTransaction:Connection['getTransaction']});
+    /** Phantom signs; the server broadcasts it; the transfer has not confirmed yet. */
+    const broadcast=async(intent:Intent)=>{
+      const tx=await h.signed(who,[toInstruction(intent.instruction)]),signature=bs58.encode(tx.signature!);
+      hidden.add(signature);
+      const response=await h.call('POST',`${BOUNTY}/${intent.id}/broadcast`,who.token,{transaction:tx.serialize().toString('base64')});
+      assert.equal(response.status,200,JSON.stringify(response.body));
+      return signature;
+    };
+
+    // The client's answer was lost: it never submits. The worker verifies the signature the server broadcast.
+    const lost=await h.prepared(who,identity);
+    const lostSignature=await broadcast(lost);
+    await h.worker();
+    assert.equal(h.fixture.state.incentiveCalls,0,'not confirmed yet: nothing registered');
+    assert.equal((await h.get(who,lost)).status,'prepared');
+    hidden.delete(lostSignature);
+    await h.worker();
+    assert.deepEqual(await h.row(lost).then(row=>[row.status,row.signature]),['registered',lostSignature]);
+    assert.equal((await h.get(who,lost)).status,'confirmed');
+
+    // The client submitted before the transfer confirmed: refused, but kept for the worker.
+    const early=await h.prepared(who,identity,{amount:'6000000'});
+    const earlySignature=await broadcast(early);
+    assert.equal((await h.submit(who,early,earlySignature)).status,409);
+    assert.equal((await h.row(early)).status,'prepared');
+    hidden.delete(earlySignature);
+    await h.worker();
+    assert.deepEqual(await h.row(early).then(row=>[row.status,row.signature]),['registered',earlySignature]);
+
+    // A managed wallet's signature submitted before it confirmed, then reconciled by the client.
+    const managed=await h.prepared(who,identity,{amount:'7000000'});
+    const managedTx=await h.signed(who,[toInstruction(managed.instruction)]),managedSignature=bs58.encode(managedTx.signature!);
+    hidden.add(managedSignature);
+    await h.fixture.connection.sendRawTransaction(managedTx.serialize());
+    assert.equal((await h.submit(who,managed,managedSignature)).status,409);
+    hidden.delete(managedSignature);
+    const reconciled=await h.call('POST',`${BOUNTY}/${managed.id}/reconcile`,who.token);
+    assert.equal(reconciled.status,200,JSON.stringify(reconciled.body));
+    assert.equal(reconciled.body.registration,'registered');
+
+    assert.deepEqual(h.fixture.state.incentiveRequests,[
+      {pm:m.id,option:0,tx:lostSignature,idempotencyKey:lost.id},{pm:m.id,option:0,tx:earlySignature,idempotencyKey:early.id},{pm:m.id,option:0,tx:managedSignature,idempotencyKey:managed.id}]);
+    await h.worker();
+    assert.equal(h.fixture.state.incentiveCalls,3,'each registered once');
+  }finally{await h.close();}
+}));
+
+test('a kept signature that is not the bounty is never accepted; one that failed on-chain or never landed fails the bounty',sqlOptions,()=>withDatabase(async(database,accounts)=>{
+  const h=await harness(database,accounts);
+  try{
+    const {identity}=await h.market('kept');
+    const who=await h.viewer();
+    const hidden=unconfirmed(h.fixture.connection as unknown as {getTransaction:Connection['getTransaction']});
+    const sendHidden=async(intent:Intent)=>{
+      const tx=await h.signed(who,[toInstruction(intent.instruction)]),signature=bs58.encode(tx.signature!);
+      hidden.add(signature);
+      await h.fixture.connection.sendRawTransaction(tx.serialize());
+      return signature;
+    };
+
+    // Another bounty's transfer, submitted for this one before it confirmed: once visible it does not match.
+    const intent=await h.prepared(who,identity),other=await h.prepared(who,identity,{amount:'6000000'});
+    const otherSignature=await sendHidden(other);
+    assert.equal((await h.submit(who,intent,otherSignature)).status,409);
+    hidden.delete(otherSignature);
+    await h.worker();
+    assert.equal((await h.get(who,intent)).status,'prepared');
+    assert.deepEqual(await h.row(intent).then(row=>[row.status,row.signature]),['prepared',null]);
+    assert.equal(await candidate(database,intent),null,'dropped once it proved to be another transfer');
+
+    // Landed with an error: nothing was charged and it can never land again.
+    const failing=await h.prepared(who,identity,{amount:'7000000'});
+    const failingSignature=await sendHidden(failing);
+    assert.equal((await h.submit(who,failing,failingSignature)).status,409);
+    const landed=h.fixture.state.transactions.get(failingSignature)!;
+    h.fixture.state.transactions.set(failingSignature,{...landed,meta:{...landed.meta!,err:{InstructionError:[0,'Custom']}}});
+    hidden.delete(failingSignature);
+    await h.worker();
+    assert.equal((await h.get(who,failing)).status,'failed');
+    assert.equal((await h.row(failing)).status,'prepared');
+
+    // Never reached the network: once its blockhash can no longer land, it failed.
+    const lost=await h.prepared(who,identity,{amount:'8000000'});
+    assert.equal((await h.submit(who,lost,fakeSignature())).status,409);
+    await h.worker();
+    assert.equal((await h.get(who,lost)).status,'prepared','still within its window');
+    await database.pool.query("UPDATE plot_managed_intents SET expires_at=now()-interval '4 minutes' WHERE id=$1",[lost.id]);
+    await h.worker();
+    assert.equal((await h.get(who,lost)).status,'failed');
+
+    assert.equal(h.fixture.state.incentiveCalls,0,'nothing registered with Byte');
+  }finally{await h.close();}
+}));
+
 test('quote is open:false on a closed market or window and 503 when Byte is down',sqlOptions,()=>withDatabase(async(database,accounts)=>{
   const h=await harness(database,accounts);
   try{

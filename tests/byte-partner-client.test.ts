@@ -275,6 +275,16 @@ test('addIncentive: 4xx rejected, 5xx and timeout ambiguous, never relaying the 
   await rejectsWith(add(hanging,10),'ambiguous',null);
 });
 
+test('addIncentive: any 2xx is a registration, with or without a JSON body',async()=>{
+  const add=(reply:Response)=>new BytePartnerClient({key:KEY,fetch:stub(reply).fetch}).addIncentive('pm_abc123',{option:0,tx:'sig'},{idempotencyKey:'intent-1'});
+  for(const reply of [new Response(null,{status:201}),new Response(null,{status:204}),new Response('<html>ok</html>',{status:200}),json({ok:true},202)])await add(reply);
+});
+
+test('addIncentive: 408 and 429 are ambiguous, so the worker retries them',async()=>{
+  const add=(status:number)=>new BytePartnerClient({key:KEY,fetch:stub(new Response(`${SECRET_BODY} ${KEY}`,{status})).fetch}).addIncentive('pm_abc123',{option:0,tx:'sig'},{idempotencyKey:'intent-1'});
+  for(const status of [408,429])await rejectsWith(add(status),'ambiguous',status);
+});
+
 test('a market with incentives is read again after adding one',async()=>{
   const {calls,fetch}=stub(json({market:market({incentiveTotals:[0,0]})}),json({market:market()}),json({market:market({incentiveTotals:[0,1_000_000]})}));
   const client=new BytePartnerClient({key:KEY,fetch,now:()=>0});

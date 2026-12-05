@@ -116,7 +116,8 @@ export class BytePartnerClient {
   /** Registers a bounty transfer already confirmed on-chain. Byte dedupes by the idempotency key and the signature. */
   async addIncentive(pm:string,body:{option:number;tx:string},o:{idempotencyKey:string}):Promise<void>{
     this.markets.delete(pm);
-    await this.request(`/api/partner/markets/${encodeURIComponent(pm)}/incentives`,{body:{option:body.option,tx:body.tx},headers:{'idempotency-key':o.idempotencyKey}});
+    // Any 2xx means Byte recorded it, whatever the body; a timeout or rate limit proves nothing, so the worker retries.
+    await this.request(`/api/partner/markets/${encodeURIComponent(pm)}/incentives`,{body:{option:body.option,tx:body.tx},headers:{'idempotency-key':o.idempotencyKey},noBody:true,retryable:[408,429]});
   }
 
   async chainSync(id:string,wallet:string):Promise<void>{
@@ -142,7 +143,8 @@ export class BytePartnerClient {
     return {totals:totals.data,backers};
   }
 
-  private async request(path:string,o:{body?:unknown;headers?:Record<string,string>;authenticated?:boolean;unreadable?:()=>ByteError}={}):Promise<unknown>{
+  /** `noBody`: the status is the whole answer, the body is never read. `retryable`: 4xx statuses that stay ambiguous. */
+  private async request(path:string,o:{body?:unknown;headers?:Record<string,string>;authenticated?:boolean;unreadable?:()=>ByteError;noBody?:boolean;retryable?:number[]}={}):Promise<unknown>{
     const authenticated=o.authenticated??true;
     let response:Response;
     try{
@@ -156,8 +158,9 @@ export class BytePartnerClient {
     }catch{throw new ByteError('ambiguous',null,UNCONFIRMED);}
     if(!response.ok){
       const message=messages[response.status]??'Byte returned an error. Check the market before retrying.';
-      throw new ByteError(response.status>=400&&response.status<500?'rejected':'ambiguous',response.status,message);
+      throw new ByteError(response.status>=400&&response.status<500&&!o.retryable?.includes(response.status)?'rejected':'ambiguous',response.status,message);
     }
+    if(o.noBody){void response.body?.cancel().catch(()=>{});return undefined;}
     try{return await response.json();}
     catch{throw o.unreadable?.()??new ByteError('ambiguous',null,UNVERIFIABLE);}
   }

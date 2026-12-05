@@ -27,7 +27,9 @@ const transfer=(units:bigint):ManagedInstruction=>{
 type Server={
  market:Record<string,unknown>;
  /** Reply of the prepare route: the exact transfer by default. */
- prepare?:{status:number}|'tamper';
+ prepare?:{status:number;code?:string}|'tamper';
+ /** Status the submit route answers instead, such as 409 while the transfer is not confirmed yet. */
+ submit?:{status:number};
  quote?:{status:number}|Record<string,unknown>;
  /** Status reconcile reports, and registration the intent reports. */
  reconcile?:string;
@@ -53,11 +55,12 @@ function setup(server:Server,options:{signer?:boolean;readOnly?:boolean}={}){
    return typeof quote.status==='number'?json({error:'x'},quote.status):json(quote);
   }
   if(path===BYTE_INCENTIVES_PATH&&method==='POST'){
-   if(server.prepare&&server.prepare!=='tamper')return json({error:'x'},server.prepare.status);
+   if(server.prepare&&server.prepare!=='tamper')return json({error:'x',...server.prepare.code?{code:server.prepare.code}:{}},server.prepare.status);
    const units=BigInt(body.parameters.amount)+(server.prepare==='tamper'?1n:0n);
    return json({id:`bounty-${++ids}`,status:'prepared',expiresAt:new Date(Date.now()+120_000).toISOString(),instruction:transfer(units)});
   }
   const intent=new RegExp(`^${BYTE_INCENTIVES_PATH}/([^/]+)(/submit|/reconcile)?$`).exec(path);
+  if(intent?.[2]==='/submit'&&server.submit)return json({error:'Operation pending verification or unavailable'},server.submit.status);
   if(intent?.[2]==='/submit')return json({signature:body.signature,status:'submitted',registration:server.registration??'registered'});
   if(intent?.[2]==='/reconcile')return json({id:intent[1],status:server.reconcile??'confirmed',signature:'3'.repeat(88),expiresAt:future(),registration:server.registration??'registered'});
   if(intent&&method==='GET')return json({id:intent[1],status:server.status??'confirmed',signature:'3'.repeat(88),expiresAt:future(),registration:server.registration??'registered'});
@@ -118,6 +121,34 @@ for(const [status,message] of [[409,'Bounties are closed for this market.'],[422
  await login();
  await assert.rejects(controller.addIncentive({marketId:'b1:p1',outcomeId:'yes',amount:'2000000'}),{message});
  assert.equal(signed.length,0);
+});
+
+for(const [status,code,message] of [[409,'market_closed','Bounties are closed for this market.'],[409,'incentives_closed','Bounties are closed for this market.'],[409,'idempotency_conflict',PREPARE_FAILED],
+ [503,'incentives_paused','Bounties are paused. Nothing was charged.'],[503,'byte_unavailable','Byte is unavailable. Nothing was charged.']] as const)test(`prepare ${status} ${code} says "${message}"`,async()=>{
+ const {controller,signed,login}=setup({market:byteMarket(),prepare:{status,code}});
+ await login();
+ await assert.rejects(controller.addIncentive({marketId:'b1:p1',outcomeId:'yes',amount:'2000000'}),{message});
+ assert.equal(signed.length,0);
+});
+
+test('a signed bounty whose submit failed is reconciled later and reports how Byte registered it',async()=>{
+ const server:Server={market:byteMarket(),submit:{status:409},status:'prepared',registration:'prepared'};
+ const {controller,calls,login}=setup(server);
+ await login();
+ assert.equal(await controller.incentiveStatus(),null,'nothing signed yet');
+ // The transfer was sent but had not confirmed when the client submitted it.
+ assert.deepEqual(await controller.addIncentive({marketId:'b1:p1',outcomeId:'yes',amount:'2000000'}),{registration:'pending'});
+ const pending={marketId:'b1:p1',outcomeId:'yes',amount:'2000000'};
+ assert.deepEqual(await controller.incentiveStatus(),{...pending,registration:'prepared'});
+ // It confirms: the same signature is submitted again and Byte records it.
+ delete server.submit;server.status='confirmed';server.registration='registered';
+ assert.deepEqual(await controller.incentiveStatus(),{...pending,registration:'registered'});
+ const submits=calls.filter(c=>c.path===`${BYTE_INCENTIVES_PATH}/bounty-1/submit`).map(c=>c.body);
+ assert.ok(submits.length>=2);
+ assert.ok(submits.every(body=>JSON.stringify(body)===JSON.stringify({signature:'3'.repeat(88)})),'always the same signature');
+ // Failed on-chain: nothing was charged.
+ server.status='failed';server.registration='prepared';
+ assert.deepEqual(await controller.incentiveStatus(),{...pending,registration:'failed'});
 });
 
 test('the quote comes from the market route; 503 says Byte is unavailable',async()=>{

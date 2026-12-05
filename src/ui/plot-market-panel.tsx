@@ -16,7 +16,7 @@ import {BetSheet} from './components/bet-sheet.js';
 import {BetTopUpSheet,type BetTopUpStage} from './components/bet-top-up-sheet.js';
 import {BusyNote,EmptyState,ErrorState,MarketSkeletons} from './components/list-state.js';
 import {IncentiveSheet} from './components/optimistic-incentive.js';
-import type {IncentiveQuote} from '../markets/provider.js';
+import type {IncentiveQuote,IncentiveRegistration} from '../markets/provider.js';
 import {groupByGame,plotChannelMatches,plotGameMatches,type PlotReadMarket} from '../plot/plot-read-client.js';
 import {formatAssetAmount,plotAsset} from '../markets/amount.js';
 import {useMarketProvider} from './use-market-provider.js';
@@ -29,6 +29,10 @@ import {apiRequest,browserStore,sessionToken} from './lib/session.js';
 type ManagedSession={ready:boolean;wallet?:string;client:ManagedWalletClient|null;status?:ManagedWalletState['status'];login?:()=>void;logout?:()=>Promise<void>;/** Card receipt address; without it there is no top-up. */email?:string;/** The provider's card checkout for an on-ramp order. */checkout?:(order:OnrampOrder)=>ReactNode};
 const PREPARE_FAILED='Could not prepare your bet. Nothing was charged.';
 const BOUNTY_FAILED='Your bounty was not added. Nothing was charged; you can try again.';
+/** How a signed bounty's registration with Byte went, as its card says it. */
+function bountyText(registration:IncentiveRegistration,amount:string,label:string){
+ return registration==='registered'?`Bounty added: ${amount} on ${label}.`:registration==='rejected'?`Byte did not record this bounty. We're getting your ${amount} back; no action needed.`:'Registering your bounty with Byte…';
+}
 const CLOSED_DURING_TOP_UP='This market closed before your USDC arrived. The USDC stays in your wallet.';
 const TOP_UP_POLL_MS=4000,TOP_UP_WAIT_MS=30*60_000;
 /** Asks for the card top-up of a prepared bet. The server computes what is missing and returns one order per bet. */
@@ -97,6 +101,9 @@ export function PlotMarketExperience({wallet,canBet,managed,onAccount,initialQue
  /** A bounty being added, and then how its registration went, shown in its card. */
  const [adding,setAdding]=useState<{marketId:string;amount:string;label:string}|null>(null);
  const [bountyNote,setBountyNote]=useState<{marketId:string;text:string}|null>(null);
+ /** The last signed bounty was shown as registering, so how it ends is shown too. Bumping `bountyCheck` follows it again. */
+ const followingBounty=useRef(false);
+ const [bountyCheck,setBountyCheck]=useState(0);
  const working=useRef(false),loaded=useRef(false);
  const setQuery=(value:string)=>{setQueryState(value);onQuery?.(value);};
  // Reads start right away; the same session gains its signer once the wallet is ready.
@@ -146,6 +153,32 @@ export function PlotMarketExperience({wallet,canBet,managed,onAccount,initialQue
   const stop=poll(check,()=>checks<15?2000:10000,1000);
   return()=>{active=false;stop();};
  },[controller,snapshot.wallet,pending]);
+ // A signed bounty still confirming or registering (a reload, a lost answer) is checked on load and then until it settles.
+ useEffect(()=>{
+  if(!snapshot.wallet||snapshot.readOnly)return;
+  let active=true,checks=0,stop=()=>{};
+  const check=async()=>{
+   // The bounty being added reports its own result.
+   if(working.current)return;
+   checks++;
+   const found=await controller.incentiveStatus().catch(()=>undefined);
+   if(!active||found===undefined)return;
+   const waiting=!!found&&(found.registration==='prepared'||found.registration==='pending');
+   const market=found?.marketId?controller.snapshot().markets.find(m=>m.id===found.marketId):undefined;
+   // One that ended before this page followed it was already reported.
+   if(found&&(waiting||followingBounty.current)){
+    if(found.registration==='failed'){setBountyNote(null);setError(BOUNTY_FAILED);}
+    else if(market){
+     const marketAsset=market.asset??asset;
+     setBountyNote({marketId:market.id,text:bountyText(found.registration,`${formatAssetAmount(found.amount,marketAsset)} ${marketAsset.symbol}`,market.options.find(o=>o.id===found.outcomeId)?.label??'your option')});
+    }
+   }
+   followingBounty.current=waiting;
+   if(!waiting)stop();
+  };
+  stop=poll(check,()=>checks<15?2000:10000);
+  return()=>{active=false;stop();};
+ },[controller,snapshot.wallet,snapshot.readOnly,bountyCheck]);
  useEffect(()=>{onAccount?.(snapshot.account);},[onAccount,snapshot.account]);
  // While the card USDC is on its way: a market that closes ends the wait; a balance that covers the bet offers to confirm.
  useEffect(()=>{
@@ -238,7 +271,9 @@ export function PlotMarketExperience({wallet,canBet,managed,onAccount,initialQue
     const {registration}=await controller.addIncentive({marketId:market.id,outcomeId:choice.outcomeId,amount:units.toString()});
     setSnapshot(controller.snapshot());
     if(registration==='failed')throw new Error(BOUNTY_FAILED);
-    setBountyNote({marketId:market.id,text:registration==='registered'?`Bounty added: ${amount} on ${label}.`:registration==='rejected'?`Byte did not record this bounty. We're getting your ${amount} back; no action needed.`:'Registering your bounty with Byte…'});
+    setBountyNote({marketId:market.id,text:bountyText(registration,amount,label)});
+    // Still registering: followed until Byte records it or it ends.
+    if(registration==='prepared'||registration==='pending'){followingBounty.current=true;setBountyCheck(n=>n+1);}
    }finally{setAdding(null);}
   });
  };

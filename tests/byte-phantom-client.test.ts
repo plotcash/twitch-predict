@@ -291,3 +291,32 @@ test('PhantomInstructionClient posts to the incentive path it was built with: a 
  assert.deepEqual(calls.filter(c=>c.method==='POST').map(c=>c.path),[BYTE_INCENTIVES_PATH,`${BYTE_INCENTIVES_PATH}/bounty-1/broadcast`,`${BYTE_INCENTIVES_PATH}/bounty-1/submit`]);
  assert.ok(!calls.some(c=>c.path.startsWith(BYTE_INTENTS)));
 });
+
+test('a bounty broadcast the server refuses says the bounty was not added, never the bet copy',async()=>{
+ const future=new Date(Date.now()+3_600_000).toISOString();
+ const venue={by:'Byte',account:marketAccount,minBet:'100000',maxBet:'5000000',maxPool:'10000000'};
+ const incentives={canAdd:true,backedOutcomeId:'yes',options:[{outcomeId:'yes',amount:'0',backers:null},{outcomeId:'no',amount:'0',backers:null}]};
+ const byteMarket={id:'b1:p1',broadcasterId:'b1',predictionId:'p1',marketIdentity:'cd'.repeat(32),title:'Byte market',options:[{id:'yes',label:'Yes',optionIndex:0,stake:'2000000'},{id:'no',label:'No',optionIndex:1,stake:'1000000'}],twitchStatus:'open',winnerId:null,chainStatus:'open',streamerBps:0,treasuryBps:0,streamerFee:null,treasuryFee:null,closesAt:future,timeoutAt:future,providerId:BYTE_PROVIDER_ID,asset:{id:BYTE_USDC_MINT,symbol:'USDC',decimals:6},venue,incentives};
+ const plotConfig={id:'solana-devnet',network:'devnet',asset:{id:'plot',symbol:'PLOT',decimals:0},execution:'solana',program:Keypair.generate().publicKey.toBase58(),mint:Keypair.generate().publicKey.toBase58()};
+ const ix=buildByteIncentiveTransfer({wallet,units:1_000_000n});
+ const instruction={programId:ix.programId.toBase58(),accounts:ix.keys.map(k=>({pubkey:k.pubkey.toBase58(),isSigner:k.isSigner,isWritable:k.isWritable})),data:Buffer.from(ix.data).toString('base64')};
+ const values=new Map<string,string>();
+ const fetchImpl=(async(url:string|URL|Request,init?:RequestInit)=>{
+  const {pathname,search}=new URL(String(url)),path=pathname+search,method=init?.method??'GET';
+  const json=(value:unknown,status=200)=>new Response(JSON.stringify(value),{status});
+  if(path==='/api/plot/v1/config')return json(plotConfig);
+  if(path==='/api/plot/v1/markets')return json({markets:[byteMarket]});
+  if(path==='/api/plot/v1/account')return json({wallet,balance:'0',readStatus:'finalized',positions:[]});
+  if(path===`/api/plot/v1/account?providerId=${BYTE_PROVIDER_ID}`)return json({wallet,balance:'20000000',readStatus:'finalized',positions:[]});
+  if(path==='/api/managed-wallet/blockhash')return json({blockhash,lastValidBlockHeight:100});
+  if(path===BYTE_INCENTIVES_PATH&&method==='POST')return json({id:'bounty-1',status:'prepared',expiresAt:new Date(Date.now()+120_000).toISOString(),instruction});
+  if(path===`${BYTE_INCENTIVES_PATH}/bounty-1/broadcast`)return json({error:'The network rejected this bounty. Nothing was charged.',code:'preflight_rejected'},422);
+  return json({error:'not found'},404);
+ }) as typeof fetch;
+ const signer={async connect(){return {publicKey:keypair.publicKey};},async signMessage():Promise<Uint8Array>{throw new Error('unused');},async signTransaction(tx:Transaction){tx.sign(keypair);return tx;}};
+ const controller=new PlotClientController({base:'https://plot.test',stateStore:{getItem:async k=>values.get(k)??null,setItem:async(k,v)=>{values.set(k,v);}},randomId:()=>'key-1',fetchImpl});
+ await controller.loginWithSession({wallet,token:'ab'.repeat(32),signer});
+ await controller.refresh();
+ await assert.rejects(controller.addIncentive({marketId:byteMarket.id,outcomeId:'yes',amount:'1000000'}),{message:'Your bounty was not added. Nothing was charged; you can try again.'});
+ assert.equal(await controller.incentiveStatus(),null,'nothing was sent, so nothing is pending');
+});

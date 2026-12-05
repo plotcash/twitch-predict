@@ -279,3 +279,8 @@ E2E Playwright a 360×800 y 320×740 con `reducedMotion:'reduce'` (`INSTABOX_HEA
 | CA-21 | `tests/byte-incentives.e2e.ts` | `fits()` en cada caso de arriba + `sheet confirm stays visible above the bottom edge` (bounding box del botón dentro del viewport tras enfocar el campo) |
 | CA-22 | `tests/byte-docs.test.ts` | `deployment doc covers bounties: signer, USDC, escrow, partner route, PLOT_BYTE_INCENTIVES, alert` y `DESIGN §6 has no IncentiveGoal or (optimistic)` |
 | CA-23 | `tests/byte-devnet-evidence.test.ts` | `incentive step records totals before and after, the transfer, the partner response without the key and the resubmission` (fakes; la key nunca aparece en el markdown) |
+
+## Adenda (review 1)
+- Migración aditiva `023-plot-byte-incentive-candidates.sql`: columna `plot_byte_incentives.candidate_signature`. Guarda la firma que el servidor conoce (broadcast de Phantom o submit antes de confirmar) para que el worker y `incentive.reconcile` la verifiquen on-chain con `managed.submit` y la registren; una tx que no coincide se descarta, una que falló on-chain o nunca llegó (intención vencida hace > 3 min) queda `failed`.
+- El cliente reconcilia un aporte pendiente al cargar y cada 2 s (10 s después de 15 consultas) con `incentiveStatus()`.
+- `addIncentive`: cualquier 2xx = registrado; 408/429 = ambiguo.

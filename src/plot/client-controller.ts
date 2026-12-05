@@ -337,9 +337,10 @@ export class PlotClientController {
   let state:IntentState;
   try{state=await bounty.signAndSubmit(()=>onSigned?.());}
   catch(error){
-   // Signed and maybe sent: the server verifies it and the worker registers it, so it is not a failure to show.
+   // Signed and maybe sent: the server verifies it and the worker registers it, so it is not a failure to show. A Phantom
+   // broadcast with an unknown outcome (5xx, 409, a cut) only has the wallet's reference, which reconcile looks up.
    const after=await bounty.state();
-   if(!intentPending(after)||!after.signature)throw error;
+   if(!intentPending(after)||!(after.signature??after.providerRef))throw error;
    return {registration:'pending'};
   }
   const registration=await this.bountyRegistration(current,state,'pending');
@@ -369,7 +370,10 @@ export class PlotClientController {
   const state=pending?await bounty.reconcile().catch(()=>saved):saved;
   const {marketIdentity,option,amount}=state.request.parameters as {marketIdentity:string;option:number;amount:string};
   const market=this.marketsCache.find(m=>m.providerId===BYTE_PROVIDER_ID&&m.marketIdentity===marketIdentity),outcome=market?.options.find(o=>o.optionIndex===option);
-  return {marketId:market&&outcome?market.id:null,outcomeId:outcome?.id??null,amount,registration:await this.bountyRegistration(current,state,'prepared')};
+  const registration=await this.bountyRegistration(current,state,'prepared');
+  // Final on the server (a rejection may leave the intent unverified): it stops blocking the next bounty.
+  if(intentPending(state)&&(registration==='registered'||registration==='rejected'||registration==='failed'))await bounty.finish(state.id!,registration==='failed'?'failed':'confirmed');
+  return {marketId:market&&outcome?market.id:null,outcomeId:outcome?.id??null,amount,registration};
  }
 }
 

@@ -500,6 +500,74 @@ test('a kept signature that is not the bounty is never accepted; one that failed
   }finally{await h.close();}
 }));
 
+test('a kept signature is never replaced: another broadcast is 409 and never sent, an early submit does not take its place',sqlOptions,()=>withDatabase(async(database,accounts)=>{
+  const h=await harness(database,accounts);
+  try{
+    const {m,identity}=await h.market('one-candidate');
+    const who=await h.viewer();
+    const hidden=unconfirmed(h.fixture.connection as unknown as {getTransaction:Connection['getTransaction']});
+    const intent=await h.prepared(who,identity),ix=toInstruction(intent.instruction);
+    const broadcast=(tx:Transaction)=>h.call('POST',`${BOUNTY}/${intent.id}/broadcast`,who.token,{transaction:tx.serialize().toString('base64')});
+    const first=await h.signed(who,[ix]),firstSignature=bs58.encode(first.signature!);
+    hidden.add(firstSignature);
+    assert.equal((await broadcast(first)).status,200);
+    assert.equal((await broadcast(first)).status,200,'the same bytes again are fine');
+    // The same transfer signed again with another blockhash: another signature for the same bounty.
+    const second=new Transaction({feePayer:who.keypair.publicKey,blockhash:Keypair.generate().publicKey.toBase58(),lastValidBlockHeight:1}).add(ix);
+    second.sign(who.keypair);
+    const again=await broadcast(second);
+    assert.equal(again.status,409,JSON.stringify(again.body));
+    assert.ok(!h.fixture.state.transactions.has(bs58.encode(second.signature!)),'never sent');
+    assert.equal(await candidate(database,intent),firstSignature);
+    // A signature submitted before it confirms is refused and does not replace the kept one either.
+    assert.equal((await h.submit(who,intent,fakeSignature())).status,409);
+    assert.equal(await candidate(database,intent),firstSignature);
+    hidden.delete(firstSignature);
+    await h.worker();
+    assert.deepEqual(await h.row(intent).then(row=>[row.status,row.signature]),['registered',firstSignature]);
+    assert.deepEqual(h.fixture.state.incentiveRequests,[{pm:m.id,option:0,tx:firstSignature,idempotencyKey:intent.id}]);
+  }finally{await h.close();}
+}));
+
+test('a kept signature the network saw but that never verifies is rejected with an alert once its window passed, and leaves the worker',sqlOptions,()=>withDatabase(async(database,accounts)=>{
+  const h=await harness(database,accounts);
+  const logged:string[]=[],error=console.error;
+  console.error=(...args:unknown[])=>{logged.push(args.map(String).join(' '));};
+  try{
+    const {m,identity}=await h.market('unverifiable');
+    const who=await h.viewer();
+    const hidden=unconfirmed(h.fixture.connection as unknown as {getTransaction:Connection['getTransaction']});
+    const intent=await h.prepared(who,identity);
+    const tx=await h.signed(who,[toInstruction(intent.instruction)]),signature=bs58.encode(tx.signature!);
+    hidden.add(signature);
+    assert.equal((await h.call('POST',`${BOUNTY}/${intent.id}/broadcast`,who.token,{transaction:tx.serialize().toString('base64')})).status,200);
+    // It landed with an error and outside the intent's window: neither this bounty failing nor a transfer that verifies.
+    const landed=h.fixture.state.transactions.get(signature)!;
+    h.fixture.state.transactions.set(signature,{...landed,blockTime:landed.blockTime!+600,meta:{...landed.meta!,err:{InstructionError:[0,'Custom']}}});
+    hidden.delete(signature);
+    await h.worker();
+    assert.equal((await h.row(intent)).status,'prepared','its blockhash may still land something');
+    assert.equal(logged.length,0);
+    await database.pool.query("UPDATE plot_managed_intents SET expires_at=now()-interval '4 minutes' WHERE id=$1",[intent.id]);
+    await h.worker();
+    assert.deepEqual(await h.row(intent).then(row=>[row.status,row.last_error]),['rejected','unverifiable']);
+    assert.equal((await h.get(who,intent)).registration,'rejected');
+    assert.equal(logged.length,1);
+    assert.deepEqual(JSON.parse(logged[0]),{event:'byte_incentive_rejected',broadcaster:'b1',prediction:'unverifiable',pm:m.id,intent:intent.id,reason:'unverifiable'});
+    assert.ok(!logged[0].includes(h.fixture.key));
+    assert.deepEqual(h.facts,[{event:'incentive_rejected',properties:{market_id:'b1:unverifiable'}}]);
+    // Final: a reconcile, a submit or another turn of the worker leave it as is, without another alert.
+    const reconciled=await h.call('POST',`${BOUNTY}/${intent.id}/reconcile`,who.token);
+    assert.equal(reconciled.status,200,JSON.stringify(reconciled.body));
+    assert.equal(reconciled.body.registration,'rejected');
+    assert.equal((await h.submit(who,intent,signature)).status,409);
+    await h.worker();
+    assert.equal((await h.row(intent)).status,'rejected');
+    assert.equal(logged.length,1);
+    assert.equal(h.fixture.state.incentiveCalls,0,'nothing registered with Byte');
+  }finally{console.error=error;await h.close();}
+}));
+
 test('quote is open:false on a closed market or window and 503 when Byte is down',sqlOptions,()=>withDatabase(async(database,accounts)=>{
   const h=await harness(database,accounts);
   try{

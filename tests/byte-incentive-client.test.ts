@@ -1,12 +1,12 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {Keypair} from '@solana/web3.js';
+import {Keypair,type Transaction} from '@solana/web3.js';
 import {BYTE_INCENTIVES_PATH,buildByteIncentiveTransfer} from '../src/markets/byte/incentive.js';
 import {BYTE_PROVIDER_ID,BYTE_USDC_MINT} from '../src/markets/byte/program.js';
 import {PlotClientController} from '../src/plot/client-controller.js';
 import type {ManagedInstruction,ManagedWalletClient} from '../src/plot/managed-wallet.js';
 
-const wallet=Keypair.generate().publicKey.toBase58();
+const owner=Keypair.generate(),wallet=owner.publicKey.toBase58();
 const venueAccount=Keypair.generate().publicKey.toBase58();
 const future=()=>new Date(Date.now()+3_600_000).toISOString();
 const PREPARE_FAILED='Could not prepare your bounty. Nothing was charged.';
@@ -30,6 +30,8 @@ type Server={
  prepare?:{status:number;code?:string}|'tamper';
  /** Status the submit route answers instead, such as 409 while the transfer is not confirmed yet. */
  submit?:{status:number};
+ /** Status the Phantom broadcast route answers instead of sending, such as a 409 or 5xx whose outcome is unknown. */
+ broadcast?:{status:number};
  quote?:{status:number}|Record<string,unknown>;
  /** Status reconcile reports, and registration the intent reports. */
  reconcile?:string;
@@ -59,7 +61,9 @@ function setup(server:Server,options:{signer?:boolean;readOnly?:boolean}={}){
    const units=BigInt(body.parameters.amount)+(server.prepare==='tamper'?1n:0n);
    return json({id:`bounty-${++ids}`,status:'prepared',expiresAt:new Date(Date.now()+120_000).toISOString(),instruction:transfer(units)});
   }
-  const intent=new RegExp(`^${BYTE_INCENTIVES_PATH}/([^/]+)(/submit|/reconcile)?$`).exec(path);
+  if(path==='/api/managed-wallet/blockhash')return json({blockhash:Keypair.generate().publicKey.toBase58()});
+  const intent=new RegExp(`^${BYTE_INCENTIVES_PATH}/([^/]+)(/submit|/reconcile|/broadcast)?$`).exec(path);
+  if(intent?.[2]==='/broadcast')return server.broadcast?json({error:'Operation pending verification or unavailable'},server.broadcast.status):json({signature:'3'.repeat(88)});
   if(intent?.[2]==='/submit'&&server.submit)return json({error:'Operation pending verification or unavailable'},server.submit.status);
   if(intent?.[2]==='/submit')return json({signature:body.signature,status:'submitted',registration:server.registration??'registered'});
   if(intent?.[2]==='/reconcile')return json({id:intent[1],status:server.reconcile??'confirmed',signature:'3'.repeat(88),expiresAt:future(),registration:server.registration??'registered'});
@@ -67,8 +71,10 @@ function setup(server:Server,options:{signer?:boolean;readOnly?:boolean}={}){
   return json({error:'not found'},404);
  }) as typeof fetch;
  const client:ManagedWalletClient={providerName:'Test wallet',async executeInstructions(list,{onPrepared}){signed.push(list);await onPrepared?.('provider-tx');return {hash:'3'.repeat(88)};},pay:async()=>({})};
+ /** Phantom: signs the transfer itself and the server broadcasts it. */
+ const signer={connect:async()=>({publicKey:owner.publicKey}),signMessage:async()=>new Uint8Array(64),signTransaction:async(tx:Transaction)=>{tx.partialSign(owner);return tx;}};
  const controller=new PlotClientController({base:'https://plot.test',stateStore:{getItem:async k=>values.get(k)??null,setItem:async(k,v)=>{values.set(k,v);}},randomId:()=>`key-${ids}`,fetchImpl});
- const login=()=>controller.loginWithSession({wallet,token:'ab'.repeat(32),...options.readOnly?{}:{client}}).then(()=>controller.refresh());
+ const login=()=>controller.loginWithSession({wallet,token:'ab'.repeat(32),...options.readOnly?{}:options.signer?{signer}:{client}}).then(()=>controller.refresh());
  return {controller,calls,values,signed,login};
 }
 
@@ -149,6 +155,44 @@ test('a signed bounty whose submit failed is reconciled later and reports how By
  // Failed on-chain: nothing was charged.
  server.status='failed';server.registration='prepared';
  assert.deepEqual(await controller.incentiveStatus(),{...pending,registration:'failed'});
+});
+
+for(const status of [409,502])test(`a Phantom broadcast answered ${status} is followed as pending until Byte records it`,async()=>{
+ const server:Server={market:byteMarket(),broadcast:{status},status:'prepared',registration:'prepared',reconcile:'prepared'};
+ const {controller,calls,login}=setup(server,{signer:true});
+ await login();
+ // Signed and maybe sent: not an error to show, the bounty is followed.
+ assert.deepEqual(await controller.addIncentive({marketId:'b1:p1',outcomeId:'yes',amount:'2000000'}),{registration:'pending'});
+ assert.ok(calls.some(c=>c.path===`${BYTE_INCENTIVES_PATH}/bounty-1/broadcast`));
+ const pending={marketId:'b1:p1',outcomeId:'yes',amount:'2000000'};
+ assert.deepEqual(await controller.incentiveStatus(),{...pending,registration:'prepared'});
+ server.status='confirmed';server.reconcile='confirmed';server.registration='registered';
+ assert.deepEqual(await controller.incentiveStatus(),{...pending,registration:'registered'});
+ assert.ok(calls.some(c=>c.path===`${BYTE_INCENTIVES_PATH}/bounty-1/submit`),'the signature it broadcast is submitted');
+});
+
+test('a signed bounty the server could not verify and rejected reports rejected, so the client stops following it',async()=>{
+ const server:Server={market:byteMarket(),submit:{status:409},status:'prepared',registration:'prepared',reconcile:'prepared'};
+ const {controller,login}=setup(server);
+ await login();
+ assert.deepEqual(await controller.addIncentive({marketId:'b1:p1',outcomeId:'yes',amount:'2000000'}),{registration:'pending'});
+ // The intent never verifies (it stays prepared); the server ended its registration and alerted the operator.
+ server.registration='rejected';
+ assert.deepEqual(await controller.incentiveStatus(),{marketId:'b1:p1',outcomeId:'yes',amount:'2000000',registration:'rejected'});
+});
+
+for(const [ended,fields] of [['rejected',{registration:'rejected'}],['failed',{status:'failed'}]] as const)test(`a bounty reported ${ended} no longer blocks the next one`,async()=>{
+ const server:Server={market:byteMarket(),submit:{status:409},status:'prepared',registration:'prepared',reconcile:'prepared'};
+ const {controller,signed,login}=setup(server);
+ await login();
+ assert.deepEqual(await controller.addIncentive({marketId:'b1:p1',outcomeId:'yes',amount:'2000000'}),{registration:'pending'});
+ // The server never verifies it, so its reconcile stays pending; its registration or status is final.
+ Object.assign(server,fields);
+ assert.equal((await controller.incentiveStatus())?.registration,ended);
+ // The old one still never verifies (its submit stays 409), but the device prepares and signs a new one.
+ Object.assign(server,{status:'prepared',registration:'prepared'});
+ assert.deepEqual(await controller.addIncentive({marketId:'b1:p1',outcomeId:'yes',amount:'1000000'}),{registration:'pending'});
+ assert.equal(signed.length,2);
 });
 
 test('the quote comes from the market route; 503 says Byte is unavailable',async()=>{

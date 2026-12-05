@@ -170,6 +170,11 @@ export class ManagedIntentClient {
     const response=await this.api.request(`${this.path}/${encodeURIComponent(state.id)}/submit`,{method:'POST',body:JSON.stringify({signature:outcome.hash})});
     state.stage=record(response)&&response.status==='confirmed'?'confirmed':'submitted';await this.save(state);return state;
   });}
+  /** Ends a sent operation whose final state the caller learned from the server, so it stops blocking new ones. */
+  finish(id:string,stage:'confirmed'|'failed'){return this.run(async()=>{
+    const state=await this.load();if(state?.id!==id||!['submitting','submitted'].includes(state.stage))return;
+    state.stage=stage;await this.save(state);
+  });}
   reconcile(){return this.run(async()=>{
     const state=await this.load();if(!state?.id||!['submitting','submitted'].includes(state.stage))throw new Error('Nothing sent to reconcile.');
     // No signature yet: ask the wallet provider what happened to its transaction.

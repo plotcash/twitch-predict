@@ -121,8 +121,10 @@ export function byteIncentives(d:Deps&{accounts:Accounts;analytics?:Analytics;re
   /**
    * A signature the wallet produced for an unverified bounty: the one the server broadcast, or one the client submitted
    * before it confirmed. Kept so the worker verifies it on-chain even if the client never comes back; it proves nothing.
+   * The first one stays until it is dropped: another one never replaces it. Whether this one is the one kept.
    */
-  const remember=(id:string,signature:string)=>sponsorPool.query("UPDATE plot_byte_incentives SET candidate_signature=$2 WHERE intent_id=$1 AND status='prepared'",[id,signature]);
+  const remember=async(id:string,signature:string)=>!!(await sponsorPool.query(
+    "UPDATE plot_byte_incentives SET candidate_signature=$2 WHERE intent_id=$1 AND status='prepared' AND (candidate_signature IS NULL OR candidate_signature=$2)",[id,signature])).rowCount;
   const forget=(id:string,signature:string)=>sponsorPool.query('UPDATE plot_byte_incentives SET candidate_signature=NULL WHERE intent_id=$1 AND candidate_signature=$2',[id,signature]);
 
   /** An unsigned bounty whose blockhash can no longer land, and whose signatures the network never saw, failed. */
@@ -163,7 +165,8 @@ export function byteIncentives(d:Deps&{accounts:Accounts;analytics?:Analytics;re
     if(!same)throw invalid();
     const signature=bs58.encode(tx.signature!);
     // Kept before sending: if the answer is lost or the submit arrives before it confirms, the worker still registers it.
-    await remember(intent.id,signature);
+    // Another signature already kept may still land: this one is never sent.
+    if(!await remember(intent.id,signature))throw new ProviderError('Another transaction for this bounty is still confirming.',409);
     try{return {signature:await connection.sendRawTransaction(tx.serialize(),{preflightCommitment:'confirmed'})};}
     catch(error){
       if(!(error instanceof SendTransactionError))throw error;
@@ -178,6 +181,19 @@ export function byteIncentives(d:Deps&{accounts:Accounts;analytics?:Analytics;re
   const alert=(row:{broadcaster:string;prediction:string;pm:string;intent_id:string},reason:string)=>{
     console.error(JSON.stringify({event:'byte_incentive_rejected',broadcaster:row.broadcaster,prediction:row.prediction,pm:row.pm,intent:row.intent_id,reason}));
     analytics?.fact('incentive_rejected',marketFact(row));
+  };
+  /**
+   * A kept signature the network saw that never verifies as this bounty (it landed with an error outside the window, or the
+   * RPC does not return it) once its blockhash can no longer land anything: final, and the operator checks it by hand.
+   */
+  const unverifiable=async(intent:Intent,signature:string)=>{
+    if(!intent.stale)return;
+    const {value:[seen]}=await connection.getSignatureStatuses([signature],{searchTransactionHistory:true});
+    if(!seen)return;
+    const {rows:[row]}=await sponsorPool.query<{intent_id:string;broadcaster:string;prediction:string;pm:string}>(
+      `UPDATE plot_byte_incentives SET status='rejected',last_error='unverifiable' WHERE intent_id=$1 AND status='prepared' AND candidate_signature=$2
+        RETURNING intent_id,broadcaster,prediction,pm`,[intent.id,signature]);
+    if(row)alert(row,'unverifiable');
   };
   /** A verified transfer waits for its registration with Byte. */
   const toPending=(id:string,signature:string)=>sponsorPool.query(
@@ -221,14 +237,18 @@ export function byteIncentives(d:Deps&{accounts:Accounts;analytics?:Analytics;re
     await toPending(intent.id,submitted.signature);
     return submitted;
   };
-  /** A kept signature: registered once verified, the bounty failed, or dropped once it proves to be another transfer. */
+  /**
+   * A kept signature: registered once verified, the bounty failed, dropped once it proves to be another transfer, or
+   * rejected once it can never verify.
+   */
   const settleKept=async(intent:Intent)=>{
     const signature=intent.candidate;
-    if(!signature||intent.status!=='prepared'||intent.signature)return;
+    if(!signature||intent.status!=='prepared'||intent.signature||intent.registration!=='prepared')return;
     try{if((await settle(intent,signature)).status!=='failed')await registerOne(intent.id);}
     catch(error){
-      // Not confirmed yet, or the RPC failed: the next turn checks it again.
+      // Not confirmed yet, or the RPC failed: the next turn checks it again, until its window is long gone.
       if(REFUSALS.has(message(error)))await forget(intent.id,signature);
+      else if(message(error)===UNCONFIRMED)await unverifiable(intent,signature);
     }
   };
 

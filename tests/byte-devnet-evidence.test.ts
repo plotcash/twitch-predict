@@ -4,7 +4,8 @@ import {Buffer} from 'node:buffer';
 import {Keypair,VersionedTransaction} from '@solana/web3.js';
 import {BytePartnerClient} from '../src/markets/byte/partner-client.js';
 import {BYTE_PROGRAM,associatedTokenAddress} from '../src/markets/byte/program.js';
-import {runByteEvidence} from '../scripts/byte-devnet-evidence.js';
+import {BYTE_ESCROW} from '../src/markets/byte/incentive.js';
+import {DEFAULT_INCENTIVE_OUT,runByteEvidence,runByteIncentiveEvidence} from '../scripts/byte-devnet-evidence.js';
 import {byteFixture} from './fixtures/byte-transport.js';
 
 const DAY=86_400_000;
@@ -111,4 +112,81 @@ test('neither the report, the prompts nor the console contain the API key',async
   finally{console.log=original.log;console.error=original.error;}
   for(const text of [...written,...prompts,...logged])assert.ok(!text.includes('byte-test-only'));
   assert.equal(written.length,1);
+});
+
+// Byte as the fixture: totals on every market; a registered transfer counts once per signature.
+function incentiveSetup(){
+  const base=setup({quote:{open:true,min:500_000n,room:5_000_000n,max:null,deadline:Date.now()+3_600_000}});
+  const counted=new Set<string>();
+  const fetch=(async(input:string|URL|Request,init?:RequestInit)=>{
+    const response=await base.fixture.fetch(input,init);
+    for(const market of base.fixture.state.markets)market.incentiveTotals??=[0n,0n];
+    const add=/^\/api\/partner\/markets\/([^/]+)\/incentives$/.exec(new URL(String(input)).pathname);
+    if(add&&response.ok){
+      const {option,tx}=JSON.parse(String(init?.body)) as {option:number;tx:string};
+      const market=base.fixture.state.markets.find(m=>m.id===add[1])!;
+      if(!counted.has(tx)){counted.add(tx);market.incentiveTotals=(market.incentiveTotals as bigint[]).map((total,i)=>i===option?total+1_000_000n:total);}
+    }
+    return response;
+  }) as typeof globalThis.fetch;
+  return {...base,partner:new BytePartnerClient({key:base.fixture.key,fetch})};
+}
+
+test('incentive step records totals before and after, the transfer, the partner response without the key and the resubmission',async()=>{
+  const {fixture,keypair,wallet,partner,connection}=incentiveSetup();
+  const {io,written,prompts}=fakeIo();
+  const md=await runByteIncentiveEvidence({partner,connection,io,wallet,keypair,now:()=>Date.now()+DAY});
+  assert.equal(DEFAULT_INCENTIVE_OUT,'.humanlayer/tasks/issue-111-byte-incentives/08-evidencia-devnet.md');
+  assert.deepEqual(written,[md]);
+  assert.match(md,/^# Byte bounties devnet evidence/);
+  const [market]=fixture.state.markets;
+  assert.equal(fixture.state.markets.length,1);
+  assert.equal(market.currency,'usdc');
+  assert.ok(md.includes(market.id));
+
+  // One transferChecked of 1 USDC from the wallet to the escrow's USDC account, signed by the evidence keypair.
+  const signatures=[...fixture.state.transactions.keys()];
+  assert.equal(signatures.length,1);
+  const [signature]=signatures;
+  assert.ok(md.includes(signature));
+  assert.equal(fixture.state.balances[associatedTokenAddress(wallet)],9_000_000n);
+  assert.equal(fixture.state.balances[associatedTokenAddress(BYTE_ESCROW)],1_000_000n);
+
+  // Registered with the partner route, then the same signature and key again: Byte counts it once.
+  assert.equal(fixture.state.incentiveCalls,2);
+  assert.deepEqual(fixture.state.incentiveRequests?.map(r=>[r.pm,r.option,r.tx]),[[market.id,0,signature],[market.id,0,signature]]);
+  assert.equal(new Set(fixture.state.incentiveRequests?.map(r=>r.idempotencyKey)).size,1);
+  assert.match(md,/POST \/api\/partner\/markets\/pm_[^/]+\/incentives/);
+  assert.match(md,/accepted \(2xx\)/);
+  assert.match(md,/incentiveTotals before \| [^|]*\| Yes 0\.000000 USDC · No 0\.000000 USDC/);
+  assert.match(md,/incentiveTotals after registration \| [^|]*\| Yes 1\.000000 USDC · No 0\.000000 USDC/);
+  assert.match(md,/incentiveTotals after resubmission \| [^|]*\| Yes 1\.000000 USDC · No 0\.000000 USDC/);
+  assert.match(md,/not duplicated/i);
+  assert.match(md,/incentive-quote/);
+  assert.match(md,/min 0\.500000 USDC/);
+
+  // Resolved with the backed option winning, and where the funds are afterwards.
+  assert.equal(market.status,'resolved');
+  assert.match(md,/## Funds after (resolution|invalidation)/);
+  assert.match(md,/Escrow USDC/);
+  assert.ok(md.includes(associatedTokenAddress(BYTE_ESCROW)));
+
+  for(const text of [...written,...prompts])assert.ok(!text.includes(fixture.key));
+});
+
+test('the incentive step aborts before any POST when the RPC genesis is not devnet',async()=>{
+  const {fixture,keypair,wallet,partner,connection}=incentiveSetup();
+  const {io,written}=fakeIo();
+  await assert.rejects(runByteIncentiveEvidence({partner,connection:{...connection,getGenesisHash:async()=>Keypair.generate().publicKey.toBase58()},io,wallet,keypair,now:()=>Date.now()+DAY}),/genesis/i);
+  assert.deepEqual(posts(fixture.state.calls),[]);
+  assert.deepEqual(written,[]);
+});
+
+test('the incentive step aborts before any POST when Byte reports another escrow',async()=>{
+  const {fixture,keypair,wallet,partner,connection}=incentiveSetup();
+  fixture.state.escrow=Keypair.generate().publicKey.toBase58();
+  const {io,written}=fakeIo();
+  await assert.rejects(runByteIncentiveEvidence({partner,connection,io,wallet,keypair,now:()=>Date.now()+DAY}),/escrow/i);
+  assert.deepEqual(posts(fixture.state.calls),[]);
+  assert.deepEqual(written,[]);
 });

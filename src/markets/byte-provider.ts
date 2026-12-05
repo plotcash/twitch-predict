@@ -172,6 +172,20 @@ export function createByteUsdcProvider(d:{database:Database;key:string;runtime:B
       await chainSync(intent.accounts[0].pubkey,wallet);
       return submitted;
     },
+    /** CA-21/22: a card top-up only for this wallet's prepared, unexpired Byte bet on this market, for its amount. */
+    async fundingTarget(actor,market,intentId){
+      const id=z.string().uuid().safeParse(intentId);
+      const {rows}=id.success?await sponsorPool.query<{status:string;program_id:string;instruction:string;accounts:StoredAccount[];open:boolean}>(
+        'SELECT status,program_id,instruction,accounts,expires_at>now() AS open FROM plot_managed_intents WHERE id=$1 AND wallet=$2',[id.data,actor.wallet]):{rows:[]};
+      const intent=rows[0];
+      if(!intent)throw new ProviderError('Intent not found',404);
+      if(intent.program_id!==BYTE_PROGRAM)throw new ProviderError('Not a Byte bet',422);
+      if(intent.status!=='prepared'||!intent.open)throw new ProviderError('This bet expired. Nothing was charged.',409);
+      const bound=await lifecycle.binding(market.broadcaster,market.prediction);
+      if(!bound||intent.accounts[0]?.pubkey!==bound.market.chain.market)throw new ProviderError('This bet belongs to another market.',409);
+      const bet=decodePlaceBetToken({programId:intent.program_id,accounts:intent.accounts,data:intent.instruction});
+      return {mint:BYTE_USDC_MINT,requiredUnits:bet.amount};
+    },
     managedWalletConfig(){throw notFound();},
     paymentBalance:async wallet=>String(await usdcBalanceUnits(connection,wallet)),
     blockhash:()=>connection.getLatestBlockhash('confirmed'),

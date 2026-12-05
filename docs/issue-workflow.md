@@ -16,7 +16,7 @@ Thread de T3 Code con su worktree (skill issue-worker)
 PR + agent:review ──► la probás: npm run try-pr -- <PR>
         │ OK en el thread, o label merge:ok en la PR
         ▼
-Merge queue (Actions): prueba main + PR, mergea, sigue con la próxima
+Merge queue de GitHub: prueba main + las PRs de adelante + esta, y mergea
         ▼
 Release (Actions): imágenes en GHCR ──► la VM las baja y despliega ──► plot.cash
 ```
@@ -66,7 +66,13 @@ DRY_RUN=1 node ~/.local/share/issue-factory/dispatch.mjs
 
 ## Merge y despliegue
 
-`merge-queue.yml` mergea de a una PR por vez y cierra los issues de su `Closes #N`. Si falla, saca `merge:ok` y avisa. Las PRs que cambian `.github/workflows/` se mergean a mano, porque GitHub no deja que Actions lo haga.
+`main` tiene un ruleset con la merge queue nativa de GitHub y los tres jobs de `ci.yml` como checks requeridos. `labels.yml` hace de puente con el label:
+
+- `merge:ok` encola la PR (`gh pr merge --auto`; si los checks siguen corriendo, entra cuando pasan). También podés encolarla desde la PR con *Merge when ready*.
+- La cola corre `ci.yml` (evento `merge_group`) sobre el commit que va a quedar en `main`, mergea y cierra los issues de su `Closes #N`.
+- Si falla, GitHub la saca de la cola; el workflow saca `merge:ok` y avisa. Sacar `merge:ok` a mano o subir un commit también la saca.
+
+Los admins pueden saltear el ruleset para una emergencia; ese merge también se despliega.
 
 Todo lo que entra a `main` se publica, también un merge manual. La VM `apps-prod` corre `deploy/plot-deploy.sh` cada minuto:
 

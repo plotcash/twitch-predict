@@ -1,63 +1,85 @@
-# Mercados de byte en Solana devnet
+# Mercados de Byte en USDC (devnet)
 
-La integración usa el contrato y las rutas de `partner-markets.md`. Permite crear mercados SOL, apostar desde Phantom, sincronizar el pozo, resolver con evidencia y observar el estado de los pagos automáticos de byte. No incluye mainnet ni apuestas en BYTE Token-2022.
+El proveedor `byte-usdc-devnet` crea, apuesta, resuelve, anula y paga mercados en USDC (devnet) sobre el programa de Byte. Por defecto Plot sigue con `solana-devnet` (PLOT). La integración SOL anterior se retiró.
 
-## Ejecutar
+Habilitación, rollback y checklist de evidencia: [docs/deployment/byte-usdc.md](docs/deployment/byte-usdc.md). El cambio en producción requiere la evidencia devnet revisada y el OK explícito del usuario. **La evidencia devnet está pendiente del operador.**
 
-El archivo local `.env` está preparado, ignorado por Git y tiene permisos 600. Completá `BYTE_API_KEY` con una key que byte haya habilitado como partner. No se ingresa en el navegador ni se incluye en el bundle.
+## Proveedor y variables
+
+| Variable | Uso |
+| --- | --- |
+| `PLOT_MARKET_PROVIDER` | `solana-devnet` (default) o `byte-usdc-devnet`. Otro valor hace fallar el arranque con `Unknown PLOT_MARKET_PROVIDER`. |
+| `PLOT_BYTE_API_KEY` | Key de partner de Byte. Si falta, se usa `BYTE_API_KEY`. Solo en API y worker; nunca llega al navegador, a respuestas, logs ni errores. |
+| `BYTE_BASE_URL` | API de Byte. Default `https://app.bytearena.fun`. Solo `https:` (`http:` solo para `localhost`), sin credenciales. |
+
+- Con `byte-usdc-devnet`, el arranque exige la key y red devnet (génesis verificado). Si falta algo, no arranca y no muestra la key.
+- Con el default PLOT y una key, Byte queda registrado como proveedor adicional para seguir leyendo, resolviendo y pagando los mercados Byte ya creados.
+- Compra de puntos, `/config`, `/packages` y la cuenta por defecto siguen en PLOT.
+- Programa, mint USDC `4zMMC9…`, token program y 6 decimales están fijos en código. Si la config pública de Byte los contradice o no se puede leer, se rechazan toda creación y apuesta (`Byte bets are paused.`).
+
+## Topes
+
+- Mínimo 0,1 USDC por apuesta.
+- Máximo por apuesta (`usdcMaxBet`) y por pozo (`usdcMaxPool`) leídos de `/api/bets/open`, con caché de 60 s.
+- El sheet valida los tres antes de enviar y el servidor los vuelve a validar al preparar.
+
+## Creación
+
+- Todo mercado nuevo (manual, predicción de Twitch registrada o LoL) se crea con `POST /api/partner/markets`: título, 2 etiquetas en orden, `windowSecs` entre 60 y 604800 y `currency:"usdc"`. El `pm_…` queda en `provider_market_id`.
+- Antes de asociarlo se verifica moneda USDC, mismas opciones y que la cuenta del mercado sea del programa de Byte con cuenta de tokens USDC. Si no coincide, no se asocia, se alerta y no se reintenta.
+- Un 4xx se reintenta a los 120 s mientras el mercado siga abierto.
+- Sin `pm_…` el mercado se lista sin botones de apuesta.
+
+## Creación ambigua y CLI de operador
+
+Un timeout, 5xx o corte de conexión no se reenvía nunca solo: queda marcado `ambiguous:…`, se alerta al operador y, si nadie lo resuelve, el mercado termina `never_created` al pasar su cierre más 60 s.
+
+El operador revisa los mercados del partner en Byte y resuelve con:
 
 ```sh
-npm ci
-npm run build
-npm run dev:byte
+npx tsx scripts/byte-ambiguous.ts associate <broadcaster> <prediction> <pm_…>
+npx tsx scripts/byte-ambiguous.ts absent <broadcaster> <prediction>
 ```
 
-La interfaz propia de Byte (`/byte`) se retiró: esa ruta redirige a `/app`. Los endpoints `/api/byte` siguen disponibles en el servidor; el recorrido de abajo describe la interfaz anterior y queda como referencia.
+- `associate` acepta el `pm_…` solo si es USDC, tiene las mismas opciones y no está asociado a otro mercado.
+- `absent` declara que no existe y habilita un único reenvío.
+- El script lee la key del entorno y no la imprime.
 
-Variables:
+## Apuesta
 
-| Nombre | Uso |
-| --- | --- |
-| `BYTE_API_KEY` | Credencial de partner, exclusivamente en el servidor. |
-| `BYTE_BASE_URL` | API de byte. Predeterminado: `https://app.bytearena.fun`. |
-| `BYTE_RPC_URL` | RPC de Solana devnet, usado por un proxy del backend para no exponer credenciales del proveedor. El público puede devolver 429; se puede configurar otro proveedor de devnet. |
-| `BYTE_OPERATOR_WALLETS` | Direcciones operadoras separadas por comas. Vacío habilita el operador local mediante el bridge ya existente. |
-| `MARKET_MODE` | `devnet` habilita en el servidor los mercados de byte en Solana devnet (`byte` sigue aceptándose como nombre anterior). Solo cambia lo que devuelve el servidor: `/app` siempre sirve la app actual. |
-| `DATA_DIR` | Almacenamiento local; predeterminado `data` de este checkout. |
-| `APP_ENV_FILE` | Ruta alternativa de entorno. Vacío impide cargar `.env`, usado por las pruebas aisladas. |
+- El servidor arma una única instrucción `PlaceBetToken` (bettor = payer = wallet del usuario). Plot cubre el SOL del rent con el sponsor existente.
+- El navegador la valida antes de firmar y el servidor la verifica en cadena (directa o dentro de una ejecución Swig) antes de contarla.
+- Al pasar a `locked`, Plot deja de ofrecer y preparar apuestas.
+- Wallet gestionada (Crossmint/Swig): funciona en el navegador del móvil.
+- Phantom: funciona con wallet inyectada (escritorio o navegador interno de Phantom).
 
-El servidor escucha en `127.0.0.1` y permite solamente los hosts locales conocidos. El modo de operador local está pensado para esta máquina. No se debe publicar por un túnel o reverse proxy: cualquier visitante del mismo origen podría obtener el bridge. Para un despliegue multiusuario hacen falta origen/HTTPS de producción, permisos explícitos por wallet, sesiones de producción y revisión del resto de endpoints locales anteriores.
+## Recarga (FIAT → USDC)
 
-## Recorrido
+- Solo con wallet gestionada.
+- Si falta saldo, el sheet ofrece `Add {missing} USDC by card`: prepara la intención y pide `/api/plot/v1/markets/:b/:p/actions/:intentId/onramp`.
+- Abre el checkout de Crossmint por el faltante que calcula el servidor.
+- Al acreditarse, vuelve a preparar, validar y pedir confirmación.
 
-1. **Operador:** completar canal, pregunta, opciones, ventana y reglas. La ventana admitida por byte es de 60 segundos a 7 días. La wallet del creador es opcional y habilita su comisión.
-2. **Usuario:** conectar Phantom, firmar el acceso y disponer de SOL devnet para apuesta, cuenta de apuesta y comisiones. Seleccionar opción e importe y confirmar la transacción en Phantom. La aplicación no posee la clave de la wallet.
-3. **Confirmación:** se verifica el programa y el genesis de devnet, se firma `place_bet` con un nonce criptográfico y se guarda la firma antes de transmitir. La confirmación consulta el RPC; luego se solicita `chain-sync` a byte.
-4. **Resultado:** al cerrar la ventana, el operador elige la opción y registra evidencia. La anulación exige un motivo y puede hacerse antes del cierre. Ambas acciones requieren confirmación explícita.
-5. **Pago:** byte resuelve y distribuye. La interfaz distingue resultado registrado de `chain.settled=true`. No realiza reclamos manuales ni calcula o promete pagos fijos.
+## Resolución, anulación y entrega
 
-El pozo es parimutuel con peso temporal, no una compra de participaciones a precio fijo. Los porcentajes mostrados son proporciones de los pozos. Las comisiones documentadas se aplican a la ganancia: 2% de protocolo y 0,5% de creador cuando corresponde. Los mercados manuales se resuelven con evidencia. Las réplicas verifican el resultado por el ID original de la predicción de Twitch; no interpretan el video.
+- Resolver envía `/resolve` y anular envía `/invalidate`, una sola vez cada uno. `lock` no llama a Byte.
+- Byte ejecuta `ClaimToken` solo, segundos después. Los fondos van siempre al ATA del apostador.
+- "My bets" separa el resultado del mercado del resultado personal. Muestra apuesta, cobro total y neto en `USDC`, y el estado de entrega observado en cadena: pendiente, pagado o devuelto.
+- Respaldo: si 10 min después de liquidar quedan cuentas `bet` de apuestas de Plot abiertas, el worker envía `ClaimToken` con el sponsor de Plot como pagador de la comisión. No hay botón de cobro.
 
-## Recuperación y persistencia
+## Limitaciones
 
-- `data/byte.json` conserva reglas por canal, identificadores de creación y evidencia de resolución mediante reemplazo atómico. Mantener un solo proceso escritor por `DATA_DIR` y respaldar el directorio.
-- Las creaciones concurrentes con el mismo UUID se ejecutan una sola vez. Ante un timeout o una respuesta no verificable quedan pendientes. Una nueva UUID con los mismos datos tampoco repite la creación.
-- En **Operador**, una creación incierta puede conciliarse con el ID `pm_…` existente. El servidor verifica que pregunta, moneda y opciones coincidan. Revisar primero los mercados del partner; no crear otro para sustituir un resultado incierto.
-- Los recibos de apuestas se guardan en este navegador por wallet. **Mis apuestas → Revisar transacciones** vuelve a consultar las firmas y reintenta la sincronización. Una apuesta pendiente bloquea otro envío para la misma wallet y mercado, incluso después de recargar.
-- Se marca una transacción como expirada solo cuando no tiene estado y la altura finalizada supera su vencimiento. Un fallo de sincronización con byte no convierte una apuesta confirmada en fallida.
-- El historial local no es un indexador de todas las apuestas de la wallet. Borrar el almacenamiento del navegador elimina los recibos locales; las transacciones permanecen en cadena.
+- **Phantom deep link:** el deep link de Phantom en móvil solo firma mensajes, no transacciones. Sin wallet inyectada se muestra `To bet with this wallet, open Plot inside Phantom.` con "Open in Phantom". La firma por deep link queda para otro issue.
+- `sponsor-bet` de Byte no se usa.
+- El programa no tiene `Lock`: tras `locked` en Plot, la ventana en cadena de Byte sigue abierta hasta `closeMs` y se puede apostar por fuera de Plot.
+- Las posiciones salen de las intenciones verificadas de Plot. No se leen apuestas hechas fuera de Plot.
+- No se muestra cobro estimado: Byte fija el pago según el pozo final y el momento de la apuesta.
 
 ## Verificación
 
 ```sh
 npm run check
-npm run test:e2e
+bash scripts/with-postgres.sh npx playwright test
 ```
 
-Las pruebas unitarias e integración verifican codificación de instrucciones y PDAs, montos exactos, permisos, configuración devnet, creación idempotente, recuperación tras reinicio y resolución con evidencia. Los E2E usan el backend y la UI reales, firmas Ed25519 reales y un transporte de byte/RPC controlado por un preload exclusivo de pruebas. Ese transporte valida firma, programa, PDAs y montos; no prueba ejecución del contrato, distribución de fondos reales ni disponibilidad de las rutas del partner.
-
-La prueba contra byte requiere una key habilitada y fondos devnet en las wallets. Con la key vacía la creación permanece deshabilitada. Los E2E legacy de Doppler están excluidos del modo offchain/byte y no constituyen validación de este contrato.
-
-El diseño inicial de la UI del panel y el flujo de selección están en [docs/history/byte-shared-ui.md](docs/history/byte-shared-ui.md).
-
-La réplica de Twitch, las ventanas admitidas y las pruebas están en [docs/history/byte-twitch-mirror.md](docs/history/byte-twitch-mirror.md).
+Los tests usan un transporte Byte y RPC de prueba (`tests/fixtures/byte-transport.ts`) con firmas Ed25519 reales; no hay red externa. El recorrido real en devnet lo corre el operador con `npx tsx scripts/byte-devnet-evidence.ts` y la key habilitada.

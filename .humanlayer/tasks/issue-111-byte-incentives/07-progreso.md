@@ -4,7 +4,9 @@
 |---|---|---|
 | 0 Preparar | hecho | ticket.md, npm ci |
 | 1 Research | hecho | 01 preguntas, 02 research |
-| 2 Diseño | hecho | 03 resuelto (Q1 A, Q2 A, Q3 streamer/logro positivo) |
-| 3 Specs | hecho | 04 (23 CA), 05, 06 (10 tareas) |
+| 2 Diseño | hecho | 03 Q1–Q3 resueltas por el dueño (Q1 A, Q2 A, Q3 streamer elige / logro positivo en LoL); 04 CA-1..23, 05, 06 T-1..T-10 |
+| 3 Implementación | hecho | T-1..T-10 commiteadas; suite 465 pass, E2E 43/43 |
+| 4 Review | en curso | |
 
-Próximo paso: implementar T-1 → T-9 (un implementador) y T-10 en paralelo.
+Próximo paso: factory-reviewer sobre `git diff 8046cd9`.
+Pendiente fuera de la PR: evidencia devnet (CA-23, operador con key: `scripts/byte-devnet-evidence.ts --incentive`) y habilitar `PLOT_BYTE_INCENTIVES`.

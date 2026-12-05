@@ -14,6 +14,6 @@ Modo **discusión**: escribí `03-design-discussion-<slug>.md` con el formato de
 Modo **specs**: con las preguntas resueltas, escribí:
 - `04-spec-funcional.md`: comportamiento observable. Criterios de aceptación numerados (`CA-1`…) en Dado/Cuando/Entonces, con errores, estados vacíos, 360 px si hay UI, y qué queda afuera.
 - `05-spec-tecnica.md`: interfaces, datos, migraciones (compatibles con el código anterior, porque el rollback no las deshace), seguridad, archivos a tocar, y una tabla que asigne a cada CA su test unitario o E2E.
-- `06-tareas.md`: rebanadas verticales chicas, en orden. Cada una con archivos, CA que cubre, comando de verificación y dependencias. Un agente sin más contexto que esa tarea y las secciones citadas de las specs tiene que poder hacerla.
+- `06-tareas.md`: rebanadas verticales chicas, en orden. Cada una con archivos, estado que escribe, CA que cubre, comando de verificación y dependencias. Marcá como acopladas las que escriben el mismo estado o usan una interfaz que otra crea o cambia: las hace el mismo implementador. Un agente sin más contexto que esa tarea y las secciones citadas de las specs tiene que poder hacerla.
 
 Preferí la solución más chica que cumpla los criterios. Devolvé como máximo 20 líneas: archivos escritos y, en modo discusión, cada pregunta abierta con opciones, recomendación y trade-off.

@@ -1,4 +1,5 @@
 import {useContext,useEffect,useState,type ReactNode} from 'react';
+import {managedConfig} from './lib/startup-prefetch.js';
 import {LoadingState} from './components/list-state.js';
 import {disabledManagedWallet as disabled,ManagedWalletContext,type ManagedWalletState} from './managed-wallet-context.js';
 
@@ -22,10 +23,7 @@ let runtimeRequest:Promise<Ready>|null=null;
  * repeating every startup request.
  */
 function loadRuntime(){
-  runtimeRequest??=fetch('/api/managed-wallet/config',{headers:{accept:'application/json'}})
-    .then(async response=>response.ok?await response.json() as {clientApiKey?:unknown}:null)
-    .then(body=>typeof body?.clientApiKey==='string'&&body.clientApiKey.startsWith('ck_')?{clientApiKey:body.clientApiKey}:null)
-    .catch(()=>null)
+  runtimeRequest??=managedConfig()
     .then(async config=>{
       if(!config)return {config:null,Runtime:null};
       // Without the SDK the app still works with Phantom; it never waits forever on a chunk.

@@ -21,12 +21,13 @@ import {apiRequest,sessionToken} from './lib/session.js';
 import {poll} from './lib/poll.js';
 import {forgetVisit,track,trackFailure} from './lib/analytics.js';
 import {createAccountClient,number} from './account-client.js';
+import {startupFetch} from './lib/startup-prefetch.js';
 import {enhancePointerGlow} from '@/components/ui/spotlight-card';
 import {isAppTheme,type AppAccount,type AppTheme} from './mobile-app-data.js';
 import {PlotStreamerManager} from './plot-streamer-manager.js';
 import {ManagedWalletProvider,useManagedWallet} from './managed-wallet-provider.js';
 
-const client=createAccountClient('',{get:async()=>localStorage.getItem('pointsToken'),set:async value=>localStorage.setItem('pointsToken',value),clear:async()=>localStorage.removeItem('pointsToken')});
+const client=createAccountClient('',{get:async()=>localStorage.getItem('pointsToken'),set:async value=>localStorage.setItem('pointsToken',value),clear:async()=>localStorage.removeItem('pointsToken')},startupFetch);
 type AppSnapshot={account?:AppAccount};
 const normalize=(value:string)=>value.trim().replace(/^@/,'').toLowerCase();
 

@@ -19,6 +19,16 @@
   @landing path / /index.html /landing /landing.html
   header @landing Referrer-Policy same-origin
   header /downloads/* Cache-Control no-store
+  @hashed path_regexp ^/(?:chunks/.+-[A-Z0-9]{8}\.js|.+\.[0-9a-f]{12}\.[a-z0-9]+)$
+  header @hashed {
+    match status 2xx 304
+    Cache-Control "public, max-age=31536000, immutable"
+  }
+  @revalidate {
+    not path_regexp ^/(?:chunks/.+-[A-Z0-9]{8}\.js|.+\.[0-9a-f]{12}\.[a-z0-9]+)$
+    not path /api/* /auth/* /live /waitlist /downloads/*
+  }
+  header @revalidate Cache-Control "public, max-age=0, must-revalidate, s-maxage=60"
 
   @api path /api/* /auth/* /live
   handle @api {

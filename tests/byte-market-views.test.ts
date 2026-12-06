@@ -16,15 +16,16 @@ async function harness(database:Database,initial:Parameters<typeof byteFixture>[
   await initializeManagedIntents(database.pool);
   const fixture=byteFixture(initial),clock={now:Date.now()},failing=new Map<string,Failure>();
   let inFlight=0,maxInFlight=0;
+  const gets=new Map<string,number>(),hung=new Set<()=>void>();
   const fetch=(async(input:string|URL|Request,init?:RequestInit)=>{
     const pm=/^\/api\/partner\/markets\/([^/]+)$/.exec(new URL(String(input)).pathname)?.[1];
     if(!pm||(init?.method??'GET')!=='GET')return fixture.fetch(input,init);
-    inFlight++;maxInFlight=Math.max(maxInFlight,inFlight);
+    inFlight++;maxInFlight=Math.max(maxInFlight,inFlight);gets.set(pm,(gets.get(pm)??0)+1);
     try{
       await new Promise(resolve=>setTimeout(resolve,5));
       const failure=failing.get(pm);
       if(failure==='network')throw new TypeError('fetch failed');
-      if(failure==='hang')await new Promise(resolve=>setTimeout(resolve,2_000)); // far past any test's time limit
+      if(failure==='hang')await new Promise<void>(resolve=>{const done=()=>{clearTimeout(timer);hung.delete(done);resolve();},timer=setTimeout(done,2_000);hung.add(done);}); // far past any test's time limit
       if(failure&&failure!=='hang')return new Response('{"error":"x"}',{status:failure});
       return await fixture.fetch(input,init);
     }finally{inFlight--;}
@@ -39,7 +40,8 @@ async function harness(database:Database,initial:Parameters<typeof byteFixture>[
     const pm=await provider.lifecycle.create!({broadcaster:'b1',prediction,outcomes:['o1','o2'],close:Math.floor(close.getTime()/1000),timeout:0,wallet:'streamer-wallet'});
     const m=fixture.state.markets.find(entry=>entry.id===pm)!;m.closeMs=close.getTime();return m;
   };
-  return {fixture,clock,provider,later,market,insert,failing,maxInFlight:()=>maxInFlight};
+  const release=()=>{for(const done of [...hung])done();};
+  return {fixture,clock,provider,later,market,insert,failing,gets,release,maxInFlight:()=>maxInFlight};
 }
 const refs=(...predictions:string[])=>predictions.map(prediction=>({broadcaster:'b1',prediction}));
 
@@ -108,6 +110,24 @@ test('Byte marketViews answers within its time limit: a hung market is unavailab
   const started=Date.now(),reads=await h.provider.marketViews(refs('hung',...names),{timeoutMs:300});
   assert.ok(Date.now()-started<1_000,`answered after ${Date.now()-started} ms`);
   assert.deepEqual(reads.map(read=>read.status==='view'?read.view.venue?.account:read.status),['unavailable',...created.map(m=>m.chain.market)]);
+}));
+
+test('Byte marketViews keeps at most 10 reads in flight across calls: a market still being read is unavailable and not asked again',sqlOptions,()=>withDatabase(async database=>{
+  const h=await harness(database);
+  const names=Array.from({length:12},(_,i)=>`h${i}`),created=[];
+  for(const name of names){const m=await h.market(name);created.push(m);h.failing.set(m.id,'hang');}
+  h.later();
+  for(let call=0;call<3;call++){
+    const reads=await h.provider.marketViews(refs(...names),{timeoutMs:100});
+    assert.deepEqual(reads.map(read=>read.status),names.map(()=>'unavailable'));
+  }
+  assert.equal(h.maxInFlight(),10,'reads abandoned by an earlier call still hold their slot');
+  assert.deepEqual(created.map(m=>h.gets.get(m.id)??0),[1,1,1,1,1,1,1,1,1,1,0,0],'a market in flight is not asked again');
+  // Once Byte answers, the slots are free and every market is read again.
+  h.failing.clear();h.release();await new Promise(resolve=>setTimeout(resolve,20));h.later();
+  const reads=await h.provider.marketViews(refs(...names),{timeoutMs:1_000});
+  assert.deepEqual(reads.map(read=>read.status==='view'?read.view.venue?.account:read.status),created.map(m=>m.chain.market));
+  assert.ok(h.maxInFlight()<=10,`at most 10 Byte reads in flight, saw ${h.maxInFlight()}`);
 }));
 
 test('the refresher writes the healthy Byte markets while one hangs',sqlOptions,()=>withDatabase(async database=>{

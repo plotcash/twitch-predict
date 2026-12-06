@@ -231,19 +231,32 @@ export function createByteUsdcProvider(d:{database:Database;key:string;runtime:B
   const BYTE_BUSY=[408,429];
   // At most 10 reads at a time, so a backfill never bursts against Byte; a slow market holds one slot, not a group.
   // It answers within `timeoutMs`: a market not read by then is 'unavailable' and is read again next cycle.
+  // A read that outlives its answer (Byte may take 20 s) keeps its slot across calls until it settles, and its market is
+  // 'unavailable' without being asked again, so abandoned reads never stack.
   // Each market's error is classified on its own.
+  const pendingViews=new Map<string,Promise<MarketViewRead>>();
+  const readView=(ref:MarketReference)=>{
+    const key=JSON.stringify([ref.broadcaster,ref.prediction]);
+    const read=marketView(ref.broadcaster,ref.prediction).then(
+      (view):MarketViewRead=>({status:'view',view}),
+      (error):MarketViewRead=>({status:error instanceof ProviderError&&error.status===409?'absent':error instanceof ByteError&&(error.kind==='mismatch'||error.kind==='rejected'&&!BYTE_BUSY.includes(error.status??0))?'invalid':'unavailable'}))
+      .then(result=>{pendingViews.delete(key);return result;});
+    pendingViews.set(key,read);
+    return read;
+  };
   const marketViews=async(refs:MarketReference[],o:{timeoutMs?:number}={})=>{
     const out:MarketViewRead[]=refs.map(()=>({status:'unavailable'}));
     let next=0,expired=false,timer:ReturnType<typeof setTimeout>|undefined;
+    const deadline=new Promise<void>(resolve=>{timer=setTimeout(resolve,o.timeoutMs??BYTE_VIEWS_MS);});
     const lane=async()=>{
       while(!expired&&next<refs.length){
+        if(pendingViews.size>=10){await Promise.race([...pendingViews.values(),deadline]);continue;}
         const index=next++,ref=refs[index];
-        out[index]=await marketView(ref.broadcaster,ref.prediction).then(
-          (view):MarketViewRead=>({status:'view',view}),
-          (error):MarketViewRead=>({status:error instanceof ProviderError&&error.status===409?'absent':error instanceof ByteError&&(error.kind==='mismatch'||error.kind==='rejected'&&!BYTE_BUSY.includes(error.status??0))?'invalid':'unavailable'}));
+        if(pendingViews.has(JSON.stringify([ref.broadcaster,ref.prediction])))continue; // still being read: 'unavailable'
+        out[index]=await readView(ref);
       }
     };
-    await Promise.race([Promise.all(Array.from({length:Math.min(10,refs.length)},lane)),new Promise(resolve=>{timer=setTimeout(resolve,o.timeoutMs??BYTE_VIEWS_MS);})])
+    await Promise.race([Promise.all(Array.from({length:Math.min(10,refs.length)},lane)),deadline])
       .finally(()=>{expired=true;clearTimeout(timer);});
     return [...out]; // A read that lands later is not part of this answer.
   };

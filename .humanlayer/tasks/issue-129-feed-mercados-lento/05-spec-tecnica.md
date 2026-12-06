@@ -90,6 +90,7 @@ El `marketView(broadcaster,prediction)` individual se mantiene igual: lo usa `ru
   - Ya no llama a `lifecycle.read`.
 - `marketViews(refs,{timeoutMs})` llama a `marketView` por mercado, con a lo sumo 10 lecturas en vuelo (una cola: cuando termina una, empieza la siguiente), para no disparar ráfagas contra Byte en el backfill. Un mercado lento ocupa un solo lugar y no frena a los demás.
 - Límite de tiempo: devuelve a los `timeoutMs` (3000 ms si no viene) con lo que haya leído. Cada mercado que no terminó o no empezó para entonces es `unavailable` y se relee en el ciclo siguiente; no empieza lecturas nuevas después del límite. Así un mercado colgado (el GET a Byte puede tardar hasta 20 s) o un backlog grande nunca dejan sin escribir a los sanos.
+- Lecturas pendientes entre llamadas: el provider guarda un `Map<ref,Promise<MarketViewRead>>` con las lecturas que siguen en vuelo (también las que quedaron de una llamada anterior que ya devolvió). El límite de 10 es global: una lectura pendiente ocupa su lugar hasta que termina, y un mercado con lectura pendiente es `unavailable` en la llamada nueva, sin pedirse otra vez. Así los ciclos seguidos con Byte colgado nunca superan 10 lecturas en vuelo (CA-10).
 - El error de cada mercado se clasifica así:
   - `ProviderError` con status 409: `absent`;
   - `ByteError` `ambiguous`: `unavailable`;
@@ -116,8 +117,9 @@ export function marketViewRefresher(database:Database, providers:MarketProviders
     ON views.namespace=market.namespace AND views.broadcaster=market.broadcaster AND views.prediction=market.prediction
   WHERE market.namespace=$1 AND views.final IS NOT TRUE
     AND (market.chain_settled_at IS NULL OR views.observed_at IS NULL OR views.observed_at < now() - interval '60 seconds')
+  ORDER BY views.observed_at ASC NULLS FIRST
   ```
-  Un mercado liquidado y no final (Byte rechazado, PLOT ausente sin liquidar) se relee como mucho cada 60 s. Así el costo no crece con el historial. La lectura del feed no mira `observed_at`.
+  El orden pone primero los mercados sin foto y después la foto más vieja: si el provider solo alcanza a leer parte del lote, no quedan siempre los mismos sin leer (un mercado nuevo sin foto no es apostable). Un mercado liquidado y no final (Byte rechazado, PLOT ausente sin liquidar) se relee como mucho cada 60 s. Así el costo no crece con el historial. La lectura del feed no mira `observed_at`.
 - **Por provider**, agrupando por `provider_id`, con los providers en paralelo:
   1. Si `providers.get(id)` lanza (provider retirado), se saltea ese provider.
   2. Si `inFlight.has(id)`, se saltea, para no apilar lecturas colgadas.

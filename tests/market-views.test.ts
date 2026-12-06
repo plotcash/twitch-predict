@@ -76,13 +76,26 @@ test('unavailable, a rejected batch and a timeout keep the view; a read in fligh
 test('a read that never settles frees its provider after the in-flight cap',sqlOptions,()=>withDatabase(async database=>{
   const a=source('a'),refresh=marketViewRefresher(database,new MarketProviders(a.provider),{timeoutMs:20,inFlightMs:150});
   await market(database,'m');
-  a.answer(()=>new Promise(resolve=>setTimeout(()=>resolve([{status:'unavailable'}]),3_000))); // stands for a read that never settles
+  let late!:(reads:MarketViewRead[])=>void;
+  a.answer(()=>new Promise(resolve=>{late=resolve;})); // stands for a read that never settles
   await refresh();await refresh();
   assert.deepEqual(a.calls,[['m']],'not asked again while in flight');
   await new Promise(resolve=>setTimeout(resolve,200));
   a.all({status:'view',view:view('open','4')});await refresh();
   assert.deepEqual(a.calls,[['m'],['m']],'asked again once the cap passed');
   assert.deepEqual((await rows(database)).m.view,view('open','4'));
+  late([{status:'view',view:view('locked','8')}]);await new Promise(resolve=>setTimeout(resolve,20));
+  assert.deepEqual((await rows(database)).m.view,view('open','4'),'the late answer of the released read is not written');
+}));
+
+test('markets without a view come first, then the oldest view, so a slow provider does not starve the same ones',sqlOptions,()=>withDatabase(async database=>{
+  const a=source('a'),refresh=marketViewRefresher(database,new MarketProviders(a.provider));
+  await market(database,'fresh');await market(database,'stale');
+  a.all({status:'view',view:view('open','5')});await refresh();
+  await database.query(`UPDATE plot_private.plot_market_views SET observed_at=now()-CASE prediction WHEN 'stale' THEN interval '30 seconds' ELSE interval '5 seconds' END WHERE namespace=$1`,[database.namespace]);
+  await market(database,'blank');
+  a.calls.length=0;await refresh();
+  assert.deepEqual(a.calls,[['blank','stale','fresh']]);
 }));
 
 test('invalid clears the view without making it final; absent is final only once settled',sqlOptions,()=>withDatabase(async database=>{

@@ -10,7 +10,8 @@ const unavailable:MarketViewRead={status:'unavailable'};
  * A final view is never read again; a settled market that is not final is re-read at most every 60 s. Only what a
  * provider answered is written: a provider that does not answer (timeout, transport, ambiguous) keeps the last view.
  * The provider gets 60 % of the timeout to answer what it could read; a read still in flight after `inFlightMs` no longer
- * blocks its provider.
+ * blocks its provider. Markets without a view go first, then the oldest view: a provider that reads only part of the
+ * batch does not leave the same markets behind every cycle.
  */
 export function marketViewRefresher(database:Database,providers:MarketProviders,o:{timeoutMs?:number;inFlightMs?:number}={}){
  const timeoutMs=o.timeoutMs??5000,inFlightMs=o.inFlightMs??60_000,inFlight=new Map<string,Promise<MarketViewRead[]>>(),down=new Set<string>();
@@ -54,7 +55,8 @@ export function marketViewRefresher(database:Database,providers:MarketProviders,
    LEFT JOIN plot_private.plot_market_views views
     ON views.namespace=market.namespace AND views.broadcaster=market.broadcaster AND views.prediction=market.prediction
    WHERE market.namespace=$1 AND views.final IS NOT TRUE
-    AND (market.chain_settled_at IS NULL OR views.observed_at IS NULL OR views.observed_at<now()-interval '60 seconds')`,[database.namespace]);
+    AND (market.chain_settled_at IS NULL OR views.observed_at IS NULL OR views.observed_at<now()-interval '60 seconds')
+   ORDER BY views.observed_at ASC NULLS FIRST`,[database.namespace]);
   const byProvider=new Map<string,Candidate[]>();
   for(const row of rows){const list=byProvider.get(row.provider_id);if(list)list.push(row);else byProvider.set(row.provider_id,[row]);}
   await Promise.all([...byProvider].map(([id,markets])=>refreshProvider(id,markets,canRun)));

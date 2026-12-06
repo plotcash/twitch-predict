@@ -32,7 +32,7 @@ Habilitación, rollback y checklist de evidencia: [docs/deployment/byte-usdc.md]
 
 ## Creación ambigua y CLI de operador
 
-Un timeout, 5xx o corte de conexión no se reenvía nunca solo: queda marcado `ambiguous:…`, se alerta al operador y, si nadie lo resuelve, el mercado termina `never_created` al pasar su cierre más 60 s.
+Ante un timeout, un 5xx o un corte de conexión, la creación se reenvía una vez, enseguida, con la misma `Idempotency-Key` y el mismo body: Byte devuelve el mercado si ya lo había creado. Si tampoco hay respuesta, no se reenvía más: queda marcado `ambiguous:…` y se alerta al operador. Si nadie lo resuelve, el mercado termina `never_created` cuando pasan 60 s de su cierre.
 
 El operador revisa los mercados del partner en Byte y resuelve con:
 
@@ -77,7 +77,7 @@ npx tsx scripts/byte-ambiguous.ts absent <broadcaster> <prediction>
 
 ## Bounties
 
-Cada opción de un mercado Byte puede tener un incentivo en USDC que informa Byte. Los usuarios aportan desde su wallet con una transferencia al escrow que el servidor verifica y registra en Byte; solo la opción respaldable que eligió el streamer al crear el mercado acepta aportes, y solo con `PLOT_BYTE_INCENTIVES=1`. Ver `docs/deployment/byte-usdc.md`.
+Cada opción de un mercado Byte puede tener un incentivo en USDC que informa Byte. Los usuarios aportan desde su wallet con una transferencia al escrow que el servidor verifica y registra en Byte; solo la opción respaldable que eligió el streamer al crear el mercado acepta aportes, y solo con `PLOT_BYTE_INCENTIVES=1`. Byte paga los bounties ganadores a la wallet del streamer (`incentiveWallet`, fija al crear el mercado) y solo los acepta si ya hay algo apostado a esa opción. Ver `docs/deployment/byte-usdc.md`.
 
 ## Verificación
 

@@ -1,6 +1,6 @@
 // Operator script: devnet evidence for the Byte USDC adapter (CA-25) and, with --incentive, for Byte bounties (#111 CA-23). Devnet only, never in CI.
 // Usage: PLOT_BYTE_API_KEY=… BYTE_EVIDENCE_RPC_URL=… BYTE_EVIDENCE_WALLET=… [BYTE_EVIDENCE_KEYPAIR_FILE=…] npx tsx scripts/byte-devnet-evidence.ts [--out file]
-//        PLOT_BYTE_API_KEY=… BYTE_EVIDENCE_RPC_URL=… BYTE_EVIDENCE_KEYPAIR_FILE=… npx tsx scripts/byte-devnet-evidence.ts --incentive [--out file]
+//        PLOT_BYTE_API_KEY=… BYTE_EVIDENCE_RPC_URL=… BYTE_EVIDENCE_KEYPAIR_FILE=… [BYTE_EVIDENCE_INCENTIVE_WALLET=…] npx tsx scripts/byte-devnet-evidence.ts --incentive [--out file]
 // The key is read from the environment and never printed or written.
 import {readFile,writeFile} from 'node:fs/promises';
 import {resolve} from 'node:path';
@@ -262,12 +262,14 @@ export async function runByteEvidence(deps:EvidenceDeps):Promise<string>{
   return md;
 }
 
-export type IncentiveEvidencePartner=Pick<BytePartnerClient,'config'|'create'|'market'|'resolve'|'invalidate'|'incentiveQuote'|'addIncentive'>;
-export type IncentiveEvidenceDeps=Omit<EvidenceDeps,'partner'|'keypair'>&{partner:IncentiveEvidencePartner;keypair:Keypair};
+export type IncentiveEvidencePartner=Pick<BytePartnerClient,'config'|'create'|'market'|'resolve'|'invalidate'|'incentiveQuote'|'addIncentive'|'chainSync'>;
+/** `incentiveWallet` stands for the streamer: Byte pays it the bounties of a winning backed option. */
+export type IncentiveEvidenceDeps=Omit<EvidenceDeps,'partner'|'keypair'>&{partner:IncentiveEvidencePartner;keypair:Keypair;incentiveWallet:string};
 
-const BOUNTY_AMOUNT=1_000_000n; // 1 USDC
+const BOUNTY_AMOUNT=1_000_000n; // 1 USDC at most; Byte caps it at the volume per side.
 const BOUNTY_OPTION=0; // The first option, as a streamer's market backs it by default.
-const BOUNTY_WINDOW=600;
+// Byte takes bounties only in the first half of the window.
+const BOUNTY_WINDOW=300;
 
 /**
  * The bounty step (#111 CA-23): a USDC market, its `incentiveTotals` and `incentive-quote`, a 1 USDC transferChecked to Byte's escrow
@@ -275,7 +277,7 @@ const BOUNTY_WINDOW=600;
  * the funds are once the market is resolved or voided. Byte's response bodies and the key are never written.
  */
 export async function runByteIncentiveEvidence(deps:IncentiveEvidenceDeps):Promise<string>{
-  const {partner,connection,io,wallet,keypair,now}=deps;
+  const {partner,connection,io,wallet,keypair,now,incentiveWallet}=deps;
   const owner=new PublicKey(wallet);
   if(!keypair.publicKey.equals(owner))throw new Error('The evidence keypair does not belong to the evidence wallet.');
   if(await connection.getGenesisHash()!==DEVNET_GENESIS)throw new Error('The RPC is not Solana devnet (genesis mismatch). Aborting before any Byte request.');
@@ -285,7 +287,8 @@ export async function runByteIncentiveEvidence(deps:IncentiveEvidenceDeps):Promi
   if(config.escrow!==BYTE_ESCROW)throw new Error(`Byte reports escrow ${config.escrow??'none'}, not the pinned ${BYTE_ESCROW}. Aborting before creating markets.`);
 
   const environment:[string,string][]=[['Genesis',`${DEVNET_GENESIS} (devnet)`],['Program',config.programId],['USDC mint',config.usdc.mint],['Token program',config.usdc.tokenProgram],
-    ['Escrow (pinned, matches Byte)',BYTE_ESCROW],['Escrow USDC account',associatedTokenAddress(BYTE_ESCROW)],['Wallet',wallet],['Bounty',`${usdc(BOUNTY_AMOUNT)} on option ${BOUNTY_OPTION}`]];
+    ['Escrow (pinned, matches Byte)',BYTE_ESCROW],['Escrow USDC account',associatedTokenAddress(BYTE_ESCROW)],['Wallet (bettor and backer)',wallet],['Incentive wallet (streamer)',incentiveWallet],
+    ['Bet',`${usdc(BET_AMOUNT)} on option ${BOUNTY_OPTION}`],['Bounty',`up to ${usdc(BOUNTY_AMOUNT)} on option ${BOUNTY_OPTION}`]];
   const steps:[string,string,string][]=[];
   const funds:[string,string,string,string][]=[];
   let aborted:string|undefined;
@@ -307,13 +310,23 @@ export async function runByteIncentiveEvidence(deps:IncentiveEvidenceDeps):Promi
       return typeof amount==='string'&&/^\d+$/.test(amount)?sum+BigInt(amount):sum;
     },0n);
   };
-  const holdings=async()=>({wallet:await tokens(wallet),escrow:await tokens(BYTE_ESCROW)});
+  const holdings=async()=>({wallet:await tokens(wallet),escrow:await tokens(BYTE_ESCROW),streamer:await tokens(incentiveWallet)});
+  const send=async(instructions:TransactionInstruction[])=>{
+    const {blockhash,lastValidBlockHeight}=await connection.getLatestBlockhash('confirmed');
+    const tx=new Transaction({feePayer:owner,blockhash,lastValidBlockHeight}).add(...instructions);
+    tx.sign(keypair);
+    const signature=await connection.sendRawTransaction(tx.serialize());
+    const {value}=await connection.confirmTransaction({signature,blockhash,lastValidBlockHeight},'confirmed');
+    if(value.err)throw new Error(`Transaction ${signature} failed on-chain.`);
+    return signature;
+  };
   const totals=async(pm:string)=>{
     const market=await partner.market(pm);
     if(!market.incentives)return {text:'not reported by Byte',values:null};
     const backers=market.incentives.backers?` · backers ${market.incentives.backers.join(' / ')}`:'';
     return {text:market.options.map((option,i)=>`${option} ${usdc(market.incentives!.totals[i])}`).join(' · ')+backers,values:market.incentives.totals.join(',')};
   };
+  let bounty=BOUNTY_AMOUNT;
   const register=async(pm:string,signature:string,idempotencyKey:string)=>{
     try{await partner.addIncentive(pm,{option:BOUNTY_OPTION,tx:signature},{idempotencyKey});return 'accepted (2xx)';}
     catch(error){
@@ -324,34 +337,36 @@ export async function runByteIncentiveEvidence(deps:IncentiveEvidenceDeps):Promi
 
   try{
     const stamp=now();
-    const body={title:`Plot devnet bounty evidence ${iso(stamp)}`,options:OPTIONS,windowSecs:BOUNTY_WINDOW,currency:'usdc' as const};
+    const body={title:`Plot devnet bounty evidence ${iso(stamp)}`,options:OPTIONS,windowSecs:BOUNTY_WINDOW,currency:'usdc' as const,incentiveWallet};
     const marketKey=`plot-evidence-${stamp}-bounty`;
     const market=await partner.create(body,{idempotencyKey:marketKey});
     const pm=market.id,request=`POST /api/partner/markets/${pm}/incentives {"option":${BOUNTY_OPTION},"tx":"<signature>"}`;
-    steps.push(['Create market',`POST /api/partner/markets ${JSON.stringify(body)} · Idempotency-Key ${marketKey}`,`${pm} · market account ${market.chain.market} · currency ${market.currency} · status ${market.status} · closes ${iso(market.closeMs)}`]);
+    steps.push(['Create market',`POST /api/partner/markets ${JSON.stringify(body)} · Idempotency-Key ${marketKey}`,
+      `${pm} · market account ${market.chain.market} · currency ${market.currency} · status ${market.status} · closes ${iso(market.closeMs)} · incentiveWallet ${market.incentiveWallet??'none'}`]);
+    if(market.incentiveWallet!==incentiveWallet)throw new Error(`Byte pays this market's bounties to ${market.incentiveWallet??'nobody'}, not ${incentiveWallet}.`);
     const before=await totals(pm);
     steps.push(['incentiveTotals before',`GET /api/partner/markets/${pm}`,before.text]);
 
+    // Byte caps a side's bounties at the average volume per side: with nothing bet it takes none.
+    const bet=await send([buildPlaceBetToken({market:market.chain.market,bettor:wallet,option:BOUNTY_OPTION,amount:BET_AMOUNT,nonce:BigInt(stamp),minWeight:0n})]);
+    await partner.chainSync(pm,wallet);
+    steps.push(['PlaceBetToken on the backed option',`${usdc(BET_AMOUNT)} on "${market.options[BOUNTY_OPTION]}", signed by the evidence keypair`,bet]);
+
     // Byte moves the window with every bet: the operator can bet against the option and read it again.
     let quote=await partner.incentiveQuote(pm,BOUNTY_OPTION);
-    const fits=()=>quote.open&&quote.min<=BOUNTY_AMOUNT&&BOUNTY_AMOUNT<=(quote.max??quote.room);
+    const fits=()=>{bounty=BOUNTY_AMOUNT<(quote.max??quote.room)?BOUNTY_AMOUNT:(quote.max??quote.room);return quote.open&&quote.min<=bounty&&bounty>0n;};
     const describeQuote=()=>`open ${quote.open} · min ${usdc(quote.min)} · room ${usdc(quote.room)} · max ${quote.max===null?'none':usdc(quote.max)} · deadline ${iso(quote.deadline)}`;
     while(!fits()){
-      const answer=(await io.prompt(`The bounty window (${describeQuote()}) does not take ${usdc(BOUNTY_AMOUNT)} on "${market.options[BOUNTY_OPTION]}". Bet against it from Byte, then press Enter to read it again, or type "abort".`)).trim().toLowerCase();
-      if(answer==='abort'){steps.push(['incentive-quote before',`GET /api/predictions/${pm}/incentive-quote?option=${BOUNTY_OPTION}&bet=0`,describeQuote()]);throw new Error(`The bounty window does not take ${usdc(BOUNTY_AMOUNT)}.`);}
+      const answer=(await io.prompt(`The bounty window (${describeQuote()}) does not take a bounty on "${market.options[BOUNTY_OPTION]}". Bet on it from Byte, then press Enter to read it again, or type "abort".`)).trim().toLowerCase();
+      if(answer==='abort'){steps.push(['incentive-quote before',`GET /api/predictions/${pm}/incentive-quote?option=${BOUNTY_OPTION}&bet=0`,describeQuote()]);throw new Error('The bounty window does not take a bounty.');}
       quote=await partner.incentiveQuote(pm,BOUNTY_OPTION);
     }
     steps.push(['incentive-quote before',`GET /api/predictions/${pm}/incentive-quote?option=${BOUNTY_OPTION}&bet=0`,describeQuote()]);
 
     const start=await holdings();
-    const {blockhash,lastValidBlockHeight}=await connection.getLatestBlockhash('confirmed');
-    const tx=new Transaction({feePayer:owner,blockhash,lastValidBlockHeight}).add(buildByteIncentiveTransfer({wallet,units:BOUNTY_AMOUNT}));
-    tx.sign(keypair);
-    const signature=await connection.sendRawTransaction(tx.serialize());
-    const {value}=await connection.confirmTransaction({signature,blockhash,lastValidBlockHeight},'confirmed');
-    if(value.err)throw new Error(`Transaction ${signature} failed on-chain.`);
+    const signature=await send([buildByteIncentiveTransfer({wallet,units:bounty})]);
     const sent=await holdings();
-    steps.push(['transferChecked to the escrow',`${usdc(BOUNTY_AMOUNT)} from ${associatedTokenAddress(wallet)} to ${associatedTokenAddress(BYTE_ESCROW)}, signed by the evidence keypair`,
+    steps.push(['transferChecked to the escrow',`${usdc(bounty)} from ${associatedTokenAddress(wallet)} to ${associatedTokenAddress(BYTE_ESCROW)}, signed by the evidence keypair`,
       `${signature} · wallet ${usdc(start.wallet)} → ${usdc(sent.wallet)} · escrow ${usdc(start.escrow)} → ${usdc(sent.escrow)}`]);
 
     const idempotencyKey=`plot-evidence-${stamp}-bounty-registration`;
@@ -375,7 +390,8 @@ export async function runByteIncentiveEvidence(deps:IncentiveEvidenceDeps):Promi
     const settledAfter=await holdings();
     const label=outcome==='void'?' (void)':'';
     funds.push([`Wallet USDC${label}`,associatedTokenAddress(wallet),usdc(settledBefore.wallet),usdc(settledAfter.wallet)],
-      [`Escrow USDC${label}`,associatedTokenAddress(BYTE_ESCROW),usdc(settledBefore.escrow),usdc(settledAfter.escrow)]);
+      [`Escrow USDC${label}`,associatedTokenAddress(BYTE_ESCROW),usdc(settledBefore.escrow),usdc(settledAfter.escrow)],
+      [`Incentive wallet (streamer) USDC${label}`,incentiveWallet,usdc(settledBefore.streamer),usdc(settledAfter.streamer)]);
   }catch(error){
     aborted=errorText(error);
     await io.write(markdown());
@@ -410,6 +426,8 @@ async function main(argv=process.argv.slice(2),env=process.env){
         connection:new Connection(rpc,'confirmed'),
         io:{prompt:question=>lines.question(`${question}\n> `),write:md=>writeFile(out,md,{mode:0o600})},
         wallet,keypair,now:Date.now,
+        // A fresh wallet stands for the streamer unless one is given: its USDC shows the payout alone.
+        incentiveWallet:env.BYTE_EVIDENCE_INCENTIVE_WALLET||Keypair.generate().publicKey.toBase58(),
       });
       console.log(`Bounty devnet evidence written to ${out}.`);
     }finally{lines.close();}

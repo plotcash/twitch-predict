@@ -25,6 +25,7 @@ import {enhancePointerGlow} from '@/components/ui/spotlight-card';
 import {isAppTheme,type AppAccount,type AppTheme} from './mobile-app-data.js';
 import {PlotStreamerManager} from './plot-streamer-manager.js';
 import {ManagedWalletProvider,useManagedWallet} from './managed-wallet-provider.js';
+import {SESSION_ENDED_NOTICE,endProviderSession,sessionEnded} from './lib/session-end.js';
 
 const client=createAccountClient('',{get:async()=>localStorage.getItem('pointsToken'),set:async value=>localStorage.setItem('pointsToken',value),clear:async()=>localStorage.removeItem('pointsToken')});
 type AppSnapshot={account?:AppAccount};
@@ -32,15 +33,17 @@ const normalize=(value:string)=>value.trim().replace(/^@/,'').toLowerCase();
 
 function useSnapshot(){
  const [snapshot,setSnapshot]=useState<AppSnapshot>({});
- const [loading,setLoading]=useState(true),[error,setError]=useState('');const busy=useRef(false),queued=useRef(false),mounted=useRef(true);
+ const [loading,setLoading]=useState(true),[error,setError]=useState(''),[ended,setEnded]=useState(false);const busy=useRef(false),queued=useRef(false),mounted=useRef(true);
  const refresh:()=>Promise<void>=useCallback(async()=>{
   if(busy.current){queued.current=true;return;}busy.current=true;
-  try{const account=await client.me().catch(error=>{if((error as {status?:number}).status===401||!localStorage.getItem('pointsToken'))return undefined;throw error;});if(mounted.current){setSnapshot(hasPointsIdentity(account)?{account}:{});setError('');}}
+  // A 401 on the token this read carried means the session expired or was closed elsewhere.
+  const sent=localStorage.getItem('pointsToken');
+  try{const account=await client.me().catch(error=>{if(mounted.current&&sessionEnded(sent,error,localStorage.getItem('pointsToken')))setEnded(true);if((error as {status?:number}).status===401||!localStorage.getItem('pointsToken'))return undefined;throw error;});if(mounted.current){if(hasPointsIdentity(account))setEnded(false);setSnapshot(hasPointsIdentity(account)?{account}:{});setError('');}}
   catch(e){if(mounted.current)setError(e instanceof Error?e.message:'We could not refresh.');}
   finally{busy.current=false;if(mounted.current){setLoading(false);if(queued.current){queued.current=false;void refresh();}}}
  },[]);
  useEffect(()=>{mounted.current=true;const stop=poll(refresh,()=>10000);return()=>{mounted.current=false;stop();};},[refresh]);
- return {snapshot,loading,error,refresh};
+ return {snapshot,loading,error,refresh,ended};
 }
 function Profile({snapshot,onRefresh,chainAccount,asset}:{snapshot:AppSnapshot;onRefresh:()=>Promise<void>|void;chainAccount:PlotAccount|null;asset:Asset}){
  const account=snapshot.account;
@@ -91,7 +94,14 @@ const pageFromHash=():Page=>location.hash==='#balance'?'wallet':location.hash===
 const validChannel=(channel:string)=>/^[a-z0-9_]{1,40}$/.test(channel);
 
 export function PhoneApp({theme='ember'}:{theme?:AppTheme}){
- const {snapshot,loading,error,refresh}=useSnapshot();
+ const {snapshot,loading,error,refresh,ended}=useSnapshot();
+ const managed=useManagedWallet(),providerCleared=useRef(false);
+ // An ended Plot session also ends the managed provider session once, after its SDK loaded.
+ useEffect(()=>{
+  if(!ended){providerCleared.current=false;return;}
+  if(providerCleared.current||managed.status==='loading')return;
+  providerCleared.current=true;void endProviderSession(managed.logout);
+ },[ended,managed.status]);
  const [page,setPage]=useState<Page>(pageFromHash);
  const requestedChannel=normalize(new URLSearchParams(location.search).get('channel')??'');
  const sharedChannel=validChannel(requestedChannel)?requestedChannel:sessionStorage.getItem('plotSharedChannel')??'';
@@ -154,7 +164,7 @@ export function PhoneApp({theme='ember'}:{theme?:AppTheme}){
   if(loading)return <LoadingState/>;
   // A failed first read is not a signed-out session.
   if(error&&!snapshot.account)return <ErrorState onRetry={()=>void refresh()}>{error}</ErrorState>;
-  if(!signedIn)return <AuthGate onSignedIn={async()=>{await refresh();setPage('bets');history.replaceState(null,'',`${location.pathname}${initialChannel?`?channel=${encodeURIComponent(initialChannel)}`:''}#markets`);}}/>;
+  if(!signedIn)return <AuthGate notice={ended?SESSION_ENDED_NOTICE:undefined} onSignedIn={async()=>{await refresh();setPage('bets');history.replaceState(null,'',`${location.pathname}${initialChannel?`?channel=${encodeURIComponent(initialChannel)}`:''}#markets`);}}/>;
   if(page==='wallet')return <PlotFundingPanel wallet={snapshot.account?.wallet??null}/>;
   if(page==='profile')return <Profile snapshot={snapshot} onRefresh={refresh} chainAccount={chainAccount} asset={asset}/>;
   if(isStreamer&&snapshot.account?.twitch)return <PlotStreamerManager broadcaster={snapshot.account.twitch.id} channel={snapshot.account.twitch.login}/>;

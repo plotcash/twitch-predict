@@ -22,8 +22,8 @@ sha: 9f2dd7939edf1db524bc7cd5c92e2b035c2e10c3
 ## Desired End State
 - El request del feed hace una sola query SQL y ninguna llamada a la red. Su latencia no depende del RPC, de Byte ni del historial.
 - Un proceso de fondo con lease (en el worker) es el único que lee la red. Guarda una foto (snapshot) de la vista de red de cada mercado. A los mercados PLOT los lee en un solo `getMultipleAccountsInfo` por ciclo. Un mercado con foto final (resolved o canceled en la red) no se vuelve a leer.
-- El feed por defecto trae los mercados vivos y los terminados recientes, con una ventana explícita. El panel pide aparte (`?ids=`), y una sola vez, los mercados de sus posiciones que no vinieron en el feed, así que "My bets" sigue mostrando el resultado.
-- Si la red no responde, el feed sirve la última foto conocida. Un dato que la red contradice o que no valida se muestra como hoy: sin estado de red.
+- El feed por defecto trae los mercados vivos y los liquidados que cerraron en las últimas 2 h (Q1). El panel pide aparte (`?ids=`), y una sola vez, los mercados de sus posiciones que no vinieron en el feed, así que "My bets" sigue mostrando el resultado.
+- Si la red no responde, el feed sirve la última foto conocida, sin límite de antigüedad (Q2). Un dato que la red contradice o que no valida se muestra como hoy: sin estado de red.
 - Un mercado nuevo, un cierre o una resolución llegan al feed en ≤ 3 s desde que el servidor los conoce: la base sale en cada request (caché de 1 s) y la red se refleja en el próximo ciclo del refresher, que corre cada ~1 s.
 
 ## What we're not doing
@@ -58,7 +58,7 @@ CREATE TABLE IF NOT EXISTS plot_private.plot_market_views (
   namespace text NOT NULL, broadcaster text NOT NULL, prediction text NOT NULL,
   view jsonb,                         -- MarketView; NULL = la red respondió sin vista válida (absent/invalid)
   final boolean NOT NULL DEFAULT false, -- resolved/canceled en la red, o ausente con chain_settled_at: no se relee
-  observed_at timestamptz NOT NULL DEFAULT now(),
+  observed_at timestamptz NOT NULL DEFAULT now(), -- solo diagnóstico: la lectura no lo mira (Q2)
   PRIMARY KEY (namespace, broadcaster, prediction)
 );
 REVOKE ALL ON plot_private.plot_market_views FROM PUBLIC;
@@ -67,15 +67,15 @@ REVOKE ALL ON plot_private.plot_market_views FROM PUBLIC;
 // src/markets/read.ts: lectura pura de base, sin red
 export type MarketScope = {kind:'feed'} | {kind:'broadcaster'; id:string} | {kind:'ids'; ids:string[]};
 export function readMarkets(database:Database, providers:MarketProviders, scope:MarketScope):Promise<PlotReadMarket[]>; // mismo item que hoy
-// src/markets/views.ts: único escritor de plot_market_views
-export function refreshMarketViews(database:Database, providers:MarketProviders, o?:{timeoutMs?:number; now?:()=>number}):Promise<void>;
+// src/markets/views.ts: único escritor de plot_market_views. Guarda entre ciclos qué lectura de cada provider sigue en vuelo.
+export function marketViewRefresher(database:Database, providers:MarketProviders, o?:{timeoutMs?:number}):(canRun?:()=>Promise<boolean>)=>Promise<void>;
 ```
 Contrato HTTP: `{markets:PlotReadMarket[]}` sin cambios de forma. `GET /markets` (feed), `?plotBroadcaster=<id>` (igual que hoy) y el nuevo, aditivo, `?ids=<id>,<id>` (máx. 100, cada uno `broadcaster:prediction` ≤ 257 chars). `parsePlotMarkets` no cambia. `PlotHttpReadClient` gana `markets(ids?)`.
 
 ### Dos formas consideradas
 | | A. Foto persistida, escrita solo por un refresher con lease en el worker (**elegida**) | B. Caché en memoria del proceso API con stale-while-revalidate |
 |---|---|---|
-| Tipos | `plot_market_views` + `refreshMarketViews` + `readMarkets(scope)` SQL puro | `class MarketViewCache {get(ids):Map; start()}` en el API; el worker de chat necesita la suya |
+| Tipos | `plot_market_views` + `marketViewRefresher` + `readMarkets(scope)` SQL puro | `class MarketViewCache {get(ids):Map; start()}` en el API; el worker de chat necesita la suya |
 | Dueños del estado de red | uno: el refresher (worker, lease `market-view-worker`) | dos o más: cada proceso API y el worker de chat, cada uno con su copia |
 | Arranque / deploy | la foto sobrevive al reinicio; los finales no se releen nunca más | cada reinicio relee todo, incluidos los 82 terminales (incumple "no se releen") y el primer request no tiene datos |
 | Qué sabe quien llama | API y chat: una query; no conocen providers, red ni timeouts | el API decide cuándo refrescar, maneja timeouts y concurrencia; el chat duplica la lógica |
@@ -110,10 +110,10 @@ flowchart LR
 
 ### Lectura (`readMarkets`)
 - Una query: la de hoy, más `LEFT JOIN plot_private.plot_market_views`, más el filtro del scope:
-  - `feed`: `market.chain_settled_at IS NULL OR market.closes_at > now() - <ventana>` (ver Q1), `ORDER BY` de hoy y `LIMIT 100`.
+  - `feed`: `market.chain_settled_at IS NULL OR market.closes_at > now() - interval '2 hours'` (Q1), `ORDER BY` de hoy y `LIMIT 100`.
   - `broadcaster`: el filtro de hoy (`broadcaster=$2 AND prediction LIKE 'plot-%'`) y `LIMIT 100`.
   - `ids`: la lista explícita.
-- El mapeo fila→item es el de hoy. `chain` sale de `view` si sus opciones coinciden con `outcomes` (la misma validación de `read.ts:15`), y si no, `null`. El límite de antigüedad de Q2 se aplica acá.
+- El mapeo fila→item es el de hoy. `chain` sale de `view` si sus opciones coinciden con `outcomes` (la misma validación de `read.ts:15`), y si no, `null`. No hay límite de antigüedad (Q2): no se mira `observed_at`.
 
 ### Cliente
 - `PlotController.refresh`: después de leer las cuentas, junta los `marketId` de las posiciones que no están en `marketsCache` ni en un caché `extraMarkets` de la sesión, y los pide con `?ids=`. Esos mercados quedan fuera del feed solo si son terminales y liquidados, así que no cambian y se piden una vez. `snapshot.markets` devuelve feed ∪ extras (dedupe por id).
@@ -147,7 +147,7 @@ flowchart LR
    - `ByteError('ambiguous')`: `unavailable`.
    - `rejected`/`mismatch` (incluye config pausada): `invalid`.
    - Sin `provider_market_id`: `absent`.
-7. **Fuente caída: última foto. Dato contradictorio: sin red.** Se mantiene la regla de `read.ts:14-15` (error del provider → `chain=null`) para lo que la red respondió y no valida. Solo "no respondió" conserva el dato anterior, como pide el ticket. No se infiere nada: el refresher nunca escribe un estado que la red no haya dado.
+7. **Fuente caída: última foto, sin límite de antigüedad (Q2). Dato contradictorio: sin red.** Se mantiene la regla de `read.ts:14-15` (error del provider → `chain=null`) para lo que la red respondió y no valida. Solo "no respondió" conserva el dato anterior, como pide el ticket, por el tiempo que dure la caída. No se infiere nada: el refresher nunca escribe un estado que la red no haya dado.
 8. **Frescura:**
    - El refresher hace una pausa de 1 s entre ciclos. `loop()` gana un parámetro `pauseMs`; por defecto sigue en 5000 para los demás loops.
    - La caché HTTP baja de 3 s a 1 s, solo para absorber ráfagas.
@@ -157,7 +157,7 @@ flowchart LR
    - PLOT: 1 RPC por segundo, más la config cada 60 s.
    - Byte: 1 `partner.market` por mercado Byte vivo cada ~3 s (caché del partner client).
    - Hoy, cada request frío hace 100 lecturas.
-10. **Criterio del feed basado en `chain_settled_at`** (columna del lifecycle, solo se lee, con índice parcial existente). "Vivo" significa que el lifecycle todavía trabaja en ese mercado, así que un mercado sin liquidar nunca desaparece del feed. Solo cae un mercado liquidado que cerró hace más que la ventana. El largo de la ventana es Q1.
+10. **Criterio del feed basado en `chain_settled_at`** (columna del lifecycle, solo se lee, con índice parcial existente). "Vivo" significa que el lifecycle todavía trabaja en ese mercado, así que un mercado sin liquidar nunca desaparece del feed. Solo cae un mercado liquidado que cerró hace más de 2 h (Q1).
 11. **"My bets" con `?ids=`.** No cambia la forma de la respuesta, solo agrega un parámetro. Son datos públicos que hoy ya salen en la lista, así que no hay tema de permisos. La validación (regex, máx. 100) se hace con zod, como `plotBroadcaster`.
 12. **El lane de Byte se lee siempre que existe.** Hoy el feed de producción siempre trae mercados Byte (18 de 100), así que en la práctica ya se lee en cada refresh. Mantenerlo atado al feed haría desaparecer las apuestas Byte de "My bets" cuando ya no haya mercados Byte recientes. `/account` del servidor no cambia.
 13. **El worker de chat** usa `readMarkets(…, {kind:'broadcaster', id})` y mantiene su filtro de hoy (`chainStatus==='open' && closesAt>now`). Ya no lee la red.
@@ -229,7 +229,8 @@ async function loop(name:string,work:(canRun:()=>Promise<boolean>)=>Promise<void
 Propuesto:
 ```ts
 async function loop(name:string,work:(canRun:()=>Promise<boolean>)=>Promise<void>,pauseMs=5000){ … if(!stopping)await delay(pauseMs); }
-loop('market-view-worker',canRun=>refreshMarketViews(database,providers,{canRun}),1000),
+const refreshViews=marketViewRefresher(database,providers); // una instancia: recuerda las lecturas en vuelo
+loop('market-view-worker',canRun=>refreshViews(canRun),1000),
 loop('twitch-chat-worker',canRun=>bot.sync(async channel=>{
   const markets=await readMarkets(database,providers,{kind:'broadcaster',id:channel}); /* mismo filtro de hoy */ },canRun)),
 ```
@@ -273,7 +274,7 @@ try{provider=providers.get(row.provider_id);const candidate=await provider.marke
 Propuesto (sin red; la misma validación de opciones sobre la foto):
 ```ts
 const provider=tryGet(providers,row.provider_id);            // retirado → null, como hoy
-const candidate=row.view&&fresh(row) ? row.view as MarketView : null; // fresh: final o observed_at dentro de T (Q2)
+const candidate=row.view ? row.view as MarketView : null;   // sin chequeo de observed_at (Q2)
 const chain=candidate&&sameOptions(candidate,row.outcomes)?candidate:null;
 ```
 
@@ -291,4 +292,4 @@ Propuesto: clave `scope` serializada (`feed` | `b:<id>` | `ids:<ids ordenados>`)
 ### 7. Tests de lote con transport falso (`tests/plot-solana.test.ts:28-45`, `tests/fixtures/byte-transport.ts`)
 - Reusar el `Map<PublicKey,AccountInfo>` y el transport con y sin `accounts` para afirmar que `marketViews` hace una sola llamada a `accounts` para N mercados.
 - `failNext` de `byteFixture()` para los casos `unavailable` e `invalid`.
-- Reloj inyectado (`h.later()`) para `locked` y para el vencimiento de Q2.
+- Reloj inyectado (`h.later()`) para `locked` de Byte.

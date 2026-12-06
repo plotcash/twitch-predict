@@ -56,6 +56,8 @@ La pantalla de puntos tiene una sola caja: se elige el paquete y después el med
 - Las keys de Crossmint vienen de `.env`.
 - El servidor carga `app.html` al arrancar: después de cada build hay que reiniciarlo.
 
+Para ver pozos y estado de red en el feed corré también `npx tsx src/cloud/worker.ts`: el API ya no lee la red.
+
 El servidor offchain (`npm run dev`) no tiene PLOT on-chain, así que ahí no se puede comprar.
 
 ## Verificado y pendiente

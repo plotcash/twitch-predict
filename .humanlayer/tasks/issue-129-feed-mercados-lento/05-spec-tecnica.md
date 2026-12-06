@@ -89,7 +89,7 @@ El `marketView(broadcaster,prediction)` individual se mantiene igual: lo usa `ru
 - `marketViews(refs)` llama a `marketView` por mercado, en tandas de 10 en paralelo, para no disparar ráfagas contra Byte en el backfill. El error de cada mercado se clasifica así:
   - `ProviderError` con status 409: `absent`;
   - `ByteError` `ambiguous`: `unavailable`;
-  - `ByteError` `rejected` o `mismatch` (incluye la config pausada): `invalid`;
+  - `ByteError` `rejected` (salvo 408 y 429, que son `unavailable`: Byte no respondió) o `mismatch` (incluye la config pausada): `invalid`;
   - cualquier otro error: `unavailable`.
 
 ### 3.4 Fixture (`tests/fixtures/provider.ts`)

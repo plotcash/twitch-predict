@@ -32,9 +32,11 @@ async function harness(database:Database,initial:Setup={}){
   const posts=()=>fixture.state.calls.filter(call=>call==='POST /api/partner/markets').length;
   /** An ambiguous create: Byte made the market but the response was lost. Returns that pm. */
   const ambiguous=async(prediction:string)=>{
-    fixture.state.failNext={create:'timeout'};
+    // Lost twice: the immediate resend with the same key gets no answer either.
+    fixture.state.failNext={create:'timeout-always'};
     await insert(prediction);
     assert.equal(await cycle(prediction),'submitted');
+    fixture.state.failNext={};
     assert.match(await signature(prediction)??'',/^ambiguous:/);
     return fixture.state.markets.at(-1)!.id;
   };
@@ -71,7 +73,7 @@ test('associate rejects anything but a verified USDC pm for an ambiguous create'
 
   assert.equal((await h.row('lost')).provider_market_id,null);
   assert.match(await h.signature('lost')??'',/^ambiguous:/);
-  assert.equal(h.posts(),5,'associate never creates on Byte');
+  assert.equal(h.posts(),6,'associate never creates on Byte');
 }));
 
 test('an accepted pm is stored and the next cycle reads the market',sqlOptions,()=>withDatabase(async database=>{
@@ -84,30 +86,32 @@ test('an accepted pm is stored and the next cycle reads the market',sqlOptions,(
   h.clock.now+=4_000; // past the 3 s market cache filled by associate
   assert.equal(await h.cycle('lost'),'waiting');
   assert.deepEqual(h.fixture.state.calls.slice(before),[`GET /api/partner/markets/${pm}`]);
-  assert.equal(h.posts(),1);
+  assert.equal(h.posts(),2);
 }));
 
 test('absent clears the marker for exactly one resend, which can be marked again',sqlOptions,()=>withDatabase(async database=>{
-  const h=await harness(database,{failNext:{create:500}});
+  const h=await harness(database,{failNext:{create:'500-always'}});
   await h.insert('gone');
   assert.equal(await h.cycle('gone'),'submitted');
+  h.fixture.state.failNext={};
   assert.match(await h.signature('gone')??'',/^ambiguous:/);
   assert.equal(h.fixture.state.markets.length,0,'Byte never created it');
 
   await declareByteMarketAbsent(database,{broadcaster:'b1',prediction:'gone'});
   assert.equal(await h.signature('gone'),undefined);
-  h.fixture.state.failNext={create:'timeout'};
+  h.fixture.state.failNext={create:'timeout-always'};
   assert.equal(await h.cycle('gone'),'submitted');
-  assert.equal(h.posts(),2);
+  h.fixture.state.failNext={};
+  assert.equal(h.posts(),4);
   assert.match(await h.signature('gone')??'',/^ambiguous:/,'ambiguous again');
   await h.age('gone');
   assert.equal(await h.cycle('gone'),'waiting');
-  assert.equal(h.posts(),2,'no resend on its own');
+  assert.equal(h.posts(),4,'no resend on its own');
 
   await declareByteMarketAbsent(database,{broadcaster:'b1',prediction:'gone'});
   assert.equal(await h.cycle('gone'),'submitted');
   assert.equal(await h.cycle('gone'),'waiting');
-  assert.equal(h.posts(),3,'one POST per absent');
+  assert.equal(h.posts(),5,'one POST per absent');
   const pm=h.fixture.state.markets[0].id;
   assert.equal(h.fixture.state.markets.length,1,'same idempotency key');
   assert.equal((await h.row('gone')).provider_market_id,pm);

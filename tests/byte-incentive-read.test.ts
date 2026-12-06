@@ -31,7 +31,7 @@ async function harness(database:Database,env:NodeJS.ProcessEnv={}){
   const market=async(prediction:string,backed:string|null='o1')=>{
     const close=new Date(clock.now+600_000);
     await database.query(`INSERT INTO plot_private.plot_twitch_markets(namespace,broadcaster,prediction,wallet,outcomes,closes_at,timeout_at,title,outcome_labels,provider_id,backed_outcome)
-      VALUES($1,'b1',$2,'streamer-wallet','["o1","o2"]',$3,$4,'Who wins?','{"o1":"Win","o2":"Lose"}'::jsonb,'byte-usdc-devnet',$5)`,
+      VALUES($1,'b1',$2,'StreamerWa11et11111111111111111111111111','["o1","o2"]',$3,$4,'Who wins?','{"o1":"Win","o2":"Lose"}'::jsonb,'byte-usdc-devnet',$5)`,
     [database.namespace,prediction,close,new Date(close.getTime()+3_600_000),backed]);
     const pm=await provider.lifecycle.create!({broadcaster:'b1',prediction,outcomes:['o1','o2'],close:Math.floor(close.getTime()/1000),timeout:0,wallet:'streamer-wallet'});
     const m=fixture.state.markets.find(entry=>entry.id===pm)!;

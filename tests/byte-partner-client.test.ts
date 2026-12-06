@@ -266,7 +266,7 @@ test('addIncentive posts the option and signature with the partner key and idemp
 
 test('addIncentive: 4xx rejected, 5xx and timeout ambiguous, never relaying the body',async()=>{
   const add=(fetch:typeof globalThis.fetch,timeoutMs?:number)=>new BytePartnerClient({key:KEY,fetch,timeoutMs}).addIncentive('pm_abc123',{option:0,tx:'sig'},{idempotencyKey:'intent-1'});
-  for(const status of [400,401,404,409])await rejectsWith(add(stub(json({error:`${SECRET_BODY} ${KEY}`},status)).fetch),'rejected',status);
+  for(const status of [400,401,404])await rejectsWith(add(stub(json({error:`${SECRET_BODY} ${KEY}`},status)).fetch),'rejected',status);
   for(const status of [500,502,503])await rejectsWith(add(stub(new Response(`${SECRET_BODY} ${KEY}`,{status})).fetch),'ambiguous',status);
   const hanging=(async(_input:string|URL|Request,init:RequestInit={})=>new Promise<Response>((_resolve,reject)=>{
     const alive=setTimeout(()=>reject(new Error('timeout never fired')),5_000);
@@ -278,6 +278,17 @@ test('addIncentive: 4xx rejected, 5xx and timeout ambiguous, never relaying the 
 test('addIncentive: any 2xx is a registration, with or without a JSON body',async()=>{
   const add=(reply:Response)=>new BytePartnerClient({key:KEY,fetch:stub(reply).fetch}).addIncentive('pm_abc123',{option:0,tx:'sig'},{idempotencyKey:'intent-1'});
   for(const reply of [new Response(null,{status:201}),new Response(null,{status:204}),new Response('<html>ok</html>',{status:200}),json({ok:true},202)])await add(reply);
+});
+
+test('addIncentive: a 409 counts as recorded only when the market lists that signature on that option',async()=>{
+  const conflict=()=>json({error:'that deposit was already used'},409);
+  const listing=(incentives:unknown)=>json({market:market({incentives,incentiveTotals:[500000,0]})});
+  const add=(...replies:Reply[])=>{const s=stub(...replies);return {calls:s.calls,done:new BytePartnerClient({key:KEY,fetch:s.fetch}).addIncentive('pm_abc123',{option:0,tx:'sig'},{idempotencyKey:'intent-1'})};};
+  const recorded=add(conflict,listing([{option:0,tx:'sig'}]));
+  await recorded.done;
+  assert.match(recorded.calls[1].url,/\/api\/partner\/markets\/pm_abc123$/);
+  await rejectsWith(add(conflict,listing([{option:1,tx:'sig'},{option:0,tx:'other'}])).done,'rejected',409);
+  await rejectsWith(add(conflict,json({market:{}})).done,'ambiguous',null);
 });
 
 test('addIncentive: 408 and 429 are ambiguous, so the worker retries them',async()=>{

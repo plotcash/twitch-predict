@@ -22,7 +22,8 @@
     "test:live": "playwright test -c playwright.live.config.ts",
     "test:live:login": "tsx scripts/plot-live-login.ts",
     "cdp:relay": "tsx scripts/cdp-relay.ts",
-    "try-pr": "bash scripts/try-pr.sh"
+    "try-pr": "bash scripts/try-pr.sh",
+    "perf": "tsx scripts/perf.ts"
   },
   "keywords": [],
   "author": "",

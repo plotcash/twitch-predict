@@ -5,5 +5,5 @@
 - [x] 2 Diseño: 03, 04, 05, 06 (sin preguntas abiertas)
 - [x] 3 Implementación (T1-T5 commiteadas)
 - [x] 4 Review: sin bloqueantes; menor (browser por perfil) resuelto en la spec
-- [ ] 5 Tests
+- [x] 5 Tests: 505 unit (503 ok, 2 skip), 151 E2E ok, tras merge de main perf+auth ok
 - [ ] 7 PR

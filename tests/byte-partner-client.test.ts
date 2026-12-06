@@ -38,7 +38,7 @@ function config(overrides:Record<string,unknown>={},usdc:Record<string,unknown>=
 function market(overrides:Record<string,unknown>={}){
   return {id:'pm_abc123',title:'Who wins?',options:['Yes','No'],currency:'usdc',status:'open',bettable:true,
     openMs:1_000,closeMs:61_000,chain:{market:MARKET_ACCOUNT,settled:false},pools:[100_000,'250000'],total:'350000',
-    bettors:2,winner:null,invalidReason:null,weightNow:'1000000',...overrides};
+    bettors:2,winner:null,invalidReason:null,weightNow:0.986735,...overrides};
 }
 
 const createBody={title:'Who wins?',options:['Yes','No'] as [string,string],windowSecs:60,currency:'usdc' as const};
@@ -160,15 +160,15 @@ test('amounts arrive as bigint from numbers or strings',async()=>{
   const read=await client.market('pm_abc123');
   assert.deepEqual(read.pools,[100_000n,250_000n]);
   assert.equal(read.total,350_000n);
-  assert.equal(read.weightNow,1_000_000n);
   assert.equal(read.winner,null);
   const settings=await client.config();
   assert.equal(settings.maxBet,25_000_000n);
   assert.equal(settings.maxPool,500_000_000n);
-  const withoutWeight=market();
-  delete (withoutWeight as Record<string,unknown>).weightNow;
-  const other=new BytePartnerClient({key:KEY,fetch:stub(json({market:withoutWeight})).fetch});
-  assert.equal((await other.market('pm_abc123')).weightNow,null);
+  // Byte sends weightNow as a decimal, or null once the market closes: neither may break the read.
+  for(const weightNow of [0.986735,null]){
+    const other=new BytePartnerClient({key:KEY,fetch:stub(json({market:market({weightNow})})).fetch});
+    assert.equal((await other.market('pm_abc123')).total,350_000n);
+  }
   await rejectsWith(new BytePartnerClient({key:KEY,fetch:stub(json({market:market({total:'1.5'})})).fetch}).market('pm_abc123'),'ambiguous',null);
 });
 

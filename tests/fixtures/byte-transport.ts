@@ -8,7 +8,7 @@ import {
 import {SWIG_PROGRAM} from '../../src/cloud/plot/swig-execution.js';
 
 export type FixtureMarket={id:string;title:string;options:string[];currency:string;status:'open'|'resolved'|'invalid';openMs:number;closeMs:number;
-  chain:{market:string;settled:boolean};pools:bigint[];total:bigint;bettors:number;winner:number|null;weightNow:bigint|null;invalidReason:string|null;idempotencyKey?:string;
+  chain:{market:string;settled:boolean};pools:bigint[];total:bigint;bettors:number;winner:number|null;weightNow:number|null;invalidReason:string|null;idempotencyKey?:string;
   /** Sent as Byte does: base units per option. Anything else is sent as is, to test malformed totals. */
   incentiveTotals?:bigint[]|unknown;incentives?:unknown};
 /** Byte's `incentive-quote` in base units; `deadline` in ms. */
@@ -64,7 +64,7 @@ const encodeBet=(b:{market:string;bettor:string;option:number;amount:bigint;nonc
 const decodeBet=(data:Buffer)=>({market:new PublicKey(data.subarray(0,32)).toBase58(),bettor:new PublicKey(data.subarray(32,64)).toBase58(),option:data[64],amount:data.readBigUInt64LE(65),rentPayer:new PublicKey(data.subarray(81,113)).toBase58()});
 
 const marketJson=(m:FixtureMarket)=>({id:m.id,title:m.title,options:m.options,currency:m.currency,status:m.status,openMs:m.openMs,closeMs:m.closeMs,
-  chain:m.chain,pools:m.pools.map(Number),total:Number(m.total),bettors:m.bettors,winner:m.winner,weightNow:m.weightNow===null?null:Number(m.weightNow),invalidReason:m.invalidReason,
+  chain:m.chain,pools:m.pools.map(Number),total:Number(m.total),bettors:m.bettors,winner:m.winner,weightNow:m.weightNow,invalidReason:m.invalidReason,
   ...(m.incentiveTotals===undefined?{}:{incentiveTotals:Array.isArray(m.incentiveTotals)?m.incentiveTotals.map(v=>typeof v==='bigint'?Number(v):v):m.incentiveTotals}),
   ...(m.incentives===undefined?{}:{incentives:m.incentives})});
 
@@ -121,7 +121,7 @@ export function byteFixture(initial:Partial<ByteFixtureState>={}):{state:ByteFix
       const account=Keypair.generate().publicKey.toBase58(),openMs=Date.now();
       const market:FixtureMarket={id:`pm_${Keypair.generate().publicKey.toBase58().slice(0,16)}`,title:request.title,options:options as string[],
         currency:failure==='wrong-currency'?'sol':'usdc',status:'open',openMs,closeMs:openMs+windowSecs*1000,chain:{market:account,settled:false},
-        pools:[0n,0n],total:0n,bettors:0,winner:null,weightNow:null,invalidReason:null,idempotencyKey};
+        pools:[0n,0n],total:0n,bettors:0,winner:null,weightNow:0.986735,invalidReason:null,idempotencyKey};
       state.markets.push(market);
       state.accounts.set(account,{owner:failure==='wrong-owner'?SYSTEM:BYTE_PROGRAM});
       state.accounts.set(ata(account),{owner:BYTE_TOKEN_PROGRAM});tokenOwners.set(ata(account),account);

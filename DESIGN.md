@@ -37,7 +37,7 @@ Fuente de verdad del código:
 | Títulos de sheet (`.phone-sheet-head h2`) | Inter | 600 · 26 px | Ej.: "Yes", "Add bounty" |
 | Cifras grandes (pozo, saldo) | Inter | 500 · 23 px | `letter-spacing:-.04em` |
 | Cifras destacadas (ganancias, odds en Jade, montos del panel) | Space Grotesk | 500–700 | `letter-spacing:-.06em`, `tabular-nums` |
-| Wordmark "Plot!" | Space Grotesk 700 (`.phone-wordmark`) o la imagen `/brand/plot-logo-transparent.png` (`.plot-logo`) | — | El "!" va en el color de acento |
+| Wordmark "Plot!" | Space Grotesk 700 (`.phone-wordmark`), la imagen `/brand/plot-logo.webp` 480 × 212 con transparencia (`.plot-logo`) o, en el titular de la landing, el wordmark animado: WebP de 525, 1050 y 1575 px en `srcset` (`/brand/plot-wordmark-{525,1050,1575}.webp`) | — | El "!" va en el color de acento. El JS pide la URL con `assetUrl()` (`src/brand.ts`) |
 | Metadatos (estado, "18 people", "pts at stake") | Inter | 400 · 11–12 px | Color atenuado |
 
 Reglas:
@@ -45,6 +45,8 @@ Reglas:
 - Títulos con `letter-spacing` negativo (entre −.025 y −.05 em); el texto corrido va sin tracking.
 - `overflow-wrap:anywhere` en títulos y nombres de opciones (los nombres de canal y de opción pueden ser largos).
 - Las fuentes son locales (`public/fonts/`); no se consultan servicios de fuentes.
+- `public/fonts/inter.woff2` y `public/fonts/space-grotesk.woff2` son subsets generados (Inter 400–800, Space Grotesk 400–700, solo latín ampliado y puntuación): un carácter fuera del subset cae a `system-ui`. No se editan a mano ni se reemplazan por la fuente completa.
+- Regenerar fuentes e imágenes: `npm run assets`, desde los originales de `assets/fonts/` y `assets/brand/` (no se publican). Escribe `public/fonts/*.woff2` y `public/brand/plot-wordmark-*.webp`; la salida se commitea. Si cambia el texto de la UI con caracteres nuevos, ampliá `FONT_TEXT` en `scripts/optimize-fonts.ts` y volvé a correrlo.
 
 ---
 

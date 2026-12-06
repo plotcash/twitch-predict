@@ -19,7 +19,7 @@
 .plot-resolution .resolution-chain-link{display:flex;align-items:center;gap:6px;font-size:13px;grid-column:1/-1;padding-top:12px;color:#eee}
 .plot-resolution .resolution-net{color:inherit}
 
-@font-face{font-family:"Space Grotesk";src:url('./fonts/space-grotesk.woff2') format('woff2');font-weight:300 700;font-display:swap}
+@font-face{font-family:"Space Grotesk";src:url('./fonts/space-grotesk.woff2') format('woff2');font-weight:400 700;font-display:swap}
 /* Selected payout treatment. Legacy materials remain only in the comparison gallery. */
 .plot-resolution.count{background:#121212;backdrop-filter:none;box-shadow:none;border-color:#363636}
 .plot-resolution.count::before,.plot-resolution.count::after{content:none;animation:none}

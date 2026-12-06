@@ -46,6 +46,40 @@ Regla de los valores iniciales, medidos en el servidor E2E: bytes = medido × 1,
 
 Los bytes del E2E son los cuerpos de respuesta **sin comprimir**, tal como los sirve el servidor E2E. No son lo que baja el usuario en producción.
 
+### Presupuestos de fuente e imagen (issue #134)
+
+El issue #134 bajó dos presupuestos en `tests/perf-budget.ts`: `font` (los cuatro escenarios de carga) e `image` de la landing (`landingAnon` y `landingSession`). Los valores salen de la regla de arriba aplicada a lo medido tras el cambio: las fuentes son subsets WOFF2 de Inter y Space Grotesk, y el wordmark es un WebP con `srcset`. `image` de `/app`, `script`, `stylesheet` y `requests` no cambiaron.
+
+- Si un límite de `font` se pasa, primero mirá si alguien agregó caracteres, pesos o ejes al subset. Se regenera con `npm run assets` (ver "Fuentes e imágenes optimizadas"); no se copia una fuente completa a `public/fonts/`.
+- Si el de `image` de la landing se pasa, mirá si el wordmark volvió a pesar más (una variante nueva en `public/brand/` o un `srcset` que ya no coincide con el preload).
+- Los números no se repiten en este documento: la única fuente es `tests/perf-budget.ts`.
+
+### Fuentes e imágenes optimizadas
+
+Los originales viven en `assets/fonts/` y `assets/brand/` y no se publican. `npm run assets` regenera, a mano, lo que sí se publica (`public/fonts/inter.woff2`, `public/fonts/space-grotesk.woff2` y `public/brand/plot-wordmark-{525,1050,1575}.webp`) y esa salida se commitea. Un test vuelve a generar las fuentes y exige bytes idénticos a lo commiteado, y otro verifica los anchos de las variantes del wordmark.
+
+## Caché de estáticos
+
+La política vive en `src/cloud/static-cache.ts` (Express, para paridad con los E2E) y se repite literalmente en `deploy/Caddyfile` (producción: Caddy sirve `dist/web`). Un test unitario exige que el `Caddyfile` contenga las mismas cadenas y el mismo patrón. Caddy no comprime (`encode` no está): la compresión (brotli o zstd) la hace Cloudflare.
+
+| Qué | Dónde se reconoce | `Cache-Control` |
+|---|---|---|
+| Archivo con hash | `*.<12 hex>.<ext>` y `/chunks/*-XXXXXXXX.js` | `public, max-age=31536000, immutable` |
+| HTML y resto de lo estático sin hash (`/landing.js`, `/mobile-app.js`, `/points-ui.css`, `/fonts/inter.woff2`, `/release.json`, redirects estáticos) | cualquier ruta que no sea de las de abajo ni con hash | `public, max-age=0, must-revalidate, s-maxage=60` |
+| `/api/*`, `/auth/*`, `/live`, `/waitlist`, `/downloads/*` | sin cambios respecto de antes de #134 | exactamente las que ya tenían |
+| Nombre con hash que no existe | 404 | sin `immutable` (Express conserva `no-store`; Caddy no le pone cabecera de un año) |
+
+Las rutas sin hash siguen existiendo: un HTML anterior (con `?v=`) o un rollback pide rutas sin hash y recibe el contenido actual con revalidación, así que nunca se guarda un año contenido bajo una URL vieja.
+
+**Regla: todo asset referenciado lleva hash en el nombre; el JS usa `assetUrl`.** `npm run build` copia cada archivo referenciado a un nombre con hash (`/fonts/inter.3f2a9c0d1b4e.woff2`), reescribe los `href`/`src` de los HTML y los `url()` de los CSS, y declara en `<meta name="plot-assets">` los nombres vigentes. El HTML, que es lo único que se revalida, es el dueño de qué versión es la actual. Por eso:
+
+- Un HTML o CSS nuevo no lleva `?v=` a mano: el build falla si queda alguno, o si un `href`/`src` absoluto apunta a un archivo que no existe en `dist/web`.
+- El JS no escribe rutas de assets de marca: pide `assetUrl('/brand/plot-logo.webp')` (`src/brand.ts`). Sin build (Node, `public/` servido directo, harness de E2E) no hay `<meta>` y `assetUrl` devuelve la ruta sin hash, que existe.
+- Un archivo nuevo que el JS pida por ruta tiene que agregarse a `brandAssetPaths` para que el build lo publique en el `<meta>`.
+- `deploy/smoke.sh` verifica sobre la imagen real que `/` y `/app` responden con la política de HTML y que cada `href`/`src` con hash de ambas páginas responde 200 `immutable`.
+
+Cloudflare: con la política de arriba el HTML sigue `DYNAMIC` en el edge hasta que se cree la Cache Rule opcional; ver "Caché" en [`docs/deployment/plot-cash-20261129.md`](deployment/plot-cash-20261129.md).
+
 ## Medir producción
 
 ```bash
@@ -71,6 +105,16 @@ Cómo leer los números:
 - **Bytes transferidos, no sin comprimir.** El script suma lo que viajó por la red (cuerpo comprimido más headers), así que es menor que los bytes del E2E. No los compares entre sí.
 - **`/api/plot/v1/markets` tiene una caché de 3 s.** La primera muestra suele ser fría (más lenta) y las siguientes, si salen dentro de esos 3 s, pegan en la caché. Con pocas muestras el p95 refleja la fría; mirá también el p50.
 - Los tiempos dependen de tu red y de tu máquina. Sirven para comparar antes y después desde el mismo lugar, no como límite.
+
+### Transferencia y LCP de la landing en producción
+
+```bash
+npm run perf -- https://plot.cash/
+```
+
+Es la medición que cierra los criterios de peso y LCP de la landing del issue #134 (transferido de `/` de 250 KB o menos; LCP de `/` en el perfil `4G lenta + CPU ×4`, que se reporta contra la medición anterior). Se corre después del deploy y el resultado va en un comentario de la PR. Mirá la fila `4G lenta + CPU ×4` para el LCP y la columna "transferido" para el peso. El LCP de la landing lo sigue marcando `landing.js`, que este issue no toca.
+
+**Por qué el E2E no mide esto.** `tests/perf.e2e.ts` suma cuerpos de respuesta sin comprimir y el servidor E2E no comprime; en producción Cloudflare entrega brotli o zstd, con un nivel que no controlamos. Una estimación local de brotli daría números que no son los de producción. Por eso en CI los presupuestos por tipo traban lo que #134 reduce (`font` e `image` de la landing), y la transferencia comprimida y el LCP se miden con `npm run perf` contra `https://plot.cash/`. No compares una cifra con la otra.
 
 ## CI
 

@@ -1,7 +1,20 @@
+import {useEffect,useState} from 'react';
+import {getWallets} from '@wallet-standard/app';
 import {apiRequest} from './session.js';
 
 type Provider={isPhantom?:boolean;connect():Promise<{publicKey:{toString():string}}>;signMessage(message:Uint8Array,display:string):Promise<{signature:Uint8Array;publicKey?:{toString():string}}>};
 export const phantomWallet=()=>(window as unknown as {phantom?:{solana?:Provider}}).phantom?.solana;
+
+/** Whether Phantom is installed, kept current by wallet registration and page load events instead of a timer. */
+export function usePhantomInstalled(){
+ const [installed,setInstalled]=useState(()=>!!phantomWallet()?.isPhantom);
+ useEffect(()=>{
+  const sync=()=>setInstalled(!!phantomWallet()?.isPhantom),wallets=getWallets(),off=[wallets.on('register',sync),wallets.on('unregister',sync)];
+  window.addEventListener('load',sync);sync();
+  return()=>{off.forEach(stop=>stop());window.removeEventListener('load',sync);};
+ },[]);
+ return installed;
+}
 
 /** Proves the installed Phantom's address to the server and saves the session it returns. */
 export async function signInWithPhantom(onSigning?:()=>void){

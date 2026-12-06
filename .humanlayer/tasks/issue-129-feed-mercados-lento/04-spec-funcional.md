@@ -110,10 +110,11 @@ Dado un canal con mercados,
 cuando el worker de chat arma la lista de mercados abiertos para anunciar,
 entonces la lee de la base con la foto, sin llamar a la red, y mantiene el criterio de hoy: estado de red `open` y `closesAt` en el futuro.
 
-**CA-15 · El lane de Byte se lee siempre.**
+**CA-15 · El lane de Byte se lee para descubrir apuestas viejas, sin costo extra en el polling.**
 Dado un viewer con sesión y apuestas en Byte,
 cuando el feed no trae ningún mercado Byte,
-entonces la app igual lee la cuenta de Byte, y sus posiciones aparecen en "My bets".
+entonces la app igual lee la cuenta de Byte en el primer refresh de esa wallet, y sus posiciones aparecen en "My bets".
+En los refreshes siguientes la cuenta de Byte se vuelve a leer solo si el feed trae mercados Byte o si la última lectura tenía posiciones; sin ninguna de las dos, el polling no la pide. Al cambiar de wallet vuelve a contar como primer refresh. Si la lectura falla, se reintenta recién cuando pasaron 60 s desde el fallo, salvo que el feed traiga mercados Byte (ahí se lee en cada refresh).
 
 ### Migración y UI
 **CA-16 · Migración compatible.**

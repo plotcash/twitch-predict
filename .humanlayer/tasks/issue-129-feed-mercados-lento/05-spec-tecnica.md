@@ -194,7 +194,10 @@ Contrato de `GET /api/plot/v1/markets` (la forma de la respuesta no cambia):
     2. Los pide en tandas de 100 con `markets(ids)` y guarda cada mercado devuelto en `extraMarkets`. Los no finales se vuelven a pedir en el próximo refresh.
     3. Cualquier error se ignora (CA-8).
   - `snapshot().markets` = `marketsCache` más los `extraMarkets` cuyo id no está en `marketsCache`. `predictionAvailable`, `route` y `byteMarket` siguen usando solo `marketsCache`.
-  - Lanes: se elimina la condición `this.marketsCache.some(m=>m.providerId===id)` (línea 214). Cada lane lee su cuenta en paralelo con el resto, sin esperar al feed, con el mismo `.catch(()=>null)`.
+  - Lanes (`private laneReads:{wallet;lanes:Map<laneId,{positions:boolean}|{failedAt:number}>}|null`: por lane, si su última lectura tenía posiciones o cuándo falló). En `refresh`, con el mapa de la wallet actual (uno vacío si cambió la wallet):
+    - Lane sin entrada en el mapa (primer refresh de la wallet), cuya última lectura tenía posiciones, o que falló hace 60 s o más (`LANE_RETRY_MS`): lee su cuenta en paralelo con el resto, sin esperar al feed, con el mismo `.catch(()=>null)`.
+    - Lane cuya última lectura no tenía posiciones o falló hace menos de 60 s: espera el feed y lee solo si `this.marketsCache.some(m=>m.providerId===id)`; si no, no pide nada y conserva la cuenta anterior en `laneAccounts`.
+    - Al aplicar el snapshot, una lectura buena guarda `{positions:positions.length>0}`; una fallida (null) guarda `{failedAt:Date.now()}`. El reintento a los 60 s (y no en cada refresh) evita sumar una lectura por poll cuando el provider no está, como en el servidor E2E sin provider Byte. Así el polling sin nada Byte no suma `GET /account?providerId=` (presupuesto `appSessionApiFirst30s` de `tests/perf-budget.ts`).
   - Sin sesión (`loadPublic`) no se piden extras.
 - `streamer-app.tsx` y `plot-streamer-manager.tsx` no cambian: siguen usando `markets()` y `?plotBroadcaster=`.
 
@@ -224,7 +227,7 @@ Contrato de `GET /api/plot/v1/markets` (la forma de la respuesta no cambia):
 | `src/cloud/provider-router.ts` | scope, `?ids=`, TTL de 1 s |
 | `src/cloud/worker.ts` | `pauseMs`, `market-view-worker`, chat |
 | `src/plot/plot-read-client.ts` | `markets(ids?)` |
-| `src/plot/client-controller.ts` | `extraMarkets`, lanes siempre |
+| `src/plot/client-controller.ts` | `extraMarkets`, lanes en el primer refresh y luego con posiciones o mercados |
 | `tests/fixtures/provider.ts` | `marketViews` derivado |
 | `docs/crossmint-integration.md` | nota del worker en dev |
 | tests (§7) | nuevos y adaptados |
@@ -264,7 +267,7 @@ No se tocan: `src/cloud/app.ts`, `/account`, `src/cloud/plot/twitch.ts`, `src/cl
 | CA-12 | `tests/market-read.test.ts` › "sin foto o provider retirado → sin red" | unit | T-5 |
 | CA-13 | `tests/market-feed-http.test.ts` › "contrato y validación de ?ids="; `tests/plot-read-client.test.ts` › "markets(ids) arma la URL" | unit | T-6, T-8 |
 | CA-14 | `tests/market-read.test.ts` › "chatMarkets: abiertos y no cerrados, sin red" | unit | T-5, T-7 |
-| CA-15 | `tests/plot-client-extras.test.ts` › "el lane de Byte se lee sin mercados Byte en el feed"; `tests/byte-client.test.ts` (aserción actualizada) | unit | T-9 |
+| CA-15 | `tests/plot-client-extras.test.ts` › "el lane de Byte se lee sin mercados Byte en el feed", "sin mercados ni posiciones solo en el primer refresh y otra vez con otra wallet", "se vuelve a leer mientras tenga posiciones", "se lee en cada refresh mientras el feed traiga mercados Byte", "una lectura fallida se reintenta a los 60 s, o enseguida con mercados Byte en el feed"; `tests/byte-client.test.ts` (aserción actualizada: segunda lectura con posiciones) | unit | T-9 |
 | CA-16 | `tests/plot-market-views-migration.test.ts` › "idempotente; el SQL anterior de readMarkets corre igual" | unit | T-1 |
 | CA-17 | `tests/market-feed.e2e.ts` (los dos tests a 360 y 320 px: sin scroll horizontal, tarjetas visibles) | E2E | T-10 |
 

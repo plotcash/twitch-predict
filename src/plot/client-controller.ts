@@ -68,6 +68,8 @@ const record=(value:unknown):value is Record<string,unknown>=>!!value&&typeof va
 const httpStatus=(error:unknown)=>{const found=error instanceof Error&&/\((\d{3})\)\.?$/.exec(error.message);return found?Number(found[1]):null;};
 /** The server's `code` carried by a transport error, if any. */
 const errorCode=(error:unknown)=>{const code=error instanceof Error?(error as {code?:unknown}).code:undefined;return typeof code==='string'?code:null;};
+/** A lane whose read failed is tried again after this long, unless the feed has its markets. */
+const LANE_RETRY_MS=60_000;
 const marketFinal=(market:PlotReadMarket|undefined)=>market?.chainStatus==='resolved'||market?.chainStatus==='canceled';
 const marketOpen=(market:PlotReadMarket)=>market.chainStatus==='open'&&market.twitchStatus==='open'&&!marketPastClose(market);
 
@@ -84,6 +86,8 @@ export class PlotClientController {
  private extraMarkets=new Map<string,PlotReadMarket>();
  private accountCache:PlotAccount|null=null;
  private laneAccounts:Record<string,PlotAccount|null>={};
+ /** Per lane of this wallet, whether its last read had positions or when it failed; a lane missing here has not been read yet. */
+ private laneReads:{wallet:string;lanes:Map<string,{positions:boolean}|{failedAt:number}>}|null=null;
  private intentCache:IntentState|null=null;
  /** Lane of the shown operation; null is the default lane. */
  private intentLane:string|null=null;
@@ -226,8 +230,14 @@ export class PlotClientController {
   const current=this.active,read=++this.lastRead;
   const markets=this.marketsRead&&Date.now()-this.marketsRead.at<marketsMaxAge?this.marketsRead.done:this.readMarkets();
   if(onMarkets)void markets.then(()=>onMarkets(this.snapshot()),()=>{});
-  // Every lane is read, even without markets in the feed, since it may hold older bets; if it fails, the default lane still works.
-  const lanes=Promise.all([...current.lanes].map(async([id,lane])=>[id,await lane.account.read().catch(()=>null)] as const));
+  // A lane is read first to find older bets, then while it has positions or the feed has its markets, and a failed one again after a while.
+  // If it fails, the default lane still works.
+  const seen=this.laneReads?.wallet===current.wallet?this.laneReads.lanes:new Map<string,{positions:boolean}|{failedAt:number}>();
+  const lanes=Promise.all([...current.lanes].map(async([id,lane])=>{
+   const last=seen.get(id),due=!last||('positions' in last?last.positions:Date.now()-last.failedAt>=LANE_RETRY_MS);
+   if(!due&&!await markets.then(()=>this.marketsCache.some(m=>m.providerId===id)))return [];
+   return [[id,await lane.account.read().catch(()=>null)] as const];
+  })).then(found=>found.flat());
   const [account,,intent,laneAccounts]=await Promise.all([
    current.account.read(),
    markets,
@@ -240,6 +250,8 @@ export class PlotClientController {
   this.appliedRead=read;
   this.accountCache=account;
   this.laneAccounts={...this.laneAccounts,...Object.fromEntries(laneAccounts)};
+  for(const [id,lane] of laneAccounts)seen.set(id,lane?{positions:lane.positions.length>0}:{failedAt:Date.now()});
+  this.laneReads={wallet:current.wallet,lanes:seen};
   // The wallet may have become ready meanwhile; its own operations are the ones that count.
   if(this.active===current){this.intentLane=intent.lane;this.intentCache=intent.state;}
   return this.snapshot();

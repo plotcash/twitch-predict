@@ -9,4 +9,5 @@ Camino: completo (complexity:high, seguridad).
 | 2 Diseño | hecho: 03 (Q1 resuelta en A, sin preguntas abiertas) |
 | 2b Specs | hecho: 04 (CA-1..17), 05, 06 (T-1..T-6) |
 | 3 Implementación | hecho: T-1..T-5 commiteadas (9ff91f9, c642b4c, 6428d90, e3acafb) |
-| 4 Review | en curso |
+| 4 Review | hecho: sin bloqueantes; arreglados bypass por mayúsculas y conteo de queries de health |
+| 5 Tests | en curso |

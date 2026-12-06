@@ -65,7 +65,9 @@ test('the shared limit answers 429 with Retry-After and recovers in the next win
   const limited=await blockhash();
   assert.equal(limited.status,429);assert.equal(limited.headers.get('retry-after'),'50');assert.deepEqual(await limited.json(),{error:'Too many requests. Try again in a minute.'});
   assert.equal((await challenge()).status,200);
+  assert.equal((await fetch(base+'/API/Managed-Wallet/blockhash')).status,429,'the limit ignores path case like Express routing');
   fill(limits,'auth');
+  assert.equal((await fetch(base+'/API/AUTH/challenge',{method:'POST',headers:{'content-type':'application/json'},body:'{}'})).status,429);
   const auth=await challenge();
   assert.equal(auth.status,429);assert.equal(auth.headers.get('retry-after'),'50');assert.deepEqual(await auth.json(),{error:'Too many requests. Try again in a minute.'});
   now.t+=60_000;
@@ -89,7 +91,10 @@ test('waitlist and bot connections answer 429 with Retry-After',sqlOptions,()=>w
 test('health answers the same with the shared limit full',sqlOptions,()=>withDatabase(async db=>{
  const limits=requestLimits();fill(limits,'public');
  await withServer(cloudApp(db,config,fixtureProvider(),{requestLimits:limits}),async base=>{
-  const response=await fetch(base+'/api/health');
+  const original=db.pool.query.bind(db.pool);let queries=0;
+  db.pool.query=((...args:Parameters<typeof db.pool.query>)=>{queries++;return original(...args);}) as typeof db.pool.query;
+  const response=await fetch(base+'/api/health');db.pool.query=original as typeof db.pool.query;
+  assert.equal(queries,2,'health still reads the worker heartbeat and worker_status');
   assert.equal(response.status,200);assert.equal(response.headers.get('retry-after'),null);assert.equal(response.headers.get('cache-control'),'no-store');
   assert.deepEqual(Object.keys(await response.json()).sort(),['marketMode','network','ok','protocol','service','sourceCheckedAt','sourceError','worker']);
  });

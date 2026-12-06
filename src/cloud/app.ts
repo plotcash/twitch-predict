@@ -119,10 +119,11 @@ export function cloudApp(documents:Database,env:NodeJS.ProcessEnv=process.env,ma
  app.get('/api/health',route(async(_req,res)=>{const heartbeat=await documents.heartbeat(),{rows}=await documents.query("SELECT checked_at,source_error FROM plot_private.worker_status WHERE namespace=$1 AND worker='markets'",[documents.namespace]);res.json({ok:true,service:'plot-mobile',marketMode:'plot',network:'devnet',protocol:'PLOT',worker:heartbeat?.active?'active':'idle',sourceError:rows[0]?.source_error??null,sourceCheckedAt:rows[0]?.checked_at??null});}));
  const auth=new CloudAuth(accounts,documents,crossmintVerifier),twitch=new CloudTwitchAuth(accounts,documents,{clientId:env.TWITCH_CLIENT_ID??'',clientSecret:env.TWITCH_CLIENT_SECRET??'',origin:activeOrigin}),google=new CloudGoogleAuth(accounts,documents,{clientId:env.GOOGLE_CLIENT_ID??'',clientSecret:env.GOOGLE_CLIENT_SECRET,origin:activeOrigin});
  app.use((req,res,next)=>{
-  const limited=req.path.startsWith('/api/')||req.path.startsWith('/auth/');
-  const staticConfig=req.method==='GET'&&(req.path.endsWith('/config')||req.path==='/api/plot/v1/packages');
+  // Express routes ignore case, so the limit must too: /API/... would otherwise skip it.
+  const path=req.path.toLowerCase(),limited=path.startsWith('/api/')||path.startsWith('/auth/');
+  const staticConfig=req.method==='GET'&&(path.endsWith('/config')||path==='/api/plot/v1/packages');
   if(!limited||staticConfig){next();return;}
-  const decision=limits.take(req.path.startsWith('/api/auth/')||req.path.startsWith('/auth/')?'auth':'public');
+  const decision=limits.take(path.startsWith('/api/auth/')||path.startsWith('/auth/')?'auth':'public');
   if(!decision.allowed){tooMany(res,decision.retryAfter,'Too many requests. Try again in a minute.');return;}next();
  });
  if(providers)app.use('/api/plot/v1',providerRouter(providers,documents,accounts));

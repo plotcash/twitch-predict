@@ -1,15 +1,10 @@
-import {existsSync,realpathSync} from 'node:fs';
-import {resolve,sep} from 'node:path';
 import {BYTE_MIN_BET} from '../../src/markets/byte/program.js';
 import {USDC,units} from './markets.js';
 
 // The Byte flow's options (tests/live/README.md), checked when the spec loads, even with --list.
+// The counterparty is a second Plot account: its browser comes from PLOT_COUNTER_CDP or the `counter` profile.
 export type ByteLiveConfig={amount:string;counterAmount:string;bounty:string|null;window:string;
-  counter:{keypairFile:string;rpcUrl:string}|null};
-
-// Both the written path and, when it exists, the real one: a symlink must not hide a file inside the repository.
-const paths=(path:string)=>existsSync(path)?[resolve(path),realpathSync(path)]:[resolve(path)];
-const insideRepo=(file:string,repoRoot:string)=>paths(file).some(f=>paths(repoRoot).some(root=>f.startsWith(root+sep)));
+  counter:{cdp:string}|{profile:true}|null};
 
 const usdcAmount=(env:Record<string,string|undefined>,name:string,fallback:string)=>{
   const value=env[name]||fallback;
@@ -17,19 +12,17 @@ const usdcAmount=(env:Record<string,string|undefined>,name:string,fallback:strin
   return value;
 };
 
-/** Validates the variables (CA-1, CA-2) or throws naming the variable and its rule. Never reads the keypair. */
-export function byteLiveConfig(env:Record<string,string|undefined>,repoRoot:string):ByteLiveConfig{
+/** Validates the variables or throws naming the variable and its rule. `counterProfile`: the `counter` profile exists. */
+export function byteLiveConfig(env:Record<string,string|undefined>,o:{counterProfile:boolean}):ByteLiveConfig{
   const amount=usdcAmount(env,'PLOT_LIVE_BYTE_AMOUNT','1'),counterAmount=usdcAmount(env,'PLOT_LIVE_BYTE_COUNTER_AMOUNT','1');
   const bounty=env.PLOT_LIVE_BYTE_BOUNTY?usdcAmount(env,'PLOT_LIVE_BYTE_BOUNTY',''):null;
   const window=env.PLOT_LIVE_BYTE_WINDOW||'300';
   if(!/^\d+$/.test(window)||Number(window)<60||Number(window)>1800)throw new Error('PLOT_LIVE_BYTE_WINDOW must be a whole number of seconds between 60 and 1800');
-  const keypairFile=env.PLOT_LIVE_BYTE_COUNTER_KEYPAIR;
-  // A secret key inside the repository could end up committed.
-  if(keypairFile&&insideRepo(keypairFile,repoRoot))throw new Error('PLOT_LIVE_BYTE_COUNTER_KEYPAIR must point outside the repository');
-  return {amount,counterAmount,bounty,window,counter:keypairFile?{keypairFile,rpcUrl:env.PLOT_LIVE_RPC_URL||'https://api.devnet.solana.com'}:null};
+  const counter=env.PLOT_COUNTER_CDP?{cdp:env.PLOT_COUNTER_CDP}:o.counterProfile?{profile:true as const}:null;
+  return {amount,counterAmount,bounty,window,counter};
 }
 
-/** null with a counter keypair; otherwise why the resolution test is skipped (CA-3). */
+/** null with a counterparty browser; otherwise why the resolution test is skipped. */
 export function counterSkip(c:ByteLiveConfig):string|null{
-  return c.counter?null:'Byte resolution skipped: set PLOT_LIVE_BYTE_COUNTER_KEYPAIR to a funded devnet keypair (outside the repo) to bet on No';
+  return c.counter?null:'Byte resolution skipped: sign in a second Plot viewer account to bet on No (PLOT_COUNTER_CDP, or the counter profile of npm run test:live:login)';
 }

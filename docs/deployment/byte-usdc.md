@@ -26,6 +26,8 @@ Funcionamiento: [BYTE_MARKETS.md](../../BYTE_MARKETS.md).
 
 Si la evidencia muestra que Byte rechaza Swig como bettor, se documenta en el issue y Byte no se habilita para wallets gestionadas.
 
+**Qué evidencia sale de dónde.** Lo que pasa por una wallet de Plot (recarga Crossmint, `PlaceBetToken` y bounty desde la wallet gestionada Swig, pago y devolución a esa wallet) se prueba con el live suite, porque recorre el flujo real: mercados creados por Plot, cuentas de Plot y sus wallets gestionadas, sin wallets externas. El script `byte-devnet-evidence.ts` crea mercados directo en Byte, que no aparecen en `/app`, así que una wallet de Plot no puede apostar en ellos: queda para lo que no depende de la wallet (reintento de creación con la misma `Idempotency-Key`, topes 6015/6016) y para Phantom. Como el live suite necesita Byte habilitado, la evidencia Swig llega después del paso 3: si el live suite muestra que Byte rechaza Swig, se hace el rollback de abajo (volver la variable) antes de seguir.
+
 ## Rollback
 
 - Volver a `PLOT_MARKET_PROVIDER=solana-devnet` en API y worker y reiniciar los dos.
@@ -49,8 +51,8 @@ Un bounty es un aporte en USDC al incentivo de una opción de un mercado Byte. S
 Lo completa el operador en `08-evidencia-devnet.md`. La key no aparece en el reporte.
 
 - [ ] Creación de un mercado USDC por API partner: request y response sin la key, `pm_…`, cuenta `market` y su ATA USDC.
-- [ ] Recarga Crossmint staging (FIAT → USDC) a una wallet gestionada de prueba: saldos USDC y SOL antes y después.
-- [ ] `PlaceBetToken` desde la wallet gestionada (Swig) y desde Phantom: firmas, comisiones y saldos.
+- [ ] Recarga Crossmint staging (FIAT → USDC) a una wallet gestionada de Plot: live suite (`top-up`), saldos USDC antes y después.
+- [ ] `PlaceBetToken` desde la wallet gestionada (Swig) de dos cuentas de Plot (live suite, apuestas en Sí y No) y desde Phantom: firmas, comisiones y saldos.
 - [ ] Resolución: si Byte paga solo o hace falta `ClaimToken`, firma del pago y saldo final en la misma wallet.
 - [ ] Anulación de otro mercado con apuesta: devolución observada y quién la ejecuta.
 - [ ] Reintento de creación con el mismo cuerpo y la misma `Idempotency-Key`: si Byte duplica el mercado.
@@ -58,7 +60,7 @@ Lo completa el operador en `08-evidencia-devnet.md`. La key no aparece en el rep
 
 ### Evidencia de incentivos
 
-- [ ] Aporte desde una wallet gestionada y otro desde Phantom en un mercado USDC: firma de la transferencia al escrow.
+- [ ] Aporte desde la wallet gestionada de una cuenta de Plot (live suite) y otro desde Phantom en un mercado USDC: firma de la transferencia al escrow.
 - [ ] `incentiveTotals` e `incentive-quote` antes y después del aporte.
 - [ ] Respuesta de la ruta partner `/incentives` (solo el status, sin la key).
 - [ ] Reenvío de la misma firma: no duplica el aporte.

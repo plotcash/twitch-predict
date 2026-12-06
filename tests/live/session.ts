@@ -1,11 +1,11 @@
 import {test,expect,chromium,type Browser,type BrowserContext,type Locator,type Page,type Request} from '@playwright/test';
 import {execFileSync} from 'node:child_process';
 import {existsSync,readFileSync,rmSync} from 'node:fs';
-import {profileDir} from './profiles.js';
+import {profileDir,type LiveRole} from './profiles.js';
 import {BET_FAILURE,assertPlaced,betOutcome,crossmintFailure} from './bet-step.js';
 import {parseMarkets,type LiveMarket} from './markets.js';
 
-// What every live spec shares: the two signed-in browsers, the step timings, the emailed code and what the app reads.
+// What every live spec shares: the signed-in browsers (streamer, viewer and, for Byte, the counterparty), the step timings, the emailed code and what the app reads.
 export const base=(process.env.PLOT_LIVE_URL??'https://plot.cash').replace(/\/$/,'');
 
 // A new device makes Crossmint email a code first. The suite taps "Send code" itself; whoever reads
@@ -28,10 +28,12 @@ export async function answerCodePrompt(page:Page){
 const opened:{browser?:Browser,context?:BrowserContext}[]=[];
 const pages:Page[]=[];
 
-export async function plotPage(role:'streamer'|'viewer',cdp:string|undefined){
+const APP_ENV:Record<LiveRole,string>={streamer:'PLOT_STREAMER_APP',viewer:'PLOT_VIEWER_APP',counter:'PLOT_COUNTER_APP'};
+
+export async function plotPage(role:LiveRole,cdp:string|undefined){
  let context:BrowserContext;
  // Chrome and Dia ask to approve each debugging connection; bring the app forward so the prompt is visible.
- const app=process.env[role==='streamer'?'PLOT_STREAMER_APP':'PLOT_VIEWER_APP'];
+ const app=process.env[APP_ENV[role]];
  if(cdp&&app&&process.platform==='darwin')execFileSync('osascript',['-e',`tell application "${app.replace(/"/g,'')}" to activate`]);
  if(cdp){const browser=await chromium.connectOverCDP(cdp,{timeout:5*60_000});opened.push({browser});context=browser.contexts()[0];if(!context)throw new Error(`${role}: the browser has no open window`);}
  else{context=await chromium.launchPersistentContext(profileDir(role),{headless:process.env.PLOT_LIVE_HEADED!=='1',viewport:{width:390,height:844}});opened.push({context});}
@@ -47,6 +49,12 @@ export async function openBrowsers():Promise<{streamer:Page;viewer:Page}>{
  const viewer=await plotPage('viewer',process.env.PLOT_VIEWER_CDP);pages.push(viewer);
  await expect(streamer.getByRole('region',{name:'Streamer console'}),'the streamer browser must be signed in as a streamer').toBeVisible({timeout:60_000});
  return {streamer,viewer};
+}
+
+/** The counterparty: a second Plot viewer account, from PLOT_COUNTER_CDP or the `counter` profile. Closed by `closeBrowsers`. */
+export async function openCounter():Promise<Page>{
+ const counter=await plotPage('counter',process.env.PLOT_COUNTER_CDP);pages.push(counter);
+ return counter;
 }
 
 /** For `afterAll`. For CDP this only disconnects: the user's own browsers stay open. */
@@ -124,17 +132,18 @@ export async function awaitBetsOpen(streamer:Page,app:ReturnType<typeof watchApp
  return app.until(()=>app.market(title),m=>m.chainStatus==='open',90_000,`"${title}" open in /api/plot/v1/markets`);
 }
 
-/** Waits up to 300 s for the card to show `label` on Sí, answering Crossmint's emailed code on a new device; a visible error fails. */
-export async function awaitBetPlaced(viewer:Page,card:Locator,label:string):Promise<void>{
- const failure=viewer.locator(BET_FAILURE);
- const placed=card.getByRole('button',{name:/Sí/}).locator('.phone-outcome-stake',{hasText:label});
+/** Waits up to 300 s for the card to show `label` on `option` (Sí by default), answering Crossmint's emailed code on a new device; a visible error fails.
+ * `who` names the window in the log ("viewer" by default). */
+export async function awaitBetPlaced(viewer:Page,card:Locator,label:string,o:{option?:string;who?:string}={}):Promise<void>{
+ const failure=viewer.locator(BET_FAILURE),who=o.who??'viewer';
+ const placed=card.getByRole('button',{name:new RegExp(`^${o.option??'Sí'}`)}).locator('.phone-outcome-stake',{hasText:label});
  // On a new device Crossmint first asks for an emailed code: someone has to tap "Send code"
  // and enter it in the viewer window, so the wait is longer and says so once.
  let asked=false;
  const deadline=Date.now()+300_000;let outcome=await betOutcome(failure,placed);
  while(outcome==='waiting'&&Date.now()<deadline){
   if(await viewer.getByText("Confirm it's you").count()){
-   if(!asked){asked=true;console.log(`[live] new device: Crossmint asks for an emailed code${otpFile?` (write it to ${otpFile})`:' (type it in the viewer window)'}`);test.info().annotations.push({type:'new-device',description:'Crossmint asked for an emailed code'});}
+   if(!asked){asked=true;console.log(`[live] new device: Crossmint asks for an emailed code${otpFile?` (write it to ${otpFile})`:` (type it in the ${who} window)`}`);test.info().annotations.push({type:'new-device',description:'Crossmint asked for an emailed code'});}
    await answerCodePrompt(viewer);
   }
   await viewer.waitForTimeout(1000);outcome=await betOutcome(failure,placed);

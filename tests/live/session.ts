@@ -1,0 +1,152 @@
+import {test,expect,chromium,type Browser,type BrowserContext,type Locator,type Page,type Request} from '@playwright/test';
+import {execFileSync} from 'node:child_process';
+import {existsSync,readFileSync,rmSync} from 'node:fs';
+import {profileDir,type LiveRole} from './profiles.js';
+import {BET_FAILURE,assertPlaced,betOutcome,crossmintFailure} from './bet-step.js';
+import {parseMarkets,type LiveMarket} from './markets.js';
+
+// What every live spec shares: the signed-in browsers (streamer, viewer and, for Byte, the counterparty), the step timings, the emailed code and what the app reads.
+export const base=(process.env.PLOT_LIVE_URL??'https://plot.cash').replace(/\/$/,'');
+
+// A new device makes Crossmint email a code first. The suite taps "Send code" itself; whoever reads
+// the email writes the code to PLOT_LIVE_OTP_FILE (never committed) or types it in the viewer window.
+export const otpFile=process.env.PLOT_LIVE_OTP_FILE;
+export async function answerCodePrompt(page:Page){
+ for(const frame of page.frames()){
+  const send=frame.getByRole('button',{name:/^send code$/i});
+  if(await send.count()&&await send.first().isVisible()){await send.first().click();console.log('[live] tapped "Send code"');return 'sent';}
+ }
+ if(!otpFile||!existsSync(otpFile))return 'waiting';
+ const code=readFileSync(otpFile,'utf8').trim();if(!/^\d{4,8}$/.test(code))return 'waiting';
+ for(const frame of page.frames()){
+  const field=frame.locator('input[autocomplete="one-time-code"], input[inputmode="numeric"], input[type="tel"]').first();
+  if(await field.count()&&await field.isVisible()){await field.click();await page.keyboard.type(code,{delay:80});rmSync(otpFile);console.log('[live] entered the emailed code');return 'entered';}
+ }
+ return 'waiting';
+}
+
+const opened:{browser?:Browser,context?:BrowserContext}[]=[];
+const pages:Page[]=[];
+
+const APP_ENV:Record<LiveRole,string>={streamer:'PLOT_STREAMER_APP',viewer:'PLOT_VIEWER_APP',counter:'PLOT_COUNTER_APP'};
+
+export async function plotPage(role:LiveRole,cdp:string|undefined){
+ let context:BrowserContext;
+ // Chrome and Dia ask to approve each debugging connection; bring the app forward so the prompt is visible.
+ const app=process.env[APP_ENV[role]];
+ if(cdp&&app&&process.platform==='darwin')execFileSync('osascript',['-e',`tell application "${app.replace(/"/g,'')}" to activate`]);
+ if(cdp){const browser=await chromium.connectOverCDP(cdp,{timeout:5*60_000});opened.push({browser});context=browser.contexts()[0];if(!context)throw new Error(`${role}: the browser has no open window`);}
+ else{context=await chromium.launchPersistentContext(profileDir(role),{headless:process.env.PLOT_LIVE_HEADED!=='1',viewport:{width:390,height:844}});opened.push({context});}
+ const page=await context.newPage();
+ await page.setViewportSize({width:390,height:844});
+ await page.goto(`${base}/app`);
+ return page;
+}
+
+/** For `beforeAll`: the streamer and viewer pages, with the streamer signed in. */
+export async function openBrowsers():Promise<{streamer:Page;viewer:Page}>{
+ const streamer=await plotPage('streamer',process.env.PLOT_STREAMER_CDP);pages.push(streamer);
+ const viewer=await plotPage('viewer',process.env.PLOT_VIEWER_CDP);pages.push(viewer);
+ await expect(streamer.getByRole('region',{name:'Streamer console'}),'the streamer browser must be signed in as a streamer').toBeVisible({timeout:60_000});
+ return {streamer,viewer};
+}
+
+/** The counterparty: a second Plot viewer account, from PLOT_COUNTER_CDP or the `counter` profile. Closed by `closeBrowsers`. */
+export async function openCounter():Promise<Page>{
+ const counter=await plotPage('counter',process.env.PLOT_COUNTER_CDP);pages.push(counter);
+ return counter;
+}
+
+/** For `afterAll`. For CDP this only disconnects: the user's own browsers stay open. */
+export async function closeBrowsers(){
+ for(const page of pages.splice(0))await page.close().catch(()=>{});
+ for(const {browser,context} of opened.splice(0))await (browser??context)?.close().catch(()=>{});
+}
+
+export function timeline(page:Page){
+ const rows:string[]=[];const started=Date.now(),marks:Record<string,number>={};
+ const track=async(r:Request)=>{
+  const url=r.url();if(!/\/api\/plot\/|crossmint/.test(url)||r.method()==='OPTIONS'||r.method()==='GET'&&!/managed-intents/.test(url))return;
+  const res=await r.response().catch(()=>null);const t=r.timing();
+  rows.push(`${String(Date.now()-started).padStart(6)}ms  ${r.method()} ${res?.status()??'—'} ${Math.round(t.responseEnd)}ms  ${url.replace(base,'').split('?')[0]}`);
+  const failed=res?await crossmintFailure(url,res.status(),()=>res.text()):null;if(failed)rows.push(`        ${failed}`);
+  // First time each stage completes, measured from the click on the option.
+  const stage=/\/approvals$/.test(url)?'signed':/\/managed-intents\/[^/]+\/submit$/.test(url)?'submitted':/\/managed-intents$/.test(url)?'prepared':null;
+  if(stage&&!(stage in marks))marks[stage]=Date.now()-started;
+ };
+ page.on('requestfinished',track);page.on('requestfailed',track);
+ return {rows,marks,started,stop:()=>{page.off('requestfinished',track);page.off('requestfailed',track);}};
+}
+
+export async function step<T>(name:string,fn:()=>Promise<T>):Promise<T>{
+ const t0=Date.now();const value=await test.step(name,fn);
+ test.info().annotations.push({type:'timing',description:`${name}: ${Date.now()-t0} ms`});
+ return value;
+}
+
+/** The only owner of what a page has read from the app: the last market list and Byte USDC balance its own requests returned. */
+export function watchApp(page:Page){
+ let markets:LiveMarket[]=[],balance:bigint|undefined;
+ page.on('response',async response=>{
+  if(response.request().method()!=='GET'||!response.ok())return;
+  const url=new URL(response.url());
+  const isMarkets=url.pathname==='/api/plot/v1/markets',isAccount=url.pathname==='/api/plot/v1/account'&&url.searchParams.get('providerId')==='byte-usdc-devnet';
+  if(!isMarkets&&!isAccount)return;
+  const body:unknown=await response.json().catch(()=>undefined);
+  if(typeof body!=='object'||body===null)return;
+  if(isMarkets&&Array.isArray((body as {markets?:unknown}).markets))markets=parseMarkets(body);
+  const value=(body as {balance?:unknown}).balance;
+  if(isAccount&&typeof value==='string'&&/^\d+$/.test(value))balance=BigInt(value);
+ });
+ return {
+  market:(title:string)=>markets.find(m=>m.title===title),
+  usdcBalance:()=>balance,
+  /** Reloads every 5 s until ok(read()) or ms run out; throws `timed out after {s} s waiting for {what}`. */
+  async until<T>(read:()=>T|undefined,ok:(v:T)=>boolean,ms:number,what:string):Promise<T>{
+   const deadline=Date.now()+ms;
+   for(;;){
+    const value=read();if(value!==undefined&&ok(value))return value;
+    if(Date.now()>=deadline)throw new Error(`timed out after ${Math.round(ms/1000)} s waiting for ${what}`);
+    await page.reload();await page.waitForTimeout(Math.min(5000,Math.max(0,deadline-Date.now())));
+   }
+  },
+ };
+}
+
+/** Composer → `Create market`, waits (90 s) only for the market to be listed in what the streamer read; returns it.
+ * The caller checks the provider first, then waits for what that provider needs (`awaitBetsOpen`, or Byte's `venue`). */
+export async function createMarket(streamer:Page,app:ReturnType<typeof watchApp>,o:{title:string;window:string}):Promise<LiveMarket>{
+ const panel=streamer.getByRole('region',{name:'Streamer console'});
+ if(await panel.getByRole('button',{name:'Create market'}).isVisible())await panel.getByRole('button',{name:'Create market'}).click();
+ await streamer.getByLabel('Question').fill(o.title);
+ await streamer.getByRole('textbox',{name:'Option 1'}).fill('Sí');await streamer.getByRole('textbox',{name:'Option 2'}).fill('No');
+ await streamer.getByLabel('Betting window (seconds)').fill(o.window);
+ await streamer.locator('#plot-market-composer').getByRole('button',{name:'Create market'}).click();
+ return app.until(()=>app.market(o.title),()=>true,90_000,`"${o.title}" in /api/plot/v1/markets`);
+}
+
+/** Waits for `Bets open` in the console (90 s) and for the market open in what the streamer read; returns it. */
+export async function awaitBetsOpen(streamer:Page,app:ReturnType<typeof watchApp>,title:string):Promise<LiveMarket>{
+ const managed=streamer.getByRole('region',{name:'Streamer console'}).locator('.phone-manager-chain-market',{hasText:title});
+ await expect(managed.locator('.phone-status')).toHaveText('Bets open',{timeout:90_000});
+ return app.until(()=>app.market(title),m=>m.chainStatus==='open',90_000,`"${title}" open in /api/plot/v1/markets`);
+}
+
+/** Waits up to 300 s for the card to show `label` on `option` (Sí by default), answering Crossmint's emailed code on a new device; a visible error fails.
+ * `who` names the window in the log ("viewer" by default). */
+export async function awaitBetPlaced(viewer:Page,card:Locator,label:string,o:{option?:string;who?:string}={}):Promise<void>{
+ const failure=viewer.locator(BET_FAILURE),who=o.who??'viewer';
+ const placed=card.getByRole('button',{name:new RegExp(`^${o.option??'Sí'}`)}).locator('.phone-outcome-stake',{hasText:label});
+ // On a new device Crossmint first asks for an emailed code: someone has to tap "Send code"
+ // and enter it in the viewer window, so the wait is longer and says so once.
+ let asked=false;
+ const deadline=Date.now()+300_000;let outcome=await betOutcome(failure,placed);
+ while(outcome==='waiting'&&Date.now()<deadline){
+  if(await viewer.getByText("Confirm it's you").count()){
+   if(!asked){asked=true;console.log(`[live] new device: Crossmint asks for an emailed code${otpFile?` (write it to ${otpFile})`:` (type it in the ${who} window)`}`);test.info().annotations.push({type:'new-device',description:'Crossmint asked for an emailed code'});}
+   await answerCodePrompt(viewer);
+  }
+  await viewer.waitForTimeout(1000);outcome=await betOutcome(failure,placed);
+ }
+ assertPlaced(outcome,label,300);
+}

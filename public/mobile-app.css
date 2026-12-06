@@ -447,6 +447,8 @@ html,body{margin:0;min-width:0;background:#080808;color:#f2f2f2}*{box-sizing:bor
 .phone-manager-stage{margin:0 0 12px;color:#d8cfc8;font-size:14px;line-height:1.4}
 .phone-manager-chain-option>span{flex:1;min-width:0}
 .phone-manager-chain-option>small{flex:none;color:#c3b9b2;font-size:12px;font-variant-numeric:tabular-nums}
+/* An amount never splits from its unit ("1 USDC") on a narrow card. */
+.phone-manager-stake{white-space:nowrap}
 .phone-manager .phone-manager-chain-option[data-result=won]{border-color:#7fd8a4;background:#1d2b22}
 .phone-manager .phone-manager-chain-option[data-result=lost]{opacity:.72}
 .phone-manager .phone-manager-result{flex-direction:column;align-items:flex-start;justify-content:center;gap:4px}

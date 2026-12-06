@@ -59,7 +59,7 @@ export function AuthGate({onSignedIn}:{onSignedIn:()=>Promise<void>|void}){
  useEffect(()=>{const timer=setInterval(()=>setInstalled(!!phantomWallet()?.isPhantom),500);return()=>clearInterval(timer);},[]);
  const busy=phase!=='ready';
  return <section className="phone-sign-in" aria-label="Sign in">
-  <div className="auth-progress"><span>plot</span><span>Account and dashboard</span></div>
+  <div className="auth-progress"><span>Account and dashboard</span></div>
   <PlotMascot/>
   <h2>Your account, also<br/>on stream.</h2>
   <p>Access your points and bets from chat and the dashboard.</p>

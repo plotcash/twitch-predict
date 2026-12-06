@@ -31,6 +31,8 @@ import {closedMessage} from './lib/other-devices.js';
 const client=createAccountClient('',{get:async()=>localStorage.getItem('pointsToken'),set:async value=>localStorage.setItem('pointsToken',value),clear:async()=>localStorage.removeItem('pointsToken')});
 type AppSnapshot={account?:AppAccount};
 const normalize=(value:string)=>value.trim().replace(/^@/,'').toLowerCase();
+// Set by "Log out": a refresh in flight then gets a 401 that is not an ended session.
+const loggingOut={current:false};
 
 function useSnapshot(){
  const [snapshot,setSnapshot]=useState<AppSnapshot>({});
@@ -39,7 +41,7 @@ function useSnapshot(){
   if(busy.current){queued.current=true;return;}busy.current=true;
   // A 401 on the token this read carried means the session expired or was closed elsewhere.
   const sent=localStorage.getItem('pointsToken');
-  try{const account=await client.me().catch(error=>{if(mounted.current&&sessionEnded(sent,error,localStorage.getItem('pointsToken')))setEnded(true);if((error as {status?:number}).status===401||!localStorage.getItem('pointsToken'))return undefined;throw error;});if(mounted.current){if(hasPointsIdentity(account))setEnded(false);setSnapshot(hasPointsIdentity(account)?{account}:{});setError('');}}
+  try{const account=await client.me().catch(error=>{if(mounted.current&&!loggingOut.current&&sessionEnded(sent,error,localStorage.getItem('pointsToken')))setEnded(true);if((error as {status?:number}).status===401||!localStorage.getItem('pointsToken'))return undefined;throw error;});if(mounted.current){if(hasPointsIdentity(account))setEnded(false);setSnapshot(hasPointsIdentity(account)?{account}:{});setError('');}}
   catch(e){if(mounted.current)setError(e instanceof Error?e.message:'We could not refresh.');}
   finally{busy.current=false;if(mounted.current){setLoading(false);if(queued.current){queued.current=false;void refresh();}}}
  },[]);
@@ -69,7 +71,7 @@ function Profile({snapshot,onRefresh,chainAccount,asset}:{snapshot:AppSnapshot;o
  const managed=useManagedWallet();
  const [leaving,setLeaving]=useState(false);
  const logOut=async()=>{
-  setLeaving(true);
+  setLeaving(true);loggingOut.current=true;
   // Leaving this device must work offline too; pending operations stay saved per wallet.
   await Promise.allSettled([client.authRequest('/api/account/logout',{}),managed.logout()]);
   for(const key of Object.keys(localStorage))if(['pointsToken','previousPointsToken','plotLoginMethod'].includes(key)||key.startsWith('plot.session.v1.'))localStorage.removeItem(key);

@@ -90,9 +90,23 @@ test('signing in removes expired sessions of the namespace and survives a failed
  await age(db,idle.token,'last_used_at',721);await age(db,max.token,'counted_from',2161);
  const fresh=await accounts.walletLogin('sweep-new');
  assert.deepEqual(await sessions(db),[kept,other,fresh].map(login=>tokenHash(login.token)).sort());
- const query=db.query.bind(db);
- db.query=((sql:string,values?:unknown[])=>sql.includes('DELETE FROM plot_private.account_sessions')&&sql.includes('last_used_at <=')?Promise.reject(new Error('sweep failed')):query(sql,values)) as typeof db.query;
- try{const after=await accounts.walletLogin('sweep-x');assert.equal((await accounts.me(after.token)).wallet,'sweep-x');}finally{db.query=query;}
+ const query=db.pool.query.bind(db.pool);let failed=0;
+ db.pool.query=((sql:string,values?:unknown[])=>sql.includes('DELETE FROM plot_private.account_sessions')&&sql.includes('last_used_at <=')?(failed++,Promise.reject(new Error('sweep failed'))):query(sql,values)) as typeof db.pool.query;
+ try{const after=await accounts.walletLogin('sweep-x');assert.equal(failed,1);assert.equal((await accounts.me(after.token)).wallet,'sweep-x');}finally{db.pool.query=query;}
+}));
+
+test('a sweep that cannot lock an expired session does not undo a login inside an outer transaction',sqlOptions,()=>withDatabase(async(db,accounts)=>{
+ const old=await accounts.walletLogin('locked-old');await age(db,old.token,'last_used_at',721);
+ const blocker=await db.pool.connect();
+ await blocker.query('BEGIN');await blocker.query('SELECT 1 FROM plot_private.account_sessions WHERE namespace=$1 AND token_hash=$2 FOR UPDATE',[db.namespace,tokenHash(old.token)]);
+ try{
+  // Twitch/Google: the login is the last statement of the outer transaction.
+  const twitch=await db.transaction(async()=>{await db.query("SET LOCAL lock_timeout='200ms'");return accounts.walletLogin('locked-twitch');});
+  assert.equal((await accounts.me(twitch.token)).wallet,'locked-twitch');
+  // Phantom: the outer transaction keeps working after the login.
+  const phantom=await db.transaction(async()=>{await db.query("SET LOCAL lock_timeout='200ms'");const login=await accounts.walletLogin('locked-phantom');await db.query('SELECT 1');return login;});
+  assert.equal((await accounts.me(phantom.token)).wallet,'locked-phantom');
+ }finally{await blocker.query('ROLLBACK');blocker.release();}
 }));
 
 test('closing the other sessions keeps this one and the other accounts',sqlOptions,()=>withDatabase(async(db,accounts)=>{

@@ -54,9 +54,11 @@ export class Accounts implements IdentityStore {
    WHERE plot_private.account_identities.account_id=excluded.account_id RETURNING subject`,[this.namespace,accountId,provider,identity.id,identity.login??null,identity.displayName??null,identity.email??null,identity.linkedAt??new Date().toISOString()]);
   if(!result.rowCount)throw new Error(`This ${provider} identity belongs to another account.`);
  }
- /** Removes the expired sessions of the namespace; runs after each login. */
- private async sweep(){await this.database.query(`DELETE FROM plot_private.account_sessions WHERE namespace=$1
-  AND (last_used_at <= now()-make_interval(secs=>$2) OR counted_from <= now()-make_interval(secs=>$3))`,
+ /** Removes the expired sessions of the namespace; runs after each login.
+  * It uses the pool, not the caller's transaction, so a failure cannot abort that transaction, and skips locked rows so it never waits. */
+ private async sweep(){await this.database.pool.query(`DELETE FROM plot_private.account_sessions WHERE (namespace,token_hash) IN (
+  SELECT namespace,token_hash FROM plot_private.account_sessions WHERE namespace=$1
+  AND (last_used_at <= now()-make_interval(secs=>$2) OR counted_from <= now()-make_interval(secs=>$3)) FOR UPDATE SKIP LOCKED)`,
   [this.namespace,this.policy.idleMs/1000,this.policy.maxMs/1000]);}
  private async login(provider:string,identity:Identity,preferredToken?:string,preferredId?:string){const result=await this.database.transaction(async()=>{
   await this.database.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))',[`${this.namespace}:identity:${provider}:${identity.id}`]);
@@ -69,7 +71,9 @@ export class Accounts implements IdentityStore {
   await this.putIdentity(id,provider,identity);
   const token=randomBytes(32).toString('hex');await this.database.query('INSERT INTO plot_private.account_sessions(namespace,token_hash,account_id) VALUES($1,$2,$3)',[this.namespace,tokenHash(token),id]);
   return {token,account:await this.profile(id),created};
- });await this.sweep().catch(()=>{});return result;}
+ });
+  // Inside a caller's transaction its client is still checked out: waiting here for a second pooled client could stall concurrent logins.
+  const sweep=this.sweep().catch(()=>{});if(!this.database.inTransaction)await sweep;return result;}
  walletLogin(wallet:string,preferredToken?:string){return this.login('wallet',{id:wallet},preferredToken);}
  walletLoginForAccount(wallet:string,accountId?:string){return this.login('wallet',{id:wallet},undefined,accountId);}
  loginWithTwitch(identity:TwitchIdentity){if(!/^\d+$/.test(identity.id)||!/^[a-z0-9_]{1,40}$/.test(identity.login))throw new Error('Invalid Twitch identity');return this.login('twitch',identity);}

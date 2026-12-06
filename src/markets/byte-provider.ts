@@ -233,26 +233,29 @@ export function createByteUsdcProvider(d:{database:Database;key:string;runtime:B
   // It answers within `timeoutMs`: a market not read by then is 'unavailable' and is read again next cycle.
   // A read that outlives its answer (Byte may take 20 s) keeps its slot across calls until it settles, and its market is
   // 'unavailable' without being asked again, so abandoned reads never stack.
-  // Each market's error is classified on its own.
-  const pendingViews=new Map<string,Promise<MarketViewRead>>();
+  // Each market's error is classified on its own. A market Byte left unanswered last time is read after the others,
+  // so ten hung markets never keep the healthy ones from their slots cycle after cycle.
+  const pendingViews=new Map<string,Promise<MarketViewRead>>(),unanswered=new Set<string>();
+  const viewKey=(ref:MarketReference)=>JSON.stringify([ref.broadcaster,ref.prediction]);
   const readView=(ref:MarketReference)=>{
-    const key=JSON.stringify([ref.broadcaster,ref.prediction]);
+    const key=viewKey(ref);
     const read=marketView(ref.broadcaster,ref.prediction).then(
       (view):MarketViewRead=>({status:'view',view}),
       (error):MarketViewRead=>({status:error instanceof ProviderError&&error.status===409?'absent':error instanceof ByteError&&(error.kind==='mismatch'||error.kind==='rejected'&&!BYTE_BUSY.includes(error.status??0))?'invalid':'unavailable'}))
-      .then(result=>{pendingViews.delete(key);return result;});
+      .then(result=>{pendingViews.delete(key);if(result.status==='unavailable'){if(unanswered.size>=1_000)unanswered.clear();unanswered.add(key);}else unanswered.delete(key);return result;});
     pendingViews.set(key,read);
     return read;
   };
   const marketViews=async(refs:MarketReference[],o:{timeoutMs?:number}={})=>{
     const out:MarketViewRead[]=refs.map(()=>({status:'unavailable'}));
+    const order=refs.map((_,i)=>i).sort((a,b)=>Number(unanswered.has(viewKey(refs[a])))-Number(unanswered.has(viewKey(refs[b]))));
     let next=0,expired=false,timer:ReturnType<typeof setTimeout>|undefined;
     const deadline=new Promise<void>(resolve=>{timer=setTimeout(resolve,o.timeoutMs??BYTE_VIEWS_MS);});
     const lane=async()=>{
       while(!expired&&next<refs.length){
         if(pendingViews.size>=10){await Promise.race([...pendingViews.values(),deadline]);continue;}
-        const index=next++,ref=refs[index];
-        if(pendingViews.has(JSON.stringify([ref.broadcaster,ref.prediction])))continue; // still being read: 'unavailable'
+        const index=order[next++],ref=refs[index];
+        if(pendingViews.has(viewKey(ref)))continue; // still being read: 'unavailable'
         out[index]=await readView(ref);
       }
     };

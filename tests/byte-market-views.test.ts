@@ -26,6 +26,7 @@ async function harness(database:Database,initial:Parameters<typeof byteFixture>[
       const failure=failing.get(pm);
       if(failure==='network')throw new TypeError('fetch failed');
       if(failure==='hang')await new Promise<void>(resolve=>{const done=()=>{clearTimeout(timer);hung.delete(done);resolve();},timer=setTimeout(done,2_000);hung.add(done);}); // far past any test's time limit
+      if(failure==='hang'&&failing.get(pm)==='network')throw new TypeError('fetch failed'); // Byte gave up while hung
       if(failure&&failure!=='hang')return new Response('{"error":"x"}',{status:failure});
       return await fixture.fetch(input,init);
     }finally{inFlight--;}
@@ -128,6 +129,24 @@ test('Byte marketViews keeps at most 10 reads in flight across calls: a market s
   const reads=await h.provider.marketViews(refs(...names),{timeoutMs:1_000});
   assert.deepEqual(reads.map(read=>read.status==='view'?read.view.venue?.account:read.status),created.map(m=>m.chain.market));
   assert.ok(h.maxInFlight()<=10,`at most 10 Byte reads in flight, saw ${h.maxInFlight()}`);
+}));
+
+test('Byte marketViews reads a market Byte left unanswered after the others, so ten hung markets never starve a healthy one',sqlOptions,()=>withDatabase(async database=>{
+  const h=await harness(database);
+  const names=Array.from({length:10},(_,i)=>`h${i}`),hung=[];
+  for(const name of names){const m=await h.market(name);hung.push(m);h.failing.set(m.id,'hang');}
+  const ok=await h.market('ok');h.later();
+  const first=await h.provider.marketViews(refs(...names,'ok'),{timeoutMs:100});
+  assert.equal(first[10].status,'unavailable','the ten hung reads hold every slot');
+  // Byte times the hung reads out; they are still slow on the next cycle.
+  for(const m of hung)h.failing.set(m.id,'network');
+  h.release();await new Promise(resolve=>setTimeout(resolve,20));
+  for(const m of hung)h.failing.set(m.id,'hang');
+  h.later();
+  const second=await h.provider.marketViews(refs(...names,'ok'),{timeoutMs:100});
+  assert.equal(second[10].status==='view'&&second[10].view.venue?.account,ok.chain.market);
+  assert.ok(h.maxInFlight()<=10,`at most 10 Byte reads in flight, saw ${h.maxInFlight()}`);
+  h.release();
 }));
 
 test('the refresher writes the healthy Byte markets while one hangs',sqlOptions,()=>withDatabase(async database=>{

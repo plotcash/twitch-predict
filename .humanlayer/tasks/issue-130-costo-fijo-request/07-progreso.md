@@ -8,4 +8,5 @@ Camino: completo (complexity:high, seguridad).
 | 1 Research | hecho: 02-research-costo-fijo-request.md (incluye medición "antes") |
 | 2 Diseño | hecho: 03 (Q1 resuelta en A, sin preguntas abiertas) |
 | 2b Specs | hecho: 04 (CA-1..17), 05, 06 (T-1..T-6) |
-| 3 Implementación | en curso: grupo A (T-1→T-2→T-4) y T-3+T-5 en paralelo |
+| 3 Implementación | hecho: T-1..T-5 commiteadas (9ff91f9, c642b4c, 6428d90, e3acafb) |
+| 4 Review | en curso |

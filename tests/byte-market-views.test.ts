@@ -5,10 +5,12 @@ import type {Database} from '../src/cloud/database.js';
 import {initializeManagedIntents} from '../src/cloud/plot/managed-intents.js';
 import {createByteUsdcProvider} from '../src/markets/byte-provider.js';
 import {DEVNET_GENESIS} from '../src/markets/byte/program.js';
+import {MarketProviders} from '../src/markets/registry.js';
+import {marketViewRefresher} from '../src/markets/views.js';
 import {byteFixture} from './fixtures/byte-transport.js';
 import {sqlOptions,withDatabase} from './fixtures/database.js';
 
-type Failure=503|404|429|'network';
+type Failure=503|404|429|'network'|'hang';
 /** A Byte provider over the fixture; `failing` makes the market GET of a pm fail as Byte or the network would. */
 async function harness(database:Database,initial:Parameters<typeof byteFixture>[0]={}){
   await initializeManagedIntents(database.pool);
@@ -22,7 +24,8 @@ async function harness(database:Database,initial:Parameters<typeof byteFixture>[
       await new Promise(resolve=>setTimeout(resolve,5));
       const failure=failing.get(pm);
       if(failure==='network')throw new TypeError('fetch failed');
-      if(failure)return new Response('{"error":"x"}',{status:failure});
+      if(failure==='hang')await new Promise(resolve=>setTimeout(resolve,2_000)); // far past any test's time limit
+      if(failure&&failure!=='hang')return new Response('{"error":"x"}',{status:failure});
       return await fixture.fetch(input,init);
     }finally{inFlight--;}
   }) as typeof globalThis.fetch;
@@ -95,4 +98,23 @@ test('Byte marketViews reads at most 10 markets at a time and keeps the order',s
   assert.deepEqual(reads.map(read=>read.status==='view'?read.view.venue?.account:read.status),created.map(m=>m.chain.market));
   assert.ok(h.maxInFlight()<=10,`at most 10 Byte reads in flight, saw ${h.maxInFlight()}`);
   assert.ok(h.maxInFlight()>1,'the batch reads in parallel');
+}));
+
+test('Byte marketViews answers within its time limit: a hung market is unavailable and the rest keep being read',sqlOptions,()=>withDatabase(async database=>{
+  const h=await harness(database);
+  const hung=await h.market('hung'),names=Array.from({length:11},(_,i)=>`m${i}`),created=[];
+  for(const name of names)created.push(await h.market(name));
+  h.failing.set(hung.id,'hang');h.later();
+  const started=Date.now(),reads=await h.provider.marketViews(refs('hung',...names),{timeoutMs:300});
+  assert.ok(Date.now()-started<1_000,`answered after ${Date.now()-started} ms`);
+  assert.deepEqual(reads.map(read=>read.status==='view'?read.view.venue?.account:read.status),['unavailable',...created.map(m=>m.chain.market)]);
+}));
+
+test('the refresher writes the healthy Byte markets while one hangs',sqlOptions,()=>withDatabase(async database=>{
+  const h=await harness(database);
+  await h.market('healthy');const hung=await h.market('hung');
+  h.failing.set(hung.id,'hang');h.later();
+  await marketViewRefresher(database,new MarketProviders(h.provider),{timeoutMs:300})();
+  const {rows}=await database.query<{prediction:string}>('SELECT prediction FROM plot_private.plot_market_views WHERE namespace=$1',[database.namespace]);
+  assert.deepEqual(rows.map(row=>row.prediction),['healthy']);
 }));

@@ -29,6 +29,8 @@ type Position=PlotAccount['positions'][number];
 const notFound=()=>new ProviderError('Not supported by this provider',404);
 /** A Byte read that failed is not repeated for this long, so a market Byte does not serve does not slow every account read. */
 const FAILED_READ_MS=30_000;
+/** How long a batched market read waits for Byte when the caller sets no limit; below the refresher's 5 s. */
+const BYTE_VIEWS_MS=3_000;
 /** Clock difference tolerated between the sponsor database (bets) and the app database (markets). */
 const CLOCK_SKEW_MS=60_000;
 /** A blockhash lasts 150 blocks (about a minute) and the wallet got it before the intent expired; this leaves room for slow slots. */
@@ -227,13 +229,23 @@ export function createByteUsdcProvider(d:{database:Database;key:string;runtime:B
   };
   // A timeout or rate limit is Byte not answering: the last snapshot stays, unlike a market Byte refuses.
   const BYTE_BUSY=[408,429];
-  // In groups of 10, so a backfill never bursts against Byte. Each market's error is classified on its own.
-  const marketViews=async(refs:MarketReference[])=>{
-    const out:MarketViewRead[]=[];
-    for(let i=0;i<refs.length;i+=10)out.push(...await Promise.all(refs.slice(i,i+10).map(ref=>marketView(ref.broadcaster,ref.prediction).then(
-      (view):MarketViewRead=>({status:'view',view}),
-      (error):MarketViewRead=>({status:error instanceof ProviderError&&error.status===409?'absent':error instanceof ByteError&&(error.kind==='mismatch'||error.kind==='rejected'&&!BYTE_BUSY.includes(error.status??0))?'invalid':'unavailable'})))));
-    return out;
+  // At most 10 reads at a time, so a backfill never bursts against Byte; a slow market holds one slot, not a group.
+  // It answers within `timeoutMs`: a market not read by then is 'unavailable' and is read again next cycle.
+  // Each market's error is classified on its own.
+  const marketViews=async(refs:MarketReference[],o:{timeoutMs?:number}={})=>{
+    const out:MarketViewRead[]=refs.map(()=>({status:'unavailable'}));
+    let next=0,expired=false,timer:ReturnType<typeof setTimeout>|undefined;
+    const lane=async()=>{
+      while(!expired&&next<refs.length){
+        const index=next++,ref=refs[index];
+        out[index]=await marketView(ref.broadcaster,ref.prediction).then(
+          (view):MarketViewRead=>({status:'view',view}),
+          (error):MarketViewRead=>({status:error instanceof ProviderError&&error.status===409?'absent':error instanceof ByteError&&(error.kind==='mismatch'||error.kind==='rejected'&&!BYTE_BUSY.includes(error.status??0))?'invalid':'unavailable'}));
+      }
+    };
+    await Promise.race([Promise.all(Array.from({length:Math.min(10,refs.length)},lane)),new Promise(resolve=>{timer=setTimeout(resolve,o.timeoutMs??BYTE_VIEWS_MS);})])
+      .finally(()=>{expired=true;clearTimeout(timer);});
+    return [...out]; // A read that lands later is not part of this answer.
   };
 
   return {

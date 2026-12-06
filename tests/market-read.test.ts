@@ -54,6 +54,17 @@ test('feed window: every live market and the settled ones of the last 2 h, newes
   assert.ok(!feed.some(m=>m.predictionId==='plot-stale'));
 }));
 
+test('a live market stays in the feed behind more than 100 newer settled ones, in the usual order',sqlOptions,()=>withDatabase(async database=>{
+  const {provider}=offline(),providers=new MarketProviders(provider);
+  await insert(database,'plot-live',{createdAt:new Date(Date.now()-HOUR)});
+  await database.query(`INSERT INTO plot_private.plot_twitch_markets(namespace,broadcaster,prediction,wallet,outcomes,closes_at,timeout_at,chain_settled_at,created_at)
+    SELECT $1,'123','plot-s'||i,'wallet','["o1","o2"]',now()-interval '30 minutes',now()+interval '30 minutes',now(),now()-i*interval '1 second' FROM generate_series(1,101) i`,[database.namespace]);
+  const feed=await readMarkets(database,providers);
+  assert.equal(feed.length,100);
+  assert.deepEqual(feed.slice(0,2).map(m=>m.predictionId),['plot-s1','plot-s2']);
+  assert.equal(feed.at(-1)?.predictionId,'plot-live','newest first: the older live market goes last');
+}));
+
 test('scopes: ids returns old markets outside the window, broadcaster keeps its filter',sqlOptions,()=>withDatabase(async database=>{
   const {provider,calls}=offline(),providers=new MarketProviders(provider),now=Date.now();
   await insert(database,'plot-stale',{closesAt:new Date(now-3*DAY),settled:true});await photo(database,'plot-stale',view('canceled'));

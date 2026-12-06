@@ -9,9 +9,11 @@ const unavailable:MarketViewRead={status:'unavailable'};
  * The only writer of `plot_market_views`: one batched read per provider and cycle, so no viewer request waits for the chain.
  * A final view is never read again; a settled market that is not final is re-read at most every 60 s. Only what a
  * provider answered is written: a provider that does not answer (timeout, transport, ambiguous) keeps the last view.
+ * The provider gets 60 % of the timeout to answer what it could read; a read still in flight after `inFlightMs` no longer
+ * blocks its provider.
  */
-export function marketViewRefresher(database:Database,providers:MarketProviders,o:{timeoutMs?:number}={}){
- const timeoutMs=o.timeoutMs??5000,inFlight=new Map<string,Promise<MarketViewRead[]>>(),down=new Set<string>();
+export function marketViewRefresher(database:Database,providers:MarketProviders,o:{timeoutMs?:number;inFlightMs?:number}={}){
+ const timeoutMs=o.timeoutMs??5000,inFlightMs=o.inFlightMs??60_000,inFlight=new Map<string,Promise<MarketViewRead[]>>(),down=new Set<string>();
  const health=(id:string,answered:boolean)=>{
   if(!answered&&!down.has(id)){down.add(id);console.error(`market-view-worker: ${id} unavailable`);}
   else if(answered&&down.delete(id))console.info(`market-view-worker: ${id} recovered`);
@@ -19,11 +21,13 @@ export function marketViewRefresher(database:Database,providers:MarketProviders,
  const refreshProvider=async(id:string,markets:Candidate[],canRun?:()=>Promise<boolean>)=>{
   let provider:MarketProvider;
   try{provider=providers.get(id);}catch{return;} // A retired provider: its markets stay as they are.
-  // A hung read is not stacked: the provider is skipped until it settles.
+  // A hung read is not stacked: the provider is skipped until it settles, or until `inFlightMs` (a read that never ends).
   if(inFlight.has(id))return;
   const refs=markets.map(({broadcaster,prediction})=>({broadcaster,prediction}));
-  const read=Promise.resolve().then(()=>provider.marketViews(refs)).catch(()=>refs.map(()=>unavailable));
-  inFlight.set(id,read);void read.finally(()=>inFlight.delete(id));
+  const read=Promise.resolve().then(()=>provider.marketViews(refs,{timeoutMs:Math.floor(timeoutMs*0.6)})).catch(()=>refs.map(()=>unavailable));
+  const release=()=>{clearTimeout(cap);if(inFlight.get(id)===read)inFlight.delete(id);};
+  const cap=setTimeout(release,inFlightMs);cap.unref?.();
+  inFlight.set(id,read);void read.finally(release);
   let timer:ReturnType<typeof setTimeout>|undefined;
   const results=await Promise.race([read,new Promise<null>(resolve=>{timer=setTimeout(()=>resolve(null),timeoutMs);})]).finally(()=>clearTimeout(timer));
   if(!results){health(id,false);return;}

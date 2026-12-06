@@ -73,6 +73,18 @@ test('unavailable, a rejected batch and a timeout keep the view; a read in fligh
   assert.deepEqual((await rows(database)).ma.view,view('locked','9'));
 }));
 
+test('a read that never settles frees its provider after the in-flight cap',sqlOptions,()=>withDatabase(async database=>{
+  const a=source('a'),refresh=marketViewRefresher(database,new MarketProviders(a.provider),{timeoutMs:20,inFlightMs:150});
+  await market(database,'m');
+  a.answer(()=>new Promise(resolve=>setTimeout(()=>resolve([{status:'unavailable'}]),3_000))); // stands for a read that never settles
+  await refresh();await refresh();
+  assert.deepEqual(a.calls,[['m']],'not asked again while in flight');
+  await new Promise(resolve=>setTimeout(resolve,200));
+  a.all({status:'view',view:view('open','4')});await refresh();
+  assert.deepEqual(a.calls,[['m'],['m']],'asked again once the cap passed');
+  assert.deepEqual((await rows(database)).m.view,view('open','4'));
+}));
+
 test('invalid clears the view without making it final; absent is final only once settled',sqlOptions,()=>withDatabase(async database=>{
   const a=source('a'),refresh=marketViewRefresher(database,new MarketProviders(a.provider));
   await market(database,'bad');await market(database,'gone',{settled:true});await market(database,'soon');

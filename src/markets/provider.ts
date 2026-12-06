@@ -38,8 +38,9 @@ export interface MarketProvider {
  packages():PurchaseCatalog & Record<string,unknown>;
  account(wallet:string,markets:{broadcaster:string;prediction:string}[]):Promise<PlotAccount>;
  marketView(broadcaster:string,prediction:string):Promise<MarketView>;
- /** One batched read, same order as `markets`. Never rejects because of one market. */
- marketViews(markets:MarketReference[]):Promise<MarketViewRead[]>;
+ /** One batched read, same order as `markets`. Never rejects because of one market. A provider that reads market by
+  * market answers within `timeoutMs`: what it could not read by then is 'unavailable'. */
+ marketViews(markets:MarketReference[],o?:{timeoutMs?:number}):Promise<MarketViewRead[]>;
  marketIdentity(broadcaster:string,prediction:string):string;
  lifecycle:ReconciledPlotMarketChain;
  invoke(action:ProviderAction,actor:MarketActor,input:ProviderInput):Promise<unknown>;

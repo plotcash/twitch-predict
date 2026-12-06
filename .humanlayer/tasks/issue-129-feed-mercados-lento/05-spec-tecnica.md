@@ -52,10 +52,12 @@ export type MarketViewRead =
   | {status:'unavailable'};            // did not answer: timeout, transport, 5xx, ambiguous
 export interface MarketProvider {
   // …igual que hoy…
-  /** One batched read, same order as `markets`. Never rejects because of one market. */
-  marketViews(markets:MarketReference[]):Promise<MarketViewRead[]>;
+  /** One batched read, same order as `markets`. Never rejects because of one market. A provider that reads market by
+    * market answers within `timeoutMs`: what it could not read by then is 'unavailable'. */
+  marketViews(markets:MarketReference[], o?:{timeoutMs?:number}):Promise<MarketViewRead[]>;
 }
 ```
+PLOT lee en un lote y no usa `timeoutMs`; Byte sí (§3.3).
 El `marketView(broadcaster,prediction)` individual se mantiene igual: lo usa `runtime.ts:34`.
 
 ### 3.2 PLOT (`src/cloud/plot/solana.ts`, `src/markets/solana-provider.ts`)
@@ -86,7 +88,9 @@ El `marketView(broadcaster,prediction)` individual se mantiene igual: lo usa `ru
   - Si `pools.length !== outcomes.length`, lanza `new ByteError('mismatch',null,'Option mapping mismatch')`.
   - Después pide `partner.config()` y calcula `chainStatus` con `bytePhase(market, now())`, con el mismo `d.now ?? Date.now` que recibe `byteLifecycle`.
   - Ya no llama a `lifecycle.read`.
-- `marketViews(refs)` llama a `marketView` por mercado, en tandas de 10 en paralelo, para no disparar ráfagas contra Byte en el backfill. El error de cada mercado se clasifica así:
+- `marketViews(refs,{timeoutMs})` llama a `marketView` por mercado, con a lo sumo 10 lecturas en vuelo (una cola: cuando termina una, empieza la siguiente), para no disparar ráfagas contra Byte en el backfill. Un mercado lento ocupa un solo lugar y no frena a los demás.
+- Límite de tiempo: devuelve a los `timeoutMs` (3000 ms si no viene) con lo que haya leído. Cada mercado que no terminó o no empezó para entonces es `unavailable` y se relee en el ciclo siguiente; no empieza lecturas nuevas después del límite. Así un mercado colgado (el GET a Byte puede tardar hasta 20 s) o un backlog grande nunca dejan sin escribir a los sanos.
+- El error de cada mercado se clasifica así:
   - `ProviderError` con status 409: `absent`;
   - `ByteError` `ambiguous`: `unavailable`;
   - `ByteError` `rejected` (salvo 408 y 429, que son `unavailable`: Byte no respondió) o `mismatch` (incluye la config pausada): `invalid`;
@@ -101,7 +105,7 @@ El default de `marketView` lanza, así que el resultado es `unavailable` y el me
 
 ### 3.5 Refresher (`src/markets/views.ts`, nuevo)
 ```ts
-export function marketViewRefresher(database:Database, providers:MarketProviders, o?:{timeoutMs?:number /* 5000 */}):(canRun?:()=>Promise<boolean>)=>Promise<void>;
+export function marketViewRefresher(database:Database, providers:MarketProviders, o?:{timeoutMs?:number /* 5000 */; inFlightMs?:number /* 60000 */}):(canRun?:()=>Promise<boolean>)=>Promise<void>;
 ```
 - La instancia guarda `inFlight:Map<providerId,Promise<MarketViewRead[]>>` y `down:Set<providerId>` entre ciclos. El worker crea una sola instancia, y un test puede crear varias.
 - **Candidatos** (una query por ciclo):
@@ -117,7 +121,8 @@ export function marketViewRefresher(database:Database, providers:MarketProviders
 - **Por provider**, agrupando por `provider_id`, con los providers en paralelo:
   1. Si `providers.get(id)` lanza (provider retirado), se saltea ese provider.
   2. Si `inFlight.has(id)`, se saltea, para no apilar lecturas colgadas.
-  3. Se llama a `p=provider.marketViews(refs)`. Si rechaza entero, todos sus mercados quedan `unavailable`. Se guarda en `inFlight` y se borra en `finally`, y su rechazo nunca queda sin manejar.
+  3. Se llama a `p=provider.marketViews(refs,{timeoutMs:floor(0.6·timeoutMs)})` (3000 ms con el default), para que el provider vuelva antes del timeout del refresher con lo que pudo leer. Si rechaza entero, todos sus mercados quedan `unavailable`. Se guarda en `inFlight` y se borra en `finally`, y su rechazo nunca queda sin manejar.
+     - Tope de lectura en vuelo: si `p` no termina en `inFlightMs` (una lectura PLOT de web3.js no tiene timeout), la entrada se libera igual y el ciclo siguiente lanza una lectura nueva. Cuando la vieja termina, solo borra la entrada si sigue siendo la suya, y su respuesta no se escribe. No se toca la `Connection`.
   4. Se hace `Promise.race` contra `timeoutMs`. Si vence el tiempo, no se escribe nada y el provider pasa a `down`.
   5. Antes de escribir, si `canRun` existe y devuelve `false`, el ciclo termina sin escribir.
   6. Se escribe con un solo upsert por provider (con `unnest` de arrays), y solo para los resultados que no son `unavailable`:
@@ -149,7 +154,8 @@ export function chatMarkets(database:Database, providers:MarketProviders, channe
 - La query es la de hoy más:
   - `LEFT JOIN plot_private.plot_market_views views ON views.namespace=market.namespace AND views.broadcaster=market.broadcaster AND views.prediction=market.prediction` (con `ON` explícito, porque ya hay un join `USING`);
   - `views.view AS chain_view` en el `SELECT`.
-- El filtro depende del scope, y todos conservan el `ORDER BY` de hoy y el `LIMIT 100`:
+- El tope de 100 prioriza los vivos: una subquery ordena por `market.chain_settled_at IS NULL DESC` y después por el `ORDER BY` de hoy, con `LIMIT 100`; la query de afuera ordena esas filas con el `ORDER BY` de hoy (`created_at DESC NULLS LAST, closes_at DESC, broadcaster, prediction`). Así un mercado sin liquidar no queda afuera por más de 100 liquidados más nuevos, y el orden visible es el de siempre (el más nuevo primero).
+- El filtro depende del scope, y todos usan ese orden y ese tope:
   - `feed`: `AND (market.chain_settled_at IS NULL OR market.closes_at > now() - interval '2 hours')`.
   - `broadcaster`: `AND market.broadcaster=$2 AND market.prediction LIKE 'plot-%'`, igual que hoy.
   - `ids`: `AND (market.broadcaster, market.prediction) IN (SELECT * FROM unnest($2::text[], $3::text[]))`.
@@ -245,12 +251,12 @@ No se tocan: `src/cloud/app.ts`, `/account`, `src/cloud/plot/twitch.ts`, `src/cl
 | CA-2 | `tests/market-read.test.ts` › "readMarkets no llama a providers"; `tests/market-feed-http.test.ts` › "GET no llama a la red" | unit | T-5, T-6 |
 | CA-3 | `tests/market-views.test.ts` › "lo final no se relee, tampoco con una instancia nueva" | unit | T-4 |
 | CA-4 | `tests/plot-solana.test.ts` › "marketViews lee N mercados en un lote" | unit | T-2 |
-| CA-5 | `tests/market-read.test.ts` › "ventana del feed: vivos + liquidados de 2 h"; E2E (el viejo no viene) | unit y E2E | T-5, T-10 |
+| CA-5 | `tests/market-read.test.ts` › "ventana del feed: vivos + liquidados de 2 h" y "un vivo sigue en el feed detrás de más de 100 liquidados más nuevos"; E2E (el viejo no viene) | unit y E2E | T-5, T-10 |
 | CA-6 | `tests/market-feed-http.test.ts` › "feed vacío" | unit | T-6 |
 | CA-7 | `tests/plot-client-extras.test.ts` › "pide una vez el mercado final de una posición fuera del feed"; `tests/market-feed.e2e.ts` › "My bets…" | unit y E2E | T-8, T-9, T-10 |
 | CA-8 | `tests/plot-client-extras.test.ts` › "si ?ids= falla, el resto se muestra y se reintenta" | unit | T-9 |
 | CA-9 | `tests/market-feed-http.test.ts` › "caché de 1 s"; `tests/market-views.test.ts` › "un cambio de red se escribe en el próximo ciclo" | unit | T-4, T-6, T-7 |
-| CA-10 | `tests/market-views.test.ts` › "unavailable y timeout conservan la foto; no se apila una lectura en vuelo"; `tests/byte-market-views.test.ts` › "ambiguous → unavailable"; E2E (fuente caída) | unit y E2E | T-2, T-3, T-4, T-10 |
+| CA-10 | `tests/market-views.test.ts` › "unavailable y timeout conservan la foto; no se apila una lectura en vuelo" y "una lectura que no termina libera el provider tras el tope"; `tests/byte-market-views.test.ts` › "ambiguous → unavailable", "un mercado colgado es unavailable y el resto se lee" y "el refresher escribe los Byte sanos mientras uno cuelga"; E2E (fuente caída) | unit y E2E | T-2, T-3, T-4, T-10 |
 | CA-11 | `tests/plot-solana.test.ts` › "config, layout y mapping → invalid"; `tests/byte-market-views.test.ts` › "rejected/mismatch → invalid"; `tests/market-views.test.ts` › "invalid borra la foto"; `tests/market-read.test.ts` › "opciones distintas → sin red" | unit | T-2, T-3, T-4, T-5 |
 | CA-12 | `tests/market-read.test.ts` › "sin foto o provider retirado → sin red" | unit | T-5 |
 | CA-13 | `tests/market-feed-http.test.ts` › "contrato y validación de ?ids="; `tests/plot-read-client.test.ts` › "markets(ids) arma la URL" | unit | T-6, T-8 |

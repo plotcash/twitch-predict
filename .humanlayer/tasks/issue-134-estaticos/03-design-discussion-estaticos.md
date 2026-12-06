@@ -199,6 +199,10 @@ El `Caddyfile` repite las tres cadenas literales y un test unitario verifica que
 
 ## Design Questions
 
+Ninguna abierta (Q1 resuelta abajo).
+
+## Resolved Design Questions
+
 ### Q1 · El LCP ≤ 2,0 s depende del JS de la landing, que está fuera de este issue
 El LCP de la landing (el h1 o el wordmark) recién se pinta cuando `landing.js` (252 KB, 71–78 KB en brotli) termina de bajar y ejecutarse, porque los dos los dibuja React. Prototipo con 5 corridas por variante, 4G lenta + CPU ×4, Pixel 8 a 360 px, servidor local con brotli. La emulación de Chrome no aplica latencia al documento, así que estos números no incluyen el TTFB:
 
@@ -213,9 +217,7 @@ Aun con imagen y fuente perfectas, el piso es lo que tarda el JS: unos 2,0 s sin
 - **B:** ampliar este issue para tocar el JS de la landing hasta llegar a 2,0 s. Trade-off: duplica el alcance, toca `src/ui/landing.tsx` y el renderer más allá de la imagen, y demora las mejoras de caché y peso, que son independientes.
 - **C:** cambiar el criterio a "la imagen deja de ser el cuello: LCP ≈ FCP, sin descarga tardía" y mover la meta de 2,0 s al issue de arranque o JS. Trade-off: es más honesto con lo que este issue controla, pero reescribe un criterio que puso el dueño.
 
-## Resolved Design Questions
-
-(vacío)
+**Resuelta: opción A** (entregar y seguir aparte). El LCP se mide tras el deploy y va en la PR como criterio parcial; se abre un issue de seguimiento para el camino crítico de `landing.js`. Descartadas: B (ampliar alcance al JS de la landing) y C (reescribir el criterio).
 
 ## Patterns to follow
 

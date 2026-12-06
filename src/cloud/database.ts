@@ -27,6 +27,8 @@ export class Database {
   this.pool.on('error',()=>console.error('Database connection interrupted'));
   if(this.directPool!==this.pool)this.directPool.on('error',()=>console.error('Direct database connection interrupted'));
  }
+ /** True while running inside `transaction`, whose client stays checked out until the outermost commit. */
+ get inTransaction(){return !!this.context.getStore();}
  query<Row extends QueryResultRow=QueryResultRow>(sql:string,values?:unknown[]){return (this.context.getStore()??this.pool).query<Row>(sql,values);}
  async transaction<T>(work:(client:PoolClient)=>Promise<T>):Promise<T>{
   const inherited=this.context.getStore();if(inherited)return work(inherited);

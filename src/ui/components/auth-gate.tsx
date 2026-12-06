@@ -21,7 +21,7 @@ export async function connectProvider(provider:'twitch'|'google'|'phantom',optio
  await signInWithPhantom();
 }
 /** The one sign-in surface. It used to live on /onboarding; the app renders it inline. */
-export function AuthGate({onSignedIn}:{onSignedIn:()=>Promise<void>|void}){
+export function AuthGate({onSignedIn,notice}:{onSignedIn:()=>Promise<void>|void;notice?:string}){
  const [phase,setPhase]=useState('ready'),[error,setError]=useState(''),[installed,setInstalled]=useState(!!phantomWallet()?.isPhantom),[missingPhantom,setMissingPhantom]=useState(false);
  const social=async(social:'twitch'|'google')=>{
   setError('');setPhase('connecting');
@@ -63,6 +63,7 @@ export function AuthGate({onSignedIn}:{onSignedIn:()=>Promise<void>|void}){
   <PlotMascot/>
   <h2>Your account, also<br/>on stream.</h2>
   <p>Access your points and bets from chat and the dashboard.</p>
+  {notice&&<p className="auth-notice" role="status">{notice}</p>}
   <div className="auth-social" role="group" aria-label="Ways to sign in">
    {/* Mobile browsers have no injected wallet: hand off to the Phantom app and return via deep link. */}
    <button type="button" disabled={busy} onClick={()=>{if(!installed&&!phantomWallet()?.isPhantom&&mobileBrowser()){startPhantomMobile(null);return;}void connect();}}>{busy?'Connecting…':'Continue with Phantom'}</button>

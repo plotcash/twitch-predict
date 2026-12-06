@@ -12,11 +12,11 @@ import {usdcBalanceUnits} from '../cloud/plot/onramp.js';
 import type {PlotAccount} from '../plot/plot-account-client.js';
 import {buildBytePlaceBet,bytePlaceBetRequest} from './byte/bet-builder.js';
 import {byteIncentives} from './byte/incentives.js';
-import {byteLifecycle,type ByteAlert} from './byte/lifecycle.js';
-import {BytePartnerClient} from './byte/partner-client.js';
+import {byteLifecycle,bytePhase,type ByteAlert} from './byte/lifecycle.js';
+import {ByteError,BytePartnerClient} from './byte/partner-client.js';
 import {bytePayout} from './byte/payout.js';
 import {BYTE_MIN_BET,BYTE_PROGRAM,BYTE_PROVIDER_ID,BYTE_USDC_DECIMALS,BYTE_USDC_MINT,DEVNET_GENESIS,decodePlaceBetToken,type PlaceBet} from './byte/program.js';
-import {ProviderError,type MarketActor,type MarketProvider,type ProviderAction} from './provider.js';
+import {ProviderError,type MarketActor,type MarketProvider,type MarketReference,type MarketView,type MarketViewRead,type ProviderAction} from './provider.js';
 import {recoverIntentOwner} from './solana-provider.js';
 
 /** What Byte borrows from the PLOT runtime: the devnet RPC, the sponsor database and its rent and recovery settings. */
@@ -213,22 +213,36 @@ export function createByteUsdcProvider(d:{database:Database;key:string;runtime:B
     }
   };
 
+  /** One row read and one Byte read (cached 3 s); the phase comes from the same market answer. */
+  const marketView=async(broadcaster:string,prediction:string):Promise<MarketView>=>{
+    const bound=await lifecycle.binding(broadcaster,prediction);
+    if(!bound)throw new ProviderError('Market not created',409);
+    const {market,outcomes}=bound;
+    if(market.pools.length!==outcomes.length)throw new ByteError('mismatch',null,'Option mapping mismatch');
+    const config=await partner.config();
+    return {chainStatus:bytePhase(market,clock()),options:outcomes.map((id,optionIndex)=>({id,optionIndex,stake:market.pools[optionIndex].toString()})),
+      streamerBps:0,treasuryBps:0,streamerFee:null,treasuryFee:null,
+      venue:{by:'Byte',account:market.chain.market,minBet:BYTE_MIN_BET.toString(),maxBet:config.maxBet.toString(),maxPool:config.maxPool.toString()},
+      ...(market.incentives?{incentives:outcomes.map((outcomeId,i)=>({outcomeId,amount:market.incentives!.totals[i].toString(),backers:market.incentives!.backers?.[i]??null}))}:{})};
+  };
+  // A timeout or rate limit is Byte not answering: the last snapshot stays, unlike a market Byte refuses.
+  const BYTE_BUSY=[408,429];
+  // In groups of 10, so a backfill never bursts against Byte. Each market's error is classified on its own.
+  const marketViews=async(refs:MarketReference[])=>{
+    const out:MarketViewRead[]=[];
+    for(let i=0;i<refs.length;i+=10)out.push(...await Promise.all(refs.slice(i,i+10).map(ref=>marketView(ref.broadcaster,ref.prediction).then(
+      (view):MarketViewRead=>({status:'view',view}),
+      (error):MarketViewRead=>({status:error instanceof ProviderError&&error.status===409?'absent':error instanceof ByteError&&(error.kind==='mismatch'||error.kind==='rejected'&&!BYTE_BUSY.includes(error.status??0))?'invalid':'unavailable'})))));
+    return out;
+  };
+
   return {
     config:{id:BYTE_PROVIDER_ID,network:'devnet',asset:{id:BYTE_USDC_MINT,symbol:'USDC',decimals:BYTE_USDC_DECIMALS},execution:'solana',program:BYTE_PROGRAM,mint:BYTE_USDC_MINT},
     packages:()=>({offers:[]}),
     marketIdentity:twitchMarketHash,
     lifecycle,
-    async marketView(broadcaster,prediction){
-      const bound=await lifecycle.binding(broadcaster,prediction);
-      if(!bound)throw new ProviderError('Market not created',409);
-      const {market,outcomes}=bound;
-      if(market.pools.length!==outcomes.length)throw new Error('Option mapping mismatch');
-      const [state,config]=await Promise.all([lifecycle.read(broadcaster,prediction),partner.config()]);
-      return {chainStatus:state.phase,options:outcomes.map((id,optionIndex)=>({id,optionIndex,stake:market.pools[optionIndex].toString()})),
-        streamerBps:0,treasuryBps:0,streamerFee:null,treasuryFee:null,
-        venue:{by:'Byte',account:market.chain.market,minBet:BYTE_MIN_BET.toString(),maxBet:config.maxBet.toString(),maxPool:config.maxPool.toString()},
-        ...(market.incentives?{incentives:outcomes.map((outcomeId,i)=>({outcomeId,amount:market.incentives!.totals[i].toString(),backers:market.incentives!.backers?.[i]??null}))}:{})};
-    },
+    marketView,
+    marketViews,
     async account(wallet,markets){
       const [placed,balance]=await Promise.all([bets(wallet),usdcBalanceUnits(connection,wallet)]);
       const confirming=placed.some(entry=>entry.status==='submitted');

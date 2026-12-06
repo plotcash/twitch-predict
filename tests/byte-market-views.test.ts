@@ -1,0 +1,98 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {Keypair,type Connection} from '@solana/web3.js';
+import type {Database} from '../src/cloud/database.js';
+import {initializeManagedIntents} from '../src/cloud/plot/managed-intents.js';
+import {createByteUsdcProvider} from '../src/markets/byte-provider.js';
+import {DEVNET_GENESIS} from '../src/markets/byte/program.js';
+import {byteFixture} from './fixtures/byte-transport.js';
+import {sqlOptions,withDatabase} from './fixtures/database.js';
+
+type Failure=503|404|429|'network';
+/** A Byte provider over the fixture; `failing` makes the market GET of a pm fail as Byte or the network would. */
+async function harness(database:Database,initial:Parameters<typeof byteFixture>[0]={}){
+  await initializeManagedIntents(database.pool);
+  const fixture=byteFixture(initial),clock={now:Date.now()},failing=new Map<string,Failure>();
+  let inFlight=0,maxInFlight=0;
+  const fetch=(async(input:string|URL|Request,init?:RequestInit)=>{
+    const pm=/^\/api\/partner\/markets\/([^/]+)$/.exec(new URL(String(input)).pathname)?.[1];
+    if(!pm||(init?.method??'GET')!=='GET')return fixture.fetch(input,init);
+    inFlight++;maxInFlight=Math.max(maxInFlight,inFlight);
+    try{
+      await new Promise(resolve=>setTimeout(resolve,5));
+      const failure=failing.get(pm);
+      if(failure==='network')throw new TypeError('fetch failed');
+      if(failure)return new Response('{"error":"x"}',{status:failure});
+      return await fixture.fetch(input,init);
+    }finally{inFlight--;}
+  }) as typeof globalThis.fetch;
+  const provider=createByteUsdcProvider({database,key:fixture.key,env:{},fetch,now:()=>clock.now,runtime:{connection:fixture.connection as unknown as Connection,sponsorPool:database.pool,genesis:DEVNET_GENESIS,sponsor:Keypair.generate(),
+    rentFunding:{payer:Keypair.generate(),policy:{maxRent:0n,maxPerUser:0n,maxGlobal:0n,maxAccountsPerUser:0,maxAccountsGlobal:0}}}});
+  const later=()=>{clock.now+=4_000;}; // past the 3 s market cache
+  const insert=(prediction:string,close:Date)=>database.query(`INSERT INTO plot_private.plot_twitch_markets(namespace,broadcaster,prediction,wallet,outcomes,closes_at,timeout_at,title,outcome_labels,provider_id)
+    VALUES($1,'b1',$2,'streamer-wallet','["o1","o2"]',$3,$4,'Who wins?','{"o1":"Win","o2":"Lose"}'::jsonb,'byte-usdc-devnet')`,[database.namespace,prediction,close,new Date(close.getTime()+3_600_000)]);
+  const market=async(prediction:string)=>{
+    const close=new Date(clock.now+600_000);await insert(prediction,close);
+    const pm=await provider.lifecycle.create!({broadcaster:'b1',prediction,outcomes:['o1','o2'],close:Math.floor(close.getTime()/1000),timeout:0,wallet:'streamer-wallet'});
+    const m=fixture.state.markets.find(entry=>entry.id===pm)!;m.closeMs=close.getTime();return m;
+  };
+  return {fixture,clock,provider,later,market,insert,failing,maxInFlight:()=>maxInFlight};
+}
+const refs=(...predictions:string[])=>predictions.map(prediction=>({broadcaster:'b1',prediction}));
+
+test('Byte marketView reads the market row once and keeps the phase rules',sqlOptions,()=>withDatabase(async database=>{
+  const h=await harness(database);
+  const m=await h.market('view');
+  Object.assign(m,{pools:[300_000n,0n],total:300_000n});h.later();
+  const query=database.query.bind(database);let rowReads=0;
+  database.query=((sql:string,values?:unknown[])=>{if(/FROM plot_private\.plot_twitch_markets/.test(sql))rowReads++;return query(sql,values);}) as typeof database.query;
+  const view=await h.provider.marketView('b1','view');
+  assert.equal(rowReads,1,'one row read per market');
+  assert.deepEqual(view,{chainStatus:'open',options:[{id:'o1',optionIndex:0,stake:'300000'},{id:'o2',optionIndex:1,stake:'0'}],
+    streamerBps:0,treasuryBps:0,streamerFee:null,treasuryFee:null,venue:{by:'Byte',account:m.chain.market,minBet:'100000',maxBet:'25000000',maxPool:'500000000'}});
+  // lifecycle.read answers what it did before.
+  assert.deepEqual(await h.provider.lifecycle.read('b1','view'),{phase:'open',pool:300_000n,sides:1});
+  h.clock.now=m.closeMs;h.later();
+  assert.deepEqual(await h.provider.marketViews(refs('view')),[{status:'view',view:{...view,chainStatus:'locked'}}]);
+  assert.deepEqual(await h.provider.lifecycle.read('b1','view'),{phase:'locked',pool:300_000n,sides:1});
+  Object.assign(m,{status:'resolved',winner:0});h.later();
+  assert.equal((await h.provider.marketView('b1','view')).chainStatus,'resolved');
+  assert.deepEqual(await h.provider.lifecycle.read('b1','view'),{phase:'resolved',winner:'o1',pool:300_000n,sides:1});
+  Object.assign(m,{status:'invalid',winner:null});h.later();
+  assert.equal((await h.provider.marketView('b1','view')).chainStatus,'canceled');
+  assert.deepEqual(await h.provider.lifecycle.read('b1','view'),{phase:'canceled',pool:300_000n,sides:1});
+}));
+
+test('Byte marketViews classifies each market: absent, ambiguous → unavailable, rejected/mismatch → invalid',sqlOptions,()=>withDatabase(async database=>{
+  const h=await harness(database);
+  const ok=await h.market('ok'),down=await h.market('down'),offline=await h.market('offline'),gone=await h.market('gone'),busy=await h.market('busy');
+  await h.market('wide');
+  await h.insert('uncreated',new Date(h.clock.now+600_000));
+  await database.query(`UPDATE plot_private.plot_twitch_markets SET outcomes='["o1","o2","o3"]' WHERE namespace=$1 AND prediction='wide'`,[database.namespace]);
+  h.failing.set(down.id,503);h.failing.set(offline.id,'network');h.failing.set(gone.id,404);h.failing.set(busy.id,429);
+  h.later();
+  const reads=await h.provider.marketViews(refs('ok','uncreated','down','offline','gone','wide','busy'));
+  assert.deepEqual(reads.map(read=>read.status),['view','absent','unavailable','unavailable','invalid','invalid','unavailable']);
+  assert.equal(reads[0].status==='view'&&reads[0].view.venue?.account,ok.chain.market);
+  // A failing market never rejects the batch, and the next read sees it once Byte answers again.
+  h.failing.clear();h.later();
+  assert.deepEqual((await h.provider.marketViews(refs('down','offline','gone'))).map(read=>read.status),['view','view','view']);
+}));
+
+test('Byte marketViews: a paused config invalidates every market',sqlOptions,()=>withDatabase(async database=>{
+  const h=await harness(database);
+  await h.market('a');await h.market('b');
+  h.fixture.state.config={programId:'paused'};h.clock.now+=61_000; // past the 60 s config cache
+  assert.deepEqual((await h.provider.marketViews(refs('a','b'))).map(read=>read.status),['invalid','invalid']);
+}));
+
+test('Byte marketViews reads at most 10 markets at a time and keeps the order',sqlOptions,()=>withDatabase(async database=>{
+  const h=await harness(database);
+  const names=Array.from({length:12},(_,i)=>`m${i}`),created=[];
+  for(const name of names)created.push(await h.market(name));
+  h.later();
+  const reads=await h.provider.marketViews(refs(...names));
+  assert.deepEqual(reads.map(read=>read.status==='view'?read.view.venue?.account:read.status),created.map(m=>m.chain.market));
+  assert.ok(h.maxInFlight()<=10,`at most 10 Byte reads in flight, saw ${h.maxInFlight()}`);
+  assert.ok(h.maxInFlight()>1,'the batch reads in parallel');
+}));

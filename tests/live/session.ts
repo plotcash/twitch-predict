@@ -119,7 +119,7 @@ export async function createMarket(streamer:Page,app:ReturnType<typeof watchApp>
  const panel=streamer.getByRole('region',{name:'Streamer console'});
  if(await panel.getByRole('button',{name:'Create market'}).isVisible())await panel.getByRole('button',{name:'Create market'}).click();
  await streamer.getByLabel('Question').fill(o.title);
- await streamer.getByLabel('Option 1').fill('Sí');await streamer.getByLabel('Option 2').fill('No');
+ await streamer.getByRole('textbox',{name:'Option 1'}).fill('Sí');await streamer.getByRole('textbox',{name:'Option 2'}).fill('No');
  await streamer.getByLabel('Betting window (seconds)').fill(o.window);
  await streamer.locator('#plot-market-composer').getByRole('button',{name:'Create market'}).click();
  return app.until(()=>app.market(o.title),()=>true,90_000,`"${o.title}" in /api/plot/v1/markets`);

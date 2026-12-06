@@ -114,7 +114,7 @@ entonces la lee de la base con la foto, sin llamar a la red, y mantiene el crite
 Dado un viewer con sesión y apuestas en Byte,
 cuando el feed no trae ningún mercado Byte,
 entonces la app igual lee la cuenta de Byte en el primer refresh de esa wallet, y sus posiciones aparecen en "My bets".
-En los refreshes siguientes la cuenta de Byte se vuelve a leer solo si el feed trae mercados Byte o si la última lectura tenía posiciones; sin ninguna de las dos, el polling no la pide. Al cambiar de wallet vuelve a contar como primer refresh. Si la lectura falla, se reintenta recién cuando pasaron 60 s desde el fallo, salvo que el feed traiga mercados Byte (ahí se lee en cada refresh).
+En los refreshes siguientes la cuenta de Byte se vuelve a leer solo si el feed trae mercados Byte o si la última lectura tenía posiciones; sin ninguna de las dos, el polling no la pide. Al cambiar de wallet vuelve a contar como primer refresh. Si la lectura falla, se reintenta recién cuando pasaron 60 s desde el fallo, salvo que el feed traiga mercados Byte o que la última lectura buena tuviera posiciones (en esos casos se lee en el refresh siguiente).
 
 ### Migración y UI
 **CA-16 · Migración compatible.**

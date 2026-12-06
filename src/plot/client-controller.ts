@@ -250,7 +250,8 @@ export class PlotClientController {
   this.appliedRead=read;
   this.accountCache=account;
   this.laneAccounts={...this.laneAccounts,...Object.fromEntries(laneAccounts)};
-  for(const [id,lane] of laneAccounts)seen.set(id,lane?{positions:lane.positions.length>0}:{failedAt:Date.now()});
+  // A lane that had positions keeps being read on every refresh after a failure, so a blip never hides its bets for long.
+  for(const [id,lane] of laneAccounts){const last=seen.get(id);seen.set(id,lane?{positions:lane.positions.length>0}:last&&'positions' in last&&last.positions?last:{failedAt:Date.now()});}
   this.laneReads={wallet:current.wallet,lanes:seen};
   // The wallet may have become ready meanwhile; its own operations are the ones that count.
   if(this.active===current){this.intentLane=intent.lane;this.intentCache=intent.state;}

@@ -167,6 +167,16 @@ test('a failed Byte lane read is tried again after 60 s, or right away when the 
  assert.equal(byteReads(),3);
 });
 
+test('a Byte lane with positions is read again on the next refresh after a failure',async()=>{
+ const {controller,state,login,byteReads}=setup({bytePositions:[live.id]});
+ await login();
+ assert.equal((await controller.refresh()).accounts[BYTE_PROVIDER_ID]?.positions.length,1);
+ state.byteFailures=1;
+ assert.equal((await controller.refresh()).accounts[BYTE_PROVIDER_ID],null);
+ assert.deepEqual((await controller.refresh()).accounts[BYTE_PROVIDER_ID]?.positions.map(p=>p.marketId),[live.id]);
+ assert.equal(byteReads(),3);
+});
+
 test('without a session no extra markets are asked for',async()=>{
  const {controller,idsCalls}=setup({positions:[old.id]});
  assert.deepEqual(ids((await controller.refresh()).markets),[live.id]);

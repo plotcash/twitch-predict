@@ -334,7 +334,7 @@ test('readMarkets lists a Byte market without chain data when Byte is down',sqlO
 test('the provider lifecycle alerts the operator without the key and reports an ambiguous create',sqlOptions,()=>withDatabase(async database=>{
   const facts:{event:string;properties:unknown}[]=[];
   const analytics={enabled:true,fact:(event:string,properties:unknown)=>facts.push({event,properties})} as unknown as Analytics;
-  const h=await harness(database,{failNext:{create:'timeout'}},{analytics});
+  const h=await harness(database,{failNext:{create:'timeout-always'}},{analytics});
   const logged:string[]=[],original=console.error;
   console.error=(...args:unknown[])=>{logged.push(args.map(String).join(' '));};
   try{

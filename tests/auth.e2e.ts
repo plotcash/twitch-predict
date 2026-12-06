@@ -30,3 +30,14 @@ test('cross-site document links can open consoles while API requests stay blocke
   expect((await request.get('/api/pair',{headers})).status()).toBe(403);
   expect((await request.post('/api/points/bet',{headers,data:{}})).status()).toBe(403);
 });
+
+test('login card heading is one readable label, not "plot" glued to the title',async({page})=>{
+  for(const width of [360,320]){
+    await page.setViewportSize({width,height:740});await page.goto('/app');
+    const heading=page.locator('.phone-sign-in .auth-progress');
+    await expect(heading).toHaveText('Account and dashboard');
+    expect(await heading.evaluate(el=>el.textContent)).not.toContain('plotAccount');
+    expect(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth)).toBe(true);
+    await page.screenshot({path:`test-results/issue/login-${width}.png`});
+  }
+});

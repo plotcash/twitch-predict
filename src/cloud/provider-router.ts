@@ -7,6 +7,7 @@ import {SessionError} from '../identity.js';
 import type {IncentiveAction,MarketProvider,ProviderAction,ProviderInput} from '../markets/provider.js';
 import {ProviderError} from '../markets/provider.js';
 import type {Accounts} from './accounts.js';
+import {cacheConfig} from './config-cache.js';
 import type {Database} from './database.js';
 import {TwitchProjection} from './plot/twitch.js';
 export function providerRouter(providers:MarketProviders,database:Database,accounts:Accounts){
@@ -25,8 +26,8 @@ export function providerRouter(providers:MarketProviders,database:Database,accou
   return plotBroadcaster?[`b:${plotBroadcaster}`,{kind:'broadcaster',id:plotBroadcaster}]:['feed',{kind:'feed'}];
  };
  const actor=(request:Request)=>accounts.me(request.get('authorization')?.replace(/^Bearer /,'')??'');
- router.get('/config',(_req,res)=>res.json(plot.config));
- router.get('/packages',(_req,res)=>res.json(plot.packages()));
+ router.get('/config',(_req,res)=>{cacheConfig(res,'public').json(plot.config);});
+ router.get('/packages',(_req,res)=>{const body=plot.packages();cacheConfig(res,'public').json(body);});
  router.get('/account',async(req,res)=>{
   try{
    const user=await actor(req);

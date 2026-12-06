@@ -8,6 +8,7 @@ import {ProviderError} from '../src/markets/provider.js';
 import {byteFixture,type FixtureMarket} from './fixtures/byte-transport.js';
 import {sqlOptions,withDatabase} from './fixtures/database.js';
 
+const STREAMER='StreamerWa11et11111111111111111111111111';
 type Alert={event:string;broadcaster:string;prediction:string;detail?:string};
 type Setup=Parameters<typeof byteFixture>[0];
 
@@ -20,11 +21,11 @@ async function harness(database:Database,initial:Setup={},wrap:(d:ByteLifecycleD
   const lifecycle=byteLifecycle(wrap({database,partner,connection:fixture.connection as unknown as ByteLifecycleDeps['connection'],
     alert:(event,m)=>alerts.push({event,...m}),now:()=>clock.now}));
   const key=(prediction:string)=>[database.namespace,'b1',prediction];
-  const insert=async(prediction:string,o:{closeIn?:number;timeoutIn?:number;title?:string|null;labels?:Record<string,string>|null}={})=>{
+  const insert=async(prediction:string,o:{closeIn?:number;timeoutIn?:number;title?:string|null;labels?:Record<string,string>|null;backed?:string;operatorManaged?:boolean}={})=>{
     const close=new Date(clock.now+(o.closeIn??600_000)),timeout=new Date(clock.now+(o.timeoutIn??(o.closeIn??600_000)+3_600_000));
-    await database.query(`INSERT INTO plot_private.plot_twitch_markets(namespace,broadcaster,prediction,wallet,outcomes,closes_at,timeout_at,title,outcome_labels,provider_id)
-      VALUES($1,$2,$3,'streamer-wallet','["o1","o2"]',$4,$5,$6,$7::jsonb,'byte-usdc-devnet')`,
-    [...key(prediction),close,timeout,o.title===undefined?'Who wins?':o.title,JSON.stringify(o.labels===undefined?{o1:'Win',o2:'Lose'}:o.labels)]);
+    await database.query(`INSERT INTO plot_private.plot_twitch_markets(namespace,broadcaster,prediction,wallet,outcomes,closes_at,timeout_at,title,outcome_labels,provider_id,backed_outcome,operator_managed)
+      VALUES($1,$2,$3,$8,'["o1","o2"]',$4,$5,$6,$7::jsonb,'byte-usdc-devnet',$9,$10)`,
+    [...key(prediction),close,timeout,o.title===undefined?'Who wins?':o.title,JSON.stringify(o.labels===undefined?{o1:'Win',o2:'Lose'}:o.labels),STREAMER,o.backed??null,o.operatorManaged??false]);
   };
   const row=async(prediction:string)=>(await database.query('SELECT * FROM plot_private.plot_twitch_markets WHERE namespace=$1 AND broadcaster=$2 AND prediction=$3',key(prediction))).rows[0];
   const cycle=async(prediction:string,at=clock.now)=>reconcileTwitchMarket(database.pool,database.namespace,lifecycle,await row(prediction) as Parameters<typeof reconcileTwitchMarket>[3],at,
@@ -64,23 +65,53 @@ test('creates a USDC market and stores pm_',sqlOptions,()=>withDatabase(async da
   assert.equal(await h.lifecycle.exists!('b1','manual'),true);
 }));
 
-test('ambiguous create is never resent and ends never_created',sqlOptions,()=>withDatabase(async database=>{
+test('a lost create response is sent again once with the same key and links the replayed market',sqlOptions,()=>withDatabase(async database=>{
   const h=await harness(database,{failNext:{create:'timeout'}});
+  await h.insert('lost');
+  assert.equal(await h.cycle('lost'),'submitted');
+  assert.equal(h.posts(),2);
+  assert.equal(h.fixture.state.markets.length,1,'Byte replayed the market instead of creating another');
+  const pm=h.fixture.state.markets[0].id;
+  assert.equal((await h.row('lost')).provider_market_id,pm);
+  assert.equal((await h.command('lost'))?.signature,pm);
+  assert.deepEqual(h.alerts,[]);
+}));
+
+test('a create still unconfirmed after one resend is never resent again and ends never_created',sqlOptions,()=>withDatabase(async database=>{
+  const h=await harness(database,{failNext:{create:'timeout-always'}});
   await h.insert('lost',{closeIn:300_000});
   assert.equal(await h.cycle('lost'),'submitted');
-  assert.equal(h.posts(),1);
+  assert.equal(h.posts(),2);
   assert.match((await h.command('lost'))?.signature??'',/^ambiguous:[0-9a-f]{32}$/);
   assert.equal((await h.row('lost')).provider_market_id,null);
   assert.deepEqual(h.alerts,[{event:'create_ambiguous',broadcaster:'b1',prediction:'lost'}]);
   assert.equal(await h.cycle('lost'),'waiting');
   await h.age('lost');
   assert.equal(await h.cycle('lost'),'waiting');
-  assert.equal(h.posts(),1,'no second POST after 121 s');
+  assert.equal(h.posts(),2,'no third POST after 121 s');
   assert.equal(h.alerts.length,1,'alerted once');
   const close=new Date((await h.row('lost')).closes_at).getTime();
   assert.equal(await h.cycle('lost',close+60_000),'settled');
   assert.deepEqual(h.settled,['lost:never_created']);
-  assert.equal(h.posts(),1);
+  assert.equal(h.posts(),2);
+}));
+
+test('bounties of a streamer market with a backed option go to the streamer wallet',sqlOptions,()=>withDatabase(async database=>{
+  const h=await harness(database);
+  await h.created('backed',{backed:'o1'});
+  await h.created('unbacked');
+  await h.created('operator',{backed:'o1',operatorManaged:true});
+  assert.deepEqual(h.fixture.state.markets.map(m=>m.incentiveWallet),[STREAMER,null,null],'operator markets hold Plot\'s wallet, so they take no bounties');
+}));
+
+test('a market that pays bounties to another wallet is never linked',sqlOptions,()=>withDatabase(async database=>{
+  const h=await harness(database,{failNext:{create:'wrong-incentive-wallet'}});
+  await h.insert('other',{backed:'o1'});
+  assert.equal(await h.cycle('other'),'submitted');
+  const pm=h.fixture.state.markets[0].id;
+  assert.equal((await h.row('other')).provider_market_id,null);
+  assert.equal((await h.command('other'))?.signature,`rejected:${pm}`);
+  assert.deepEqual(h.alerts.map(alert=>alert.event),['create_mismatch']);
 }));
 
 test('wrong currency/options/owner is never linked nor resent',sqlOptions,()=>withDatabase(async database=>{

@@ -53,7 +53,7 @@ export interface MarketProvider {
 }
 ```
 ```sql
--- migrations/024-plot-market-views.sql: tabla nueva, el código anterior no la lee
+-- migrations/025-plot-market-views.sql: tabla nueva, el código anterior no la lee
 CREATE TABLE IF NOT EXISTS plot_private.plot_market_views (
   namespace text NOT NULL, broadcaster text NOT NULL, prediction text NOT NULL,
   view jsonb,                         -- MarketView; NULL = la red respondió sin vista válida (absent/invalid)

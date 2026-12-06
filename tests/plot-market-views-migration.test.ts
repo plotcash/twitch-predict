@@ -13,7 +13,7 @@ const previousReadMarkets=`SELECT market.*,game.name AS game_name,COALESCE(marke
 test('plot_market_views migration is idempotent and the previous readMarkets SQL runs the same',sqlOptions,()=>withDatabase(async database=>{
   await database.migrate();
   // Applying the file again (as a re-run would) does not fail either.
-  await database.query(readFileSync('migrations/024-plot-market-views.sql','utf8'));
+  await database.query(readFileSync('migrations/025-plot-market-views.sql','utf8'));
   const {rows:key}=await database.query<{column_name:string}>(`SELECT attribute.attname AS column_name FROM pg_index ix
     JOIN pg_attribute attribute ON attribute.attrelid=ix.indrelid AND attribute.attnum=ANY(ix.indkey)
     WHERE ix.indrelid='plot_private.plot_market_views'::regclass AND ix.indisprimary ORDER BY array_position(ix.indkey,attribute.attnum)`);

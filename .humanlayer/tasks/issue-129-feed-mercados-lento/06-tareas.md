@@ -22,7 +22,7 @@ Verificación común al cierre de cada grupo: `npm run typecheck && npm run lint
 ---
 
 ### T-1 · Migración de la foto
-- **Archivos:** `migrations/024-plot-market-views.sql` (nuevo), `tests/plot-market-views-migration.test.ts` (nuevo).
+- **Archivos:** `migrations/025-plot-market-views.sql` (nuevo), `tests/plot-market-views-migration.test.ts` (nuevo).
 - **Qué hace:** crea `plot_private.plot_market_views` exactamente como dice la spec técnica §2.
 - **Estado que escribe:** el esquema de la tabla.
 - **Tests:** `plot-market-views-migration.test.ts`:

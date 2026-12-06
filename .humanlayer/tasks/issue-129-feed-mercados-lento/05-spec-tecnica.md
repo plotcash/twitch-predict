@@ -21,7 +21,7 @@ Dueños de cada estado:
 | Caché HTTP de mercados | `providerRouter` | — |
 | `extraMarkets` (mercados de "My bets" fuera del feed) | `PlotClientController` | `snapshot()` |
 
-## 2. Migración: `migrations/024-plot-market-views.sql`
+## 2. Migración: `migrations/025-plot-market-views.sql`
 ```sql
 -- #129: last chain view of each market, written only by the market-view worker.
 -- A new table: older code never reads it, so a rollback leaves it inert.
@@ -216,7 +216,7 @@ Contrato de `GET /api/plot/v1/markets` (la forma de la respuesta no cambia):
 ## 5. Archivos a tocar
 | Archivo | Cambio |
 |---|---|
-| `migrations/024-plot-market-views.sql` | nuevo (§2) |
+| `migrations/025-plot-market-views.sql` | nuevo (§2) |
 | `src/markets/provider.ts` | `MarketViewRead`, `marketViews` |
 | `src/cloud/plot/solana.ts` | `viewOf`, `marketViews` |
 | `src/markets/solana-provider.ts` | expone `marketViews` |

@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {Accounts,tokenHash} from '../src/cloud/accounts.js';
 import {cloudApp} from '../src/cloud/app.js';
-import type {Database} from '../src/cloud/database.js';
+import {Database} from '../src/cloud/database.js';
+import {randomUUID} from 'node:crypto';
 import {sessionPolicy} from '../src/cloud/session-policy.js';
 import {withDatabase,sqlOptions,testDatabaseUrl} from './fixtures/database.js';
 import {withServer} from './fixtures/http.js';
@@ -108,6 +109,17 @@ test('a sweep that cannot lock an expired session does not undo a login inside a
   assert.equal((await accounts.me(phantom.token)).wallet,'locked-phantom');
  }finally{await blocker.query('ROLLBACK');blocker.release();}
 }));
+
+test('a login inside an outer transaction does not wait for a second pooled client',sqlOptions,async()=>{
+ const db=new Database(testDatabaseUrl!,`test-${randomUUID()}`,{env:{},maxConnections:1}),accounts=new Accounts(db);
+ try{
+  await db.migrate();const started=Date.now();
+  const login=await db.transaction(()=>accounts.walletLogin('single-client'));
+  assert.ok(Date.now()-started<5000,`login took ${Date.now()-started} ms`);
+  assert.equal((await accounts.me(login.token)).wallet,'single-client');
+  await db.query('DELETE FROM plot_private.accounts WHERE namespace=$1',[db.namespace]);
+ }finally{await db.close();}
+});
 
 test('closing the other sessions keeps this one and the other accounts',sqlOptions,()=>withDatabase(async(db,accounts)=>{
  const current=await accounts.walletLogin('close-wallet');await accounts.walletLogin('close-wallet');await accounts.walletLogin('close-wallet');

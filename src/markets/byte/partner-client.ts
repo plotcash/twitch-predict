@@ -6,7 +6,7 @@ export class ByteError extends Error {
 }
 
 export type ByteMarket={id:string;title:string;options:string[];currency:string;status:'open'|'resolved'|'invalid';openMs:number;closeMs:number;
-  chain:{market:string;settled:boolean};pools:bigint[];total:bigint;winner:number|null;weightNow:bigint|null;incentives:ByteIncentives|null};
+  chain:{market:string;settled:boolean};pools:bigint[];total:bigint;winner:number|null;incentives:ByteIncentives|null};
 export type ByteConfig={programId:string;cluster:'devnet';usdc:{mint:string;decimals:number;tokenProgram:string};maxBet:bigint;maxPool:bigint;escrow:string|null};
 /** Bounty per option in base units; backers per option when Byte's list can be read. */
 export type ByteIncentives={totals:bigint[];backers:number[]|null};
@@ -37,7 +37,8 @@ const marketSchema=z.object({
   id:z.string().regex(/^pm_[a-zA-Z0-9_-]{1,100}$/),title:z.string(),options:z.array(z.string()).min(2).max(6),currency:z.string(),
   status:z.enum(['open','resolved','invalid']),openMs:z.number().int().nonnegative(),closeMs:z.number().int().nonnegative(),
   chain:z.object({market:address,settled:z.boolean()}),pools:z.array(amount).min(2).max(6),total:amount,
-  winner:z.number().int().min(0).max(5).nullable(),weightNow:amount.nullable().optional(),
+  // weightNow is ignored: Byte sends it as a decimal (0.98) and its own client bets with minWeight 0.
+  winner:z.number().int().min(0).max(5).nullable(),
 }).refine(market=>market.pools.length===market.options.length&&(market.winner===null||market.winner<market.options.length));
 const configSchema=z.object({sol:z.object({
   programId:z.string(),cluster:z.string(),usdcMaxBet:amount,usdcMaxPool:amount,escrow:address.optional(),
@@ -128,8 +129,8 @@ export class BytePartnerClient {
   private parseMarket(data:unknown):ByteMarket{
     const parsed=z.object({market:marketSchema}).safeParse(data);
     if(!parsed.success)throw new ByteError('ambiguous',null,UNVERIFIABLE);
-    const {weightNow,...market}=parsed.data.market;
-    return {...market,weightNow:weightNow??null,incentives:this.parseIncentives(data,market.options.length)};
+    const market=parsed.data.market;
+    return {...market,incentives:this.parseIncentives(data,market.options.length)};
   }
 
   /** Read apart from the market: a missing or broken bounty never stops bets. */

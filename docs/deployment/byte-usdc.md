@@ -25,6 +25,8 @@ Funcionamiento: [BYTE_MARKETS.md](../../BYTE_MARKETS.md).
 
 Si la evidencia muestra que Byte rechaza Swig como bettor, se documenta en el issue y Byte no se habilita para wallets gestionadas.
 
+**Evidencia de apuestas (2026-12-06):** completa en `.humanlayer/tasks/issue-110-byte-usdc-adapter/08-evidencia-devnet.md` con una keypair (sin Swig). Byte paga y devuelve solo (`ClaimToken` firmado por Byte) y el tope da 6015. **Byte ignora la `Idempotency-Key`:** el mismo POST crea un mercado duplicado, así que una creación nunca se reenvía sola (ver `scripts/byte-ambiguous.ts`). Swig como bettor queda por verificar con el live suite.
+
 ## Rollback
 
 - Volver a `PLOT_MARKET_PROVIDER=solana-devnet` en API y worker y reiniciar los dos.
@@ -33,6 +35,8 @@ Si la evidencia muestra que Byte rechaza Swig como bettor, se documenta en el is
 - Las ambigüedades de creación pendientes se resuelven con `scripts/byte-ambiguous.ts` antes de retirar la key.
 
 ## Bounties
+
+**Bloqueado por Byte (2026-12-05).** En devnet, `incentive-quote` responde `open:false` con `"partner markets take no incentives"` en los mercados creados por la API partner, y `POST /api/partner/markets/{pm}/incentives` responde 404. Mientras Byte no lo habilite, `PLOT_BYTE_INCENTIVES` queda apagada: la UI lee el quote y no ofrece Add. No se transfiere nada al escrow.
 
 Un bounty es un aporte en USDC al incentivo de una opción de un mercado Byte. Si esa opción gana, Byte lo paga; si no, o si el mercado se anula, lo devuelve a quienes aportaron.
 

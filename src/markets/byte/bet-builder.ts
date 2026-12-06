@@ -59,7 +59,7 @@ export function buildBytePlaceBet(d:{database:Database;sponsorPool:Pool;partner:
     if(nonce!==BigInt(bets.length)||await connection.getAccountInfo(new PublicKey(betAddress(market.chain.market,wallet,nonce)),'confirmed'))
       throw new ProviderError('Your bets changed. Refresh and try again.',409,'stale_sequence');
 
-    const ix=buildPlaceBetToken({market:market.chain.market,bettor:wallet,option:parameters.option,amount:stake,nonce,minWeight:market.weightNow??0n});
+    const ix=buildPlaceBetToken({market:market.chain.market,bettor:wallet,option:parameters.option,amount:stake,nonce,minWeight:0n});
     return {transaction:new Transaction().add(ix),lastValidBlockHeight:0,newAccounts:1,rentLamports:BigInt(await connection.getMinimumBalanceForRentExemption(BET_ACCOUNT_SIZE))};
   };
 }

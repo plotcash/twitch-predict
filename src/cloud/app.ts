@@ -26,6 +26,7 @@ import type {LolCreationSources} from './lol-creation.js';
 import {lolOperatorRouter} from './lol-operator-router.js';
 import {Analytics,marketFact,reportMarketCreated} from './analytics.js';
 import {requestLimits,type RequestLimits} from './request-limits.js';
+import {cacheConfig} from './config-cache.js';
 import {anonymousIdSchema,parseIntentEvent,type FactEvents} from '../analytics/events.js';
 export function cloudApp(documents:Database,env:NodeJS.ProcessEnv=process.env,markets?:MarketProvider|MarketProviders,options:{lolSources?:LolCreationSources;stream?:Pick<TwitchStream,'game'>;analytics?:Analytics;requestLimits?:RequestLimits}={}){
  const analytics=options.analytics??new Analytics();
@@ -133,20 +134,20 @@ export function cloudApp(documents:Database,env:NodeJS.ProcessEnv=process.env,ma
   return result;
  };
  const isTrustedOriginHeader=(req:express.Request)=>{const o=req.get('origin');return !!o&&allowedOrigins.has(o);};
- app.get('/api/auth/config',(_req,res)=>res.json({origin:activeOrigin()}));
+ app.get('/api/auth/config',(_req,res)=>{const body={origin:activeOrigin()};cacheConfig(res,'private').json(body);});
  app.post('/api/auth/challenge',route(async(req,res)=>{const i=z.object({address:z.string().min(32).max(44)}).parse(req.body);res.json(await context(res).auth.challenge(i.address,activeOrigin(),bearer(req)||undefined));}));
  app.post('/api/auth/verify',route(async(req,res)=>{const i=z.object({challengeId:z.string().regex(/^[a-f0-9]{64}$/),signature:z.string().max(128)}).parse(req.body);res.json(signedIn(await context(res).auth.authenticate(i.challengeId,i.signature,activeOrigin()),'phantom'));}));
  app.post('/api/auth/crossmint/session',route(async(req,res)=>{const i=z.object({jwt:z.string().min(20).max(8192)}).parse(req.body);res.json(signedIn(await context(res).auth.crossmintSession(i.jwt),'crossmint'));}));
  app.post('/api/onramp/orders',route(async(req,res)=>{if(!walletProvider)throw new Error('Provider unavailable');const input=z.object({package:z.string(),receiptEmail:z.string().max(254)}).parse(req.body),account=await accounts.me(bearer(req));if(!account.wallet)throw new Error('Wallet required');res.json(await walletProvider.onramp(account.wallet,input));}));
  app.get('/api/managed-wallet/usdc-balance',route(async(req,res)=>{const account=await accounts.me(bearer(req));if(!walletProvider||!account.wallet)throw new Error('Wallet required');res.json({units:await walletProvider.paymentBalance(account.wallet)});}));
  app.get('/api/managed-wallet/blockhash',route(async(_req,res)=>{if(!walletProvider)throw new Error('Provider unavailable');res.json(await walletProvider.blockhash());}));
- app.get('/api/managed-wallet/config',route((_req,res)=>{if(!walletProvider){res.status(503).json({error:'Provider unavailable'});return;}res.json(walletProvider.managedWalletConfig());}));
+ app.get('/api/managed-wallet/config',route((_req,res)=>{if(!walletProvider){res.status(503).json({error:'Provider unavailable'});return;}const body=walletProvider.managedWalletConfig();cacheConfig(res,'public').json(body);}));
  const cookieSecure=new URL(config.origin).protocol==='https:';
  const cookieName='twitch_link',cookieOptions={httpOnly:true,secure:cookieSecure,sameSite:'lax' as const,path:'/',maxAge:600000};
  const cookie=(req:express.Request)=>{const value=req.get('cookie')?.split(';').map(v=>v.trim()).find(v=>v.startsWith(cookieName+'='))?.slice(cookieName.length+1)??'';return /^[a-f0-9]{64}$/.test(value)?value:'';};
  const googleCookieName='google_link';
  const googleCookie=(req:express.Request)=>{const value=req.get('cookie')?.split(';').map(v=>v.trim()).find(v=>v.startsWith(googleCookieName+'='))?.slice(googleCookieName.length+1)??'';return /^[a-f0-9]{64}$/.test(value)?value:'';};
- app.get('/api/google/config',(_req,res)=>res.json({configured:context(res).google.configured}));
+ app.get('/api/google/config',(_req,res)=>{const body={configured:context(res).google.configured};cacheConfig(res,'public').json(body);});
  app.post('/api/google/start',route(async(req,res)=>{
   if(!isTrustedOriginHeader(req))throw new Error('Open the app to connect Google');
   const sessionToken=bearer(req)||undefined;
@@ -174,7 +175,7 @@ export function cloudApp(documents:Database,env:NodeJS.ProcessEnv=process.env,ma
    if(!/^[a-zA-Z0-9_]{2,40}$/.test(query)){res.status(400).json({error:'Enter at least two characters of the Twitch username.'});return;}
    try{res.json({channels:await channelSearch.search(query)});}catch{res.status(503).json({error:'We could not reach Twitch. Try again.'});}
   });
- app.get('/api/twitch/config',(_req,res)=>res.json({configured:context(res).twitch.configured,origin:activeOrigin(),deployment:'supabase-unified'}));
+ app.get('/api/twitch/config',(_req,res)=>{const body={configured:context(res).twitch.configured,origin:activeOrigin(),deployment:'supabase-unified'};cacheConfig(res,'private').json(body);});
  const botCookieName='twitch_bot';
  const botCookie=(req:express.Request)=>req.get('cookie')?.split(';').map(v=>v.trim()).find(v=>v.startsWith(botCookieName+'='))?.slice(botCookieName.length+1)??'';
  app.get('/api/twitch/bot/status',route(async(req,res)=>res.json(await bot.status(bearer(req)||undefined))));

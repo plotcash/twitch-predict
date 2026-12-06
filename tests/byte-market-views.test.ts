@@ -149,6 +149,21 @@ test('Byte marketViews reads a market Byte left unanswered after the others, so 
   h.release();
 }));
 
+test('Byte marketViews also reads after the others a market that answered only after the time limit',sqlOptions,()=>withDatabase(async database=>{
+  const h=await harness(database);
+  const names=Array.from({length:10},(_,i)=>`s${i}`),slow=[];
+  for(const name of names){const m=await h.market(name);slow.push(m);h.failing.set(m.id,'hang');}
+  const ok=await h.market('ok');h.later();
+  assert.equal((await h.provider.marketViews(refs(...names,'ok'),{timeoutMs:100}))[10].status,'unavailable');
+  // The slow reads land with a valid answer, past the limit; they are still slow on the next cycle.
+  h.failing.clear();h.release();await new Promise(resolve=>setTimeout(resolve,20));
+  for(const m of slow)h.failing.set(m.id,'hang');
+  h.later();
+  const second=await h.provider.marketViews(refs(...names,'ok'),{timeoutMs:100});
+  assert.equal(second[10].status==='view'&&second[10].view.venue?.account,ok.chain.market);
+  h.release();
+}));
+
 test('the refresher writes the healthy Byte markets while one hangs',sqlOptions,()=>withDatabase(async database=>{
   const h=await harness(database);
   await h.market('healthy');const hung=await h.market('hung');

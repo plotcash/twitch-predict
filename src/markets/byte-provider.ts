@@ -233,16 +233,16 @@ export function createByteUsdcProvider(d:{database:Database;key:string;runtime:B
   // It answers within `timeoutMs`: a market not read by then is 'unavailable' and is read again next cycle.
   // A read that outlives its answer (Byte may take 20 s) keeps its slot across calls until it settles, and its market is
   // 'unavailable' without being asked again, so abandoned reads never stack.
-  // Each market's error is classified on its own. A market Byte left unanswered last time is read after the others,
-  // so ten hung markets never keep the healthy ones from their slots cycle after cycle.
+  // Each market's error is classified on its own. A market Byte left unanswered last time, or answered only after the
+  // call's time limit, is read after the others, so ten slow markets never keep the healthy ones from their slots.
   const pendingViews=new Map<string,Promise<MarketViewRead>>(),unanswered=new Set<string>();
   const viewKey=(ref:MarketReference)=>JSON.stringify([ref.broadcaster,ref.prediction]);
-  const readView=(ref:MarketReference)=>{
-    const key=viewKey(ref);
+  const readView=(ref:MarketReference,slowMs:number)=>{
+    const key=viewKey(ref),started=Date.now();
     const read=marketView(ref.broadcaster,ref.prediction).then(
       (view):MarketViewRead=>({status:'view',view}),
       (error):MarketViewRead=>({status:error instanceof ProviderError&&error.status===409?'absent':error instanceof ByteError&&(error.kind==='mismatch'||error.kind==='rejected'&&!BYTE_BUSY.includes(error.status??0))?'invalid':'unavailable'}))
-      .then(result=>{pendingViews.delete(key);if(result.status==='unavailable'){if(unanswered.size>=1_000)unanswered.clear();unanswered.add(key);}else unanswered.delete(key);return result;});
+      .then(result=>{pendingViews.delete(key);if(result.status==='unavailable'||Date.now()-started>=slowMs){if(unanswered.size>=1_000)unanswered.clear();unanswered.add(key);}else unanswered.delete(key);return result;});
     pendingViews.set(key,read);
     return read;
   };
@@ -256,7 +256,7 @@ export function createByteUsdcProvider(d:{database:Database;key:string;runtime:B
         if(pendingViews.size>=10){await Promise.race([...pendingViews.values(),deadline]);continue;}
         const index=order[next++],ref=refs[index];
         if(pendingViews.has(viewKey(ref)))continue; // still being read: 'unavailable'
-        out[index]=await readView(ref);
+        out[index]=await readView(ref,o.timeoutMs??BYTE_VIEWS_MS);
       }
     };
     await Promise.race([Promise.all(Array.from({length:Math.min(10,refs.length)},lane)),deadline])

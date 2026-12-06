@@ -6,28 +6,28 @@ type Identity={id:string;login?:string;displayName?:string;email?:string;linkedA
 export class Accounts implements IdentityStore {
  constructor(readonly database:Database){}
  private get namespace(){return this.database.namespace;}
- async profile(id:string):Promise<AccountProfile>{
+ private async read(from:string,where:string,values:unknown[]):Promise<AccountProfile>{
   const {rows}=await this.database.query(`SELECT account.id,account.name,COALESCE(role.is_streamer,false) AS is_streamer,
    wallet.subject AS wallet,twitch.subject AS twitch_id,twitch.login,twitch.display_name AS twitch_name,twitch.linked_at AS twitch_at,
    google.subject AS google_id,google.display_name AS google_name,google.email,google.linked_at AS google_at,
    EXISTS(SELECT 1 FROM plot_private.plot_twitch_markets market WHERE market.namespace=account.namespace
     AND market.broadcaster=twitch.subject AND market.operator_managed) AS has_channel_market_history
-   FROM plot_private.accounts account
+   FROM ${from}
    LEFT JOIN plot_private.identity_roles role ON role.namespace=account.namespace AND role.account_id=account.id
    LEFT JOIN plot_private.account_identities wallet ON wallet.namespace=account.namespace AND wallet.account_id=account.id AND wallet.provider='wallet'
    LEFT JOIN plot_private.account_identities twitch ON twitch.namespace=account.namespace AND twitch.account_id=account.id AND twitch.provider='twitch'
    LEFT JOIN plot_private.account_identities google ON google.namespace=account.namespace AND google.account_id=account.id AND google.provider='google'
-   WHERE account.namespace=$1 AND account.id=$2`,[this.namespace,id]);
+   WHERE ${where}`,values);
   const row=rows[0];if(!row)throw new SessionError('Invalid session. Sign in again.');
   return {id:row.id,name:row.name,wallet:row.wallet??null,isStreamer:row.is_streamer,streamerChannels:row.is_streamer&&row.login?[row.login]:[],
    ...(row.has_channel_market_history?{hasChannelMarketHistory:true}:{}),
    twitch:row.twitch_id?{id:row.twitch_id,login:row.login,displayName:row.twitch_name,linkedAt:row.twitch_at.toISOString()}:null,
    google:row.google_id?{id:row.google_id,displayName:row.google_name,email:row.email??undefined,linkedAt:row.google_at.toISOString()}:null};
  }
- async me(token:string){
+ async profile(id:string):Promise<AccountProfile>{return this.read('plot_private.accounts account','account.namespace=$1 AND account.id=$2',[this.namespace,id]);}
+ async me(token:string):Promise<AccountProfile>{
   if(!token)throw new SessionError('Sign in to continue.');
-  const {rows}=await this.database.query('SELECT account_id FROM plot_private.account_sessions WHERE namespace=$1 AND token_hash=$2',[this.namespace,tokenHash(token)]);
-  if(!rows[0])throw new SessionError('Invalid session. Sign in again.');return this.profile(rows[0].account_id);
+  return this.read('plot_private.account_sessions session JOIN plot_private.accounts account ON account.namespace=session.namespace AND account.id=session.account_id','session.namespace=$1 AND session.token_hash=$2',[this.namespace,tokenHash(token)]);
  }
  /** Ends this session only; the account stays signed in on other devices. */
  async logout(token:string){await this.database.query('DELETE FROM plot_private.account_sessions WHERE namespace=$1 AND token_hash=$2',[this.namespace,tokenHash(token)]);}

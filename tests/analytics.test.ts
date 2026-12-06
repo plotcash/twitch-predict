@@ -13,6 +13,7 @@ import {buildIdlPlotInstruction,type PlotIdl} from '../src/plot/instructions.js'
 import {twitchMarketHash} from '../src/cloud/plot/identity.js';
 import {TwitchProjection,payFinishedMarkets,reconcileTwitchMarkets} from '../src/cloud/plot/twitch.js';
 import {cloudApp} from '../src/cloud/app.js';
+import {requestLimits} from '../src/cloud/request-limits.js';
 import {failureCode} from '../src/ui/lib/analytics.js';
 import type {MarketActor} from '../src/markets/provider.js';
 import {sqlOptions,testDatabaseUrl,withDatabase} from './fixtures/database.js';
@@ -91,13 +92,13 @@ test('the session decides who an event belongs to, and signing in joins the visi
 }));
 
 test('a full events limit drops events without touching the app limit',sqlOptions,()=>withDatabase(async db=>{
- const {analytics,sent}=recorder();
- await db.query("INSERT INTO plot_private.request_limits(namespace,name,window_start,requests) VALUES($1,'events',date_trunc('minute',now()),100000)",[db.namespace]);
- await withServer(cloudApp(db,{AUTH_ORIGIN:'https://plot.example',DATABASE_URL:testDatabaseUrl},fixtureProvider(),{analytics}),async base=>{
+ const {analytics,sent}=recorder(),limits=requestLimits();
+ while(limits.take('events').allowed)continue;
+ await withServer(cloudApp(db,{AUTH_ORIGIN:'https://plot.example',DATABASE_URL:testDatabaseUrl},fixtureProvider(),{analytics,requestLimits:limits}),async base=>{
   assert.equal((await fetch(base+'/api/events',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({anonymousId:visit(),event:'landing_viewed',properties:{}})})).status,204);
  });
  await analytics.close();assert.equal(sent.length,0);
- assert.equal((await db.query("SELECT 1 FROM plot_private.request_limits WHERE namespace=$1 AND name='public'",[db.namespace])).rowCount,0);
+ for(let i=0;i<1200;i++)assert.equal(limits.take('public').allowed,true);
 }));
 
 const idl=JSON.parse(readFileSync('programs/plot/idl/plot.json','utf8')) as PlotIdl,program=new PublicKey(idl.address),mint=Keypair.generate().publicKey;

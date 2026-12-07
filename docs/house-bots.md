@@ -73,6 +73,12 @@ Va en PVE, como servicio de usuario de `meeting`. Nada se despliega en OVH. No h
 
 1. Crear y fondear las keypairs (secciones anteriores).
 2. Como `meeting`, clonar el repo en `~/plot-house-bots` con checkout de `main` y correr `npm ci`.
+   Hace falta Node 24 (el lockfile es de npm 11; con Node 22 `npm ci` falla). Si el `node` del `PATH` de la unit (`~/.local/bin`, `/usr/local/bin`, `/usr/bin`) no es 24, después del paso 5 agregá un override:
+   ```sh
+   mkdir -p ~/.config/systemd/user/plot-house-bots.service.d
+   printf '[Service]\nEnvironment=PATH=%%h/.nvm/versions/node/v24.22.1/bin:/usr/local/bin:/usr/bin:/bin\n' > ~/.config/systemd/user/plot-house-bots.service.d/node.conf
+   systemctl --user daemon-reload
+   ```
 3. Config y secretos:
    ```sh
    mkdir -p ~/.config/plot-house-bots && chmod 700 ~/.config/plot-house-bots

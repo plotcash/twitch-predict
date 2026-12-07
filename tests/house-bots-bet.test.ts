@@ -1,0 +1,204 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {createHash} from 'node:crypto';
+import {Keypair,Transaction,TransactionExpiredBlockheightExceededError} from '@solana/web3.js';
+import {BYTE_PROGRAM,buildPlaceBetToken} from '../src/markets/byte/program.js';
+import {PlotSession} from '../src/house-bots/client.js';
+import {TERMINAL_FAILURES,placeBet,type BetOutcome} from '../src/house-bots/bet.js';
+import {idempotencyKey,type PlannedBet} from '../src/house-bots/plan.js';
+import {fakeBotRpc,fakePlotApi,managedInstruction,type FakeReply,type FakeRoute,type FakeRpcMethod} from './fixtures/house-bots.js';
+
+const API='http://127.0.0.1:4010';
+const SETTINGS={minSolLamports:10_000_000,closeMarginMs:20_000};
+const setup=(over:Partial<PlannedBet>={})=>{
+  const api=fakePlotApi(),bot=fakeBotRpc(),keypair=Keypair.generate(),wallet=keypair.publicKey.toBase58();
+  const marketIdentity=createHash('sha256').update(wallet).digest('hex');
+  const bet:PlannedBet={bot:'a',marketId:'b1:p1',marketIdentity,title:'Who wins?',closesAt:Date.now()+300_000,option:1,amount:100_000n,idempotencyKey:idempotencyKey(marketIdentity,wallet),...over};
+  const session=()=>new PlotSession({api:API,keypair,fetch:api.fetch});
+  const place=(s=session())=>placeBet(s,bot.rpc,bet,SETTINGS,Date.now);
+  /** A prepare answer with the given instruction, like a server that returns something else. */
+  const prepared=(instruction=managedInstruction(buildPlaceBetToken({market:api.state.marketAccount,bettor:wallet,option:bet.option,amount:bet.amount,nonce:0n,minWeight:0n})),status='prepared',expiresAt=new Date(Date.now()+300_000).toISOString())=>
+    ({status:200,body:{id:'intent-x',instruction,expiresAt,status}});
+  return {api,bot,keypair,wallet,bet,session,place,prepared};
+};
+
+test('places a bet through prepare, sign, broadcast, confirm and submit',async()=>{
+  const {api,bot,wallet,bet,place}=setup();
+  const outcome=await place();
+  assert.equal(outcome.kind,'placed',JSON.stringify(outcome));
+  const prepare=api.calls.find(call=>call.route==='prepare')!;
+  assert.equal(prepare.idempotencyKey,`house-bot:v1:${bet.marketIdentity}:${wallet}`);
+  assert.deepEqual(prepare.body,{wallet,operation:'place_prediction',parameters:{marketIdentity:bet.marketIdentity,option:1,amount:'100000',sequence:'0'}});
+
+  const intent=api.state.intents[0];
+  assert.equal(api.state.transactions.length,1);
+  const tx=Transaction.from(Buffer.from(api.state.transactions[0],'base64'));
+  assert.equal(tx.feePayer?.toBase58(),wallet);
+  assert.equal(tx.recentBlockhash,bot.state.blockhash);
+  assert.equal(tx.instructions.length,1);
+  assert.deepEqual(managedInstruction(tx.instructions[0]),intent.instruction);
+  assert.ok(tx.verifySignatures());
+
+  const confirm=bot.calls.find(call=>call.method==='confirmTransaction')!;
+  assert.deepEqual(confirm.args,[{signature:intent.signature,blockhash:bot.state.blockhash,lastValidBlockHeight:bot.state.lastValidBlockHeight},'confirmed']);
+  assert.deepEqual(api.calls.find(call=>call.route==='submit')!.body,{signature:intent.signature});
+  assert.deepEqual(outcome,{kind:'placed',signature:intent.signature,status:'submitted'});
+  assert.equal(intent.status,'submitted');
+  // Confirmation order: broadcast, then the RPC confirmation, then submit.
+  assert.deepEqual(api.calls.map(call=>call.route).filter(route=>route!=='challenge'&&route!=='verify'),['prepare','reconcile','broadcast','submit']);
+
+  const confirmed=setup();
+  confirmed.api.state.submitStatus='confirmed';
+  assert.deepEqual(await confirmed.place(),{kind:'placed',signature:confirmed.api.state.intents[0].signature,status:'confirmed'});
+});
+
+test('refuses to sign an instruction that is not the requested bet',async()=>{
+  const base=setup();
+  const build=(over:Partial<Parameters<typeof buildPlaceBetToken>[0]>={})=>managedInstruction(buildPlaceBetToken({market:base.api.state.marketAccount,bettor:base.wallet,option:1,amount:100_000n,nonce:0n,minWeight:0n,...over}));
+  const good=build();
+  const data=Buffer.from(good.data,'base64');
+  const variants={
+    'other program':{...good,programId:Keypair.generate().publicKey.toBase58()},
+    'other option':build({option:0}),
+    'other amount':build({amount:200_000n}),
+    'other discriminator':{...good,data:Buffer.concat([Buffer.from('0000000000000000','hex'),data.subarray(8)]).toString('base64')},
+    'short data':{...good,data:data.subarray(0,25).toString('base64')},
+    'extra signer':{...good,accounts:good.accounts.map((account,i)=>i===0?{...account,isSigner:true}:account)},
+    'another bettor':build({bettor:Keypair.generate().publicKey.toBase58()}),
+    'invalid key':{...good,accounts:good.accounts.map((account,i)=>i===0?{...account,pubkey:'not-a-key'}:account)},
+  };
+  assert.equal(good.programId,BYTE_PROGRAM);
+  for(const [name,instruction] of Object.entries(variants)){
+    const h=setup();
+    h.api.state.reply('prepare',h.prepared(instruction));
+    h.api.state.reply('reconcile',{status:200,body:{id:'intent-x',status:'prepared',signature:null,expiresAt:new Date(Date.now()+300_000).toISOString()}});
+    const outcome=await h.place();
+    assert.equal(outcome.kind==='failed'&&outcome.reason,'unexpected_instruction',name);
+    assert.equal(h.api.count('broadcast'),0,name);
+    assert.equal(h.bot.count('getLatestBlockhash'),0,name);
+  }
+});
+
+test('does not bet twice after a restart',async()=>{
+  // Already submitted: the existing intent comes back from the prepare.
+  const done=setup();
+  assert.equal((await done.place()).kind,'placed');
+  assert.deepEqual(await done.place(done.session()),{kind:'already_placed',status:'submitted'});
+  assert.equal(done.api.count('broadcast'),1);
+  assert.equal(done.api.state.intents.length,1);
+
+  // Prepared, but the transaction already landed: the reconcile records it.
+  const landed=setup();
+  landed.api.state.reply('prepare',landed.prepared());
+  landed.api.state.reply('reconcile',{status:200,body:{id:'intent-x',status:'submitted',signature:'sig',expiresAt:new Date(Date.now()+300_000).toISOString()}});
+  assert.deepEqual(await landed.place(),{kind:'already_placed',status:'submitted'});
+  assert.equal(landed.api.count('broadcast'),0);
+
+  // Prepared and still prepared after the reconcile: sign it.
+  const fresh=setup();
+  assert.equal((await fresh.place()).kind,'placed');
+  assert.equal(fresh.api.count('reconcile'),1);
+  assert.equal(fresh.api.count('broadcast'),1);
+
+  // Failed, from the prepare or from the reconcile.
+  const failed=setup();
+  failed.api.state.reply('prepare',failed.prepared(undefined,'failed'));
+  assert.equal((await failed.place()).kind==='failed'&&'intent_failed' as string,'intent_failed');
+  failed.api.state.reply('prepare',failed.prepared());
+  failed.api.state.reply('reconcile',{status:200,body:{id:'intent-x',status:'failed',signature:null,expiresAt:new Date().toISOString()}});
+  assert.deepEqual(await failed.place(),{kind:'failed',reason:'intent_failed'});
+  assert.equal(failed.api.count('broadcast'),0);
+
+  // Prepared but expired: never signed.
+  const old=setup();
+  old.api.state.reply('prepare',old.prepared(undefined,'prepared',new Date(Date.now()-1).toISOString()));
+  assert.equal((await old.place()).kind==='failed'&&'expired' as string,'expired');
+  assert.equal(old.api.count('broadcast'),0);
+});
+
+test('checks USDC and SOL before preparing',async()=>{
+  const poor=setup();
+  poor.bot.state.usdc.set(poor.wallet,99_999n);
+  assert.deepEqual(await poor.place(),{kind:'failed',reason:'insufficient_usdc',detail:'have=99999 need=100000'});
+  poor.bot.state.usdc.set(poor.wallet,null);
+  assert.deepEqual(await poor.place(),{kind:'failed',reason:'insufficient_usdc',detail:'have=0 need=100000'});
+  poor.bot.state.usdc.set(poor.wallet,100_000n);
+  poor.bot.state.sol.set(poor.wallet,9_999_999);
+  assert.deepEqual(await poor.place(),{kind:'failed',reason:'insufficient_sol',detail:'have=9999999 need=10000000'});
+  assert.equal(poor.api.calls.length,0,'no login and no prepare');
+  poor.bot.state.sol.set(poor.wallet,10_000_000);
+  assert.equal((await poor.place()).kind,'placed');
+});
+
+test('returns closing when the margin runs out before the prepare',async()=>{
+  const late=setup({closesAt:Date.now()+20_000});
+  assert.deepEqual(await late.place(),{kind:'failed',reason:'closing'});
+  assert.equal(late.api.calls.length,0);
+  assert.equal(late.bot.calls.length,0);
+  // The plan saw room, but the clock moved on.
+  const h=setup({closesAt:Date.now()+30_000});
+  assert.deepEqual(await placeBet(h.session(),h.bot.rpc,h.bet,SETTINGS,()=>Date.now()+10_000),{kind:'failed',reason:'closing'});
+  assert.equal(h.api.count('prepare'),0);
+});
+
+test('maps API and RPC failures to their reason',async()=>{
+  const http=(status:number,error:string,code?:string):FakeReply=>({status,body:{error,...(code?{code}:{})}});
+  const generic='Operation pending verification or unavailable';
+  const api:[string,FakeRoute,FakeReply[],string][]=[
+    ['prepare 409 market_closed','prepare',[http(409,'Market closed','market_closed')],'market_closed'],
+    ['prepare 409 option_conflict','prepare',[http(409,'Another option','option_conflict')],'option_conflict'],
+    ['prepare 409 stale_sequence','prepare',[http(409,'Stale sequence','stale_sequence')],'option_conflict'],
+    ['prepare 409 without code','prepare',[http(409,generic)],'idempotency_conflict'],
+    ['prepare 422 below_min','prepare',[http(422,'Below min','below_min')],'limit'],
+    ['prepare 422 above_max','prepare',[http(422,'Above max','above_max')],'limit'],
+    ['prepare 422 pool_full','prepare',[http(422,'Pool full','pool_full')],'limit'],
+    ['broadcast 409 expired','broadcast',[http(409,'This bet expired. Nothing was charged.')],'expired'],
+    ['broadcast 422 preflight_rejected','broadcast',[http(422,'Rejected','preflight_rejected')],'preflight_rejected'],
+    ['broadcast 409 without code','broadcast',[http(409,generic)],'api_unavailable'],
+    ['submit 409 without code','submit',[http(409,generic)],'api_unavailable'],
+    ['reconcile 409 without code','reconcile',[http(409,generic)],'api_unavailable'],
+    ['prepare 503','prepare',[http(503,'Byte unavailable')],'api_unavailable'],
+    ['submit 500','submit',[{status:500,text:'oops'}],'api_unavailable'],
+    ['prepare network','prepare',['down'],'api_unavailable'],
+    ['broadcast network','broadcast',['down'],'api_unavailable'],
+    ['prepare 401 after the re-login','prepare',[http(401,'Invalid session. Sign in again.'),http(401,'Invalid session. Sign in again.')],'rejected'],
+    ['prepare 403','prepare',[http(403,'Wallet not verified')],'rejected'],
+    ['broadcast 422 mismatch','broadcast',[http(422,'The signed transaction does not match the prepared bet.')],'rejected'],
+    ['prepare 400','prepare',[http(400,'Invalid data')],'rejected'],
+  ];
+  for(const [name,route,replies,reason] of api){
+    const h=setup();
+    h.api.state.reply(route,...replies);
+    const outcome=await h.place();
+    assert.equal(outcome.kind==='failed'?outcome.reason:outcome.kind,reason,name);
+  }
+  const rpc:[FakeRpcMethod,string][]=[['getParsedTokenAccountsByOwner','rpc_unavailable'],['getBalance','rpc_unavailable'],['getLatestBlockhash','rpc_unavailable'],['confirmTransaction','rpc_unavailable']];
+  for(const [method,reason] of rpc){
+    const h=setup();
+    h.bot.state.failing.add(method);
+    const outcome=await h.place();
+    assert.equal(outcome.kind==='failed'?outcome.reason:outcome.kind,reason,method);
+  }
+  const expired=setup();
+  expired.bot.state.confirmations.push(new TransactionExpiredBlockheightExceededError('sig'));
+  assert.equal(((await expired.place()) as Extract<BetOutcome,{kind:'failed'}>).reason,'expired');
+  assert.equal(expired.api.count('submit'),0);
+
+  const landed=setup();
+  landed.bot.state.confirmations.push({err:{InstructionError:[0,{Custom:6012}]}});
+  landed.api.state.submitStatus='failed';
+  const outcome=await landed.place();
+  assert.equal(outcome.kind==='failed'&&outcome.reason,'landed_with_error');
+  assert.equal(landed.api.count('submit'),1,'submit still runs so the server marks it failed');
+
+  const rejected=setup();
+  rejected.api.state.submitStatus='failed';
+  assert.deepEqual(await rejected.place(),{kind:'failed',reason:'intent_failed'});
+
+  const long=setup();
+  long.api.state.reply('prepare',http(409,'x'.repeat(500),'market_closed'));
+  const detail=await long.place();
+  assert.equal(detail.kind==='failed'&&detail.detail?.length,200);
+
+  assert.deepEqual([...TERMINAL_FAILURES].sort(),['idempotency_conflict','intent_failed','landed_with_error','limit','market_closed','option_conflict','rejected','unexpected_instruction']);
+});

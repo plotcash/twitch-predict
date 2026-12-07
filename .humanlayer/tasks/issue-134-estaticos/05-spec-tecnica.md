@@ -73,6 +73,7 @@ export const staticCacheControl=(path:string)=>new RegExp(HASHED_ASSET_PATTERN).
 `src/cloud/app.ts`:
 - `express.static(webRoot,{index:false,setHeaders:res=>res.set('Cache-Control',staticCacheControl(res.req.path))})`. `setHeaders` solo corre si el archivo existe: un 404 conserva el `no-store` del middleware de la línea 62 (CA-12).
 - Rutas `sendFile` de HTML (`/operador/lol`, `/overlay/:platform/:login`, `/`, `/landing`, `/landing.html`, `/app`, `/app.html`): `res.set('Cache-Control',REVALIDATE)` antes de `sendFile`. No tocar el resto de cabeceras.
+- Redirects de las páginas estáticas (`/onboarding`, `/onboarding.html`, `/s/:platform/:login`, `/join/:platform/:login`, `/wallet.html`, `/byte`): `res.set('Cache-Control',REVALIDATE)` antes de `res.redirect` (CA-14, igual que Caddy). El 404 de un login inválido en `/s|join` también lleva REVALIDATE. `/api`, `/auth`, `/live`, `/waitlist` y `/downloads` siguen en `no-store`.
 
 ### 2.5 `deploy/Caddyfile`
 Después de `header /downloads/* Cache-Control no-store`, el bloque validado (D-12):

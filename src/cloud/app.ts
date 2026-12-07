@@ -245,10 +245,12 @@ export function cloudApp(documents:Database,env:NodeJS.ProcessEnv=process.env,ma
  if(serveWeb){
   const appHtml=existsSync(resolve(webRoot,'app.html'))?'app.html':'index.html';
   app.get(['/onboarding','/onboarding.html'],(req,res)=>{
+   res.set('Cache-Control',REVALIDATE);
    const query=req.originalUrl.includes('?')?req.originalUrl.slice(req.originalUrl.indexOf('?')):'';
    res.redirect(302,`/app${query}`);
   });
   app.get(['/s/:platform/:login','/join/:platform/:login'],(req,res)=>{
+   res.set('Cache-Control',REVALIDATE);
    const platform=String(req.params.platform),login=String(req.params.login);
    if(platform.toLowerCase()!=='twitch'||!/^[a-zA-Z0-9_]{1,40}$/.test(login)){res.sendStatus(404);return;}
    res.redirect(302,`/app?channel=${encodeURIComponent(login.toLowerCase())}#markets`);
@@ -256,8 +258,8 @@ export function cloudApp(documents:Database,env:NodeJS.ProcessEnv=process.env,ma
   app.get(['/operador/lol','/operador/lol/'],(_req,res)=>{res.set('Cache-Control',REVALIDATE);res.sendFile('operador/lol/index.html',{root:webRoot});});
   app.get('/overlay/:platform/:login',(_req,res)=>{res.set('Cache-Control',REVALIDATE);res.sendFile('streamer.html',{root:webRoot});});
   app.get(['/','/landing','/landing.html'],(_req,res)=>{res.set({'Referrer-Policy':'same-origin','Cache-Control':REVALIDATE});res.sendFile('landing.html',{root:webRoot});});
-  app.get('/wallet.html',(_req,res)=>res.redirect('/app#balance'));
-  app.get('/byte',(_req,res)=>res.redirect(302,'/app'));
+  app.get('/wallet.html',(_req,res)=>{res.set('Cache-Control',REVALIDATE);res.redirect('/app#balance');});
+  app.get('/byte',(_req,res)=>{res.set('Cache-Control',REVALIDATE);res.redirect(302,'/app');});
   app.get(['/app','/app.html'],(_req,res)=>{res.set('Cache-Control',REVALIDATE);res.sendFile(appHtml,{root:webRoot});});
   app.use(express.static(webRoot,{index:false,setHeaders:res=>res.set('Cache-Control',staticCacheControl(res.req.path))}));
  }

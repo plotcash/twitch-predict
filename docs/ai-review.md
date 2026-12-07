@@ -17,3 +17,7 @@ El repo es público. Por eso el job no corre en PRs desde forks y el repo pide a
 - Actualizar las CLIs: `sudo -u reviewer -i npm i -g @openai/codex` y `sudo -u reviewer -i agy update`.
 - Estado del runner: `sudo systemctl status actions.runner.plotcash-twitch-predict.oracle-agents-review`.
 - Modelos: por defecto, el de cada CLI. Para fijar otro, usá las variables del repo `CODEX_REVIEW_MODEL` y `AGY_REVIEW_MODEL`.
+
+## Credenciales en la respuesta
+
+Los sandboxes de las dos CLIs impiden escribir, pero no impiden leer `/home/reviewer`, donde están las sesiones y las credenciales del runner. Una inyección de prompt en una PR podría pedirle a un agente que cite alguna. Por eso, antes de publicar, `.github/review/check-secrets.py` busca en la respuesta cualquier token de esos archivos, o un fragmento largo de uno. Si encuentra uno, no publica la review y el job falla.

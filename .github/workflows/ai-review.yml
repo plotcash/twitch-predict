@@ -32,6 +32,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
+          # The PR head, not the merge commit: the diff and the prompt describe the head.
+          ref: ${{ github.event.pull_request.head.sha }}
           fetch-depth: 0
           persist-credentials: false
       - env:
@@ -70,6 +72,8 @@ jobs:
         run: |
           case "$REVIEWER" in codex) title=Codex ;; antigravity) title=Antigravity ;; esac
           [ -s .review/out.md ] || { echo "::error::The $REVIEWER review came back empty."; exit 1; }
+          # A prompt injection could get an agent to quote a credential from the runner's home: never publish it.
+          python3 .github/review/check-secrets.py .review/out.md
           marker="<!-- ai-review:$REVIEWER -->"
           { echo "$marker"; echo "## Review de $title"; echo; echo "_Sobre ${HEAD_SHA:0:7}. Es orientativo: no bloquea el merge._"; echo
             cat .review/out.md; } > .review/comment.md

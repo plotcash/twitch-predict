@@ -1,45 +1,62 @@
-name: AI review
-# Two independent agent reviews of every PR, with Codex and Antigravity (agy), on the self-hosted runner
-# `oracle-agents-review` (label ai-review, user `reviewer` on oracle-agents). They use that user's account
-# logins, not API keys: docs/ai-review.md. Each posts and updates its own comment.
-# Their findings are advisory, but a PR needs at least one of the two reviews on its head commit to merge: the
-# required check is the `AI review` gate, which also reports in the merge queue.
-# The agents only read: Codex runs in its read-only sandbox and agy in plan mode with its sandbox.
+name: Agent review
+# Reusable: one agent review of a PR, on the self-hosted runner `oracle-agents-review` (label ai-review, user
+# `reviewer` on oracle-agents) with that user's account logins, not API keys. Called by codex-review.yml and
+# gemini-review.yml so each has its own run and check: docs/ai-review.md.
+# On a PR the agent reviews the head and posts or updates its comment. In the merge queue it does not review again:
+# the job passes when the queued PR's head already has a published review from this agent.
 on:
-  pull_request:
-    types: [opened, synchronize, reopened, ready_for_review]
-  merge_group:
-permissions: {}
-concurrency:
-  group: ai-review-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: true
+  workflow_call:
+    inputs:
+      reviewer: {type: string, required: true, description: codex or gemini}
+      title: {type: string, required: true, description: Name shown in the comment}
 env:
   PR: ${{ github.event.pull_request.number }}
   BASE_SHA: ${{ github.event.pull_request.base.sha }}
   HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+  REVIEWER: ${{ inputs.reviewer }}
+  TITLE: ${{ inputs.title }}
 jobs:
   review:
-    name: Review (${{ matrix.reviewer }})
-    # Never run code from a fork on the self-hosted runner. Drafts are not ready for review.
-    if: >-
-      github.event_name == 'pull_request'
-      && !github.event.pull_request.draft
-      && github.event.pull_request.head.repo.full_name == github.repository
-    runs-on: ai-review
+    name: review
+    # Drafts are not ready for review; ready_for_review runs it. A fork PR runs on a hosted runner and fails below:
+    # a skipped check would count as passed, and fork code never runs on the self-hosted runner.
+    if: github.event_name == 'merge_group' || !github.event.pull_request.draft
+    runs-on: ${{ (github.event_name == 'merge_group' || github.event.pull_request.head.repo.full_name != github.repository) && 'ubuntu-24.04' || 'ai-review' }}
     timeout-minutes: 25
     permissions: {contents: read, pull-requests: write}
-    strategy:
-      fail-fast: false
-      matrix:
-        reviewer: [codex, antigravity]
     steps:
-      - uses: actions/checkout@v4
+      - name: Refuse fork PRs
+        if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository
+        run: |
+          echo "::error::Las PRs desde forks no reciben review de agentes. Un admin puede mergearla con bypass."
+          exit 1
+      - name: Check the review of the queued PR
+        if: github.event_name == 'merge_group'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          QUEUE_REF: ${{ github.event.merge_group.head_ref }}
+        run: |
+          # In the queue the PR comes from the ref: refs/heads/gh-readonly-queue/main/pr-123-<sha>.
+          [[ $QUEUE_REF =~ /pr-([0-9]+)- ]] && PR=${BASH_REMATCH[1]}
+          head=$(gh pr view "$PR" --json headRefOid --jq .headRefOid)
+          found=$(gh api "repos/$GH_REPO/issues/$PR/comments" --paginate --jq ".[]
+            | select(.user.login == \"github-actions[bot]\" and (.body | startswith(\"<!-- ai-review:$REVIEWER -->\"))
+              and (.body | contains(\"<!-- ai-review-sha:$head -->\"))) | .id")
+          if [ -z "$found" ]; then
+            echo "::error::$TITLE no publicó una review de ${head:0:7}. Volvé a correr el workflow $TITLE review de la PR."
+            exit 1
+          fi
+          echo "$TITLE revisó ${head:0:7}."
+      - if: github.event_name == 'pull_request'
+        uses: actions/checkout@v4
         with:
           # The PR head, not the merge commit: the diff and the prompt describe the head.
           ref: ${{ github.event.pull_request.head.sha }}
           fetch-depth: 0
           persist-credentials: false
       - name: Prepare the review
+        if: github.event_name == 'pull_request'
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
@@ -92,74 +109,53 @@ jobs:
           sys.exit(1 if windows & text_windows else 0)
           CHECK_EOF
       - name: Review with Codex
-        if: matrix.reviewer == 'codex'
+        if: github.event_name == 'pull_request' && inputs.reviewer == 'codex'
         env:
           MODEL: ${{ vars.CODEX_REVIEW_MODEL }}
         run: |
           export PATH="$HOME/.local/bin:$HOME/.npm-global/bin:$PATH"
           codex exec --ephemeral --sandbox read-only --skip-git-repo-check -c model_reasoning_effort=high \
             ${MODEL:+--model "$MODEL"} --output-last-message .review/out.md - < .review/prompt.md > .review/agent.log 2>&1
-      - name: Review with Antigravity
-        if: matrix.reviewer == 'antigravity'
+          # Codex prints the model it used in its header.
+          sed -n 's/^model: *//p' .review/agent.log | head -n1 > .review/model.txt
+      - name: Review with Gemini (Antigravity CLI)
+        if: github.event_name == 'pull_request' && inputs.reviewer == 'gemini'
         env:
-          MODEL: ${{ vars.AGY_REVIEW_MODEL }}
+          MODEL: ${{ vars.GEMINI_REVIEW_MODEL || 'gemini-4-neon-high' }}
         run: |
           export PATH="$HOME/.local/bin:$HOME/.npm-global/bin:$PATH"
-          # Headless agy cannot ask for the "command" permission and denies it, so it reads with its file tools.
+          echo "$MODEL" > .review/model.txt
+          # Read only: no file writes or edits (write_file covers edit_file too) and no commands, so it reads with its
+          # file tools. Plan mode is not used: it answers with an implementation plan instead of the review.
           prompt="$(cat .review/prompt.md)
           Read files with your file tools only; do not run shell commands."
           # The prompt goes attached to --print: a separate argument would be taken for the next flag.
-          agy --mode plan --sandbox --effort high --print-timeout 20m ${MODEL:+--model "$MODEL"} \
+          agy --sandbox --model "$MODEL" --print-timeout 20m \
+            --settings '{"permissions":{"deny":["write_file(*)","command(*)"]}}' \
             --print="$prompt" < /dev/null > .review/out.md 2> .review/agent.log
       - name: Show the agent log
-        if: failure()
+        if: failure() && github.event_name == 'pull_request'
         run: |
+          [ -f .review/agent.log ] || exit 0
           if python3 .review/check-secrets.py .review/agent.log; then tail -n 40 .review/agent.log
           else echo "::error::The agent log quotes a credential stored on the runner; it is not shown."; fi
       - name: Post the review
+        if: github.event_name == 'pull_request'
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          REVIEWER: ${{ matrix.reviewer }}
         run: |
-          case "$REVIEWER" in codex) title=Codex ;; antigravity) title=Antigravity ;; esac
-          [ -s .review/out.md ] || { echo "::error::The $REVIEWER review came back empty."; exit 1; }
+          model=$(cat .review/model.txt 2>/dev/null || true)
+          [ -s .review/out.md ] || { echo "::error::The $TITLE review came back empty."; exit 1; }
           python3 .review/check-secrets.py .review/out.md \
             || { echo "::error::The review quotes a credential stored on the runner; it was not published."; exit 1; }
           marker="<!-- ai-review:$REVIEWER -->"
-          # The gate below looks for this line to know which commit the review covers.
-          { echo "$marker"; echo "<!-- ai-review-sha:$HEAD_SHA -->"; echo "## Review de $title"; echo
-            echo "_Sobre ${HEAD_SHA:0:7}. Los hallazgos son orientativos: no bloquean el merge._"; echo
+          # The merge queue check looks for this line to know which commit the review covers.
+          { echo "$marker"; echo "<!-- ai-review-sha:$HEAD_SHA -->"; echo "## Review de $TITLE${model:+ ($model)}"; echo
+            echo "_Sobre ${HEAD_SHA:0:7}._"; echo
             cat .review/out.md; } > .review/comment.md
           cat .review/comment.md >> "$GITHUB_STEP_SUMMARY"
           id=$(gh api "repos/$GH_REPO/issues/$PR/comments" --paginate \
             --jq ".[] | select(.user.login == \"github-actions[bot]\" and (.body | startswith(\"$marker\"))) | .id" | head -n1)
           if [ -n "$id" ]; then gh api -X PATCH "repos/$GH_REPO/issues/comments/$id" -F body=@.review/comment.md >/dev/null
           else gh pr comment "$PR" --body-file .review/comment.md; fi
-  gate:
-    name: AI review
-    # Required check: passes when Codex, Antigravity or both published a review of the PR's current head.
-    # In the merge queue the reviews do not run again; it checks the reviews of the queued PR's head.
-    needs: review
-    if: always()
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    permissions: {pull-requests: read}
-    env:
-      GH_TOKEN: ${{ github.token }}
-      GH_REPO: ${{ github.repository }}
-      QUEUE_REF: ${{ github.event.merge_group.head_ref }}
-    steps:
-      - run: |
-          # In the queue the PR comes from the ref: refs/heads/gh-readonly-queue/main/pr-123-<sha>.
-          if [ -z "$PR" ]; then [[ $QUEUE_REF =~ /pr-([0-9]+)- ]] && PR=${BASH_REMATCH[1]}; fi
-          head=$(gh pr view "$PR" --json headRefOid --jq .headRefOid)
-          reviewers=$(gh api "repos/$GH_REPO/issues/$PR/comments" --paginate --jq ".[]
-            | select(.user.login == \"github-actions[bot]\" and (.body | startswith(\"<!-- ai-review:\"))
-              and (.body | contains(\"<!-- ai-review-sha:$head -->\")))
-            | .body | capture(\"^<!-- ai-review:(?<r>[a-z]+) -->\").r")
-          if [ -z "$reviewers" ]; then
-            echo "::error::Ni Codex ni Antigravity publicaron una review de ${head:0:7}. Hace falta al menos una para mergear: volvé a correr el workflow AI review de la PR."
-            exit 1
-          fi
-          echo "Reviews de ${head:0:7}: ${reviewers//$'\n'/, }" | tee -a "$GITHUB_STEP_SUMMARY"

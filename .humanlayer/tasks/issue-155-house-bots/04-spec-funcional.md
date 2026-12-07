@@ -108,7 +108,7 @@ entonces:
 - si el prepare devuelve el intent en `submitted` o `confirmed`, la apuesta termina como `already_placed`, sin firmar ni hacer broadcast;
 - si lo devuelve en `prepared`, primero llama `/reconcile`; si así queda `submitted` o `confirmed`, es `already_placed`, y si sigue `prepared` firma y sigue con CA-9. Si el reconcile falla por un error transitorio (409 sin `code`, 5xx o red; por ejemplo, la recuperación de Crossmint del servidor no conoce la wallet del bot), firma igual: la cuenta de la apuesta con nonce 0 es única on-chain y el preflight rechaza una segunda. Cualquier otro rechazo del reconcile termina según CA-14;
 - si lo devuelve (o el reconcile lo deja) en `failed`, termina como `intent_failed` y no se reintenta mientras el mercado siga en el feed;
-- si sigue `prepared` pero la cuenta de la apuesta con nonce 0 (`bet` de ese mercado y esa wallet) ya existe on-chain, la apuesta ya está hecha aunque nadie guardó su firma (por ejemplo, el `/submit` después del broadcast falló, o fallaron la confirmación y el submit tardío). El bot no firma: busca la firma más vieja sin error de esa cuenta, la manda a `/submit` para registrarla en Plot y termina como `already_placed`, con la firma y el resultado del submit en `detail`. Es definitivo para ese bot y mercado aunque el submit falle. Lo mismo vale si el broadcast responde `preflight_rejected` y la cuenta ya existe.
+- si sigue `prepared` pero la cuenta de la apuesta con nonce 0 (`bet` de ese mercado y esa wallet) ya existe on-chain, la apuesta ya está hecha aunque nadie guardó su firma (por ejemplo, el `/submit` después del broadcast falló, o fallaron la confirmación y el submit tardío). El bot mira esa cuenta antes de los saldos, porque la apuesta pudo llevarse su último USDC o SOL: si existe, no chequea saldos (CA-15) ni mira el vencimiento del intent. El bot no firma: busca la firma más vieja sin error de esa cuenta, la manda a `/submit` para registrarla en Plot y termina como `already_placed`, con la firma y el resultado del submit en `detail`. Es definitivo para ese bot y mercado si el submit responde o lo rechaza con un 4xx; si el submit falla de forma transitoria (5xx, red o 409 sin `code`) termina como `api_unavailable`, y si no encuentra la firma, como `rpc_unavailable`, y se reintenta en el próximo tick (el reintento es idempotente porque la cuenta sigue ahí). Lo mismo vale si el broadcast responde `preflight_rejected` y la cuenta ya existe.
 
 En ningún caso hay más de un intent por bot y mercado.
 
@@ -125,7 +125,7 @@ entonces la apuesta termina con un motivo de esta lista: `closing`, `insufficien
 Cuando un mercado sale del feed, se olvida su memoria de logs e intentos.
 
 **CA-15 · Bot sin fondos.**
-Dado un bot con USDC menor que el monto, o SOL menor que `HOUSE_BOTS_MIN_SOL_LAMPORTS` (0,01 SOL por defecto),
+Dado un bot con USDC menor que el monto, o SOL menor que `HOUSE_BOTS_MIN_SOL_LAMPORTS` (0,01 SOL por defecto), y sin la cuenta de su apuesta con nonce 0 en ese mercado (si existe, sigue CA-13 sin mirar saldos),
 cuando le toca apostar,
 entonces no llama al prepare, loguea una vez `insufficient_usdc` o `insufficient_sol` con el saldo y el mínimo, el otro bot apuesta igual y el proceso sigue corriendo. Cuando se fondea, apuesta en el próximo tick en los mercados que sigan elegibles.
 

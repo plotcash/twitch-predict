@@ -1,4 +1,4 @@
-// One house bot bet (#155): balances, prepare, reconcile, on-chain check, check, sign, broadcast, confirm and submit. Never throws.
+// One house bot bet (#155): on-chain check, balances, prepare, reconcile, check, sign, broadcast, confirm and submit. Never throws.
 import {PublicKey,Transaction,TransactionExpiredBlockheightExceededError,TransactionInstruction,type Connection} from '@solana/web3.js';
 import {BYTE_USDC_MINT,betAddress,decodePlaceBetToken} from '../markets/byte/program.js';
 import type {ManagedInstruction} from '../plot/managed-wallet.js';
@@ -52,14 +52,16 @@ function expectedInstruction(ix:ManagedInstruction,bet:PlannedBet,wallet:string)
 
 /**
  * The bet account with nonce 0 exists: this bot already bet here, maybe with a signature it lost. The oldest successful
- * signature of the account created it; the submit records it in Plot. Final even if the submit fails.
+ * signature of the account created it; the submit records it in Plot. Final once the submit answers or refuses for good;
+ * a transient submit failure or a missing signature is retried (the account stays, so the retry is idempotent).
  */
 async function recordLanded(session:PlotSession,rpc:BotRpc,intentId:string,account:PublicKey):Promise<BetOutcome>{
   const history=await rpc.getSignaturesForAddress(account,{limit:SIGNATURE_PAGE},'confirmed');
   const signature=history.filter(entry=>!entry.err).at(-1)?.signature;
-  if(!signature)return {kind:'already_placed',status:'on_chain',detail:'no signature found'};
+  if(!signature)return failed('rpc_unavailable','no signature found');
   const submitted=await session.submit(intentId,signature);
   if(submitted.ok)return {kind:'already_placed',status:submitted.value.status,signature,detail:`submit ${submitted.value.status}`};
+  if(transient(submitted.error))return failed('api_unavailable',submitted.error.message);
   return {kind:'already_placed',status:'on_chain',signature,detail:short(`submit failed: ${submitted.error.message}`)};
 }
 
@@ -76,10 +78,16 @@ export async function placeBet(session:PlotSession,rpc:BotRpc,bet:PlannedBet,set
   try{
     if(bet.closesAt-now()<=settings.closeMarginMs)return failed('closing');
     const wallet=session.wallet,owner=new PublicKey(wallet);
-    const usdc=await usdcUnits(rpc,owner);
-    if(usdc<bet.amount)return failed('insufficient_usdc',`have=${usdc} need=${bet.amount}`);
-    const sol=await rpc.getBalance(owner);
-    if(sol<settings.minSolLamports)return failed('insufficient_sol',`have=${sol} need=${settings.minSolLamports}`);
+    // Neither the server nor this process may know the signature of a bet that landed (lost after the broadcast), and
+    // the bet may have spent the last USDC or SOL of the bot: read the chain before the balances.
+    const betAccount=new PublicKey(betAddress(bet.marketAccount,wallet,0n));
+    const landed=Boolean(await rpc.getAccountInfo(betAccount,'confirmed'));
+    if(!landed){
+      const usdc=await usdcUnits(rpc,owner);
+      if(usdc<bet.amount)return failed('insufficient_usdc',`have=${usdc} need=${bet.amount}`);
+      const sol=await rpc.getBalance(owner);
+      if(sol<settings.minSolLamports)return failed('insufficient_sol',`have=${sol} need=${settings.minSolLamports}`);
+    }
 
     stage='api';
     const prepared=await session.prepare(bet.idempotencyKey,{wallet,operation:'place_prediction',parameters:{marketIdentity:bet.marketIdentity,option:bet.option,amount:String(bet.amount),sequence:'0'}});
@@ -96,11 +104,7 @@ export async function placeBet(session:PlotSession,rpc:BotRpc,bet:PlannedBet,set
     if(DONE.has(status))return {kind:'already_placed',status};
     if(status==='failed')return failed('intent_failed');
     if(status!=='prepared')return failed('rejected',`intent status ${status}`);
-    // Neither the server nor this process may know the signature of a bet that landed (lost after the broadcast).
-    stage='rpc';
-    const betAccount=new PublicKey(betAddress(bet.marketAccount,wallet,0n));
-    if(await rpc.getAccountInfo(betAccount,'confirmed'))return await recordLanded(session,rpc,intent.id,betAccount);
-    stage='api';
+    if(landed){stage='rpc';return await recordLanded(session,rpc,intent.id,betAccount);}
     if(!(Date.parse(intent.expiresAt)>now()))return failed('expired');
     const ix=expectedInstruction(intent.instruction,bet,wallet);
     if(!ix)return failed('unexpected_instruction');

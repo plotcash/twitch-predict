@@ -166,15 +166,33 @@ test('records a bet that landed when its signature was lost, without signing aga
     assert.deepEqual([intent.status,intent.signature],['submitted',signature],name);
   }
 
-  // Already on-chain is final for this bot and market even if the submit fails.
+  // A bet that took the last USDC and SOL of the bot, on an intent that already expired: still recorded, balances unread.
+  const spent=setup(),spentSignature=bs58.encode(randomBytes(64));
+  spent.api.state.reply('prepare',spent.prepared(undefined,'prepared',new Date(Date.now()-1).toISOString()));
+  spent.api.state.reply('reconcile',{status:200,body:{id:'intent-x',status:'prepared',signature:null,expiresAt:new Date(Date.now()-1).toISOString()}});
+  spent.api.state.intents.push({id:'intent-x',wallet:spent.wallet,key:spent.bet.idempotencyKey,hash:'',instruction:spent.prepared().body.instruction,expiresAt:new Date(Date.now()-1).toISOString(),status:'prepared',signature:null});
+  spent.bot.state.usdc.set(spent.wallet,0n);
+  spent.bot.state.sol.set(spent.wallet,0);
+  spent.bot.land(betAddress(spent.bet.marketAccount,spent.wallet,0n),spentSignature);
+  assert.deepEqual(await spent.place(),{kind:'already_placed',status:'submitted',signature:spentSignature,detail:'submit submitted'});
+  assert.equal(spent.bot.count('getParsedTokenAccountsByOwner')+spent.bot.count('getBalance'),0);
+  assert.equal(spent.api.count('broadcast'),0);
+
+  // A submit that fails transiently is retried on the next tick; only a definitive refusal (or a submit OK) ends the pair.
   const refused=setup();
   refused.bot.land(betAddress(refused.bet.marketAccount,refused.wallet,0n),'sig-1');
-  refused.api.state.reply('submit',{status:500,body:{}});
-  assert.deepEqual(await refused.place(),{kind:'already_placed',status:'on_chain',signature:'sig-1',detail:'submit failed: HTTP 500'});
+  refused.api.state.reply('submit',{status:500,body:{}},'down',generic,{status:422,body:{error:'Signature does not match'}});
+  assert.deepEqual(await refused.place(),{kind:'failed',reason:'api_unavailable',detail:'HTTP 500'});
+  assert.deepEqual(await refused.place(),{kind:'failed',reason:'api_unavailable',detail:'fetch failed'});
+  assert.deepEqual(await refused.place(),{kind:'failed',reason:'api_unavailable',detail:'Operation pending verification or unavailable'});
+  assert.deepEqual(await refused.place(),{kind:'already_placed',status:'on_chain',signature:'sig-1',detail:'submit failed: Signature does not match'});
+  assert.deepEqual(await refused.place(),{kind:'already_placed',status:'submitted',signature:'sig-1',detail:'submit submitted'});
   assert.equal(refused.api.count('broadcast'),0);
   const unseen=setup();
   unseen.bot.state.accounts.add(betAddress(unseen.bet.marketAccount,unseen.wallet,0n));
-  assert.deepEqual(await unseen.place(),{kind:'already_placed',status:'on_chain',detail:'no signature found'});
+  const lost=await unseen.place();
+  assert.deepEqual(lost,{kind:'failed',reason:'rpc_unavailable',detail:'no signature found'});
+  assert.ok(lost.kind==='failed'&&!TERMINAL_FAILURES.has(lost.reason));
   assert.equal(unseen.api.count('submit'),0);
   assert.equal(unseen.api.count('broadcast'),0);
 });

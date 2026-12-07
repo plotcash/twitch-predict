@@ -2,14 +2,16 @@ name: AI review
 # Two independent agent reviews of every PR, with Codex and Antigravity (agy), on the self-hosted runner
 # `oracle-agents-review` (label ai-review, user `reviewer` on oracle-agents). They use that user's account
 # logins, not API keys: docs/ai-review.md. Each posts and updates its own comment.
-# Advisory: neither is a required check and neither runs in the merge queue.
+# Their findings are advisory, but a PR needs at least one of the two reviews on its head commit to merge: the
+# required check is the `AI review` gate, which also reports in the merge queue.
 # The agents only read: Codex runs in its read-only sandbox and agy in plan mode with its sandbox.
 on:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
+  merge_group:
 permissions: {}
 concurrency:
-  group: ai-review-${{ github.event.pull_request.number }}
+  group: ai-review-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 env:
   PR: ${{ github.event.pull_request.number }}
@@ -20,7 +22,8 @@ jobs:
     name: Review (${{ matrix.reviewer }})
     # Never run code from a fork on the self-hosted runner. Drafts are not ready for review.
     if: >-
-      !github.event.pull_request.draft
+      github.event_name == 'pull_request'
+      && !github.event.pull_request.draft
       && github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ai-review
     timeout-minutes: 25
@@ -124,10 +127,39 @@ jobs:
           python3 .review/check-secrets.py .review/out.md \
             || { echo "::error::The review quotes a credential stored on the runner; it was not published."; exit 1; }
           marker="<!-- ai-review:$REVIEWER -->"
-          { echo "$marker"; echo "## Review de $title"; echo; echo "_Sobre ${HEAD_SHA:0:7}. Es orientativo: no bloquea el merge._"; echo
+          # The gate below looks for this line to know which commit the review covers.
+          { echo "$marker"; echo "<!-- ai-review-sha:$HEAD_SHA -->"; echo "## Review de $title"; echo
+            echo "_Sobre ${HEAD_SHA:0:7}. Los hallazgos son orientativos: no bloquean el merge._"; echo
             cat .review/out.md; } > .review/comment.md
           cat .review/comment.md >> "$GITHUB_STEP_SUMMARY"
           id=$(gh api "repos/$GH_REPO/issues/$PR/comments" --paginate \
             --jq ".[] | select(.user.login == \"github-actions[bot]\" and (.body | startswith(\"$marker\"))) | .id" | head -n1)
           if [ -n "$id" ]; then gh api -X PATCH "repos/$GH_REPO/issues/comments/$id" -F body=@.review/comment.md >/dev/null
           else gh pr comment "$PR" --body-file .review/comment.md; fi
+  gate:
+    name: AI review
+    # Required check: passes when Codex, Antigravity or both published a review of the PR's current head.
+    # In the merge queue the reviews do not run again; it checks the reviews of the queued PR's head.
+    needs: review
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions: {pull-requests: read}
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      QUEUE_REF: ${{ github.event.merge_group.head_ref }}
+    steps:
+      - run: |
+          # In the queue the PR comes from the ref: refs/heads/gh-readonly-queue/main/pr-123-<sha>.
+          if [ -z "$PR" ]; then [[ $QUEUE_REF =~ /pr-([0-9]+)- ]] && PR=${BASH_REMATCH[1]}; fi
+          head=$(gh pr view "$PR" --json headRefOid --jq .headRefOid)
+          reviewers=$(gh api "repos/$GH_REPO/issues/$PR/comments" --paginate --jq ".[]
+            | select(.user.login == \"github-actions[bot]\" and (.body | startswith(\"<!-- ai-review:\"))
+              and (.body | contains(\"<!-- ai-review-sha:$head -->\")))
+            | .body | capture(\"^<!-- ai-review:(?<r>[a-z]+) -->\").r")
+          if [ -z "$reviewers" ]; then
+            echo "::error::Ni Codex ni Antigravity publicaron una review de ${head:0:7}. Hace falta al menos una para mergear: volvé a correr el workflow AI review de la PR."
+            exit 1
+          fi
+          echo "Reviews de ${head:0:7}: ${reviewers//$'\n'/, }" | tee -a "$GITHUB_STEP_SUMMARY"

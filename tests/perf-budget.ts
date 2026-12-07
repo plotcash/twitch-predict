@@ -8,8 +8,8 @@ export const perfBudget={
   load:{
     landingAnon:{requests:10,bytes:{script:kb(259),stylesheet:kb(81),font:kb(217),image:kb(294)}},
     landingSession:{requests:10,bytes:{script:kb(259),stylesheet:kb(81),font:kb(217),image:kb(294)}},
-    appAnon:{requests:28,bytes:{script:kb(308),stylesheet:kb(145),font:kb(217),image:kb(61)}},
-    appSession:{requests:48,bytes:{script:kb(681),stylesheet:kb(145),font:kb(217),image:kb(18)}},
+    appAnon:{requests:24,bytes:{script:kb(308),stylesheet:kb(145),font:kb(217),image:kb(61)}},
+    appSession:{requests:41,bytes:{script:kb(681),stylesheet:kb(145),font:kb(217),image:kb(18)}},
   } satisfies Record<Scenario,LoadBudget>,
   /** Requests a /api/** de /app con sesión en [0, 30 s) de reloj virtual (carga + polling). */
   appSessionApiFirst30s:15,

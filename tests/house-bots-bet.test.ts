@@ -61,6 +61,7 @@ test('refuses to sign an instruction that is not the requested bet',async()=>{
       'other program':{...good,programId:Keypair.generate().publicKey.toBase58()},
       'other option':build({option:0}),
       'other amount':build({amount:200_000n}),
+      'other nonce':build({nonce:1n}),
       'other discriminator':{...good,data:Buffer.concat([Buffer.from('0000000000000000','hex'),data.subarray(8)]).toString('base64')},
       'short data':{...good,data:data.subarray(0,25).toString('base64')},
       'extra signer':{...good,accounts:good.accounts.map((account,i)=>i===0?{...account,isSigner:true}:account)},
@@ -200,13 +201,23 @@ test('maps API and RPC failures to their reason',async()=>{
     const outcome=await h.place();
     assert.equal(outcome.kind==='failed'?outcome.reason:outcome.kind,reason,name);
   }
-  const rpc:[FakeRpcMethod,string][]=[['getParsedTokenAccountsByOwner','rpc_unavailable'],['getBalance','rpc_unavailable'],['getLatestBlockhash','rpc_unavailable'],['confirmTransaction','rpc_unavailable']];
+  const rpc:[FakeRpcMethod,string][]=[['getParsedTokenAccountsByOwner','rpc_unavailable'],['getBalance','rpc_unavailable'],['getLatestBlockhash','rpc_unavailable']];
   for(const [method,reason] of rpc){
     const h=setup();
     h.bot.state.failing.add(method);
     const outcome=await h.place();
     assert.equal(outcome.kind==='failed'?outcome.reason:outcome.kind,reason,method);
   }
+  // A confirmation the bot could not read still goes to the server, which checks the chain itself.
+  const unread=setup();
+  unread.bot.state.failing.add('confirmTransaction');
+  assert.equal((await unread.place()).kind,'placed');
+  assert.equal(unread.api.count('submit'),1);
+  const unknown=setup();
+  unknown.bot.state.failing.add('confirmTransaction');
+  unknown.api.state.reply('submit',http(409,generic));
+  assert.deepEqual(await unknown.place(),{kind:'failed',reason:'rpc_unavailable',detail:'fetch failed'});
+
   const expired=setup();
   expired.bot.state.confirmations.push(new TransactionExpiredBlockheightExceededError('sig'));
   assert.equal(((await expired.place()) as Extract<BetOutcome,{kind:'failed'}>).reason,'expired');

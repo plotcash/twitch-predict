@@ -36,12 +36,12 @@ function apiFailure(route:Route,error:ApiFailure):BetOutcome{
   return failed('rejected',message);
 }
 
-/** The prepared instruction, only if it is exactly the requested PlaceBetToken on the feed's market, signed by the bot alone. */
+/** The prepared instruction, only if it is exactly the requested first (nonce 0) PlaceBetToken on the feed's market, signed by the bot alone. */
 function expectedInstruction(ix:ManagedInstruction,bet:PlannedBet,wallet:string):TransactionInstruction|null{
   try{
     if(ix.programId!==BYTE_PROGRAM||ix.accounts[0]?.pubkey!==bet.marketAccount)return null;
     const data=Buffer.from(ix.data,'base64');
-    if(data.length!==33||!data.subarray(0,8).equals(PLACE_BET_TOKEN)||data[8]!==bet.option||data.readBigUInt64LE(9)!==bet.amount)return null;
+    if(data.length!==33||!data.subarray(0,8).equals(PLACE_BET_TOKEN)||data[8]!==bet.option||data.readBigUInt64LE(9)!==bet.amount||data.readBigUInt64LE(17)!==0n)return null;
     const signers=new Set(ix.accounts.filter(account=>account.isSigner).map(account=>account.pubkey));
     if(signers.size!==1||!signers.has(wallet))return null;
     return new TransactionInstruction({programId:new PublicKey(ix.programId),keys:ix.accounts.map(account=>({pubkey:new PublicKey(account.pubkey),isSigner:account.isSigner,isWritable:account.isWritable})),data});
@@ -97,7 +97,14 @@ export async function placeBet(session:PlotSession,rpc:BotRpc,bet:PlannedBet,set
     stage='rpc';
     let landedError:unknown;
     try{landedError=(await rpc.confirmTransaction({signature,blockhash,lastValidBlockHeight},'confirmed')).value.err;}
-    catch(error){return error instanceof TransactionExpiredBlockheightExceededError?failed('expired'):failed('rpc_unavailable',error instanceof Error?error.message:undefined);}
+    catch(error){
+      if(error instanceof TransactionExpiredBlockheightExceededError)return failed('expired');
+      // The bet may have landed anyway. The server reads the chain itself, so a submit it accepts records it.
+      stage='api';
+      const late=await session.submit(intent.id,signature);
+      if(late.ok&&late.value.status!=='failed')return {kind:'placed',signature:late.value.signature,status:late.value.status};
+      return failed('rpc_unavailable',error instanceof Error?error.message:undefined);
+    }
 
     stage='api';
     const done=await session.submit(intent.id,signature);

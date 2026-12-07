@@ -44,7 +44,8 @@ test('the feed is served from the stored view: 2 h window, no network in the req
   const providers=new MarketProviders(provider);
   const refresh=marketViewRefresher(database,providers);
   await refresh();
-  expect(calls.marketViews).toBe(1);
+  // One batch per commitment: the live markets in confirmed, the settled ones in finalized.
+  expect(calls.marketViews).toBe(2);
 
   const server=createServer();
   await new Promise<void>(resolve=>server.listen(0,'127.0.0.1',resolve));

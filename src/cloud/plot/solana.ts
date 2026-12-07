@@ -55,7 +55,7 @@ export type MarketBinding={identity:string; optionHashes:Record<string,string>};
 class MarketNotInitializedError extends Error {}
 export type PlotPositionAccount={pubkey:PublicKey;account:AccountInfo<Buffer>};
 /** No network or key is selected here. The integrator supplies a verified RPC and authority-specific sender. */
-export interface PlotSolanaTransport { account(address:PublicKey):Promise<AccountInfo<Buffer>|null>; accounts?(addresses:PublicKey[]):Promise<(AccountInfo<Buffer>|null)[]>; send(instruction:TransactionInstruction,authority:'payment'|'resolver'):Promise<string>; landed?(signature:string):Promise<boolean>; sendMany?(instructions:TransactionInstruction[],authority:'payment'|'resolver'):Promise<string>; /** Unclaimed position accounts of a market. */unclaimed?(program:PublicKey,market:PublicKey):Promise<AccountInfo<Buffer>[]>;
+export interface PlotSolanaTransport { account(address:PublicKey):Promise<AccountInfo<Buffer>|null>; /** Finalized unless `commitment` says otherwise; only the feed's market views ask for confirmed. */accounts?(addresses:PublicKey[],commitment?:'confirmed'|'finalized'):Promise<(AccountInfo<Buffer>|null)[]>; send(instruction:TransactionInstruction,authority:'payment'|'resolver'):Promise<string>; landed?(signature:string):Promise<boolean>; sendMany?(instructions:TransactionInstruction[],authority:'payment'|'resolver'):Promise<string>; /** Unclaimed position accounts of a market. */unclaimed?(program:PublicKey,market:PublicKey):Promise<AccountInfo<Buffer>[]>;
  /** Every Position of an owner. Claimed and lost positions are never closed, so they are listed too. */
  positions?(program:PublicKey,owner:PublicKey):Promise<PlotPositionAccount[]> }
 /** Markets of this namespace and provider by on-chain identity (hex), in display order. */
@@ -97,7 +97,8 @@ export class SolanaPlotAdapter implements PlotChain,ReconciledPlotMarketChain {
   const state=data[446],winner=data[447];if(state>3||state===2&&winner>=count)throw new Error('Invalid market state');
   return {binding,data,count,state,winner};
  }
- private many(addresses:PublicKey[]){return this.transport.accounts?this.transport.accounts(addresses):Promise.all(addresses.map(address=>this.transport.account(address)));}
+ /** Without a batching transport (fixtures only), every account is read one by one in finalized, whatever `commitment` asks. */
+ private many(addresses:PublicKey[],commitment:'confirmed'|'finalized'='finalized'){return this.transport.accounts?this.transport.accounts(addresses,commitment):Promise.all(addresses.map(address=>this.transport.account(address)));}
  async exists(broadcaster:string,prediction:string){
   // Observation only: a command re-checks the config itself before it is sent.
   await this.assertConfigForRead();const binding=await this.config.binding(broadcaster,prediction);
@@ -123,8 +124,11 @@ export class SolanaPlotAdapter implements PlotChain,ReconciledPlotMarketChain {
   return {phase,pool:m.data.readBigUInt64LE(362),sides,...(phase==='resolved'?{winner}: {})};
  }
  async marketView(broadcaster:string,prediction:string){return this.viewOf(await this.market(broadcaster,prediction,true));}
- /** Every market in one batched account read. A config that does not match invalidates them all; a failed read keeps them unavailable. */
- async marketViews(refs:MarketReference[]):Promise<MarketViewRead[]>{
+ /**
+  * Every market in one batched account read. A config that does not match invalidates them all; a failed read keeps them unavailable.
+  * `commitment` applies to the market accounts only: the config is always checked in finalized.
+  */
+ async marketViews(refs:MarketReference[],commitment:'confirmed'|'finalized'='finalized'):Promise<MarketViewRead[]>{
   if(!refs.length)return [];
   const all=(status:'invalid'|'unavailable')=>refs.map(()=>({status}));
   try{await this.assertConfigForRead();}catch(error){return all(error instanceof Error&&/^(Plot config mismatch|Invalid Config account)$/.test(error.message)?'invalid':'unavailable');}
@@ -135,7 +139,7 @@ export class SolanaPlotAdapter implements PlotChain,ReconciledPlotMarketChain {
    catch{return 'unavailable' as const;}
   }));
   let accounts:(AccountInfo<Buffer>|null)[];
-  try{accounts=await this.many(refs.map(ref=>a.market(twitchMarketHash(ref.broadcaster,ref.prediction))));}catch{return all('unavailable');}
+  try{accounts=await this.many(refs.map(ref=>a.market(twitchMarketHash(ref.broadcaster,ref.prediction))),commitment);}catch{return all('unavailable');}
   return bindings.map((binding,index):MarketViewRead=>{
    if(typeof binding==='string')return {status:binding};
    if(!accounts[index])return {status:'absent'};
@@ -282,7 +286,7 @@ export function finalizedRpcTransport(connection:Connection,send:PlotSolanaTrans
  return {
   account:address=>connection.getAccountInfo(address,'finalized'),
   // getMultipleAccounts accepts up to 100 keys per call.
-  accounts:async addresses=>{const out:(AccountInfo<Buffer>|null)[]=[];for(let i=0;i<addresses.length;i+=100)out.push(...await connection.getMultipleAccountsInfo(addresses.slice(i,i+100),'finalized'));return out;},
+  accounts:async(addresses,commitment)=>{const out:(AccountInfo<Buffer>|null)[]=[];for(let i=0;i<addresses.length;i+=100)out.push(...await connection.getMultipleAccountsInfo(addresses.slice(i,i+100),commitment??'finalized'));return out;},
   send,
   // Anchor layout: discriminator at 0, market at 9, claimed at 90.
   // Anchor layout: owner at 41. Claimed and lost positions stay open, so this lists every position of the owner.

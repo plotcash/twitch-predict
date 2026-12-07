@@ -46,3 +46,21 @@ test('an existing hashed name is immutable',async({request})=>{
   expect(cache(response.headers()),name).toBe(IMMUTABLE);
  }
 });
+
+test('the redirects of the static pages revalidate too',async({request})=>{
+ for(const [path,location] of [['/onboarding','/app'],['/s/twitch/fixture_streamer','/app?channel=fixture_streamer#markets']] as const){
+  const response=await request.get(path,{maxRedirects:0});
+  expect(response.status(),path).toBe(302);
+  expect(response.headers().location,path).toBe(location);
+  expect(cache(response.headers()),path).toBe(REVALIDATE);
+ }
+});
+
+test('live and downloads keep no-store',async({request})=>{
+ const live=await request.get('/live');
+ expect(live.status()).toBe(200);
+ expect(cache(live.headers())).toBe('no-store');
+ const download=await request.get('/downloads/missing.zip');
+ expect(download.status()).toBe(404);
+ expect(cache(download.headers())).toBe('no-store');
+});

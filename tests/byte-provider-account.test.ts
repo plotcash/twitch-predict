@@ -400,3 +400,57 @@ test('Byte account without a market list reads only the markets open when its be
   h.later();
   assert.deepEqual(found,await h.provider.account(wallet,all),'the same account as with the full history');
 }));
+
+test('Byte account reconciles at most the 3 newest submitted bets and waits at most 1.5 s',sqlOptions,()=>withDatabase(async database=>{
+  let gate:Promise<void>|null=null,open=()=>{};
+  const h=await harness(database,{},{wrapConnection:inner=>({...inner,getTransaction:async(...args:Parameters<typeof inner.getTransaction>)=>{if(gate)await gate;return inner.getTransaction(...args);}})});
+  const m=await h.market('pending');
+  const bettor=Keypair.generate(),wallet=bettor.publicKey.toBase58(),ids:string[]=[];
+  // Five bets whose transactions finalized; nobody reconciled them. ids[0] is the oldest.
+  for(let i=0;i<5;i++){
+    const id=await h.bet(bettor,m.chain.market,0,100_000n,BigInt(i),'submitted',true);
+    await database.pool.query("UPDATE plot_managed_intents SET created_at=now()-($2*interval '1 minute') WHERE id=$1",[id,5-i]);
+    ids.push(id);
+  }
+  const statuses=async()=>(await database.pool.query<{id:string;status:string}>('SELECT id,status FROM plot_managed_intents WHERE id=ANY($1::uuid[])',[ids])).rows.reduce((all,row)=>({...all,[row.id]:row.status}),{} as Record<string,string>);
+  h.later();
+  const first=await h.provider.account(wallet);
+  assert.equal(first.readStatus,'confirming','the two older bets are still submitted');
+  assert.equal(first.positions[0].stake,'500000','submitted bets still count');
+  assert.deepEqual(await statuses(),{[ids[0]]:'submitted',[ids[1]]:'submitted',[ids[2]]:'confirmed',[ids[3]]:'confirmed',[ids[4]]:'confirmed'});
+
+  // An RPC that does not answer in time: the read answers without it, and a late answer does not change that response.
+  gate=new Promise<void>(resolve=>{open=resolve;});
+  h.later();
+  const started=Date.now(),slow=await h.provider.account(wallet),elapsed=Date.now()-started;
+  assert.ok(elapsed<2_000,`the account read took ${elapsed} ms`);
+  assert.equal(slow.readStatus,'confirming');
+  const answered=JSON.stringify(slow);
+  open();
+  for(let i=0;i<50&&Object.values(await statuses()).some(status=>status!=='confirmed');i++)await new Promise(resolve=>setTimeout(resolve,20));
+  assert.deepEqual(Object.values(await statuses()),['confirmed','confirmed','confirmed','confirmed','confirmed'],'the late reconciliations still confirm the bets');
+  assert.equal(JSON.stringify(slow),answered);
+}));
+
+test('reconcileSubmitted confirms bets nobody reconciled, keeps unfinalized ones and stops when the lease is lost',sqlOptions,()=>withDatabase(async database=>{
+  const h=await harness(database);
+  const m=await h.market('abandoned');
+  const bettor=Keypair.generate(),ids:string[]=[];
+  // Newest first: three finalized, two that never finalized, then two older finalized ones.
+  // In the future so that intents other test files leave in the shared table are older than these.
+  const finalized=[true,true,true,false,false,true,true];
+  for(const [i,landed] of finalized.entries()){
+    const id=landed?await h.bet(bettor,m.chain.market,0,100_000n,BigInt(i),'submitted',true)
+      :await h.intent(bettor.publicKey.toBase58(),buildPlaceBetToken({market:m.chain.market,bettor:bettor.publicKey.toBase58(),option:0,amount:100_000n,nonce:BigInt(i),minWeight:0n}),'submitted',`never-finalized-${randomUUID()}`);
+    await database.pool.query("UPDATE plot_managed_intents SET created_at=now()+interval '1 hour'-($2*interval '1 minute') WHERE id=$1",[id,i]);
+    ids.push(id);
+  }
+  const statuses=async()=>{const {rows}=await database.pool.query<{id:string;status:string}>('SELECT id,status FROM plot_managed_intents WHERE id=ANY($1::uuid[])',[ids]);return ids.map(id=>rows.find(row=>row.id===id)!.status);};
+  // The lease is lost after the first batch of five.
+  let checks=0;
+  await h.provider.reconcileSubmitted!(async()=>checks++===0);
+  assert.equal(checks,2);
+  assert.deepEqual(await statuses(),['confirmed','confirmed','confirmed','submitted','submitted','submitted','submitted']);
+  await h.provider.reconcileSubmitted!(async()=>true);
+  assert.deepEqual(await statuses(),['confirmed','confirmed','confirmed','submitted','submitted','confirmed','confirmed'],'what never finalized is retried next cycle');
+}));

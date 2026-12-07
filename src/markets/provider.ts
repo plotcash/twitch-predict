@@ -41,6 +41,8 @@ export interface MarketProvider {
  packages():PurchaseCatalog & Record<string,unknown>;
  /** The wallet's balance and positions. Without `only`, the provider finds the wallet's own markets; with it, it reads exactly those. */
  account(wallet:string,only?:MarketReference[]):Promise<PlotAccount>;
+ /** Confirms submitted bets nobody reconciled. The worker calls it every 5 s under a lease. Absent: nothing to reconcile. */
+ reconcileSubmitted?(canRun:()=>Promise<boolean>):Promise<void>;
  marketView(broadcaster:string,prediction:string):Promise<MarketView>;
  /** One batched read, same order as `markets`. Never rejects because of one market. A provider that reads market by
   * market answers within `timeoutMs`: what it could not read by then is 'unavailable'. */

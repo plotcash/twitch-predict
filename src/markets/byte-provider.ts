@@ -31,6 +31,10 @@ const notFound=()=>new ProviderError('Not supported by this provider',404);
 const FAILED_READ_MS=30_000;
 /** How long a batched market read waits for Byte when the caller sets no limit; below the refresher's 5 s. */
 const BYTE_VIEWS_MS=3_000;
+/** Submitted bets an account read reconciles, newest first; the worker confirms the rest. */
+const RECONCILE_PER_READ=3;
+/** Time an account read waits for those reconciliations; below the 5 s poll and BYTE_VIEWS_MS. */
+const RECONCILE_READ_MS=1_500;
 /** Clock difference tolerated between the sponsor database (bets) and the app database (markets). */
 const CLOCK_SKEW_MS=60_000;
 /** A blockhash lasts 150 blocks (about a minute) and the wallet got it before the intent expired; this leaves room for slow slots. */
@@ -67,10 +71,19 @@ export function createByteUsdcProvider(d:{database:Database;key:string;runtime:B
     const {rows}=await sponsorPool.query<{id:string;user_id:string;status:string;signature:string|null;program_id:string;instruction:string;accounts:StoredAccount[];created_at:Date}>(
       "SELECT id,user_id,status,signature,program_id,instruction,accounts,created_at FROM plot_managed_intents WHERE wallet=$1 AND program_id=$2 AND operation='place_prediction' AND status IN ('submitted','confirmed')",
       [wallet,BYTE_PROGRAM]);
-    // The client that submitted a bet may never come back to reconcile it (another device, storage cleared).
-    await Promise.all(rows.map(async row=>{
-      if(row.status==='submitted'&&row.signature)row.status=(await managed.reconcile(row.user_id,row.id).catch(()=>row)).status;
-    }));
+    // The client that submitted a bet may never come back to reconcile it (another device, storage cleared). The read
+    // reconciles only the newest few and waits a bounded time; a late one still confirms the bet, for the next read.
+    const pending=rows.filter(row=>row.status==='submitted'&&row.signature).sort((a,b)=>new Date(b.created_at).getTime()-new Date(a.created_at).getTime()).slice(0,RECONCILE_PER_READ);
+    if(pending.length){
+      const settled=new Map<string,string>();let timer:ReturnType<typeof setTimeout>|undefined;
+      await Promise.race([
+        Promise.all(pending.map(async row=>{settled.set(row.id,(await managed.reconcile(row.user_id,row.id).catch(()=>row)).status);})),
+        new Promise<void>(resolve=>{timer=setTimeout(resolve,RECONCILE_READ_MS);}),
+      ]);
+      clearTimeout(timer);
+      const arrived=new Map(settled);
+      for(const row of rows)row.status=arrived.get(row.id)??row.status;
+    }
     return rows.filter(row=>row.status==='submitted'||row.status==='confirmed').map(row=>{
       const bet=decodePlaceBetToken({programId:row.program_id,accounts:row.accounts,data:row.instruction});
       if(bet.bettor!==wallet)throw new Error('Byte intent of another wallet');
@@ -301,6 +314,14 @@ export function createByteUsdcProvider(d:{database:Database;key:string;runtime:B
       const unread=[...byMarket.keys()].some(account=>!covered.has(account));
       const readStatus=confirming||unread?'confirming' as const:'finalized' as const;
       return {wallet,balance:balance.toString(),readStatus,positions};
+    },
+    async reconcileSubmitted(canRun){
+      const {rows}=await sponsorPool.query<{id:string;user_id:string}>(
+        "SELECT id,user_id FROM plot_managed_intents WHERE program_id=$1 AND operation='place_prediction' AND status='submitted' AND signature IS NOT NULL ORDER BY created_at DESC LIMIT 100",[BYTE_PROGRAM]);
+      for(let i=0;i<rows.length;i+=5){
+        if(!await canRun())return;
+        await Promise.all(rows.slice(i,i+5).map(row=>managed.reconcile(row.user_id,row.id).catch(()=>null)));
+      }
     },
     async invoke(action,actor,input){
       if(!INTENT_ACTIONS.includes(action))throw notFound();

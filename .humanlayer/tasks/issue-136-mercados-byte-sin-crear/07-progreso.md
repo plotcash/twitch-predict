@@ -1,5 +1,4 @@
 # Progreso issue #136
-- Etapas 0-2 hechas.
-- Etapa 3: T1-T7 commiteadas (T8 es la PR).
-- Nota: loading.e2e.ts (700px) intermitente en suite completa; comparar contra main.
-- Próximo: review (4), tests (5), PR (7).
+- Etapas 0-5 hechas: research, diseño, specs, T1-T7, review (sin bloqueantes, menores arreglados), tests (typecheck, lint, build, 694 unit, 214 E2E: todo verde).
+- main mergeado.
+- Próximo: push y PR (T8).

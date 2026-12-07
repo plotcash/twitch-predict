@@ -280,7 +280,7 @@ test('managed intent schema is installed transactionally in the sponsor pool',as
  const client={query:async(sql:string)=>{statements.push(sql);},release:()=>{released=true;}};
  await initializeManagedIntents({connect:async()=>client} as never);
  assert.equal(statements[0],'BEGIN');assert.match(statements[1],/pg_advisory_xact_lock/);
- assert.match(statements[2],/CREATE TABLE IF NOT EXISTS plot_managed_intents/);assert.match(statements[3],/CREATE TABLE IF NOT EXISTS plot_managed_rent_grants/);assert.match(statements[4],/CREATE TABLE IF NOT EXISTS plot_byte_incentives/);assert.match(statements[5],/ALTER TABLE plot_byte_incentives ADD COLUMN IF NOT EXISTS candidate_signature/);assert.equal(statements[6],readFileSync('migrations/026-plot-managed-intents-wallet.sql','utf8'));assert.equal(statements[7],'COMMIT');assert.equal(released,true);
+ assert.match(statements[2],/CREATE TABLE IF NOT EXISTS plot_managed_intents/);assert.match(statements[3],/CREATE TABLE IF NOT EXISTS plot_managed_rent_grants/);assert.match(statements[4],/CREATE TABLE IF NOT EXISTS plot_byte_incentives/);assert.match(statements[5],/ALTER TABLE plot_byte_incentives ADD COLUMN IF NOT EXISTS candidate_signature/);assert.equal(statements[6],readFileSync('migrations/026-plot-managed-intents-wallet.sql','utf8'));assert.equal(statements[7],readFileSync('migrations/028-plot-managed-intents-blockhash.sql','utf8'));assert.equal(statements[8],'COMMIT');assert.equal(released,true);
 });
 
 test('sponsor schema failure rolls back and prevents a partial initialization',async()=>{

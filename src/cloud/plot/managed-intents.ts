@@ -34,6 +34,7 @@ export async function initializeManagedIntents(pool:Pool):Promise<void>{
     await client.query(readFileSync('migrations/022-plot-byte-incentives.sql','utf8'));
     await client.query(readFileSync('migrations/023-plot-byte-incentive-candidates.sql','utf8'));
     await client.query(readFileSync('migrations/026-plot-managed-intents-wallet.sql','utf8'));
+    await client.query(readFileSync('migrations/028-plot-managed-intents-blockhash.sql','utf8'));
     await client.query('COMMIT');
   }catch(error){await client.query('ROLLBACK').catch(()=>{});throw error;}
   finally{client.release();}
@@ -114,15 +115,16 @@ export class ManagedIntents {
       const used=await client.query('SELECT id FROM plot_managed_intents WHERE signature=$1 AND id<>$2',[signature,id]);
       if(used.rowCount)throw new Error('Signature already used');
       // Crossmint returns once the transaction executed, usually a second before it finalizes. A confirmed,
-      // verified transaction is recorded as `submitted`; only a finalized one counts as `confirmed`.
-      let tx=await this.connection.getTransaction(signature,{commitment:'finalized',maxSupportedTransactionVersion:0}),status:ManagedSubmission['status']='confirmed';
-      if(!tx){tx=await this.connection.getTransaction(signature,{commitment:'confirmed',maxSupportedTransactionVersion:0});status='submitted';}
+      // verified transaction is recorded as `submitted`; only a finalized one counts as `confirmed`. Both reads run at once.
+      const [final,seen]=await Promise.all((['finalized','confirmed'] as const).map(commitment=>this.connection.getTransaction(signature,{commitment,maxSupportedTransactionVersion:0})));
+      const tx=final??seen,status:ManagedSubmission['status']=final?'confirmed':'submitted';
       verifyManagedIntent(tx,{
         programId:row.program_id,data:row.instruction,wallet:row.wallet,
         accounts:(row.accounts as {pubkey:string;isSigner:boolean}[]).map(account=>({pubkey:account.pubkey,isSigner:account.isSigner})),
         createdAt:new Date(row.created_at).getTime(),expiresAt:new Date(row.expires_at).getTime(),
       });
-      await client.query('UPDATE plot_managed_intents SET status=$1,signature=$2 WHERE id=$3',[status,signature,id]);
+      // The blockhash lets reconcile tell when a confirmed transaction can no longer land.
+      await client.query('UPDATE plot_managed_intents SET status=$1,signature=$2,recent_blockhash=$3 WHERE id=$4',[status,signature,tx!.transaction.message.recentBlockhash??null,id]);
       return {signature,status};
     });
   }
@@ -161,10 +163,28 @@ export class ManagedIntents {
     if(row.status==='confirmed'||row.status==='failed'||!row.signature)return row;
     // A `submitted` intent becomes `confirmed` only once its transaction finalizes.
     const tx=await this.connection.getTransaction(row.signature,{commitment:'finalized',maxSupportedTransactionVersion:0});
-    if(!tx)return row;
+    if(!tx){
+      // Verified at confirmed but dropped with its fork: once its blockhash expired and the network never saw it, it
+      // can no longer land. Rows recorded before the blockhash was stored keep waiting.
+      const blockhash=await this.blockhashOf(userId,id);
+      if(blockhash&&await this.expiredAbsent(row.signature,blockhash)){
+        await this.pool.query("UPDATE plot_managed_intents SET status='failed' WHERE id=$1 AND status='submitted'",[id]);
+        return this.getIntent(userId,id);
+      }
+      return row;
+    }
     const status=tx.meta?.err?'failed':'confirmed';
     await this.pool.query('UPDATE plot_managed_intents SET status=$1 WHERE id=$2',[status,id]);
     return {...row,status};
+  }
+  private async blockhashOf(userId:string,id:string):Promise<string|null>{
+    const found=await this.pool.query('SELECT recent_blockhash FROM plot_managed_intents WHERE id=$1 AND user_id=$2',[id,userId]);
+    return found.rows[0]?.recent_blockhash??null;
+  }
+  /** Same rule as sol-broadcast: the blockhash expired in finalized and the signature is not in the network's history. */
+  private async expiredAbsent(signature:string,blockhash:string):Promise<boolean>{
+    if((await this.connection.isBlockhashValid(blockhash,{commitment:'finalized'})).value!==false)return false;
+    return (await this.connection.getSignatureStatuses([signature],{searchTransactionHistory:true})).value[0]===null;
   }
   private intent(row:{id:string;instruction:string;accounts:{pubkey:string;isSigner:boolean;isWritable:boolean}[];status:string;expires_at:Date;program_id:string}):ManagedIntent{
     return {id:row.id,instruction:{programId:row.program_id,accounts:row.accounts,data:row.instruction},expiresAt:new Date(row.expires_at).toISOString(),status:row.status};

@@ -1,4 +1,5 @@
 import {test} from 'node:test';
+import {Keypair,PublicKey} from '@solana/web3.js';
 import assert from 'node:assert/strict';
 import type {Database} from '../src/cloud/database.js';
 import {reconcileTwitchMarket,type MarketSettled} from '../src/cloud/plot/twitch.js';
@@ -8,7 +9,8 @@ import {ProviderError} from '../src/markets/provider.js';
 import {byteFixture,type FixtureMarket} from './fixtures/byte-transport.js';
 import {sqlOptions,withDatabase} from './fixtures/database.js';
 
-const STREAMER='StreamerWa11et11111111111111111111111111';
+const STREAMER=Keypair.generate().publicKey.toBase58();
+const SWIG_STREAMER=PublicKey.findProgramAddressSync([Buffer.from('swig')],new PublicKey('11111111111111111111111111111111'))[0].toBase58();
 type Alert={event:string;broadcaster:string;prediction:string;detail?:string};
 type Setup=Parameters<typeof byteFixture>[0];
 
@@ -21,11 +23,11 @@ async function harness(database:Database,initial:Setup={},wrap:(d:ByteLifecycleD
   const lifecycle=byteLifecycle(wrap({database,partner,connection:fixture.connection as unknown as ByteLifecycleDeps['connection'],
     alert:(event,m)=>alerts.push({event,...m}),now:()=>clock.now}));
   const key=(prediction:string)=>[database.namespace,'b1',prediction];
-  const insert=async(prediction:string,o:{closeIn?:number;timeoutIn?:number;title?:string|null;labels?:Record<string,string>|null;backed?:string;operatorManaged?:boolean}={})=>{
+  const insert=async(prediction:string,o:{closeIn?:number;timeoutIn?:number;title?:string|null;labels?:Record<string,string>|null;backed?:string;operatorManaged?:boolean;wallet?:string}={})=>{
     const close=new Date(clock.now+(o.closeIn??600_000)),timeout=new Date(clock.now+(o.timeoutIn??(o.closeIn??600_000)+3_600_000));
     await database.query(`INSERT INTO plot_private.plot_twitch_markets(namespace,broadcaster,prediction,wallet,outcomes,closes_at,timeout_at,title,outcome_labels,provider_id,backed_outcome,operator_managed)
       VALUES($1,$2,$3,$8,'["o1","o2"]',$4,$5,$6,$7::jsonb,'byte-usdc-devnet',$9,$10)`,
-    [...key(prediction),close,timeout,o.title===undefined?'Who wins?':o.title,JSON.stringify(o.labels===undefined?{o1:'Win',o2:'Lose'}:o.labels),STREAMER,o.backed??null,o.operatorManaged??false]);
+    [...key(prediction),close,timeout,o.title===undefined?'Who wins?':o.title,JSON.stringify(o.labels===undefined?{o1:'Win',o2:'Lose'}:o.labels),o.wallet??STREAMER,o.backed??null,o.operatorManaged??false]);
   };
   const row=async(prediction:string)=>(await database.query('SELECT * FROM plot_private.plot_twitch_markets WHERE namespace=$1 AND broadcaster=$2 AND prediction=$3',key(prediction))).rows[0];
   const cycle=async(prediction:string,at=clock.now)=>reconcileTwitchMarket(database.pool,database.namespace,lifecycle,await row(prediction) as Parameters<typeof reconcileTwitchMarket>[3],at,
@@ -102,6 +104,16 @@ test('bounties of a streamer market with a backed option go to the streamer wall
   await h.created('unbacked');
   await h.created('operator',{backed:'o1',operatorManaged:true});
   assert.deepEqual(h.fixture.state.markets.map(m=>m.incentiveWallet),[STREAMER,null,null],'operator markets hold Plot\'s wallet, so they take no bounties');
+}));
+
+test('a streamer with an off-curve (Crossmint) wallet gets the market without bounties',sqlOptions,()=>withDatabase(async database=>{
+  const h=await harness(database);
+  await h.insert('swig',{backed:'o1',wallet:SWIG_STREAMER});
+  assert.equal(await h.cycle('swig'),'submitted');
+  assert.equal(h.fixture.state.markets.length,1);
+  assert.equal(h.fixture.state.markets[0].incentiveWallet,null,'Byte rejects an off-curve incentiveWallet');
+  assert.equal((await h.row('swig')).provider_market_id,h.fixture.state.markets[0].id);
+  assert.deepEqual(h.alerts,[]);
 }));
 
 test('a market that pays bounties to another wallet is never linked',sqlOptions,()=>withDatabase(async database=>{

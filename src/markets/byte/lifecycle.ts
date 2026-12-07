@@ -15,6 +15,8 @@ export type ByteLifecycleDeps={database:Database;partner:BytePartnerClient;
 export type ByteBinding={pm:string;market:ByteMarket;outcomes:string[]};
 
 const MIN_WINDOW_SECS=60,MAX_WINDOW_SECS=604_800;
+/** Byte pays bounties only to an on-curve wallet. */
+export function takesIncentives(wallet:string){try{return PublicKey.isOnCurve(new PublicKey(wallet).toBytes());}catch{return false;}}
 type Row={title:string|null;outcomes:string[];outcome_labels:Record<string,string>|null;provider_market_id:string|null;
   wallet:string;operator_managed:boolean;backed_outcome:string|null};
 
@@ -76,7 +78,9 @@ export function byteLifecycle(d:ByteLifecycleDeps):ReconciledPlotMarketChain&{bi
       if(windowSecs<MIN_WINDOW_SECS||windowSecs>MAX_WINDOW_SECS)throw new ProviderError('Market window out of range for Byte',422);
       const requestId=createHash('sha256').update(JSON.stringify([database.namespace,broadcaster,prediction])).digest('hex').slice(0,32);
       // Bounties go to the streamer's own wallet. An operator market has no streamer wallet (it holds Plot's), so it takes none.
-      const incentiveWallet=market.backed_outcome!==null&&!market.operator_managed?market.wallet:undefined;
+      // Byte answers 400 "invalid incentiveWallet" for an off-curve address, and Crossmint (Swig) wallets are off curve: such a
+      // market is created without bounties instead of never being created.
+      const incentiveWallet=market.backed_outcome!==null&&!market.operator_managed&&takesIncentives(market.wallet)?market.wallet:undefined;
       const body={title:market.title,options,windowSecs,currency:'usdc' as const,...(incentiveWallet?{incentiveWallet}:{})};
       // A read without side effects: if the config does not match, fail before creating anything.
       await partner.config();

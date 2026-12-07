@@ -21,6 +21,8 @@ export interface IncentiveCapability {
  quote(actor:MarketActor,market:MarketReference,outcomeId:string):Promise<IncentiveQuote>;
  invoke(action:IncentiveAction,actor:MarketActor,input:ProviderInput):Promise<unknown>;
  registerPending(canRun:()=>Promise<boolean>):Promise<void>;
+ /** Whether the venue takes bounties for a market of this wallet. Absent: every backed market does. */
+ accepts?(market:{wallet:string;operatorManaged:boolean}):boolean;
 }
 export type MarketView={chainStatus:string;options:{id:string;optionIndex:number;stake:string}[];streamerBps:number;treasuryBps:number;streamerFee:string|null;treasuryFee:string|null;
  /** An external venue (Byte) and its bet limits, in base units of the market asset. */

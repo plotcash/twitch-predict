@@ -107,6 +107,15 @@ test('read.ts exposes canAdd and backedOutcomeId',sqlOptions,()=>withDatabase(as
   assert.deepEqual((await h.listed('backed')).incentives,{canAdd:false,backedOutcomeId:'o2',options});
 }));
 
+test('canAdd is false when the venue takes no bounties for the streamer wallet (Crossmint, off curve)',sqlOptions,()=>withDatabase(async database=>{
+  const h=await harness(database);
+  (await h.market('swig','o1')).incentiveTotals=[0n,0n];
+  const seen:{wallet:string;operatorManaged:boolean}[]=[];
+  const refusing={...h.provider,incentives:{...capability,accepts:(m:{wallet:string;operatorManaged:boolean})=>{seen.push(m);return false;}}};
+  assert.equal((await h.listed('swig',refusing)).incentives?.canAdd,false);
+  assert.deepEqual(seen.at(-1),{wallet:'StreamerWa11et11111111111111111111111111',operatorManaged:false});
+}));
+
 test('missing, short or malformed incentiveTotals leave incentives null and the market bettable',sqlOptions,()=>withDatabase(async database=>{
   const h=await harness(database);
   const m=await h.market('broken');

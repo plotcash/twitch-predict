@@ -153,7 +153,7 @@ Reglas para todas las tareas:
     - qué hace y por qué;
     - qué mercados toma (operador y streamer, con el aviso de comisión y resolución manual de DQ1);
     - crear keypairs (`solana-keygen`, `chmod 600`);
-    - fondear en devnet (SOL y USDC devnet de Circle, `faucet.circle.com`; cuánto alcanza: 0,2 USDC por tanda de 4 mercados y bot);
+    - fondear en devnet (SOL y USDC devnet de Circle, `faucet.circle.com`; cuánto alcanza: 0,4 USDC por tanda de 4 mercados y bot);
     - correr a mano (`npm run house-bots` con las variables);
     - desplegar en PVE como `meeting` (los pasos de §9, sin OVH);
     - operar: los eventos de §6, `journalctl --user -u plot-house-bots`, qué hacer con `insufficient_*` y con `house_bots_refused`;

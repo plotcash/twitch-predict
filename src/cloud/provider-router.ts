@@ -47,7 +47,7 @@ export function providerRouter(providers:MarketProviders,database:Database,accou
  router.get('/markets/stream',(req,res)=>{
   let key:string,scope:MarketScope;
   try{[key,scope]=marketScope(req.query);}catch{res.status(400).json({error:'Markets unavailable'});return;}
-  const close=streams.open(key,()=>cachedMarkets(key,scope),{write:chunk=>{res.write(chunk);}});
+  const close=streams.open(key,()=>cachedMarkets(key,scope),{write:chunk=>{res.write(chunk);},end:()=>{res.end();}});
   if(!close){res.status(429).set('Retry-After','30').json({error:'Too many streams'});return;}
   // no-transform and X-Accel-Buffering keep proxies from compressing or holding the events; the hub writes only after this flush.
   res.status(200).set({'Content-Type':'text/event-stream','Cache-Control':'no-cache, no-transform','X-Accel-Buffering':'no'});

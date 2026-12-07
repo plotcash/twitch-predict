@@ -1,10 +1,12 @@
-/** One open stream: the route writes each chunk to its response. */
-export type MarketStreamClient = { write(chunk: string): void };
+/** One open stream: the route writes each chunk to its response, and `end` finishes it on shutdown. */
+export type MarketStreamClient = { write(chunk: string): void; end?(): void };
 export type MarketStreamHub = {
   /** null if the global limit is reached; otherwise the function that closes the subscription (safe to call twice). */
   open(key: string, read: () => Promise<unknown[]>, client: MarketStreamClient): (() => void) | null;
   /** Open subscriptions across all keys. */
   size(): number;
+  /** On shutdown: ends every stream and stops all timers, so `server.close()` does not wait for them. Later opens get null. */
+  closeAll(): void;
 };
 /** Global, not per IP: with `trust proxy` off every request comes from the proxy's address. */
 export const MAX_MARKET_STREAMS = 2000;
@@ -23,7 +25,7 @@ const send = (client: MarketStreamClient, chunk: string) => { try { client.write
 export function marketStreamHub(o: { tickMs?: number; heartbeatMs?: number; max?: number } = {}): MarketStreamHub {
   const tickMs = o.tickMs ?? 1000, heartbeatMs = o.heartbeatMs ?? 25_000, max = o.max ?? MAX_MARKET_STREAMS;
   const feeds = new Map<string, Feed>();
-  let count = 0, heartbeat: ReturnType<typeof setInterval> | null = null;
+  let count = 0, heartbeat: ReturnType<typeof setInterval> | null = null, shut = false;
   const refresh = async (key: string, feed: Feed) => {
     if (feed.reading) return;
     feed.reading = true;
@@ -38,8 +40,22 @@ export function marketStreamHub(o: { tickMs?: number; heartbeatMs?: number; max?
   };
   return {
     size: () => count,
+    closeAll() {
+      shut = true;
+      if (heartbeat) clearInterval(heartbeat);
+      heartbeat = null;
+      const open = [...feeds.values()];
+      feeds.clear(); count = 0;
+      for (const feed of open) {
+        clearInterval(feed.timer);
+        const clients = [...feed.clients];
+        feed.clients.clear(); feed.waiting.clear();
+        // The browser reconnects to another instance, or falls back to polling.
+        for (const client of clients) { try { client.end?.(); } catch { /* already gone */ } }
+      }
+    },
     open(key, read, client) {
-      if (count >= max) return null;
+      if (shut || count >= max) return null;
       let feed = feeds.get(key);
       if (!feed) {
         const created: Feed = { clients: new Set(), waiting: new Set(), last: null, reading: false, read, timer: unref(setInterval(() => void refresh(key, created), tickMs)) };
@@ -55,11 +71,10 @@ export function marketStreamHub(o: { tickMs?: number; heartbeatMs?: number; max?
         current.waiting.add(client);
         queueMicrotask(() => { if (current.waiting.delete(client) && current.clients.has(client) && current.last !== null) send(client, event(current.last)); });
       }
-      let closed = false;
       return () => {
-        if (closed) return;
-        closed = true; count--;
-        current.clients.delete(client); current.waiting.delete(client);
+        // Once: a second call, or the response closing after closeAll, finds the client gone.
+        if (!current.clients.delete(client)) return;
+        count--; current.waiting.delete(client);
         if (!current.clients.size) { clearInterval(current.timer); if (feeds.get(key) === current) feeds.delete(key); }
         if (!count && heartbeat) { clearInterval(heartbeat); heartbeat = null; }
       };

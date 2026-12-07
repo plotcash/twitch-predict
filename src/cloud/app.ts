@@ -17,6 +17,7 @@ import {CloudTwitchAuth} from './twitch-auth.js';
 import {CloudTwitchBot} from './twitch-bot.js';
 import {cloudConfig} from './config.js';
 import {providerRouter} from './provider-router.js';
+import type {MarketStreamHub} from './market-stream.js';
 import {MarketProviders} from '../markets/registry.js';
 import type {MarketProvider} from '../markets/provider.js';
 import {EventSubAdapter} from './plot/twitch-adapter.js';
@@ -29,7 +30,7 @@ import {requestLimits,type RequestLimits} from './request-limits.js';
 import {cacheConfig} from './config-cache.js';
 import {REVALIDATE,staticCacheControl} from './static-cache.js';
 import {anonymousIdSchema,parseIntentEvent,type FactEvents} from '../analytics/events.js';
-export function cloudApp(documents:Database,env:NodeJS.ProcessEnv=process.env,markets?:MarketProvider|MarketProviders,options:{lolSources?:LolCreationSources;stream?:Pick<TwitchStream,'game'>;analytics?:Analytics;requestLimits?:RequestLimits}={}){
+export function cloudApp(documents:Database,env:NodeJS.ProcessEnv=process.env,markets?:MarketProvider|MarketProviders,options:{lolSources?:LolCreationSources;stream?:Pick<TwitchStream,'game'>;analytics?:Analytics;requestLimits?:RequestLimits;/** The market streams, so the entrypoint can end them on shutdown. */marketStreams?:MarketStreamHub}={}){
  const analytics=options.analytics??new Analytics();
  const limits=options.requestLimits??requestLimits();
  const tooMany=(res:express.Response,retryAfter:number,error:string)=>{res.set('Retry-After',String(retryAfter)).status(429).json({error});};
@@ -127,7 +128,7 @@ export function cloudApp(documents:Database,env:NodeJS.ProcessEnv=process.env,ma
   const decision=limits.take(path.startsWith('/api/auth/')||path.startsWith('/auth/')?'auth':'public');
   if(!decision.allowed){tooMany(res,decision.retryAfter,'Too many requests. Try again in a minute.');return;}next();
  });
- if(providers)app.use('/api/plot/v1',providerRouter(providers,documents,accounts));
+ if(providers)app.use('/api/plot/v1',providerRouter(providers,documents,accounts,{marketStreams:options.marketStreams}));
  const context=(_res:express.Response)=>({points:accounts,auth,twitch,google});
  /** Records the first sign-in of an account; linking a provider to an existing one is not a new account. */
  const signedIn=<T,>(result:T,method:FactEvents['account_created']['method'])=>{

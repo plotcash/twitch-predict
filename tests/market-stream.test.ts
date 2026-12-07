@@ -1,6 +1,8 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import express from 'express';
+import {once} from 'node:events';
+import type {AddressInfo} from 'node:net';
 import {cloudApp} from '../src/cloud/app.js';
 import {marketStreamHub} from '../src/cloud/market-stream.js';
 import {providerRouter} from '../src/cloud/provider-router.js';
@@ -102,10 +104,26 @@ test('past the global limit open refuses the client',async t=>{
  assert.ok(hub.open('b:2',read,client()));
 });
 
+test('closeAll ends every stream, stops its timers and refuses new ones',async t=>{
+ t.mock.timers.enable({apis:['setInterval','setTimeout']});
+ const hub=marketStreamHub(),{state,read}=source();
+ let ended=0;const a={...client(),end:()=>{ended++;}},b={...client(),end:()=>{ended++;}};
+ const closeA=hub.open('feed',read,a)!;hub.open('b:1',read,b);await settle();
+ const reads=state.reads,written=a.chunks.length;
+ hub.closeAll();
+ assert.equal(ended,2);assert.equal(hub.size(),0);
+ // The response's own close comes after and changes nothing.
+ closeA();assert.equal(hub.size(),0);
+ t.mock.timers.tick(60_000);await settle();
+ assert.equal(state.reads,reads);assert.equal(a.chunks.length,written);
+ assert.equal(hub.open('feed',read,client()),null);
+});
+
 /** Reads one SSE event (up to the blank line) from a streamed response. */
 async function firstEvent(response:Response){
  const reader=response.body!.getReader(),decoder=new TextDecoder();let text='';
  while(!text.includes('\n\n')){const {value,done}=await reader.read();if(done)break;text+=decoder.decode(value,{stream:true});}
+ reader.releaseLock();
  return text.slice(0,text.indexOf('\n\n')+2);
 }
 const providers=()=>new MarketProviders(fixtureProvider({config:{id:'solana-devnet',network:'devnet',asset:{id:'plot',symbol:'PLOT',decimals:0},execution:'solana'},marketIdentity:twitchMarketHash}));
@@ -148,4 +166,19 @@ test('GET /markets/stream answers 429 past the limit and frees the slot when the
   for(let i=0;i<100&&hub.size()>0;i++)await new Promise(resolve=>setTimeout(resolve,10));
   assert.equal(hub.size(),0);
  });
+}));
+
+test('after closeAll the server closes at once with a stream open',sqlOptions,()=>withDatabase(async(database,accounts)=>{
+ const hub=marketStreamHub();
+ const server=express().use('/api/plot/v1',providerRouter(providers(),database,accounts,{marketStreams:hub})).listen(0,'127.0.0.1');
+ await once(server,'listening');
+ const response=await fetch(`http://127.0.0.1:${(server.address() as AddressInfo).port}/api/plot/v1/markets/stream`);
+ await firstEvent(response);
+ const started=Date.now();
+ hub.closeAll();
+ await new Promise(resolve=>server.close(resolve));
+ assert.ok(Date.now()-started<1000,`server.close took ${Date.now()-started} ms`);
+ // The client sees the stream end, so the browser reconnects (or falls back to polling).
+ const reader=response.body!.getReader();let done=false;
+ while(!done)({done}=await reader.read());
 }));

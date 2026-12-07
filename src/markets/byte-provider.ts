@@ -12,7 +12,7 @@ import {usdcBalanceUnits} from '../cloud/plot/onramp.js';
 import type {PlotAccount} from '../plot/plot-account-client.js';
 import {buildBytePlaceBet,bytePlaceBetRequest} from './byte/bet-builder.js';
 import {byteIncentives} from './byte/incentives.js';
-import {byteLifecycle,bytePhase,type ByteAlert} from './byte/lifecycle.js';
+import {byteLifecycle,bytePhase,type ByteLifecycleDeps} from './byte/lifecycle.js';
 import {ByteError,BytePartnerClient} from './byte/partner-client.js';
 import {bytePayout} from './byte/payout.js';
 import {BYTE_MIN_BET,BYTE_PROGRAM,BYTE_PROVIDER_ID,BYTE_USDC_DECIMALS,BYTE_USDC_MINT,DEVNET_GENESIS,decodePlaceBetToken,type PlaceBet} from './byte/program.js';
@@ -51,9 +51,10 @@ export function createByteUsdcProvider(d:{database:Database;key:string;runtime:B
   if(runtime.genesis!==DEVNET_GENESIS)throw new Error('byte-usdc-devnet requires Solana devnet');
   const partner=new BytePartnerClient({key:d.key,base:d.env.BYTE_BASE_URL||undefined,fetch:d.fetch,now:d.now});
   // The operator sees which market needs attention and Byte's market id (`pm_…`, for byte-ambiguous.ts); never the key nor Byte's response.
-  const alert=(event:ByteAlert,m:{broadcaster:string;prediction:string;detail?:string})=>{
+  const alert:ByteLifecycleDeps['alert']=(event,m)=>{
     const pm=m.detail&&/^pm_[A-Za-z0-9_-]{1,64}$/.test(m.detail)?m.detail:undefined;
-    console.error(JSON.stringify({event:`byte_${event}`,broadcaster:m.broadcaster,prediction:m.prediction,...(pm?{pm}:{})}));
+    console.error(JSON.stringify({event:`byte_${event}`,broadcaster:m.broadcaster,prediction:m.prediction,...(pm?{pm}:{}),
+      ...(m.reason?{reason:m.reason}:{}),...(m.status===undefined?{}:{status:m.status})}));
     if(event==='create_ambiguous')analytics?.fact('market_create_ambiguous',marketFact(m));
   };
   // Fallback claim after Byte's grace period: the sponsor only pays fees; funds go to each bet's bettor.

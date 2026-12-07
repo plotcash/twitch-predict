@@ -11,7 +11,7 @@ import {sqlOptions,withDatabase} from './fixtures/database.js';
 
 const STREAMER=Keypair.generate().publicKey.toBase58();
 const SWIG_STREAMER=PublicKey.findProgramAddressSync([Buffer.from('swig')],new PublicKey('11111111111111111111111111111111'))[0].toBase58();
-type Alert={event:string;broadcaster:string;prediction:string;detail?:string};
+type Alert={event:string;broadcaster:string;prediction:string;detail?:string;reason?:string;status?:number};
 type Setup=Parameters<typeof byteFixture>[0];
 
 async function harness(database:Database,initial:Setup={},wrap:(d:ByteLifecycleDeps)=>ByteLifecycleDeps=d=>d){
@@ -96,6 +96,30 @@ test('a create still unconfirmed after one resend is never resent again and ends
   assert.equal(await h.cycle('lost',close+60_000),'settled');
   assert.deepEqual(h.settled,['lost:never_created']);
   assert.equal(h.posts(),2);
+  const ended=await h.row('lost');
+  assert.equal(ended.phase,'canceled');
+  assert.ok(ended.chain_settled_at&&ended.payouts_settled_at,'settled and paid');
+  assert.deepEqual(h.alerts.map(alert=>alert.event),['create_ambiguous'],'an ambiguous create is not a failed one');
+}));
+
+test('rejected: is never resent and ends canceled',sqlOptions,()=>withDatabase(async database=>{
+  const h=await harness(database,{failNext:{create:'wrong-currency'}});
+  await h.insert('mismatch',{closeIn:300_000});
+  assert.equal(await h.cycle('mismatch'),'submitted');
+  const pm=h.fixture.state.markets[0].id;
+  assert.equal((await h.command('mismatch'))?.signature,`rejected:${pm}`);
+  await h.age('mismatch');
+  assert.equal(await h.cycle('mismatch'),'waiting');
+  assert.equal(h.posts(),1,'no second POST after 121 s');
+  const close=new Date((await h.row('mismatch')).closes_at).getTime();
+  assert.equal(await h.cycle('mismatch',close+60_000),'settled');
+  assert.deepEqual(h.settled,['mismatch:never_created']);
+  assert.equal(h.posts(),1);
+  const ended=await h.row('mismatch');
+  assert.equal(ended.phase,'canceled');
+  assert.equal(ended.provider_market_id,null);
+  assert.ok(ended.chain_settled_at&&ended.payouts_settled_at,'settled and paid');
+  assert.deepEqual(h.alerts.map(alert=>alert.event),['create_mismatch'],'a rejected create is not a failed one');
 }));
 
 test('bounties of a streamer market with a backed option go to the streamer wallet',sqlOptions,()=>withDatabase(async database=>{
@@ -212,6 +236,64 @@ test('a window out of range never reaches Byte',sqlOptions,()=>withDatabase(asyn
     assert.equal((await h.row(prediction)).provider_market_id,null);
   }
   assert.deepEqual(h.fixture.state.calls,[]);
+}));
+
+test('a failed create alerts create_failed with a closed reason',sqlOptions,()=>withDatabase(async database=>{
+  const text='connection terminated by the secret host';
+  // The first read of the row (`exists`) works; the one inside `create` fails.
+  const unavailable=(d:ByteLifecycleDeps):ByteLifecycleDeps=>{
+    let reads=0;
+    return {...d,database:Object.assign(Object.create(d.database) as Database,{
+      query:(sql:string,values?:unknown[])=>sql.startsWith('SELECT title')&&++reads>1?Promise.reject(new Error(text)):d.database.query(sql,values)})};
+  };
+  const cases:{name:string;setup?:Setup;wrap?:(d:ByteLifecycleDeps)=>ByteLifecycleDeps;insert?:Parameters<Awaited<ReturnType<typeof harness>>['insert']>[1];expected:{reason:string;status?:number}}[]=[
+    {name:'rejected',setup:{failNext:{create:409}},expected:{reason:'rejected',status:409}},
+    {name:'invalid',insert:{title:null},expected:{reason:'invalid',status:409}},
+    {name:'window',insert:{closeIn:30_000},expected:{reason:'window',status:422}},
+    {name:'config',setup:{config:{mint:'not-usdc'}},expected:{reason:'config',status:503}},
+    {name:'unavailable',wrap:unavailable,expected:{reason:'unavailable'}},
+  ];
+  for(const c of cases){
+    const h=await harness(database,c.setup,c.wrap);
+    await h.insert(c.name,c.insert);
+    await assert.rejects(h.cycle(c.name),c.name);
+    assert.deepEqual(h.alerts,[{event:'create_failed',broadcaster:'b1',prediction:c.name,...c.expected}],c.name);
+    assert.ok(!JSON.stringify(h.alerts).includes(text)&&!JSON.stringify(h.alerts).includes(h.fixture.key),`${c.name}: no message nor key`);
+    assert.equal((await h.command(c.name))?.signature??null,null,`${c.name}: the retry stays possible`);
+  }
+  // A market that is not there at all.
+  const h=await harness(database);
+  await assert.rejects(h.lifecycle.create!({broadcaster:'b1',prediction:'ghost',outcomes:['o1','o2'],close:Math.floor(h.clock.now/1000)+600,timeout:0,wallet:STREAMER}));
+  assert.deepEqual(h.alerts,[{event:'create_failed',broadcaster:'b1',prediction:'ghost',reason:'invalid',status:404}]);
+}));
+
+test('a create Byte keeps failing with a 5xx is ambiguous, not failed',sqlOptions,()=>withDatabase(async database=>{
+  const h=await harness(database,{failNext:{create:'500-always'}});
+  await h.insert('down');
+  assert.equal(await h.cycle('down'),'submitted');
+  assert.deepEqual(h.alerts.map(alert=>alert.event),['create_ambiguous']);
+}));
+
+test('failed create, retry, expiry: canceled',sqlOptions,()=>withDatabase(async database=>{
+  const h=await harness(database,{failNext:{create:409}});
+  await h.insert('stuck',{closeIn:300_000});
+  await assert.rejects(h.cycle('stuck'));
+  assert.deepEqual(h.alerts,[{event:'create_failed',broadcaster:'b1',prediction:'stuck',reason:'rejected',status:409}]);
+  assert.equal(await h.cycle('stuck'),'waiting');
+  assert.equal(h.posts(),1,'nothing is resent before 120 s');
+  await h.age('stuck');
+  h.fixture.state.failNext={create:409};
+  await assert.rejects(h.cycle('stuck'));
+  assert.equal(h.posts(),2,'one retry after 120 s');
+  assert.equal(h.alerts.length,2);
+  const close=new Date((await h.row('stuck')).closes_at).getTime();
+  assert.equal(await h.cycle('stuck',close+60_000),'settled');
+  assert.deepEqual(h.settled,['stuck:never_created']);
+  assert.equal(h.posts(),2,'expiry sends nothing');
+  const ended=await h.row('stuck');
+  assert.equal(ended.phase,'canceled');
+  assert.equal(ended.provider_market_id,null);
+  assert.ok(ended.chain_settled_at&&ended.payouts_settled_at,'settled and paid');
 }));
 
 test('read maps Byte state, pool and sides',sqlOptions,()=>withDatabase(async database=>{

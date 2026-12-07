@@ -2,14 +2,14 @@
 
 Cada PR que no es draft tiene dos reviews, cada una con su propio workflow y su propio check:
 
-- `Codex review` (`.github/workflows/codex-review.yml`): informativa, no bloquea el merge.
-- `Gemini review` (`.github/workflows/gemini-review.yml`): usa Gemini a través de la CLI de Antigravity (`agy`). Es un check requerido del ruleset de `main`, así que una PR solo se mergea con una review de Gemini sobre su commit head.
+- `Codex review` (`.github/workflows/codex-review.yml`, check `Codex / review`): informativa, no bloquea el merge.
+- `Gemini review` (`.github/workflows/gemini-review.yml`, check `Gemini / review`): usa Gemini a través de la CLI de Antigravity (`agy`). `Gemini / review` es un check requerido del ruleset de `main`, así que una PR solo se mergea con una review de Gemini sobre su commit head.
 
 Los dos llaman a `.github/workflows/agent-review.yml`, que tiene el prompt, el control de credenciales y la publicación. Esas piezas viven en `.github/workflows/` porque los agentes de issue-factory pueden pushear cualquier ruta salvo esa. Cada review deja un comentario en la PR, que dice el modelo usado y se actualiza en cada push. Los hallazgos son orientativos.
 
 ## Merge queue
 
-En la queue, `Gemini review` no vuelve a revisar: pasa si la PR encolada tiene un comentario de Gemini cuya línea `<!-- ai-review-sha:<sha> -->` coincide con su head. Si la review de Gemini falló, volvé a correr el workflow `Gemini review` desde la PR. Los admins del repo pueden saltear el ruleset en una emergencia.
+En la queue, `Gemini / review` no vuelve a revisar: pasa si la PR encolada tiene un comentario de Gemini cuya línea `<!-- ai-review-sha:<sha> -->` coincide con su head. Si la review de Gemini falló, volvé a correr el workflow `Gemini review` desde la PR. Las PRs desde forks no reciben review y el check falla: solo se mergean con bypass de un admin. Los admins del repo pueden saltear el ruleset en una emergencia.
 
 ## Dónde corren
 
@@ -25,7 +25,7 @@ El repo es público. Por eso el job no corre en PRs desde forks y el repo pide a
 - Volver a iniciar sesión: `ssh -t oracle-agents sudo -u reviewer -i codex login --device-auth` y `ssh -t oracle-agents sudo -u reviewer -i agy`.
 - Actualizar las CLIs: `sudo -u reviewer -i npm i -g @openai/codex` y `sudo -u reviewer -i agy update`.
 - Estado del runner: `sudo systemctl status actions.runner.plotcash-twitch-predict.oracle-agents-review`.
-- Modelos: Codex usa el de su CLI y Gemini usa `gemini-4-neon-xhigh`; el título de cada comentario dice cuál se usó. Para cambiarlos, usá las variables del repo `CODEX_REVIEW_MODEL` y `GEMINI_REVIEW_MODEL`. `sudo -u reviewer -i agy models` lista los de Gemini.
+- Modelos: Codex usa el de su CLI y Gemini usa `gemini-4-neon-high`; el título de cada comentario dice cuál se usó. Para cambiarlos, usá las variables del repo `CODEX_REVIEW_MODEL` y `GEMINI_REVIEW_MODEL`. `sudo -u reviewer -i agy models` lista los de Gemini.
 
 ## Credenciales en la respuesta
 

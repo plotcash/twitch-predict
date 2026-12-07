@@ -18,14 +18,18 @@ env:
 jobs:
   review:
     name: review
-    # Never run code from a fork on the self-hosted runner. Drafts are not ready for review.
-    if: >-
-      github.event_name == 'merge_group'
-      || (!github.event.pull_request.draft && github.event.pull_request.head.repo.full_name == github.repository)
-    runs-on: ${{ github.event_name == 'merge_group' && 'ubuntu-24.04' || 'ai-review' }}
+    # Drafts are not ready for review; ready_for_review runs it. A fork PR runs on a hosted runner and fails below:
+    # a skipped check would count as passed, and fork code never runs on the self-hosted runner.
+    if: github.event_name == 'merge_group' || !github.event.pull_request.draft
+    runs-on: ${{ (github.event_name == 'merge_group' || github.event.pull_request.head.repo.full_name != github.repository) && 'ubuntu-24.04' || 'ai-review' }}
     timeout-minutes: 25
     permissions: {contents: read, pull-requests: write}
     steps:
+      - name: Refuse fork PRs
+        if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository
+        run: |
+          echo "::error::Las PRs desde forks no reciben review de agentes. Un admin puede mergearla con bypass."
+          exit 1
       - name: Check the review of the queued PR
         if: github.event_name == 'merge_group'
         env:
@@ -117,7 +121,7 @@ jobs:
       - name: Review with Gemini (Antigravity CLI)
         if: github.event_name == 'pull_request' && inputs.reviewer == 'gemini'
         env:
-          MODEL: ${{ vars.GEMINI_REVIEW_MODEL || 'gemini-4-neon-xhigh' }}
+          MODEL: ${{ vars.GEMINI_REVIEW_MODEL || 'gemini-4-neon-high' }}
         run: |
           export PATH="$HOME/.local/bin:$HOME/.npm-global/bin:$PATH"
           echo "$MODEL" > .review/model.txt

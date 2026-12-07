@@ -14,5 +14,7 @@ export function useMarketProvider(enabled = true) {
   void request.then(value => {if (active) setConfig(value);}, () => {if (active) setError(true);});
   return () => {active = false;};
  }, [enabled]);
- return {config,error};
+ // The provider new markets use: it sets the balance, the purchase and the labels of the app.
+ const current = config ? config.current ?? {id:config.id,asset:config.asset} : undefined;
+ return {config,current,error};
 }

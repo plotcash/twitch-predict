@@ -3,6 +3,7 @@ import {plotAsset} from '../markets/amount.js';
 import type {Asset,PurchaseOffer} from '../markets/provider.js';
 import {useMarketProvider} from './use-market-provider.js';
 import {ProviderPurchasePanel} from './provider-purchase-panel.js';
+import {UsdcPurchasePanel} from './usdc-purchase-panel.js';
 import {useEffect,useMemo,useRef,useState,type ReactNode} from 'react';
 import {Button} from './components/button.js';
 import {Sheet} from './components/sheet.js';
@@ -206,8 +207,10 @@ export function PlotPurchaseExperience({managed,checkout,asset=plotAsset}:{manag
 
 export function PlotFundingPanel({wallet}:{wallet:string|null}){
  const managed=useManagedWallet();
- const {config,error}=useMarketProvider();
- if (!config) return error?<p role="alert">Purchases are unavailable.</p>:<LoadingState>Loading purchase options…</LoadingState>;
+ const {config,current,error}=useMarketProvider();
+ if (!config||!current) return error?<p role="alert">Purchases are unavailable.</p>:<LoadingState>Loading purchase options…</LoadingState>;
+ // Each provider brings its own purchase: with Byte the viewer buys USDC by card; PLOT keeps its point packages.
+ if (current.id!==config.id&&current.asset.id===USDC_DEVNET) return <UsdcPurchasePanel asset={current.asset} wallet={wallet} managed={{ready:managed.status==='ready',wallet:managed.address,email:managed.email}} checkout={order=>managed.checkout?.(order)??null}/>;
  if (config.execution!=='solana') return <ProviderPurchasePanel key={JSON.stringify([config.id,config.asset.id,wallet])} config={config} wallet={wallet}/>;
  return <PlotPurchaseExperience asset={config.asset} managed={{ready:managed.status==='ready',wallet:managed.address,email:managed.email,client:managed.client}} checkout={order=>managed.checkout?.(order)??null}/>;
 }

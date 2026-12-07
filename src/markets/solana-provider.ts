@@ -126,6 +126,10 @@ export function solanaProviderFromRuntime(database:Database,env:NodeJS.ProcessEn
    if(!crossmint)throw new ProviderError('Crossmint is not configured',503);
    return createUsdcTopUpOrder(crossmint,{wallet,receiptEmail,requiredUnits,balanceUnits:await usdcBalanceUnits(runtime.connection,wallet)});
   },
+  buyUsdc:async(wallet,receiptEmail,units)=>{
+   if(!crossmint)throw new ProviderError('Crossmint is not configured',503);
+   return createUsdcTopUpOrder(crossmint,{wallet,receiptEmail,requiredUnits:units,balanceUnits:0n});
+  },
   onramp:async(wallet,input)=>{if(!crossmint)throw new ProviderError('Crossmint is not configured',503);const pack=z.enum(Object.keys(PLOT_PACKAGES) as [NewPlotPackageId,...NewPlotPackageId[]]).parse(input.package);return createOnrampOrder(crossmint,{wallet,package:pack,receiptEmail:input.receiptEmail,balanceUnits:await usdcBalanceUnits(runtime.connection,wallet)});},close:runtime.close,
  };
 }

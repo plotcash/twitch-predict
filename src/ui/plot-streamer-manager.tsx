@@ -41,7 +41,7 @@ function ManagedMarket({market:m,channel,busy,winner,onWinner,onAction,readOnly}
   <h2>{title}</h2>
   {stage.pending?<BusyNote className="phone-manager-stage">{stage.note}</BusyNote>:<p className="phone-manager-stage">{!canManage&&m.chainStatus==='locked'&&m.twitchStatus==='locked'?'Bets closed.':stage.note}</p>}
   <div className="phone-manager-chain-options" role={choosing?'radiogroup':'list'} aria-label={choosing?'Pick the winning result':settled?'Market result':'Market options'}>{m.options.map(o=>{
-   const label=o.label??o.id,stake=optionStakeLabel(o.stake,m.asset);
+   const label=o.label??o.id,stake=optionStakeLabel(o.stake??null,m.asset);
    if(choosing)return <label key={o.id} className="phone-manager-chain-option"><input type="radio" name={m.id} value={o.id} checked={winner===o.id} onChange={()=>onWinner(o.id)}/><span>{label}</span>{stake&&<small>{stake}</small>}</label>;
    const won=m.chainStatus!=='canceled'&&!!m.winnerId&&o.id===m.winnerId,lost=settled&&!!m.winnerId&&!won;
    const tag=won?(settled?'Winner':'Picked'):lost?'Lost':null;
@@ -50,7 +50,7 @@ function ManagedMarket({market:m,channel,busy,winner,onWinner,onAction,readOnly}
     <small>{tag}{tag&&stake?' · ':''}{stake&&<span className="phone-manager-stake">{stake}</span>}</small>
    </div>;
   })}</div>
-  {canManage&&settled&&m.streamerFee&&<p className="phone-manager-fee">Your fee: {formatPlot(m.streamerFee)} PLOT</p>}
+  {canManage&&settled&&m.streamerFee&&<p className="phone-manager-fee">Your fee: {optionStakeLabel(m.streamerFee,m.asset)}</p>}
   {(open||choosing)&&<div className="phone-manager-actions">
    {open&&<Button disabled={busy} onClick={()=>onAction('lock')}>Close bets</Button>}
    {choosing&&<><Button disabled={busy||winner===undefined} onClick={()=>onAction('resolve')}>Confirm winner</Button><Button disabled={busy} onClick={()=>onAction('cancel')}>Cancel and refund</Button></>}

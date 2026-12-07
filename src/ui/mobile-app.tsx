@@ -126,8 +126,10 @@ export function PhoneApp({theme='ember'}:{theme?:AppTheme}){
  const [message,setMessage]=useState(''),[authError,setAuthError]=useState('');
  const app=useRef<HTMLDivElement>(null),content=useRef<HTMLDivElement>(null),nav=useRef<HTMLElement>(null);
  const indicator=useActiveIndicator(nav,'[aria-current="page"]');
- const {config}=useMarketProvider();
- const asset=config?.asset??plotAsset;
+ const {config,current}=useMarketProvider();
+ const asset=current?.asset??plotAsset;
+ // The header shows the current provider's account; the default account is PLOT's.
+ const accountPath=current&&config&&current.id!==config.id?`/api/plot/v1/account?providerId=${encodeURIComponent(current.id)}`:'/api/plot/v1/account';
  const [chainAccount,setChainAccount]=useState<PlotAccount|null>(null);
  useEffect(()=>{
   const wallet=snapshot.account?.wallet;
@@ -137,13 +139,13 @@ export function PhoneApp({theme='ember'}:{theme?:AppTheme}){
   let active=true,requestId=0;
   const load=async()=>{
    const current=++requestId;
-   const account=await apiRequest('/api/plot/v1/account').then(value=>parsePlotAccount(value,wallet)).catch(()=>null);
+   const account=await apiRequest(accountPath).then(value=>parsePlotAccount(value,wallet)).catch(()=>null);
    if(active&&current===requestId)setChainAccount(account?.readStatus==='finalized'?account:null);
   };
   const reload=()=>void load(),stop=poll(load,()=>page==='wallet'?5000:10000);
   window.addEventListener('market-account-changed',reload);
   return()=>{active=false;stop();window.removeEventListener('market-account-changed',reload);};
- },[snapshot.account?.wallet,snapshot.account?.streamerChannels?.length,page]);
+ },[snapshot.account?.wallet,snapshot.account?.streamerChannels?.length,page,accountPath]);
  const [phantomSignUrl,setPhantomSignUrl]=useState('');
  const isStreamer=!!snapshot.account?.streamerChannels?.length;
  useEffect(()=>{const params=new URLSearchParams(location.search);if(!params.has('phantom_state'))return;history.replaceState(null,'',`${location.pathname}#profile`);setPage('profile');const joining=!sessionToken();void finishPhantomMobile(params).then(result=>{if(result==='connected'){if(joining)track('signed_in',{method:'phantom'});void refresh();}else setPhantomSignUrl(result);}).catch(problem=>{if(joining)trackFailure('login','sign',problem);setAuthError((problem as Error).message);});},[refresh]);

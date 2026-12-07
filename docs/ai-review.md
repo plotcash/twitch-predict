@@ -1,10 +1,15 @@
 # Reviews de agentes en el CI
 
-`.github/workflows/ai-review.yml` corre dos reviews en cada PR que no es draft, cada una en su propio job: `Codex review` y `Gemini review`, que usa Gemini a través de la CLI de Antigravity (`agy`). Cada una deja un comentario en la PR y lo actualiza en cada push. Los hallazgos son orientativos, pero para mergear hace falta al menos una review, de Codex o de Gemini, sobre el commit head de la PR. El prompt y el control de credenciales están dentro del workflow, porque los agentes de issue-factory pueden pushear cualquier ruta salvo `.github/workflows/`.
+Cada PR que no es draft tiene dos reviews, cada una con su propio workflow y su propio check:
 
-## Gate requerido
+- `Codex review` (`.github/workflows/codex-review.yml`): informativa, no bloquea el merge.
+- `Gemini review` (`.github/workflows/gemini-review.yml`): usa Gemini a través de la CLI de Antigravity (`agy`). Es un check requerido del ruleset de `main`, así que una PR solo se mergea con una review de Gemini sobre su commit head.
 
-El job `AI review` del mismo workflow es un check requerido del ruleset de `main`. Busca en la PR los comentarios de review de `github-actions[bot]` cuya línea `<!-- ai-review-sha:<sha> -->` coincide con el head actual, y falla si no hay ninguno. En la merge queue las reviews no se repiten: el gate mira las del head de la PR encolada. Si fallaron las dos (cuota, VM caída), volvé a correr el workflow desde la PR. Si siguen fallando, la PR no se mergea hasta que vuelva alguna de las dos.
+Los dos llaman a `.github/workflows/agent-review.yml`, que tiene el prompt, el control de credenciales y la publicación. Esas piezas viven en `.github/workflows/` porque los agentes de issue-factory pueden pushear cualquier ruta salvo esa. Cada review deja un comentario en la PR, que dice el modelo usado y se actualiza en cada push. Los hallazgos son orientativos.
+
+## Merge queue
+
+En la queue, `Gemini review` no vuelve a revisar: pasa si la PR encolada tiene un comentario de Gemini cuya línea `<!-- ai-review-sha:<sha> -->` coincide con su head. Si la review de Gemini falló, volvé a correr el workflow `Gemini review` desde la PR. Los admins del repo pueden saltear el ruleset en una emergencia.
 
 ## Dónde corren
 

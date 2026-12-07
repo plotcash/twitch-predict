@@ -5,7 +5,7 @@ import {BYTE_PROVIDER_ID,BYTE_USDC_MINT} from '../markets/byte/program.js';
 import {LOL_TWITCH_GAME_ID} from '../twitch-stream.js';
 
 export type BotId='a'|'b';
-export type PlannedBet={bot:BotId;marketId:string;marketIdentity:string;title:string;closesAt:number;option:number;amount:bigint;idempotencyKey:string};
+export type PlannedBet={bot:BotId;marketId:string;marketIdentity:string;marketAccount:string;title:string;closesAt:number;option:number;amount:bigint;idempotencyKey:string};
 export type PlanSkip={marketId:string;title:string;reason:'limit';detail:string};
 export type PlanSettings={amount:bigint|null;closeMarginMs:number};
 
@@ -16,7 +16,7 @@ const FeedMarket=z.object({
   marketIdentity:z.string().regex(/^[0-9a-f]{64}$/),title:z.string(),gameId:z.string().nullable(),
   options:z.array(z.object({stake:units.nullable(),optionIndex:z.number().int().nonnegative().nullable()}).passthrough()),
   twitchStatus:z.string(),chainStatus:z.string().nullable(),
-  venue:z.object({by:z.string(),minBet:units,maxBet:units,maxPool:units}).passthrough().nullable(),
+  venue:z.object({by:z.string(),account:z.string(),minBet:units,maxBet:units,maxPool:units}).passthrough().nullable(),
   closesAt:z.string(),
 }).passthrough();
 
@@ -38,12 +38,13 @@ export function planBets(feed:unknown[],wallets:Record<BotId,string>,settings:Pl
     if(!Number.isFinite(closesAt)||closesAt-now<=settings.closeMarginMs)continue;
     const amount=settings.amount??BigInt(venue.minBet),minBet=BigInt(venue.minBet),maxBet=BigInt(venue.maxBet);
     const room=BigInt(venue.maxPool)-options.reduce((sum,option)=>sum+option.stake,0n);
-    if(amount<minBet||amount>maxBet||amount>room){
+    // Both bots bet the amount: with room for only one, the market would end up on one side.
+    if(amount<minBet||amount>maxBet||2n*amount>room){
       skips.push({marketId:m.id,title:m.title,reason:'limit',detail:`amount=${amount} minBet=${minBet} maxBet=${maxBet} room=${room}`});
       continue;
     }
     const sorted=options.sort((x,y)=>x.index-y.index),flip=betFlip(m.marketIdentity);
-    const bet=(bot:BotId,option:number):PlannedBet=>({bot,marketId:m.id,marketIdentity:m.marketIdentity,title:m.title,closesAt,option,amount,idempotencyKey:idempotencyKey(m.marketIdentity,wallets[bot])});
+    const bet=(bot:BotId,option:number):PlannedBet=>({bot,marketId:m.id,marketIdentity:m.marketIdentity,marketAccount:venue.account,title:m.title,closesAt,option,amount,idempotencyKey:idempotencyKey(m.marketIdentity,wallets[bot])});
     bets.push(bet('a',sorted[flip].index),bet('b',sorted[1-flip].index));
   }
   // Stable sort: a stays before b inside each market.

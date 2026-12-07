@@ -13,7 +13,7 @@ const SETTINGS={minSolLamports:10_000_000,closeMarginMs:20_000};
 const setup=(over:Partial<PlannedBet>={})=>{
   const api=fakePlotApi(),bot=fakeBotRpc(),keypair=Keypair.generate(),wallet=keypair.publicKey.toBase58();
   const marketIdentity=createHash('sha256').update(wallet).digest('hex');
-  const bet:PlannedBet={bot:'a',marketId:'b1:p1',marketIdentity,title:'Who wins?',closesAt:Date.now()+300_000,option:1,amount:100_000n,idempotencyKey:idempotencyKey(marketIdentity,wallet),...over};
+  const bet:PlannedBet={bot:'a',marketId:'b1:p1',marketIdentity,marketAccount:api.state.marketAccount,title:'Who wins?',closesAt:Date.now()+300_000,option:1,amount:100_000n,idempotencyKey:idempotencyKey(marketIdentity,wallet),...over};
   const session=()=>new PlotSession({api:API,keypair,fetch:api.fetch});
   const place=(s=session())=>placeBet(s,bot.rpc,bet,SETTINGS,Date.now);
   /** A prepare answer with the given instruction, like a server that returns something else. */
@@ -53,27 +53,35 @@ test('places a bet through prepare, sign, broadcast, confirm and submit',async()
 });
 
 test('refuses to sign an instruction that is not the requested bet',async()=>{
-  const base=setup();
-  const build=(over:Partial<Parameters<typeof buildPlaceBetToken>[0]>={})=>managedInstruction(buildPlaceBetToken({market:base.api.state.marketAccount,bettor:base.wallet,option:1,amount:100_000n,nonce:0n,minWeight:0n,...over}));
-  const good=build();
-  const data=Buffer.from(good.data,'base64');
-  const variants={
-    'other program':{...good,programId:Keypair.generate().publicKey.toBase58()},
-    'other option':build({option:0}),
-    'other amount':build({amount:200_000n}),
-    'other discriminator':{...good,data:Buffer.concat([Buffer.from('0000000000000000','hex'),data.subarray(8)]).toString('base64')},
-    'short data':{...good,data:data.subarray(0,25).toString('base64')},
-    'extra signer':{...good,accounts:good.accounts.map((account,i)=>i===0?{...account,isSigner:true}:account)},
-    'another bettor':build({bettor:Keypair.generate().publicKey.toBase58()}),
-    'invalid key':{...good,accounts:good.accounts.map((account,i)=>i===0?{...account,pubkey:'not-a-key'}:account)},
+  // Built for the bot and market of each setup, so only the named difference is wrong.
+  const variants=(h:ReturnType<typeof setup>)=>{
+    const build=(over:Partial<Parameters<typeof buildPlaceBetToken>[0]>={})=>managedInstruction(buildPlaceBetToken({market:h.api.state.marketAccount,bettor:h.wallet,option:1,amount:100_000n,nonce:0n,minWeight:0n,...over}));
+    const good=build(),data=Buffer.from(good.data,'base64');
+    return {good,variants:{
+      'other program':{...good,programId:Keypair.generate().publicKey.toBase58()},
+      'other option':build({option:0}),
+      'other amount':build({amount:200_000n}),
+      'other discriminator':{...good,data:Buffer.concat([Buffer.from('0000000000000000','hex'),data.subarray(8)]).toString('base64')},
+      'short data':{...good,data:data.subarray(0,25).toString('base64')},
+      'extra signer':{...good,accounts:good.accounts.map((account,i)=>i===0?{...account,isSigner:true}:account)},
+      'another bettor':build({bettor:Keypair.generate().publicKey.toBase58()}),
+      'other market':build({market:Keypair.generate().publicKey.toBase58()}),
+      'invalid key':{...good,accounts:good.accounts.map((account,i)=>i===0?{...account,pubkey:'not-a-key'}:account)},
+    }};
   };
+  const stillPrepared:FakeReply={status:200,body:{id:'intent-x',status:'prepared',signature:null,expiresAt:new Date(Date.now()+300_000).toISOString()}};
+  // The good instruction of a setup is signed (the fake then has no intent-x), so a refusal below comes from the variant.
+  const base=setup(),{good}=variants(base);
   assert.equal(good.programId,BYTE_PROGRAM);
-  for(const [name,instruction] of Object.entries(variants)){
+  base.api.state.reply('prepare',base.prepared(good));
+  base.api.state.reply('reconcile',stillPrepared);
+  assert.deepEqual(await base.place(),{kind:'failed',reason:'rejected',detail:'Intent not found'});
+  assert.equal(base.bot.count('getLatestBlockhash'),1);
+  for(const name of Object.keys(variants(base).variants) as (keyof ReturnType<typeof variants>['variants'])[]){
     const h=setup();
-    h.api.state.reply('prepare',h.prepared(instruction));
-    h.api.state.reply('reconcile',{status:200,body:{id:'intent-x',status:'prepared',signature:null,expiresAt:new Date(Date.now()+300_000).toISOString()}});
-    const outcome=await h.place();
-    assert.equal(outcome.kind==='failed'&&outcome.reason,'unexpected_instruction',name);
+    h.api.state.reply('prepare',h.prepared(variants(h).variants[name]));
+    h.api.state.reply('reconcile',stillPrepared);
+    assert.deepEqual(await h.place(),{kind:'failed',reason:'unexpected_instruction'},name);
     assert.equal(h.api.count('broadcast'),0,name);
     assert.equal(h.bot.count('getLatestBlockhash'),0,name);
   }
@@ -103,7 +111,7 @@ test('does not bet twice after a restart',async()=>{
   // Failed, from the prepare or from the reconcile.
   const failed=setup();
   failed.api.state.reply('prepare',failed.prepared(undefined,'failed'));
-  assert.equal((await failed.place()).kind==='failed'&&'intent_failed' as string,'intent_failed');
+  assert.deepEqual(await failed.place(),{kind:'failed',reason:'intent_failed'});
   failed.api.state.reply('prepare',failed.prepared());
   failed.api.state.reply('reconcile',{status:200,body:{id:'intent-x',status:'failed',signature:null,expiresAt:new Date().toISOString()}});
   assert.deepEqual(await failed.place(),{kind:'failed',reason:'intent_failed'});
@@ -111,9 +119,30 @@ test('does not bet twice after a restart',async()=>{
 
   // Prepared but expired: never signed.
   const old=setup();
-  old.api.state.reply('prepare',old.prepared(undefined,'prepared',new Date(Date.now()-1).toISOString()));
-  assert.equal((await old.place()).kind==='failed'&&'expired' as string,'expired');
+  const past=new Date(Date.now()-1).toISOString();
+  old.api.state.reply('prepare',old.prepared(undefined,'prepared',past));
+  old.api.state.reply('reconcile',{status:200,body:{id:'intent-x',status:'prepared',signature:null,expiresAt:past}});
+  assert.deepEqual(await old.place(),{kind:'failed',reason:'expired'});
+  assert.equal(old.api.count('reconcile'),1);
   assert.equal(old.api.count('broadcast'),0);
+  assert.equal(old.bot.count('getLatestBlockhash'),0);
+});
+
+test('signs a prepared intent when its reconcile fails transiently',async()=>{
+  // The server's recovery may throw for a wallet it does not manage (409 without code); the bet account with nonce 0 is unique on-chain.
+  const http=(status:number,error:string):FakeReply=>({status,body:{error}});
+  for(const [name,reply] of [['409 without code',http(409,'Operation pending verification or unavailable')],['503',http(503,'Unavailable')],['network','down']] as [string,FakeReply][]){
+    const h=setup();
+    h.api.state.reply('reconcile',reply);
+    const outcome=await h.place();
+    assert.deepEqual(outcome,{kind:'placed',signature:h.api.state.intents[0].signature,status:'submitted'},name);
+    assert.equal(h.api.count('broadcast'),1,name);
+  }
+  // Any other refusal of the reconcile still stops the bet.
+  const forbidden=setup();
+  forbidden.api.state.reply('reconcile',http(403,'Forbidden'));
+  assert.deepEqual(await forbidden.place(),{kind:'failed',reason:'rejected',detail:'Forbidden'});
+  assert.equal(forbidden.api.count('broadcast'),0);
 });
 
 test('checks USDC and SOL before preparing',async()=>{
@@ -156,7 +185,6 @@ test('maps API and RPC failures to their reason',async()=>{
     ['broadcast 422 preflight_rejected','broadcast',[http(422,'Rejected','preflight_rejected')],'preflight_rejected'],
     ['broadcast 409 without code','broadcast',[http(409,generic)],'api_unavailable'],
     ['submit 409 without code','submit',[http(409,generic)],'api_unavailable'],
-    ['reconcile 409 without code','reconcile',[http(409,generic)],'api_unavailable'],
     ['prepare 503','prepare',[http(503,'Byte unavailable')],'api_unavailable'],
     ['submit 500','submit',[{status:500,text:'oops'}],'api_unavailable'],
     ['prepare network','prepare',['down'],'api_unavailable'],

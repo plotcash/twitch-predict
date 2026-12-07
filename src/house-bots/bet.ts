@@ -16,6 +16,8 @@ type Route='prepare'|'reconcile'|'broadcast'|'submit';
 const DONE=new Set(['submitted','confirmed']);
 const short=(text:string)=>text.slice(0,200);
 const failed=(reason:BetFailure,detail?:string):BetOutcome=>detail===undefined?{kind:'failed',reason}:{kind:'failed',reason,detail:short(detail)};
+/** Network, 5xx or 409 without code: the server could not answer, nothing was refused. */
+const transient=(error:ApiFailure)=>error.kind==='network'||error.status>=500||(error.status===409&&error.code===undefined);
 
 /** The error table of the spec (§4). */
 function apiFailure(route:Route,error:ApiFailure):BetOutcome{
@@ -34,10 +36,10 @@ function apiFailure(route:Route,error:ApiFailure):BetOutcome{
   return failed('rejected',message);
 }
 
-/** The prepared instruction, only if it is exactly the requested PlaceBetToken signed by the bot alone. */
+/** The prepared instruction, only if it is exactly the requested PlaceBetToken on the feed's market, signed by the bot alone. */
 function expectedInstruction(ix:ManagedInstruction,bet:PlannedBet,wallet:string):TransactionInstruction|null{
   try{
-    if(ix.programId!==BYTE_PROGRAM)return null;
+    if(ix.programId!==BYTE_PROGRAM||ix.accounts[0]?.pubkey!==bet.marketAccount)return null;
     const data=Buffer.from(ix.data,'base64');
     if(data.length!==33||!data.subarray(0,8).equals(PLACE_BET_TOKEN)||data[8]!==bet.option||data.readBigUInt64LE(9)!==bet.amount)return null;
     const signers=new Set(ix.accounts.filter(account=>account.isSigner).map(account=>account.pubkey));
@@ -71,8 +73,10 @@ export async function placeBet(session:PlotSession,rpc:BotRpc,bet:PlannedBet,set
     let status=intent.status;
     if(status==='prepared'){
       const reconciled=await session.reconcile(intent.id);
-      if(!reconciled.ok)return apiFailure('reconcile',reconciled.error);
-      status=reconciled.value.status;
+      // The recovery behind the reconcile can fail for a wallet the server does not manage. Signing anyway is safe:
+      // the bet account with nonce 0 is unique on-chain and the broadcast preflight rejects a second one.
+      if(reconciled.ok)status=reconciled.value.status;
+      else if(!transient(reconciled.error))return apiFailure('reconcile',reconciled.error);
     }
     if(DONE.has(status))return {kind:'already_placed',status};
     if(status==='failed')return failed('intent_failed');

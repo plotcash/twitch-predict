@@ -93,8 +93,11 @@ export function fakePlotApi(options:{network?:string;markets?:unknown[];now?:()=
       const hash=createHash('sha256').update(JSON.stringify(body)).digest('hex');
       const existing=state.intents.find(intent=>intent.wallet===wallet&&intent.key===key);
       if(existing&&existing.hash!==hash)return json(409,{error:'Operation pending verification or unavailable'});
+      // Like the server: the bet goes to the on-chain account of the feed market, or `marketAccount` for a market not in the feed.
+      const listed=state.markets.find((entry):entry is {venue:{account:string}}=>(entry as {marketIdentity?:unknown})?.marketIdentity===body.parameters.marketIdentity
+        &&typeof (entry as {venue?:{account?:unknown}}).venue?.account==='string');
       const intent=existing??{id:randomUUID(),wallet,key,hash,status:'prepared',signature:null,expiresAt:new Date(now()+300_000).toISOString(),
-        instruction:managedInstruction(buildPlaceBetToken({market:state.marketAccount,bettor:wallet,option:body.parameters.option,amount:BigInt(body.parameters.amount),nonce:0n,minWeight:0n}))};
+        instruction:managedInstruction(buildPlaceBetToken({market:listed?.venue.account??state.marketAccount,bettor:wallet,option:body.parameters.option,amount:BigInt(body.parameters.amount),nonce:0n,minWeight:0n}))};
       if(!existing)state.intents.push(intent);
       return json(200,{id:intent.id,instruction:intent.instruction,expiresAt:intent.expiresAt,status:intent.status});
     }

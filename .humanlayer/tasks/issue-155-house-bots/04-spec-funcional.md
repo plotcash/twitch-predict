@@ -84,7 +84,7 @@ entonces:
 Termina con una línea `house_bot_bet` de tipo `placed`, con la firma y el estado (`submitted` o `confirmed`). El bot nunca arma la instrucción de Byte por su cuenta.
 
 **CA-10 · Instrucción inesperada.**
-Dado un prepare que devuelve una instrucción con otro programa, `data` que no mide 33 bytes o no empieza con el discriminador `PlaceBetToken`, `option` o `amount` distintos de los pedidos, o algún firmante que no sea la wallet del bot,
+Dado un prepare que devuelve una instrucción con otro programa, otra cuenta de mercado que la `venue.account` del feed, `data` que no mide 33 bytes o no empieza con el discriminador `PlaceBetToken`, `option` o `amount` distintos de los pedidos, o algún firmante que no sea la wallet del bot,
 cuando el bot la recibe,
 entonces no firma, no llama a `/broadcast` y termina con `unexpected_instruction`.
 
@@ -99,14 +99,14 @@ entonces el bot `a` toma `options[flip]` y el `b` la otra, con las opciones orde
 **CA-12 · Monto y límites.**
 Dado `HOUSE_BOTS_AMOUNT` ausente o un entero en unidades base,
 cuando se planifica,
-entonces el monto es `venue.minBet` o ese valor. Si el monto es menor que `minBet`, mayor que `maxBet` o mayor que lo que queda del pozo (`maxPool - Σ options[].stake`), el mercado no se apuesta y se loguea una vez `house_bot_skip` con `reason:'limit'`. Nunca se recorta el monto. Si el servidor rechaza con `below_min`, `above_max` o `pool_full`, la apuesta termina como `limit`.
+entonces el monto es `venue.minBet` o ese valor. Si el monto es menor que `minBet`, mayor que `maxBet`, o si el doble del monto (apuestan los dos bots) supera lo que queda del pozo (`maxPool - Σ options[].stake`), el mercado no se apuesta y se loguea una vez `house_bot_skip` con `reason:'limit'`. Nunca se recorta el monto. Si el servidor rechaza con `below_min`, `above_max` o `pool_full`, la apuesta termina como `limit`.
 
 **CA-13 · Una apuesta por bot y mercado, también tras reiniciar.**
 Dado que la clave de idempotencia es `house-bot:v1:<marketIdentity>:<wallet>`,
 cuando el proceso se reinicia y vuelve a ver el mismo mercado,
 entonces:
 - si el prepare devuelve el intent en `submitted` o `confirmed`, la apuesta termina como `already_placed`, sin firmar ni hacer broadcast;
-- si lo devuelve en `prepared`, primero llama `/reconcile`; si así queda `submitted` o `confirmed`, es `already_placed`, y recién si sigue `prepared` firma y sigue con CA-9;
+- si lo devuelve en `prepared`, primero llama `/reconcile`; si así queda `submitted` o `confirmed`, es `already_placed`, y si sigue `prepared` firma y sigue con CA-9. Si el reconcile falla por un error transitorio (409 sin `code`, 5xx o red; por ejemplo, la recuperación de Crossmint del servidor no conoce la wallet del bot), firma igual: la cuenta de la apuesta con nonce 0 es única on-chain y el preflight rechaza una segunda. Cualquier otro rechazo del reconcile termina según CA-14;
 - si lo devuelve (o el reconcile lo deja) en `failed`, termina como `intent_failed` y no se reintenta mientras el mercado siga en el feed.
 
 En ningún caso hay más de un intent por bot y mercado.

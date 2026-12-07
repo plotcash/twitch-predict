@@ -87,15 +87,18 @@ test('bets minBet by default or the configured amount, and skips out-of-limit ma
   const below=planBets([market('below')],wallets,{...settings,amount:99_999n},NOW);
   const above=planBets([market('above',{venue:{...venue,maxBet:'200000'}})],wallets,{...settings,amount:200_001n},NOW);
   const full=planBets([market('full',{venue:{...venue,maxPool:'1000000'},options:[{id:'0',label:'Yes',stake:'600000',optionIndex:0},{id:'1',label:'No',stake:'300001',optionIndex:1}]})],wallets,settings,NOW);
-  const fits=planBets([market('fits',{venue:{...venue,maxPool:'1000000'},options:[{id:'0',label:'Yes',stake:'600000',optionIndex:0},{id:'1',label:'No',stake:null,optionIndex:1}]})],wallets,{...settings,amount:400_000n},NOW);
-  for(const [plan,marketId] of [[below,'b1:below'],[above,'b1:above'],[full,'b1:full']] as const){
+  // Both bots bet the amount: the pool needs room for two, or the market would end up on one side.
+  const one=planBets([market('one',{venue:{...venue,maxPool:'1000000'},options:[{id:'0',label:'Yes',stake:'600000',optionIndex:0},{id:'1',label:'No',stake:'200001',optionIndex:1}]})],wallets,{...settings,amount:100_000n},NOW);
+  const fits=planBets([market('fits',{venue:{...venue,maxPool:'1000000'},options:[{id:'0',label:'Yes',stake:'600000',optionIndex:0},{id:'1',label:'No',stake:null,optionIndex:1}]})],wallets,{...settings,amount:200_000n},NOW);
+  for(const [plan,marketId] of [[below,'b1:below'],[above,'b1:above'],[full,'b1:full'],[one,'b1:one']] as const){
     assert.deepEqual(plan.bets,[]);
     assert.equal(plan.skips.length,1);
     assert.equal(plan.skips[0].marketId,marketId);
     assert.equal(plan.skips[0].reason,'limit');
     assert.match(plan.skips[0].detail,/\d/);
   }
-  assert.deepEqual(fits.bets.map(bet=>bet.amount),[400_000n,400_000n]);
+  assert.deepEqual(one.skips[0].detail,'amount=100000 minBet=100000 maxBet=50000000 room=199999');
+  assert.deepEqual(fits.bets.map(bet=>bet.amount),[200_000n,200_000n]);
 });
 
 test('derives the idempotency key from the market and the wallet',()=>{
@@ -107,5 +110,5 @@ test('derives the idempotency key from the market and the wallet',()=>{
   assert.equal(a.idempotencyKey,idempotencyKey(value,wallets.a));
   assert.equal(b.idempotencyKey,idempotencyKey(value,wallets.b));
   assert.notEqual(a.idempotencyKey,b.idempotencyKey);
-  assert.deepEqual({marketIdentity:a.marketIdentity,title:a.title,closesAt:a.closesAt},{marketIdentity:value,title:'Market key',closesAt:NOW+300_000});
+  assert.deepEqual({marketIdentity:a.marketIdentity,marketAccount:a.marketAccount,title:a.title,closesAt:a.closesAt},{marketIdentity:value,marketAccount:'market-account',title:'Market key',closesAt:NOW+300_000});
 });

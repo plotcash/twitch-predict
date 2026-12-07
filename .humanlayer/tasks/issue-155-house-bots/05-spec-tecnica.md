@@ -31,7 +31,7 @@ Todo vive en `src/house-bots/`. Solo importa `@solana/web3.js`, `tweetnacl`, `zo
 ### `src/house-bots/plan.ts` (puro, sin I/O)
 ```ts
 export type BotId='a'|'b';
-export type PlannedBet={bot:BotId;marketId:string;marketIdentity:string;title:string;closesAt:number;option:number;amount:bigint;idempotencyKey:string};
+export type PlannedBet={bot:BotId;marketId:string;marketIdentity:string;marketAccount:string;title:string;closesAt:number;option:number;amount:bigint;idempotencyKey:string};
 export type PlanSkip={marketId:string;title:string;reason:'limit';detail:string}; // title: lo pide house_bot_skip (§6)
 export type PlanSettings={amount:bigint|null;closeMarginMs:number};
 export function idempotencyKey(marketIdentity:string,wallet:string):string; // `house-bot:v1:${marketIdentity}:${wallet}`
@@ -41,7 +41,8 @@ export function planBets(feed:unknown[],wallets:Record<BotId,string>,settings:Pl
 - Cada entrada del feed se valida con un zod tolerante (`passthrough`); si no valida, se ignora.
 - Filtro (CA-7): `providerId===BYTE_PROVIDER_ID`, `asset?.id===BYTE_USDC_MINT`, `gameId===LOL_TWITCH_GAME_ID`, `twitchStatus==='open'`, `chainStatus==='open'`, `venue?.by==='Byte'`, `marketIdentity` de 64 hex, exactamente 2 opciones con `optionIndex` enteros, distintos y no nulos, y `Date.parse(closesAt)-now>closeMarginMs`. **No mira `operatorManaged`** (DQ1 = A).
 - Opción (CA-11): ordena por `optionIndex`; `a` toma `sorted[flip].optionIndex` y `b` `sorted[1-flip].optionIndex`.
-- Monto (CA-12): `amount=settings.amount??BigInt(venue.minBet)`. Si `amount<minBet`, `amount>maxBet` o `amount>maxPool-Σ BigInt(stake??'0')`, va a `skips` y ese mercado no genera apuestas.
+- Monto (CA-12): `amount=settings.amount??BigInt(venue.minBet)`. Si `amount<minBet`, `amount>maxBet` o `2n*amount>maxPool-Σ BigInt(stake??'0')` (apuestan los dos bots; con lugar para uno solo el mercado quedaría de un lado), va a `skips` y ese mercado no genera apuestas.
+- `marketAccount` es `venue.account` (la cuenta on-chain del mercado, `market.chain.market` en `byte-provider.ts`); el zod exige `venue.account` string.
 - Orden de salida: `bets` por `closesAt` ascendente y, dentro del mercado, `a` antes que `b`.
 
 ### `src/house-bots/client.ts`
@@ -84,9 +85,9 @@ export function placeBet(session:PlotSession,rpc:BotRpc,bet:PlannedBet,settings:
 1. Si `bet.closesAt-now()<=closeMarginMs`, devuelve `closing`.
 2. Saldos (CA-15): USDC = suma de `tokenAmount.amount` de `getParsedTokenAccountsByOwner(wallet,{mint:BYTE_USDC_MINT})`; si es menor que `amount`, devuelve `insufficient_usdc`. Si `getBalance(wallet)<minSolLamports`, devuelve `insufficient_sol`. En los dos casos `detail` lleva `have=<n> need=<n>`.
 3. `prepare(bet.idempotencyKey,{wallet,operation:'place_prediction',parameters:{marketIdentity,option,amount:String(amount),sequence:'0'}})`.
-4. Estado del intent (CA-13): `submitted` o `confirmed` devuelven `already_placed`; `failed` devuelve `intent_failed`; con `prepared` se llama `reconcile(id)` y, si queda `submitted` o `confirmed`, es `already_placed`, si queda `failed` es `intent_failed`, y si sigue `prepared` se continúa.
+4. Estado del intent (CA-13): `submitted` o `confirmed` devuelven `already_placed`; `failed` devuelve `intent_failed`; con `prepared` se llama `reconcile(id)` y, si queda `submitted` o `confirmed`, es `already_placed`, si queda `failed` es `intent_failed`, y si sigue `prepared` se continúa. Si el reconcile falla con un error transitorio (red, 5xx o 409 sin `code`: en producción `recover` es la recuperación de Crossmint y puede lanzar para una wallet que no es suya), se continúa igual con el intent `prepared`; es seguro porque la cuenta bet con nonce 0 es única on-chain y el preflight rechaza una segunda. Los demás errores del reconcile se mapean con §4.
 5. Si `Date.parse(expiresAt)<=now()`, devuelve `expired` sin firmar.
-6. Verificación (CA-10): `programId===BYTE_PROGRAM`; `data` decodificada mide 33 bytes, `subarray(0,8)` es igual a `PLACE_BET_TOKEN`, `data[8]===option` y `readBigUInt64LE(9)===amount`; el conjunto de `pubkey` con `isSigner` es exactamente `{wallet}`. Si falla, devuelve `unexpected_instruction`.
+6. Verificación (CA-10): `programId===BYTE_PROGRAM`; `accounts[0].pubkey===bet.marketAccount`; `data` decodificada mide 33 bytes, `subarray(0,8)` es igual a `PLACE_BET_TOKEN`, `data[8]===option` y `readBigUInt64LE(9)===amount`; el conjunto de `pubkey` con `isSigner` es exactamente `{wallet}`. Si falla, devuelve `unexpected_instruction`.
 7. `getLatestBlockhash('confirmed')`, `new Transaction({feePayer,blockhash,lastValidBlockHeight}).add(toInstruction(ix))`, `session.sign(tx)` y `broadcast(id,tx.serialize().toString('base64'))`.
 8. `confirmTransaction({signature,blockhash,lastValidBlockHeight},'confirmed')`. Si `value.err`, se llama igual a `submit` y se devuelve `landed_with_error`. Si lanza porque venció el blockhash, devuelve `expired`; si es cualquier otra excepción, `rpc_unavailable`.
 9. `submit(id,signature)`: con `submitted` o `confirmed` devuelve `placed`; con `failed`, `intent_failed`.
@@ -152,7 +153,8 @@ Ver el diagrama de secuencia en `03-design-discussion-house-bots.md`, "Flujo". E
 | prepare | 422 `code` en `below_min`, `above_max` o `pool_full` | `limit` |
 | broadcast | 409 con `message` que empieza con `This bet expired` | `expired` |
 | broadcast | 422 `code:'preflight_rejected'` | `preflight_rejected` |
-| reconcile, broadcast y submit | 409 sin `code` (el RPC del server falló o la operación está pendiente) | `api_unavailable` |
+| reconcile de un intent `prepared` | 409 sin `code`, 5xx, timeout o red | no es error: se firma el intent `prepared` |
+| broadcast y submit | 409 sin `code` (el RPC del server falló o la operación está pendiente) | `api_unavailable` |
 | intent | un `status` desconocido (ni `prepared`, `submitted`, `confirmed` ni `failed`) | `rejected` |
 | cualquiera | 5xx, timeout o red | `api_unavailable` |
 | cualquiera | 401 después del re-login, 403 y los demás 4xx | `rejected` |

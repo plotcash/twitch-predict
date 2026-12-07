@@ -3,7 +3,7 @@ import {createHash,randomBytes,randomUUID} from 'node:crypto';
 import bs58 from 'bs58';
 import nacl from 'tweetnacl';
 import {Keypair,PublicKey,Transaction,type TransactionInstruction} from '@solana/web3.js';
-import {BYTE_TOKEN_PROGRAM,BYTE_USDC_MINT,DEVNET_GENESIS,buildPlaceBetToken} from '../../src/markets/byte/program.js';
+import {BYTE_PROGRAM,BYTE_TOKEN_PROGRAM,BYTE_USDC_MINT,DEVNET_GENESIS,buildPlaceBetToken} from '../../src/markets/byte/program.js';
 import type {BotRpc} from '../../src/house-bots/bet.js';
 import type {ManagedInstruction} from '../../src/plot/managed-wallet.js';
 
@@ -119,10 +119,10 @@ export function fakePlotApi(options:{network?:string;markets?:unknown[];now?:()=
   return {fetch,calls,state,count};
 }
 
-export type FakeRpcMethod='getGenesisHash'|'getLatestBlockhash'|'confirmTransaction'|'getBalance'|'getParsedTokenAccountsByOwner';
+export type FakeRpcMethod='getGenesisHash'|'getLatestBlockhash'|'confirmTransaction'|'getBalance'|'getParsedTokenAccountsByOwner'|'getAccountInfo'|'getSignaturesForAddress';
 /**
- * Fake bot RPC: genesis, blockhash, confirmations (an `err` or an exception, in order) and SOL and USDC per wallet.
- * Wallets nobody set have 1 SOL and 10 USDC; `usdc` null means no token account.
+ * Fake bot RPC: genesis, blockhash, confirmations (an `err` or an exception, in order), SOL and USDC per wallet, and the
+ * accounts and signatures the chain saw (`land`). Wallets nobody set have 1 SOL and 10 USDC; `usdc` null means no token account.
  */
 export function fakeBotRpc(options:{genesis?:string}={}){
   const state={
@@ -133,6 +133,15 @@ export function fakeBotRpc(options:{genesis?:string}={}){
     failing:new Set<FakeRpcMethod>(),
     /** Next confirmations, in order; then `{err:null}`. */
     confirmations:[] as ({err:unknown}|Error)[],
+    /** Accounts that exist on-chain. */
+    accounts:new Set<string>(),
+    /** Signatures per address, oldest first. */
+    signatures:new Map<string,{signature:string;err:unknown}[]>(),
+  };
+  /** A transaction that touched `address`: it creates the account unless it failed. */
+  const land=(address:string,signature:string,err:unknown=null)=>{
+    state.signatures.set(address,[...state.signatures.get(address)??[],{signature,err}]);
+    if(!err)state.accounts.add(address);
   };
   const calls:{method:FakeRpcMethod;args:unknown[]}[]=[];
   const call=(method:FakeRpcMethod,args:unknown[])=>{calls.push({method,args});if(state.down||state.failing.has(method))throw new TypeError('fetch failed');};
@@ -148,6 +157,16 @@ export function fakeBotRpc(options:{genesis?:string}={}){
       return {context:{slot:1},value:[{pubkey:Keypair.generate().publicKey,account:{owner:new PublicKey(BYTE_TOKEN_PROGRAM),lamports:2_039_280,executable:false,rentEpoch:0,
         data:{program:'spl-token',space:165,parsed:{type:'account',info:{mint:BYTE_USDC_MINT,owner:wallet,tokenAmount:{amount:amount.toString(),decimals:6,uiAmount:Number(amount)/1e6,uiAmountString:String(Number(amount)/1e6)}}}}}}]};
     },
+    async getAccountInfo(address:PublicKey,...args:unknown[]){
+      call('getAccountInfo',[address,...args]);
+      return state.accounts.has(text(address))?{owner:new PublicKey(BYTE_PROGRAM),data:Buffer.alloc(0),lamports:1_000_000,executable:false,rentEpoch:0}:null;
+    },
+    async getSignaturesForAddress(address:PublicKey,options?:{limit?:number},...args:unknown[]){
+      call('getSignaturesForAddress',[address,options,...args]);
+      // Newest first, like the RPC.
+      return [...state.signatures.get(text(address))??[]].reverse().slice(0,options?.limit??1000)
+        .map(entry=>({signature:entry.signature,slot:1,err:entry.err,memo:null,blockTime:null,confirmationStatus:'confirmed' as const}));
+    },
     async confirmTransaction(...args:unknown[]){
       call('confirmTransaction',args);
       const next=state.confirmations.shift()??{err:null};
@@ -155,5 +174,5 @@ export function fakeBotRpc(options:{genesis?:string}={}){
       return {context:{slot:1},value:next};
     },
   };
-  return {rpc:rpc as unknown as BotRpc,state,calls,count:(method:FakeRpcMethod)=>calls.filter(entry=>entry.method===method).length};
+  return {rpc:rpc as unknown as BotRpc,state,calls,land,count:(method:FakeRpcMethod)=>calls.filter(entry=>entry.method===method).length};
 }

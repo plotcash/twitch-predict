@@ -91,3 +91,9 @@ test('returns network and 5xx failures as values',async()=>{
   // Every request carries a timeout.
   assert.ok(api.calls.every(call=>call.timeout));
 });
+
+test('reads the submit of an abandoned intent, which has no signature',async()=>{
+  const {api,session}=setup();
+  api.state.reply('submit',{status:200,body:{signature:null,status:'failed'}});
+  assert.deepEqual(await session.submit('intent-1','sig'),{ok:true,value:{signature:null,status:'failed'}});
+});

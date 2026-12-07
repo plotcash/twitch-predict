@@ -25,7 +25,9 @@ export function idempotencyKey(marketIdentity:string,wallet:string):string{retur
 /** 0: bot a takes the option with the lower optionIndex; 1: the higher one. Stable per market, also across restarts. */
 export function betFlip(marketIdentity:string):0|1{return (createHash('sha256').update(Buffer.from(marketIdentity,'hex')).digest()[0]&1) as 0|1;}
 
-export function planBets(feed:unknown[],wallets:Record<BotId,string>,settings:PlanSettings,now:number):{bets:PlannedBet[];skips:PlanSkip[]}{
+/** `settled` tells which bots already finished with a market (placed or a terminal failure): they get no bet and need no room. */
+export function planBets(feed:unknown[],wallets:Record<BotId,string>,settings:PlanSettings,now:number,
+  settled:(bot:BotId,marketId:string)=>boolean=()=>false):{bets:PlannedBet[];skips:PlanSkip[]}{
   const bets:PlannedBet[]=[],skips:PlanSkip[]=[];
   for(const entry of feed){
     const parsed=FeedMarket.safeParse(entry);
@@ -36,16 +38,19 @@ export function planBets(feed:unknown[],wallets:Record<BotId,string>,settings:Pl
     const options=m.options.flatMap(option=>option.optionIndex===null?[]:[{index:option.optionIndex,stake:BigInt(option.stake??'0')}]);
     if(m.options.length!==2||options.length!==2||options[0].index===options[1].index)continue;
     if(!Number.isFinite(closesAt)||closesAt-now<=settings.closeMarginMs)continue;
+    const pending=(['a','b'] as const).filter(bot=>!settled(bot,m.id));
+    if(!pending.length)continue;
     const amount=settings.amount??BigInt(venue.minBet),minBet=BigInt(venue.minBet),maxBet=BigInt(venue.maxBet);
     const room=BigInt(venue.maxPool)-options.reduce((sum,option)=>sum+option.stake,0n);
-    // Both bots bet the amount: with room for only one, the market would end up on one side.
-    if(amount<minBet||amount>maxBet||2n*amount>room){
+    // Every bot still to bet needs room: with room for only one of two, the market would end up on one side.
+    if(amount<minBet||amount>maxBet||BigInt(pending.length)*amount>room){
       skips.push({marketId:m.id,title:m.title,reason:'limit',detail:`amount=${amount} minBet=${minBet} maxBet=${maxBet} room=${room}`});
       continue;
     }
     const sorted=options.sort((x,y)=>x.index-y.index),flip=betFlip(m.marketIdentity);
     const bet=(bot:BotId,option:number):PlannedBet=>({bot,marketId:m.id,marketIdentity:m.marketIdentity,marketAccount:venue.account,title:m.title,closesAt,option,amount,idempotencyKey:idempotencyKey(m.marketIdentity,wallets[bot])});
-    bets.push(bet('a',sorted[flip].index),bet('b',sorted[1-flip].index));
+    const picks:Record<BotId,number>={a:sorted[flip].index,b:sorted[1-flip].index};
+    bets.push(...pending.map(bot=>bet(bot,picks[bot])));
   }
   // Stable sort: a stays before b inside each market.
   return {bets:bets.sort((x,y)=>x.closesAt-y.closesAt),skips};

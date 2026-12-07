@@ -101,6 +101,24 @@ test('bets minBet by default or the configured amount, and skips out-of-limit ma
   assert.deepEqual(fits.bets.map(bet=>bet.amount),[200_000n,200_000n]);
 });
 
+test('needs room only for the bots that have not finished with the market',()=>{
+  const venue=market('x').venue;
+  // Room for one bet of 100000: bot b already bet here.
+  const tight=market('tight',{venue:{...venue,maxPool:'1000000'},options:[{id:'0',label:'Yes',stake:'600000',optionIndex:0},{id:'1',label:'No',stake:'299999',optionIndex:1}]});
+  const done=(settled:Record<string,string[]>)=>(bot:'a'|'b',marketId:string)=>settled[marketId]?.includes(bot)??false;
+  const both=planBets([tight],wallets,settings,NOW);
+  assert.deepEqual([both.bets,both.skips.map(skip=>skip.detail)],[[],['amount=100000 minBet=100000 maxBet=50000000 room=100001']]);
+  const onlyA=planBets([tight],wallets,settings,NOW,done({'b1:tight':['b']}));
+  assert.deepEqual(onlyA.skips,[]);
+  const free=planBets([market('tight')],wallets,settings,NOW).bets.find(bet=>bet.bot==='a')!;
+  assert.deepEqual(onlyA.bets.map(bet=>[bet.bot,bet.option]),[['a',free.option]]);
+  // Still a limit when even one bet does not fit.
+  const full=market('full',{venue:{...venue,maxPool:'1000000'},options:[{id:'0',label:'Yes',stake:'600000',optionIndex:0},{id:'1',label:'No',stake:'300001',optionIndex:1}]});
+  assert.deepEqual(planBets([full],wallets,settings,NOW,done({'b1:full':['b']})).skips.map(skip=>skip.detail),['amount=100000 minBet=100000 maxBet=50000000 room=99999']);
+  // Both finished: nothing planned and nothing to skip.
+  assert.deepEqual(planBets([full,tight],wallets,settings,NOW,done({'b1:full':['a','b'],'b1:tight':['a','b']})),{bets:[],skips:[]});
+});
+
 test('derives the idempotency key from the market and the wallet',()=>{
   const value=identity('key');
   const key=idempotencyKey(value,wallets.a);

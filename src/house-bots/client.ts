@@ -12,7 +12,8 @@ export type ApiResult<T>={ok:true;value:T}|{ok:false;error:ApiFailure};
 export type PlotConfig={id:string;network:string;current?:{id:string}};
 export type ManagedIntent={id:string;instruction:ManagedInstruction;expiresAt:string;status:string};
 export type IntentState={id:string;status:string;signature:string|null;expiresAt:string};
-export type Submission={signature:string;status:'submitted'|'confirmed'|'failed'};
+/** `signature` is null when the server abandoned the intent (then `status` is 'failed'). */
+export type Submission={signature:string|null;status:'submitted'|'confirmed'|'failed'};
 export type PreparePlaceBet={wallet:string;operation:'place_prediction';parameters:{marketIdentity:string;option:number;amount:string;sequence:'0'}};
 
 const TIMEOUT_MS=15_000;
@@ -23,7 +24,7 @@ const Markets=z.object({markets:z.array(z.unknown())}).passthrough();
 const Intent=z.object({id:z.string(),instruction:Instruction,expiresAt:z.string(),status:z.string()}).passthrough();
 const State=z.object({id:z.string(),status:z.string(),signature:z.string().nullable(),expiresAt:z.string()}).passthrough();
 const Broadcast=z.object({signature:z.string()}).passthrough();
-const Submitted=z.object({signature:z.string(),status:z.enum(['submitted','confirmed','failed'])}).passthrough();
+const Submitted=z.object({signature:z.string().nullable(),status:z.enum(['submitted','confirmed','failed'])}).passthrough();
 const Challenge=z.object({challengeId:z.string(),message:z.string()}).passthrough();
 const Verified=z.object({token:z.string()}).passthrough();
 

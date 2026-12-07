@@ -101,6 +101,26 @@ test('keeps betting with the funded bot while the other one has no funds',async(
   assert.equal(h.api.state.intents.length,4);
 });
 
+test('a bot still bets when the pool only has room for its own bet',async()=>{
+  const market=feedMarket({venue:{by:'Byte',account:Keypair.generate().publicKey.toBase58(),minBet:'100000',maxBet:'50000000',maxPool:'200000'}});
+  const h=setup({markets:[market]});
+  h.bot.state.usdc.set(h.sessions.a.wallet,0n);
+  await tick(h.deps,h.reporter);
+  const placed=bets(h.lines).find(line=>line.bot==='b'&&line.kind==='placed')!;
+  // The feed now shows bot b's stake: room for one more bet.
+  h.api.state.markets=[{...market,options:(market.options as {optionIndex:number}[]).map(option=>option.optionIndex===placed.option?{...option,stake:'100000'}:option)}];
+  h.bot.state.usdc.delete(h.sessions.a.wallet);
+  await tick(h.deps,h.reporter);
+  assert.deepEqual(events(h.lines,'house_bot_skip'),[]);
+  assert.deepEqual(bets(h.lines).map(line=>`${line.bot}:${line.kind==='failed'?line.reason:line.kind}`).sort(),['a:insufficient_usdc','a:placed','b:placed']);
+  // Both done: later ticks neither bet nor skip, even with the pool full.
+  h.api.state.markets=[{...market,options:(market.options as {optionIndex:number}[]).map(option=>({...option,stake:'100000'}))}];
+  const prepares=h.api.count('prepare');
+  await tick(h.deps,h.reporter);
+  assert.equal(h.api.count('prepare'),prepares);
+  assert.deepEqual(events(h.lines,'house_bot_skip'),[]);
+});
+
 test('skips the tick when the API or the RPC is down and keeps running',async()=>{
   const h=setup({markets:[feedMarket()]});
   h.api.state.down=true;

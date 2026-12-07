@@ -76,9 +76,9 @@ test('house bots place opposite bets once through the real API',async()=>{
         fixture.state.balances[wallet]=1_000_000_000n;
       }
       const wallets=[keypairs.a.publicKey.toBase58(),keypairs.b.publicKey.toBase58()];
-      const run=async()=>{
+      const run=async(fetchA:typeof fetch=fetch)=>{
         const lines:LogLine[]=[];
-        const deps:HouseBotsDeps={sessions:{a:new PlotSession({api,keypair:keypairs.a}),b:new PlotSession({api,keypair:keypairs.b})},rpc:connection as unknown as BotRpc,
+        const deps:HouseBotsDeps={sessions:{a:new PlotSession({api,keypair:keypairs.a,fetch:fetchA}),b:new PlotSession({api,keypair:keypairs.b})},rpc:connection as unknown as BotRpc,
           settings:{amount:null,pollMs:15_000,closeMarginMs:20_000,minSolLamports:10_000_000},now:Date.now,log:line=>lines.push(line),sleep:async()=>{}};
         expect(await tick(deps,new Reporter(deps.log))).toBe('ok');
         return lines;
@@ -86,9 +86,22 @@ test('house bots place opposite bets once through the real API',async()=>{
       const intents=async()=>(await database.pool.query<{wallet:string;status:string;program_id:string;instruction:string;accounts:{pubkey:string;isSigner:boolean;isWritable:boolean}[]}>(
         'SELECT wallet,status,program_id,instruction,accounts FROM plot_managed_intents WHERE wallet=ANY($1) ORDER BY wallet',[wallets])).rows;
 
-      const first=await run();
+      // Bot a loses its signature: the bet lands, but its submit never reaches the server.
+      let lost=false;
+      const losing=(async(input:string|URL|Request,init?:RequestInit)=>{
+        if(!lost&&String(input).endsWith('/submit')){lost=true;throw new TypeError('fetch failed');}
+        return fetch(input,init);
+      }) as typeof fetch;
+      const first=await run(losing);
       const placed=first.filter(line=>line.event==='house_bot_bet');
-      expect(placed.map(line=>`${line.bot}:${line.kind}`).sort(),JSON.stringify(first)).toEqual(['a:placed','b:placed']);
+      expect(placed.map(line=>`${line.bot}:${line.kind==='failed'?line.reason:line.kind}`).sort(),JSON.stringify(first)).toEqual(['a:api_unavailable','b:placed']);
+      expect((await intents()).map(row=>row.status)).toContain('prepared');
+
+      // The next tick finds a's bet account on-chain and records it without signing again.
+      const recovered=await run();
+      const recorded=recovered.filter(line=>line.event==='house_bot_bet');
+      expect(recorded.map(line=>`${line.bot}:${line.kind}`).sort(),JSON.stringify(recovered)).toEqual(['a:already_placed','b:already_placed']);
+      expect(recorded.find(line=>line.bot==='a')!.detail).toMatch(/^submit (submitted|confirmed)$/);
       const rows=await intents();
       expect(rows.map(row=>row.wallet).sort()).toEqual([...wallets].sort());
       for(const row of rows)expect(['submitted','confirmed']).toContain(row.status);

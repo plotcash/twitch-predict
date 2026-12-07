@@ -61,7 +61,8 @@ export async function tick(deps:HouseBotsDeps,reporter:Reporter):Promise<'ok'|'r
   if(!feed.ok){reporter.once('global:api_unavailable',{event:'house_bots_unavailable',reason:'api_unavailable',step:'markets'});return 'ok';}
   reporter.clear('global:');
 
-  const plan=planBets(feed.value,{a:sessions.a.wallet,b:sessions.b.wallet},{amount:settings.amount,closeMarginMs:settings.closeMarginMs},deps.now());
+  const plan=planBets(feed.value,{a:sessions.a.wallet,b:sessions.b.wallet},{amount:settings.amount,closeMarginMs:settings.closeMarginMs},deps.now(),
+    (bot,marketId)=>reporter.isSettled(bot,marketId));
   for(const skip of plan.skips)reporter.once(`skip:${skip.marketId}:limit`,{event:'house_bot_skip',marketId:skip.marketId,title:skip.title,reason:skip.reason,detail:skip.detail});
   const markets=new Map<string,PlannedBet[]>();
   for(const bet of plan.bets)markets.set(bet.marketId,[...markets.get(bet.marketId)??[],bet]);

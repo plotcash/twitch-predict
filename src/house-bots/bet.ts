@@ -1,19 +1,21 @@
-// One house bot bet (#155): balances, prepare, reconcile, check, sign, broadcast, confirm and submit. Never throws.
+// One house bot bet (#155): balances, prepare, reconcile, on-chain check, check, sign, broadcast, confirm and submit. Never throws.
 import {PublicKey,Transaction,TransactionExpiredBlockheightExceededError,TransactionInstruction,type Connection} from '@solana/web3.js';
-import {BYTE_PROGRAM,BYTE_USDC_MINT,PLACE_BET_TOKEN} from '../markets/byte/program.js';
+import {BYTE_USDC_MINT,betAddress,decodePlaceBetToken} from '../markets/byte/program.js';
 import type {ManagedInstruction} from '../plot/managed-wallet.js';
 import type {ApiFailure,PlotSession} from './client.js';
 import type {PlannedBet} from './plan.js';
 
 export type BetFailure='closing'|'insufficient_usdc'|'insufficient_sol'|'expired'|'preflight_rejected'|'market_closed'|'limit'|'option_conflict'
   |'idempotency_conflict'|'intent_failed'|'unexpected_instruction'|'landed_with_error'|'api_unavailable'|'rpc_unavailable'|'rejected';
-export type BetOutcome={kind:'placed';signature:string;status:'submitted'|'confirmed'}|{kind:'already_placed';status:string}|{kind:'failed';reason:BetFailure;detail?:string};
+export type BetOutcome={kind:'placed';signature:string;status:'submitted'|'confirmed'}|{kind:'already_placed';status:string;signature?:string;detail?:string}|{kind:'failed';reason:BetFailure;detail?:string};
 /** Failures that do not change by retrying while the market stays in the feed. */
 export const TERMINAL_FAILURES:ReadonlySet<BetFailure>=new Set<BetFailure>(['market_closed','limit','option_conflict','idempotency_conflict','intent_failed','unexpected_instruction','landed_with_error','rejected']);
-export type BotRpc=Pick<Connection,'getGenesisHash'|'getLatestBlockhash'|'confirmTransaction'|'getBalance'|'getParsedTokenAccountsByOwner'>;
+export type BotRpc=Pick<Connection,'getGenesisHash'|'getLatestBlockhash'|'confirmTransaction'|'getBalance'|'getParsedTokenAccountsByOwner'|'getAccountInfo'|'getSignaturesForAddress'>;
 
 type Route='prepare'|'reconcile'|'broadcast'|'submit';
 const DONE=new Set(['submitted','confirmed']);
+/** Signatures of the bet account read to find the one that created it. */
+const SIGNATURE_PAGE=20;
 const short=(text:string)=>text.slice(0,200);
 const failed=(reason:BetFailure,detail?:string):BetOutcome=>detail===undefined?{kind:'failed',reason}:{kind:'failed',reason,detail:short(detail)};
 /** Network, 5xx or 409 without code: the server could not answer, nothing was refused. */
@@ -36,16 +38,29 @@ function apiFailure(route:Route,error:ApiFailure):BetOutcome{
   return failed('rejected',message);
 }
 
-/** The prepared instruction, only if it is exactly the requested first (nonce 0) PlaceBetToken on the feed's market, signed by the bot alone. */
+/**
+ * The prepared instruction, only if it is exactly the requested first (nonce 0) PlaceBetToken on the feed's market for the bot,
+ * with the exact layout (9 accounts, the bot as bettor and payer, the only signer) and minWeight 0, as the server builds it.
+ */
 function expectedInstruction(ix:ManagedInstruction,bet:PlannedBet,wallet:string):TransactionInstruction|null{
   try{
-    if(ix.programId!==BYTE_PROGRAM||ix.accounts[0]?.pubkey!==bet.marketAccount)return null;
-    const data=Buffer.from(ix.data,'base64');
-    if(data.length!==33||!data.subarray(0,8).equals(PLACE_BET_TOKEN)||data[8]!==bet.option||data.readBigUInt64LE(9)!==bet.amount||data.readBigUInt64LE(17)!==0n)return null;
-    const signers=new Set(ix.accounts.filter(account=>account.isSigner).map(account=>account.pubkey));
-    if(signers.size!==1||!signers.has(wallet))return null;
-    return new TransactionInstruction({programId:new PublicKey(ix.programId),keys:ix.accounts.map(account=>({pubkey:new PublicKey(account.pubkey),isSigner:account.isSigner,isWritable:account.isWritable})),data});
+    const placed=decodePlaceBetToken(ix);
+    if(placed.market!==bet.marketAccount||placed.bettor!==wallet||placed.option!==bet.option||placed.amount!==bet.amount||placed.nonce!==0n||placed.minWeight!==0n)return null;
+    return new TransactionInstruction({programId:new PublicKey(ix.programId),keys:ix.accounts.map(account=>({pubkey:new PublicKey(account.pubkey),isSigner:account.isSigner,isWritable:account.isWritable})),data:Buffer.from(ix.data,'base64')});
   }catch{return null;}
+}
+
+/**
+ * The bet account with nonce 0 exists: this bot already bet here, maybe with a signature it lost. The oldest successful
+ * signature of the account created it; the submit records it in Plot. Final even if the submit fails.
+ */
+async function recordLanded(session:PlotSession,rpc:BotRpc,intentId:string,account:PublicKey):Promise<BetOutcome>{
+  const history=await rpc.getSignaturesForAddress(account,{limit:SIGNATURE_PAGE},'confirmed');
+  const signature=history.filter(entry=>!entry.err).at(-1)?.signature;
+  if(!signature)return {kind:'already_placed',status:'on_chain',detail:'no signature found'};
+  const submitted=await session.submit(intentId,signature);
+  if(submitted.ok)return {kind:'already_placed',status:submitted.value.status,signature,detail:`submit ${submitted.value.status}`};
+  return {kind:'already_placed',status:'on_chain',signature,detail:short(`submit failed: ${submitted.error.message}`)};
 }
 
 async function usdcUnits(rpc:BotRpc,owner:PublicKey):Promise<bigint>{
@@ -81,6 +96,11 @@ export async function placeBet(session:PlotSession,rpc:BotRpc,bet:PlannedBet,set
     if(DONE.has(status))return {kind:'already_placed',status};
     if(status==='failed')return failed('intent_failed');
     if(status!=='prepared')return failed('rejected',`intent status ${status}`);
+    // Neither the server nor this process may know the signature of a bet that landed (lost after the broadcast).
+    stage='rpc';
+    const betAccount=new PublicKey(betAddress(bet.marketAccount,wallet,0n));
+    if(await rpc.getAccountInfo(betAccount,'confirmed'))return await recordLanded(session,rpc,intent.id,betAccount);
+    stage='api';
     if(!(Date.parse(intent.expiresAt)>now()))return failed('expired');
     const ix=expectedInstruction(intent.instruction,bet,wallet);
     if(!ix)return failed('unexpected_instruction');
@@ -91,7 +111,13 @@ export async function placeBet(session:PlotSession,rpc:BotRpc,bet:PlannedBet,set
     session.sign(tx);
     stage='api';
     const sent=await session.broadcast(intent.id,tx.serialize().toString('base64'));
-    if(!sent.ok)return apiFailure('broadcast',sent.error);
+    if(!sent.ok){
+      const refused=apiFailure('broadcast',sent.error);
+      // The bet account appeared after the check above: retrying would be rejected forever.
+      stage='rpc';
+      if(refused.kind==='failed'&&refused.reason==='preflight_rejected'&&await rpc.getAccountInfo(betAccount,'confirmed'))return await recordLanded(session,rpc,intent.id,betAccount);
+      return refused;
+    }
     const signature=sent.value.signature;
 
     stage='rpc';
@@ -102,7 +128,7 @@ export async function placeBet(session:PlotSession,rpc:BotRpc,bet:PlannedBet,set
       // The bet may have landed anyway. The server reads the chain itself, so a submit it accepts records it.
       stage='api';
       const late=await session.submit(intent.id,signature);
-      if(late.ok)return late.value.status==='failed'?failed('intent_failed'):{kind:'placed',signature:late.value.signature,status:late.value.status};
+      if(late.ok)return late.value.status==='failed'?failed('intent_failed'):{kind:'placed',signature:late.value.signature??signature,status:late.value.status};
       return failed('rpc_unavailable',error instanceof Error?error.message:undefined);
     }
 
@@ -112,7 +138,7 @@ export async function placeBet(session:PlotSession,rpc:BotRpc,bet:PlannedBet,set
     if(landedError)return failed('landed_with_error',JSON.stringify(landedError));
     if(!done.ok)return apiFailure('submit',done.error);
     if(done.value.status==='failed')return failed('intent_failed');
-    return {kind:'placed',signature:done.value.signature,status:done.value.status};
+    return {kind:'placed',signature:done.value.signature??signature,status:done.value.status};
   }catch(error){
     return failed(stage==='rpc'?'rpc_unavailable':'api_unavailable',error instanceof Error?error.message:undefined);
   }

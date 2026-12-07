@@ -1,8 +1,9 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {createHash} from 'node:crypto';
+import {createHash,randomBytes} from 'node:crypto';
+import bs58 from 'bs58';
 import {Keypair,Transaction,TransactionExpiredBlockheightExceededError} from '@solana/web3.js';
-import {BYTE_PROGRAM,buildPlaceBetToken} from '../src/markets/byte/program.js';
+import {BYTE_PROGRAM,betAddress,buildPlaceBetToken} from '../src/markets/byte/program.js';
 import {PlotSession} from '../src/house-bots/client.js';
 import {TERMINAL_FAILURES,placeBet,type BetOutcome} from '../src/house-bots/bet.js';
 import {idempotencyKey,type PlannedBet} from '../src/house-bots/plan.js';
@@ -68,6 +69,13 @@ test('refuses to sign an instruction that is not the requested bet',async()=>{
       'another bettor':build({bettor:Keypair.generate().publicKey.toBase58()}),
       'other market':build({market:Keypair.generate().publicKey.toBase58()}),
       'invalid key':{...good,accounts:good.accounts.map((account,i)=>i===0?{...account,pubkey:'not-a-key'}:account)},
+      'extra account':{...good,accounts:[...good.accounts,{pubkey:Keypair.generate().publicKey.toBase58(),isSigner:false,isWritable:false}]},
+      'missing account':{...good,accounts:good.accounts.slice(0,8)},
+      // The bot still pays and signs (accounts[6]), but the bet would belong to someone else.
+      'other bettor, bot pays':{...good,accounts:good.accounts.map((account,i)=>i===5?{pubkey:Keypair.generate().publicKey.toBase58(),isSigner:false,isWritable:true}:account)},
+      'other mint':{...good,accounts:good.accounts.map((account,i)=>i===1?{...account,pubkey:Keypair.generate().publicKey.toBase58()}:account)},
+      'other minWeight':build({minWeight:1n}),
+      'non-canonical base64':{...good,data:`${good.data}=`},
     }};
   };
   const stillPrepared:FakeReply={status:200,body:{id:'intent-x',status:'prepared',signature:null,expiresAt:new Date(Date.now()+300_000).toISOString()}};
@@ -127,6 +135,63 @@ test('does not bet twice after a restart',async()=>{
   assert.equal(old.api.count('reconcile'),1);
   assert.equal(old.api.count('broadcast'),0);
   assert.equal(old.bot.count('getLatestBlockhash'),0);
+});
+
+test('records a bet that landed when its signature was lost, without signing again',async()=>{
+  const generic={status:409,body:{error:'Operation pending verification or unavailable'}};
+  // The submit after the broadcast fails, or the confirmation and the late submit both fail: the signature is lost.
+  const losses:[string,(h:ReturnType<typeof setup>)=>void,string][]=[
+    ['submit down',h=>h.api.state.reply('submit','down'),'api_unavailable'],
+    ['confirmation and late submit',h=>{h.bot.state.failing.add('confirmTransaction');h.api.state.reply('submit',generic);},'rpc_unavailable'],
+  ];
+  for(const [name,lose,reason] of losses){
+    const h=setup();
+    lose(h);
+    const first=await h.place();
+    assert.equal(first.kind==='failed'&&first.reason,reason,name);
+    h.bot.state.failing.clear();
+    // The transaction landed and created the bet account. Like the real server, the intent stays prepared and its
+    // reconcile cannot recover a wallet with its own keypair.
+    const intent=h.api.state.intents[0],signature=intent.signature!,pda=betAddress(h.bet.marketAccount,h.wallet,0n);
+    intent.signature=null;
+    h.bot.land(pda,bs58.encode(randomBytes(64)),{InstructionError:[0,{Custom:6012}]});
+    h.bot.land(pda,signature);
+    h.bot.land(pda,bs58.encode(randomBytes(64)));
+    h.api.state.reply('reconcile',generic);
+    // A new process: new session, nothing in memory.
+    assert.deepEqual(await h.place(h.session()),{kind:'already_placed',status:'submitted',signature,detail:'submit submitted'},name);
+    assert.equal(h.api.count('broadcast'),1,`${name}: never signed again`);
+    assert.equal(h.bot.count('getLatestBlockhash'),1,name);
+    assert.deepEqual(h.api.calls.filter(call=>call.route==='submit').at(-1)!.body,{signature},name);
+    assert.deepEqual([intent.status,intent.signature],['submitted',signature],name);
+  }
+
+  // Already on-chain is final for this bot and market even if the submit fails.
+  const refused=setup();
+  refused.bot.land(betAddress(refused.bet.marketAccount,refused.wallet,0n),'sig-1');
+  refused.api.state.reply('submit',{status:500,body:{}});
+  assert.deepEqual(await refused.place(),{kind:'already_placed',status:'on_chain',signature:'sig-1',detail:'submit failed: HTTP 500'});
+  assert.equal(refused.api.count('broadcast'),0);
+  const unseen=setup();
+  unseen.bot.state.accounts.add(betAddress(unseen.bet.marketAccount,unseen.wallet,0n));
+  assert.deepEqual(await unseen.place(),{kind:'already_placed',status:'on_chain',detail:'no signature found'});
+  assert.equal(unseen.api.count('submit'),0);
+  assert.equal(unseen.api.count('broadcast'),0);
+});
+
+test('a preflight rejection for a bet account that now exists records the bet',async()=>{
+  const h=setup(),pda=betAddress(h.bet.marketAccount,h.wallet,0n),signature=bs58.encode(randomBytes(64));
+  // Another process landed the bet between the check and the broadcast.
+  const read=h.bot.rpc.getAccountInfo.bind(h.bot.rpc);
+  let reads=0;
+  h.bot.rpc.getAccountInfo=(async(...args:Parameters<typeof read>)=>{if(reads++===0){const info=await read(...args);h.bot.land(pda,signature);return info;}return read(...args);}) as typeof read;
+  h.api.state.reply('broadcast',{status:422,body:{error:'Rejected',code:'preflight_rejected'}});
+  assert.deepEqual(await h.place(),{kind:'already_placed',status:'submitted',signature,detail:'submit submitted'});
+  assert.deepEqual(h.api.calls.filter(call=>call.route==='submit').map(call=>call.body),[{signature}]);
+  // Without the account it stays a transient preflight rejection.
+  const other=setup();
+  other.api.state.reply('broadcast',{status:422,body:{error:'Rejected',code:'preflight_rejected'}});
+  assert.deepEqual(await other.place(),{kind:'failed',reason:'preflight_rejected',detail:'Rejected'});
 });
 
 test('signs a prepared intent when its reconcile fails transiently',async()=>{
@@ -201,7 +266,7 @@ test('maps API and RPC failures to their reason',async()=>{
     const outcome=await h.place();
     assert.equal(outcome.kind==='failed'?outcome.reason:outcome.kind,reason,name);
   }
-  const rpc:[FakeRpcMethod,string][]=[['getParsedTokenAccountsByOwner','rpc_unavailable'],['getBalance','rpc_unavailable'],['getLatestBlockhash','rpc_unavailable']];
+  const rpc:[FakeRpcMethod,string][]=[['getParsedTokenAccountsByOwner','rpc_unavailable'],['getBalance','rpc_unavailable'],['getAccountInfo','rpc_unavailable'],['getLatestBlockhash','rpc_unavailable']];
   for(const [method,reason] of rpc){
     const h=setup();
     h.bot.state.failing.add(method);
@@ -237,6 +302,10 @@ test('maps API and RPC failures to their reason',async()=>{
   const rejected=setup();
   rejected.api.state.submitStatus='failed';
   assert.deepEqual(await rejected.place(),{kind:'failed',reason:'intent_failed'});
+  // An abandoned intent: the server answers the submit without a signature.
+  const abandoned=setup();
+  abandoned.api.state.reply('submit',{status:200,body:{signature:null,status:'failed'}});
+  assert.deepEqual(await abandoned.place(),{kind:'failed',reason:'intent_failed'});
 
   const long=setup();
   long.api.state.reply('prepare',http(409,'x'.repeat(500),'market_closed'));

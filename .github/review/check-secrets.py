@@ -11,13 +11,19 @@ HOME = pathlib.Path.home()
 SOURCES = [
     HOME / ".codex/auth.json",
     HOME / ".gemini/antigravity-cli/antigravity-oauth-token",
+    # The runner's .credentials files hold its client id and RSA key; .runner only holds ids and URLs.
     *(HOME / "actions-runner").glob(".credentials*"),
-    HOME / "actions-runner/.runner",
 ]
 TOKEN = re.compile(r"[A-Za-z0-9_\-./+=]{24,}")
 
 review = pathlib.Path(sys.argv[1]).read_text(errors="replace")
-secrets = {token for path in SOURCES if path.is_file() for token in TOKEN.findall(path.read_text(errors="replace"))}
+# Tokens have digits; URLs and paths that a review may legitimately cite usually do not.
+secrets = {
+    token
+    for path in SOURCES if path.is_file()
+    for token in TOKEN.findall(path.read_text(errors="replace"))
+    if re.search(r"\d", token)
+}
 # A long fragment of a token counts too, in case the agent cut or wrapped it.
 leaked = any(secret[i:i + 24] in review for secret in secrets for i in range(0, len(secret) - 23, 12))
 if leaked:

@@ -262,7 +262,7 @@ test('maps API and RPC failures to their reason',async()=>{
     ['prepare 409 market_closed','prepare',[http(409,'Market closed','market_closed')],'market_closed'],
     ['prepare 409 option_conflict','prepare',[http(409,'Another option','option_conflict')],'option_conflict'],
     ['prepare 409 stale_sequence','prepare',[http(409,'Stale sequence','stale_sequence')],'option_conflict'],
-    ['prepare 409 without code','prepare',[http(409,generic)],'idempotency_conflict'],
+    ['prepare 409 without code','prepare',[http(409,generic)],'api_unavailable'],
     ['prepare 422 below_min','prepare',[http(422,'Below min','below_min')],'limit'],
     ['prepare 422 above_max','prepare',[http(422,'Above max','above_max')],'limit'],
     ['prepare 422 pool_full','prepare',[http(422,'Pool full','pool_full')],'limit'],
@@ -338,5 +338,5 @@ test('maps API and RPC failures to their reason',async()=>{
   const detail=await long.place();
   assert.equal(detail.kind==='failed'&&detail.detail?.length,200);
 
-  assert.deepEqual([...TERMINAL_FAILURES].sort(),['idempotency_conflict','intent_failed','landed_with_error','limit','market_closed','option_conflict','rejected','unexpected_instruction']);
+  assert.deepEqual([...TERMINAL_FAILURES].sort(),['intent_failed','landed_with_error','limit','market_closed','option_conflict','rejected','unexpected_instruction']);
 });

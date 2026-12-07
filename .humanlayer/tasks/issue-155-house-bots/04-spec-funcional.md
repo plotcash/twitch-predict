@@ -121,10 +121,10 @@ En ningún caso hay más de un intent por bot y mercado.
 **CA-14 · Errores como valores, logueados una vez.**
 Dado cualquier fallo de una apuesta,
 cuando ocurre,
-entonces la apuesta termina con un motivo de esta lista: `closing`, `insufficient_usdc`, `insufficient_sol`, `expired`, `preflight_rejected`, `market_closed`, `limit`, `option_conflict`, `idempotency_conflict`, `intent_failed`, `unexpected_instruction`, `landed_with_error`, `api_unavailable`, `rpc_unavailable` o `rejected` (mapeo en la spec técnica, §4). El proceso:
+entonces la apuesta termina con un motivo de esta lista: `closing`, `insufficient_usdc`, `insufficient_sol`, `expired`, `preflight_rejected`, `market_closed`, `limit`, `option_conflict`, `intent_failed`, `unexpected_instruction`, `landed_with_error`, `api_unavailable`, `rpc_unavailable` o `rejected` (mapeo en la spec técnica, §4). El proceso:
 - escribe una línea `house_bot_bet` con `kind:'failed'` y el motivo, una sola vez por `(bot, mercado, motivo)`, aunque se repita en ticks siguientes;
 - hace como máximo un intento por bot y mercado en cada tick;
-- con motivos terminales (`market_closed`, `limit`, `option_conflict`, `idempotency_conflict`, `intent_failed`, `unexpected_instruction`, `landed_with_error`, `rejected`) no vuelve a intentar ese par mientras el mercado siga en el feed;
+- con motivos terminales (`market_closed`, `limit`, `option_conflict`, `intent_failed`, `unexpected_instruction`, `landed_with_error`, `rejected`) no vuelve a intentar ese par mientras el mercado siga en el feed;
 - con motivos transitorios (`closing`, `insufficient_usdc`, `insufficient_sol`, `expired`, `preflight_rejected`, `api_unavailable`, `rpc_unavailable`) vuelve a intentar en el tick siguiente, sin loguear de nuevo. Un 429 del API (límites `auth` 120/min y `public` 1200/min) en cualquier ruta, login incluido, es `api_unavailable`: espera al tick siguiente y no reintenta dentro del mismo.
 
 Cuando un mercado sale del feed, se olvida su memoria de logs e intentos.

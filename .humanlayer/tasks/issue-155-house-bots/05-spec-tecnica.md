@@ -78,9 +78,9 @@ export class PlotSession{
 ### `src/house-bots/bet.ts`
 ```ts
 export type BetFailure='closing'|'insufficient_usdc'|'insufficient_sol'|'expired'|'preflight_rejected'|'market_closed'|'limit'|'option_conflict'
-  |'idempotency_conflict'|'intent_failed'|'unexpected_instruction'|'landed_with_error'|'api_unavailable'|'rpc_unavailable'|'rejected';
+  |'intent_failed'|'unexpected_instruction'|'landed_with_error'|'api_unavailable'|'rpc_unavailable'|'rejected';
 export type BetOutcome={kind:'placed';signature:string;status:'submitted'|'confirmed'}|{kind:'already_placed';status:string;signature?:string;detail?:string}|{kind:'failed';reason:BetFailure;detail?:string};
-export const TERMINAL_FAILURES:ReadonlySet<BetFailure>; // market_closed, limit, option_conflict, idempotency_conflict, intent_failed, unexpected_instruction, landed_with_error, rejected
+export const TERMINAL_FAILURES:ReadonlySet<BetFailure>; // market_closed, limit, option_conflict, intent_failed, unexpected_instruction, landed_with_error, rejected
 export type BotRpc=Pick<Connection,'getGenesisHash'|'getLatestBlockhash'|'confirmTransaction'|'getBalance'|'getParsedTokenAccountsByOwner'|'getAccountInfo'|'getSignaturesForAddress'>;
 export function placeBet(session:PlotSession,rpc:BotRpc,bet:PlannedBet,settings:{minSolLamports:number;closeMarginMs:number},now:()=>number):Promise<BetOutcome>;
 ```
@@ -153,7 +153,7 @@ Ver el diagrama de secuencia en `03-design-discussion-house-bots.md`, "Flujo". E
 |---|---|---|
 | prepare | 409 `code:'market_closed'` | `market_closed` |
 | prepare | 409 `code:'option_conflict'` o `'stale_sequence'` | `option_conflict` |
-| prepare | 409 sin `code` | `idempotency_conflict` |
+| prepare | 409 sin `code` (excepción del servidor; una clave reusada con otro cuerpo responde igual, pero la clave es determinista) | `api_unavailable` |
 | prepare | 422 `code` en `below_min`, `above_max` o `pool_full` | `limit` |
 | broadcast | 409 con `message` que empieza con `This bet expired` | `expired` |
 | broadcast | 422 `code:'preflight_rejected'` | `preflight_rejected`; si la cuenta bet con nonce 0 ya existe, `already_placed` (§2, `bet.ts` 4b) |

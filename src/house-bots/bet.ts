@@ -6,10 +6,10 @@ import type {ApiFailure,PlotSession} from './client.js';
 import type {PlannedBet} from './plan.js';
 
 export type BetFailure='closing'|'insufficient_usdc'|'insufficient_sol'|'expired'|'preflight_rejected'|'market_closed'|'limit'|'option_conflict'
-  |'idempotency_conflict'|'intent_failed'|'unexpected_instruction'|'landed_with_error'|'api_unavailable'|'rpc_unavailable'|'rejected';
+  |'intent_failed'|'unexpected_instruction'|'landed_with_error'|'api_unavailable'|'rpc_unavailable'|'rejected';
 export type BetOutcome={kind:'placed';signature:string;status:'submitted'|'confirmed'}|{kind:'already_placed';status:string;signature?:string;detail?:string}|{kind:'failed';reason:BetFailure;detail?:string};
 /** Failures that do not change by retrying while the market stays in the feed. */
-export const TERMINAL_FAILURES:ReadonlySet<BetFailure>=new Set<BetFailure>(['market_closed','limit','option_conflict','idempotency_conflict','intent_failed','unexpected_instruction','landed_with_error','rejected']);
+export const TERMINAL_FAILURES:ReadonlySet<BetFailure>=new Set<BetFailure>(['market_closed','limit','option_conflict','intent_failed','unexpected_instruction','landed_with_error','rejected']);
 export type BotRpc=Pick<Connection,'getGenesisHash'|'getLatestBlockhash'|'confirmTransaction'|'getBalance'|'getParsedTokenAccountsByOwner'|'getAccountInfo'|'getSignaturesForAddress'>;
 
 type Route='prepare'|'reconcile'|'broadcast'|'submit';
@@ -30,13 +30,13 @@ function apiFailure(route:Route,error:ApiFailure):BetOutcome{
   if(route==='prepare'&&status===409){
     if(code==='market_closed')return failed('market_closed',message);
     if(code==='option_conflict'||code==='stale_sequence')return failed('option_conflict',message);
-    if(code===undefined)return failed('idempotency_conflict',message);
   }
   if(route==='prepare'&&status===422&&(code==='below_min'||code==='above_max'||code==='pool_full'))return failed('limit',message);
   if(route==='broadcast'&&status===409&&message.startsWith('This bet expired'))return failed('expired',message);
   if(route==='broadcast'&&status===422&&code==='preflight_rejected')return failed('preflight_rejected',message);
-  // The server's own RPC failed or the operation is pending: worth another try.
-  if(route!=='prepare'&&status===409&&code===undefined)return failed('api_unavailable',message);
+  // Any server exception that is not a refusal (its RPC or database failed, an operation is pending) answers 409 without
+  // code, on every route. A reused key with another body answers the same, but the key is deterministic: worth another try.
+  if(status===409&&code===undefined)return failed('api_unavailable',message);
   return failed('rejected',message);
 }
 

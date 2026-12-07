@@ -67,6 +67,41 @@ test('si el request temprano rechaza, se usa la red', async()=>{
   assert.deepEqual(calls,['/api/plot/v1/config']);
 });
 
+test('una lectura temprana lenta rechaza con el motivo del abort del llamador', async()=>{
+  const {calls,fetcher}=setup([read('/api/account/me','tok',new Promise<Response>(()=>{}))]);
+  const controller=new AbortController();
+  const reason=new DOMException('The operation timed out.','TimeoutError');
+  const pending=fetcher('/api/account/me',{headers:{Authorization:'Bearer tok'},signal:controller.signal});
+  controller.abort(reason);
+  await assert.rejects(pending,error=>error===reason);
+  assert.deepEqual(calls,[]);
+});
+
+test('el abort llega por el signal de un Request y por AbortSignal.timeout', async()=>{
+  const {fetcher}=setup([read('/a',null,new Promise<Response>(()=>{})),read('/b',null,new Promise<Response>(()=>{}))]);
+  const controller=new AbortController();
+  const viaRequest=fetcher(new Request(`${origin}/a`,{signal:controller.signal}));
+  controller.abort();
+  await assert.rejects(viaRequest,{name:'AbortError'});
+  await assert.rejects(fetcher('/b',{signal:AbortSignal.timeout(20)}),{name:'TimeoutError'});
+});
+
+test('si la respuesta llega antes que el abort se entrega entera, y un abort posterior no la toca', async()=>{
+  const {fetcher}=setup([read('/api/account/me',null,Promise.resolve(json({from:'early'})))]);
+  const controller=new AbortController();
+  const response=await fetcher('/api/account/me',{signal:controller.signal});
+  controller.abort();
+  assert.equal((await body(response)).from,'early');
+});
+
+test('un signal ya abortado va a la red y no gasta la lectura temprana', async()=>{
+  const {calls,fetcher}=setup([read('/api/account/me',null,Promise.resolve(json({from:'early'})))]);
+  const controller=new AbortController();controller.abort();
+  assert.equal((await body(await fetcher('/api/account/me',{signal:controller.signal}))).from,'network');
+  assert.equal(calls.length,1);
+  assert.equal((await body(await fetcher('/api/account/me'))).from,'early');
+});
+
 test('sin plotStartup todo va a la red', async()=>{
   const calls:string[]=[];
   const fetcher=createStartupFetch(undefined,origin,(async(input:RequestInfo|URL)=>{calls.push(String(input));return json({from:'network'});}) as typeof fetch);

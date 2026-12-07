@@ -33,11 +33,11 @@ export function ManagedLoginButton({onSession,busy=false}:{onSession:(session:Ma
   // The button only renders inside the login, so "login visible" holds: fetch the SDK chunk while idle, without mounting it.
   useEffect(()=>{if(managed.enabled&&managed.status==='logged-out'&&!busy)preloadRuntime();},[managed.enabled,managed.status,busy]);
   if(!managed.enabled)return managed.status==='loading'?null:<p role="status">Google and email sign-in is not available right now.</p>;
-  // Before a tap, `loading` is the app waiting for config (button hidden) or restoring a session; after it, the tap is waiting for the SDK.
+  // Before a tap, `loading` is the app restoring a session (the button stays tappable: the tap waits and logs in if there is no session); after it, the tap is waiting for the SDK.
   const pending=working||wanted&&['loading','logging-in','creating-wallet'].includes(managed.status);
   const failure=error||(managed.status==='error'||wanted?managed.error:undefined);
   return <div className="managed-login">
-    <Button type="button" variant="secondary" loading={pending} disabled={busy||pending||managed.status==='loading'} onClick={()=>{setWanted(true);done.current='';setError('');if(managed.status==='logged-out'||managed.status==='error')managed.login();}}>
+    <Button type="button" variant="secondary" loading={pending} disabled={busy||pending} onClick={()=>{setWanted(true);done.current='';setError('');if(managed.status==='logged-out'||managed.status==='error'||managed.status==='loading')managed.login();}}>
       {working?'Verifying…':pending?label[managed.status]??'Signing in…':'Continue with Google or email'}
     </Button>
     {failure&&<p role="alert" className="auth-error">{failure}</p>}

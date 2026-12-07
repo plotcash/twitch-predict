@@ -25,10 +25,11 @@ import {isAppTheme,type AppAccount,type AppTheme} from './mobile-app-data.js';
 import {ManagedWalletProvider,useManagedWallet} from './managed-wallet-provider.js';
 
 // Panels load on demand so the first paint does not pay for web3.js, the market engine or the streamer tools.
+// The market panel is its own chunk (the entry preloads it); the rest share the mobile-panels chunk.
 const PlotMarketPanel=lazy(()=>import('./plot-market-panel.js').then(m=>({default:m.PlotMarketPanel})));
-const PlotFundingPanel=lazy(()=>import('./plot-funding-panel.js').then(m=>({default:m.PlotFundingPanel})));
-const PlotStreamerManager=lazy(()=>import('./plot-streamer-manager.js').then(m=>({default:m.PlotStreamerManager})));
-const StreamerChannelConfig=lazy(()=>import('./components/streamer-config.js').then(m=>({default:m.StreamerChannelConfig})));
+const PlotFundingPanel=lazy(()=>import('./mobile-panels.js').then(m=>({default:m.PlotFundingPanel})));
+const PlotStreamerManager=lazy(()=>import('./mobile-panels.js').then(m=>({default:m.PlotStreamerManager})));
+const StreamerChannelConfig=lazy(()=>import('./mobile-panels.js').then(m=>({default:m.StreamerChannelConfig})));
 const client=createAccountClient('',{get:async()=>localStorage.getItem('pointsToken'),set:async value=>localStorage.setItem('pointsToken',value),clear:async()=>localStorage.removeItem('pointsToken')},startupFetch);
 type AppSnapshot={account?:AppAccount};
 const normalize=(value:string)=>value.trim().replace(/^@/,'').toLowerCase();

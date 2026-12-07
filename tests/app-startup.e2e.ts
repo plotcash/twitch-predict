@@ -123,6 +123,75 @@ for(const width of widths){
    expect((await stub(page)).logins).toBe(1);
   });
 
+  test('un toque mientras se restaura la sesión espera y abre el login una sola vez',async({page,context,baseURL})=>{
+   await fakeConfig(page);
+   await context.addCookies([{name:'crossmint-refresh-token-x',value:'1',url:baseURL!}]);
+   await page.addInitScript(()=>{(window as unknown as StubWindow).__stubHold=true;});
+   const held=await hold(page,chunk);
+   await page.goto('/app');
+   // The restoring app already offers the button; it is not disabled.
+   const managed=page.getByRole('button',{name:managedLabel});
+   await expect(managed).toBeVisible();await expect(managed).toBeEnabled();
+   await expect.poll(()=>held.pending).toBeGreaterThan(0);
+   await managed.click();
+   const loading=page.getByRole('button',{name:'Loading…'});
+   await expect(loading).toBeVisible();
+   const box=await loading.boundingBox();expect(box&&box.height).toBeGreaterThanOrEqual(44);
+   expect(await noHorizontalScroll(page)).toBe(true);
+   await shot(page,'toque-restaurando',width);
+   expect((await stub(page)).logins).toBe(0);
+   // The SDK arrives and is still restoring: the tap keeps waiting.
+   await held.release(withStub);
+   await expect.poll(()=>page.evaluate(()=>typeof (window as unknown as StubWindow).__stubSettle)).toBe('function');
+   await page.waitForTimeout(300);
+   expect((await stub(page)).logins).toBe(0);
+   await expect(loading).toBeVisible();
+   // The restore finds no session: the tap that was waiting opens the login, once.
+   await page.evaluate(()=>(window as unknown as StubWindow).__stubSettle!('logged-out'));
+   await expect.poll(async()=>(await stub(page)).logins).toBe(1);
+   await page.waitForTimeout(300);
+   expect((await stub(page)).logins).toBe(1);
+  });
+
+  test('un toque mientras se restaura la sesión no abre el login si la sesión se restaura',async({page,context,baseURL})=>{
+   await fakeConfig(page);
+   await context.addCookies([{name:'crossmint-refresh-token-x',value:'1',url:baseURL!}]);
+   await page.addInitScript(()=>{(window as unknown as StubWindow).__stubHold=true;});
+   await page.route(chunk,withStub);
+   await page.goto('/app');
+   await page.getByRole('button',{name:managedLabel}).click();
+   await expect(page.getByRole('button',{name:'Loading…'})).toBeVisible();
+   await expect.poll(()=>page.evaluate(()=>typeof (window as unknown as StubWindow).__stubSettle)).toBe('function');
+   // The session comes back, and later the user logs out: neither opens the modal by itself.
+   await page.evaluate(()=>(window as unknown as StubWindow).__stubSettle!('ready'));
+   await page.waitForTimeout(300);
+   await page.evaluate(()=>(window as unknown as StubWindow).__stubSettle!('logged-out'));
+   await page.waitForTimeout(500);
+   expect((await stub(page)).logins).toBe(0);
+  });
+
+  test('con cookie de Crossmint pero la config apagada no se pide el chunk del SDK',async({page,context,baseURL})=>{
+   await page.route('**/api/managed-wallet/config',route=>route.fulfill({status:503,json:{error:'Managed wallet is not configured.'}}));
+   await context.addCookies([{name:'crossmint-refresh-token-x',value:'1',url:baseURL!}]);
+   const chunks=chunkRequests(page),hosts=crossmintCalls(page);
+   await page.goto('/app');
+   await expect(page.getByRole('button',{name:'Continue with Phantom'})).toBeVisible();
+   await expect(page.getByRole('button',{name:managedLabel})).toHaveCount(0);
+   await page.waitForLoadState('networkidle');await page.waitForTimeout(2000);
+   expect(chunks).toEqual([]);expect(hosts).toEqual([]);
+   expect(await noHorizontalScroll(page)).toBe(true);
+  });
+
+  test('con cookie de Crossmint y una clave sin prefijo ck_ no se pide el chunk del SDK',async({page,context,baseURL})=>{
+   await page.route('**/api/managed-wallet/config',route=>route.fulfill({json:{provider:'crossmint',clientApiKey:'sk_live_not_a_client_key'}}));
+   await context.addCookies([{name:'crossmint-refresh-token-x',value:'1',url:baseURL!}]);
+   const chunks=chunkRequests(page);
+   await page.goto('/app');
+   await expect(page.getByRole('button',{name:'Continue with Phantom'})).toBeVisible();
+   await page.waitForLoadState('networkidle');await page.waitForTimeout(2000);
+   expect(chunks).toEqual([]);
+  });
+
   test('el SDK que falla no tumba la app',async({page})=>{
    await fakeConfig(page);await page.clock.install();const held=await hold(page,chunk);
    await page.goto('/app');

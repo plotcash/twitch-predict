@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {canPreload,exposedState,importRuntime,nextPhase,RUNTIME_LOAD_ERROR,type Phase,type Runtime} from '../src/ui/managed-wallet-provider.js';
+import {canPreload,exposedState,importRuntime,nextPhase,RUNTIME_LOAD_ERROR,settlePendingLogin,type Phase,type Runtime} from '../src/ui/managed-wallet-provider.js';
 import {disabledManagedWallet,type ManagedWalletState} from '../src/ui/managed-wallet-context.js';
 
 const config={clientApiKey:'ck_test'};
@@ -59,6 +59,38 @@ test('exposedState en mounted publica el estado del runtime y, sin él, loading'
   assert.equal(exposedState(mounted,ready,noop),ready);
   const waiting=exposedState(mounted,null,noop);
   assert.deepEqual([waiting.enabled,waiting.status],[true,'loading']);
+});
+
+test('exposedState en mounted con el runtime restaurando deja el login en manos del host', () => {
+  const requestLogin=()=>{};
+  const restoring:ManagedWalletState={...ready,status:'loading',login:()=>{throw new Error('the SDK login is not usable yet');}};
+  const exposed=exposedState({kind:'mounted',config,Runtime,reason:'restore'},restoring,requestLogin);
+  assert.deepEqual([exposed.enabled,exposed.status,exposed.login],[true,'loading',requestLogin]);
+  const loggedOut:ManagedWalletState={...ready,status:'logged-out'};
+  assert.equal(exposedState({kind:'mounted',config,Runtime,reason:'restore'},loggedOut,requestLogin),loggedOut);
+});
+
+test('settlePendingLogin: un toque pendiente abre el login solo si el SDK queda logged-out', () => {
+  assert.deepEqual(settlePendingLogin(true,'logged-out'),{pending:false,login:true});
+  // The SDK restored a session: the tap is done and must not open the modal later, when the user logs out.
+  assert.deepEqual(settlePendingLogin(true,'ready'),{pending:false,login:false});
+  assert.deepEqual(settlePendingLogin(true,'error'),{pending:false,login:false});
+  assert.deepEqual(settlePendingLogin(true,'logging-in'),{pending:false,login:false});
+});
+
+test('settlePendingLogin: espera mientras el SDK carga y sin toque no hace nada', () => {
+  assert.deepEqual(settlePendingLogin(true,'loading'),{pending:true,login:false});
+  assert.deepEqual(settlePendingLogin(true,undefined),{pending:true,login:false});
+  for(const status of ['loading','logged-out','ready','error'] as const)assert.deepEqual(settlePendingLogin(false,status),{pending:false,login:false});
+});
+
+test('settlePendingLogin: restaurar a ready y desloguearse después no abre el login', () => {
+  let state={pending:true,login:false};
+  const logins:boolean[]=[];
+  for(const status of ['loading','ready','logged-out'] as const){
+    state=settlePendingLogin(state.pending,status);logins.push(state.login);
+  }
+  assert.deepEqual(logins,[false,false,false]);
 });
 
 test('exposedState en failed expone error y requestLogin', () => {

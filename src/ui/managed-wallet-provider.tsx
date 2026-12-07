@@ -51,9 +51,16 @@ export function exposedState(phase:Phase,runtime:ManagedWalletState|null,request
     case 'off':return disabled;
     case 'idle':return {enabled:true,status:'logged-out',client:null,login:requestLogin,logout};
     case 'loading':return {enabled:true,status:'loading',client:null,login:requestLogin,logout};
-    case 'mounted':return runtime??{enabled:true,status:'loading',client:null,login:requestLogin,logout};
+    // While the SDK restores a session its own login is not usable yet: a tap waits through the host and continues once it settles.
+    case 'mounted':return !runtime?{enabled:true,status:'loading',client:null,login:requestLogin,logout}:runtime.status==='loading'?{...runtime,login:requestLogin}:runtime;
     case 'failed':return {enabled:true,status:'error',client:null,error:phase.error,login:requestLogin,logout};
   }
+}
+
+/** A tap waits for the SDK to settle. Any settled state ends the wait, but only `logged-out` means the tap still has to open the login. */
+export function settlePendingLogin(pending:boolean,status:ManagedWalletState['status']|undefined):{pending:boolean;login:boolean}{
+  if(!pending||!status||status==='loading')return {pending,login:false};
+  return {pending:false,login:status==='logged-out'};
 }
 
 const loadRuntime=()=>import('./crossmint-runtime.js').then(module=>module.default);
@@ -87,7 +94,7 @@ export function ManagedWalletProvider({children}:{children:ReactNode}){
   const [runtime,setRuntime]=useState<ManagedWalletState|null>(null);
   const pendingLogin=useRef(false);
   const requestLogin=useCallback(()=>{pendingLogin.current=true;dispatch({type:'request-login'});},[]);
-  const fail=useCallback(()=>{setRuntime(null);dispatch({type:'fail',error:RUNTIME_LOAD_ERROR});},[]);
+  const fail=useCallback(()=>{pendingLogin.current=false;setRuntime(null);dispatch({type:'fail',error:RUNTIME_LOAD_ERROR});},[]);
 
   useEffect(()=>{
     let live=true;
@@ -102,7 +109,9 @@ export function ManagedWalletProvider({children}:{children:ReactNode}){
   },[phase.kind,fail]);
   // The tap that mounted the SDK continues on its own once the SDK reports there is no session.
   useEffect(()=>{
-    if(pendingLogin.current&&runtime?.status==='logged-out'){pendingLogin.current=false;runtime.login();}
+    const settled=settlePendingLogin(pendingLogin.current,runtime?.status);
+    pendingLogin.current=settled.pending;
+    if(settled.login)runtime?.login();
   },[runtime]);
 
   const value=useMemo(()=>exposedState(phase,runtime,requestLogin),[phase,runtime,requestLogin]);

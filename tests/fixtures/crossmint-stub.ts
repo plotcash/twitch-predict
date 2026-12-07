@@ -6,6 +6,7 @@
  * It proves the host, not the SDK. It has no imports so it can be fulfilled as a single file.
  *
  * Knobs and probes on `window`: `__stubStatus` (status to publish, default `logged-out`),
+ * `__stubHold` (publish `loading`, like the SDK restoring a session, until `__stubSettle(status)` is called),
  * `__stubPrefetch` (the `prefetchOAuthUrls` prop it received) and `__stubLogins` (calls to `login()`).
  */
 export const crossmintStubSource=`
@@ -14,16 +15,18 @@ export default function CrossmintStub(props){
   if(!published){
     published=true;
     window.__stubPrefetch=props.prefetchOAuthUrls;
-    queueMicrotask(()=>props.onState({
+    const publish=status=>props.onState({
       enabled:true,
-      status:window.__stubStatus??'logged-out',
+      status,
       client:null,
       login(){window.__stubLogins=(window.__stubLogins??0)+1;},
       logout:async()=>{},
-    }));
+    });
+    if(window.__stubHold){window.__stubSettle=publish;queueMicrotask(()=>publish('loading'));}
+    else queueMicrotask(()=>publish(window.__stubStatus??'logged-out'));
   }
   return null;
 }
 `;
 
-export type StubWindow=Window&{__stubStatus?:string;__stubPrefetch?:boolean;__stubLogins?:number};
+export type StubWindow=Window&{__stubStatus?:string;__stubHold?:boolean;__stubSettle?:(status:string)=>void;__stubPrefetch?:boolean;__stubLogins?:number};

@@ -1,6 +1,16 @@
 import type {PlotStartup,StartupRead} from './startup-types.js';
 
-/** Pure: serves each early read once when GET, origin, path+query and Bearer token match; else the network. */
+/** Settles with `served`, or rejects with the signal's reason as soon as it aborts, as `fetch` itself would. */
+function withAbort(served:Promise<Response>,signal:AbortSignal|null|undefined):Promise<Response>{
+  if(!signal)return served;
+  return new Promise<Response>((resolve,reject)=>{
+    const abort=()=>reject(signal.reason);
+    signal.addEventListener('abort',abort,{once:true});
+    served.then(resolve,reject).finally(()=>signal.removeEventListener('abort',abort));
+  });
+}
+
+/** Pure: serves each early read once when GET, origin, path+query and Bearer token match; else the network. The caller's abort signal still applies. */
 export function createStartupFetch(startup:PlotStartup|undefined,origin:string,network:typeof fetch):typeof fetch{
   const reads:StartupRead[]=[...startup?.reads??[]];
   return (input,init)=>{
@@ -8,13 +18,15 @@ export function createStartupFetch(startup:PlotStartup|undefined,origin:string,n
       const request=typeof Request!=='undefined'&&input instanceof Request?input:null;
       const raw=typeof input==='string'?input:input instanceof URL?input.href:input.url;
       const method=(init?.method??request?.method??'GET').toUpperCase();
+      const signal=init?.signal??request?.signal;
       try{
         const url=new URL(raw,origin);
         const authorization=new Headers(init?.headers??request?.headers).get('authorization');
-        const index=method==='GET'&&url.origin===origin?reads.findIndex(read=>read.path===url.pathname+url.search&&authorization===(read.token===null?null:`Bearer ${read.token}`)):-1;
+        // An already aborted call goes to the network, which rejects it, so the one-use read is not spent.
+        const index=method==='GET'&&!signal?.aborted&&url.origin===origin?reads.findIndex(read=>read.path===url.pathname+url.search&&authorization===(read.token===null?null:`Bearer ${read.token}`)):-1;
         if(index>=0){
           const [read]=reads.splice(index,1);
-          return read.response.catch(()=>network(input,init));
+          return withAbort(read.response.catch(()=>network(input,init)),signal);
         }
       }catch{/* an unparseable URL goes to the network, which reports it */}
     }

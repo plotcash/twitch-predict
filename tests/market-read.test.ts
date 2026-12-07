@@ -41,13 +41,14 @@ test('readMarkets answers from the stored view and never calls a provider',sqlOp
 
 test('feed window: every live market and the settled ones of the last 2 h, newest first, at most 100',sqlOptions,()=>withDatabase(async database=>{
   const {provider}=offline(),providers=new MarketProviders(provider),now=Date.now();
-  await insert(database,'plot-old-live',{closesAt:new Date(now-3*DAY),createdAt:new Date(now-4*DAY)});
-  await insert(database,'plot-recent',{closesAt:new Date(now-HOUR),settled:true,createdAt:new Date(now-2*HOUR)});
-  await insert(database,'plot-stale',{closesAt:new Date(now-3*HOUR),settled:true,createdAt:new Date(now-4*HOUR)});
+  await insert(database,'plot-old-live',{closesAt:new Date(now-3*DAY),createdAt:new Date(now-4*DAY)});await photo(database,'plot-old-live',view('open'));
+  await insert(database,'plot-recent',{closesAt:new Date(now-HOUR),settled:true,createdAt:new Date(now-2*HOUR)});await photo(database,'plot-recent',view('canceled'));
+  await insert(database,'plot-stale',{closesAt:new Date(now-3*HOUR),settled:true,createdAt:new Date(now-4*HOUR)});await photo(database,'plot-stale',view('canceled'));
   assert.deepEqual((await readMarkets(database,providers)).map(m=>m.predictionId),['plot-recent','plot-old-live']);
   assert.deepEqual((await readMarkets(database,providers,{kind:'feed'})).map(m=>m.predictionId),['plot-recent','plot-old-live']);
   await database.query(`INSERT INTO plot_private.plot_twitch_markets(namespace,broadcaster,prediction,wallet,outcomes,closes_at,timeout_at,created_at)
     SELECT $1,'123','plot-n'||i,'wallet','["o1","o2"]',now()+interval '1 hour',now()+interval '2 hours',now()-i*interval '1 second' FROM generate_series(1,100) i`,[database.namespace]);
+  await database.query(`INSERT INTO plot_private.plot_market_views(namespace,broadcaster,prediction,view) SELECT $1,'123','plot-n'||i,$2 FROM generate_series(1,100) i`,[database.namespace,JSON.stringify(view('open'))]);
   const feed=await readMarkets(database,providers);
   assert.equal(feed.length,100);
   assert.deepEqual(feed.slice(0,3).map(m=>m.predictionId),['plot-n1','plot-n2','plot-n3']);
@@ -56,13 +57,25 @@ test('feed window: every live market and the settled ones of the last 2 h, newes
 
 test('a live market stays in the feed behind more than 100 newer settled ones, in the usual order',sqlOptions,()=>withDatabase(async database=>{
   const {provider}=offline(),providers=new MarketProviders(provider);
-  await insert(database,'plot-live',{createdAt:new Date(Date.now()-HOUR)});
+  await insert(database,'plot-live',{createdAt:new Date(Date.now()-HOUR)});await photo(database,'plot-live',view('open'));
   await database.query(`INSERT INTO plot_private.plot_twitch_markets(namespace,broadcaster,prediction,wallet,outcomes,closes_at,timeout_at,chain_settled_at,created_at)
     SELECT $1,'123','plot-s'||i,'wallet','["o1","o2"]',now()-interval '30 minutes',now()+interval '30 minutes',now(),now()-i*interval '1 second' FROM generate_series(1,101) i`,[database.namespace]);
+  await database.query(`INSERT INTO plot_private.plot_market_views(namespace,broadcaster,prediction,view) SELECT $1,'123','plot-s'||i,$2 FROM generate_series(1,101) i`,[database.namespace,JSON.stringify(view('canceled'))]);
   const feed=await readMarkets(database,providers);
   assert.equal(feed.length,100);
   assert.deepEqual(feed.slice(0,2).map(m=>m.predictionId),['plot-s1','plot-s2']);
   assert.equal(feed.at(-1)?.predictionId,'plot-live','newest first: the older live market goes last');
+}));
+
+test('unlinked markets do not take feed slots',sqlOptions,()=>withDatabase(async database=>{
+  const {provider}=offline(),providers=new MarketProviders(provider);
+  await database.query(`INSERT INTO plot_private.plot_twitch_markets(namespace,broadcaster,prediction,wallet,outcomes,closes_at,timeout_at,created_at)
+    SELECT $1,'123','plot-v'||i,'wallet','["o1","o2"]',now()+interval '1 hour',now()+interval '2 hours',now()-(i+10)*interval '1 minute' FROM generate_series(1,100) i`,[database.namespace]);
+  await database.query(`INSERT INTO plot_private.plot_market_views(namespace,broadcaster,prediction,view) SELECT $1,'123','plot-v'||i,$2 FROM generate_series(1,100) i`,[database.namespace,JSON.stringify(view('open'))]);
+  for(let i=1;i<=5;i++)await insert(database,`plot-u${i}`,{createdAt:new Date(Date.now()-i*1000)});
+  const feed=await readMarkets(database,providers);
+  assert.equal(feed.length,100);
+  assert.ok(feed.every(m=>m.predictionId.startsWith('plot-v')&&m.chainStatus==='open'));
 }));
 
 test('scopes: ids returns old markets outside the window, broadcaster keeps its filter',sqlOptions,()=>withDatabase(async database=>{
@@ -85,7 +98,8 @@ test('a view whose options differ from the market, no view, or a retired provide
   await insert(database,'plot-invalid');await photo(database,'plot-invalid',null);
   await insert(database,'plot-new');
   await insert(database,'plot-retired',{provider:'retired-provider'});await photo(database,'plot-retired',view('open'));
-  const list=await readMarkets(database,providers),byId=(id:string)=>list.find(m=>m.predictionId===id)!;
+  // The feed lists only markets with a stored view, so the channel scope shows the ones without it.
+  const list=await readMarkets(database,providers,{kind:'broadcaster',id:'123'}),byId=(id:string)=>list.find(m=>m.predictionId===id)!;
   for(const id of ['plot-mismatch','plot-short','plot-invalid','plot-new','plot-retired']){
     const m=byId(id);
     assert.deepEqual([m.chainStatus,m.streamerBps,m.treasuryBps,m.streamerFee,m.treasuryFee,m.venue,m.incentives],[null,null,null,null,null,null,null],id);

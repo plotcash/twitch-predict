@@ -127,10 +127,13 @@ test('Byte down: PLOT markets still work, Byte actions answer 503 and the worker
     const byId=Object.fromEntries(markets.map(m=>[m.predictionId,m]));
     assert.equal(byId['plot-1'].chainStatus,'open');
     assert.deepEqual(byId['plot-1'].options.map(option=>option.stake),['7','3']);
-    assert.equal(byId['byte-1'].providerId,'byte-usdc-devnet');
-    assert.equal(byId['byte-1'].chainStatus,null);
-    assert.deepEqual(byId['byte-1'].options.map(option=>option.stake),[null,null]);
-    assert.equal(byId['byte-1'].venue,null);
+    // Byte wrote no view, so the feed leaves the market out; its id still reads it without chain data.
+    assert.equal(byId['byte-1'],undefined);
+    const [byte1]=(await (await fetch(base+'/markets?ids=b1:byte-1')).json()).markets as typeof markets;
+    assert.equal(byte1.providerId,'byte-usdc-devnet');
+    assert.equal(byte1.chainStatus,null);
+    assert.deepEqual(byte1.options.map(option=>option.stake),[null,null]);
+    assert.equal(byte1.venue,null);
 
     const prepare=await fetch(base+'/providers/byte-usdc-devnet/managed-intents',{method:'POST',
       headers:{authorization:`Bearer ${viewer.token}`,'content-type':'application/json','Idempotency-Key':'byte-down-1'},

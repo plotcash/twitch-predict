@@ -34,12 +34,16 @@ const insert=(database:Database,broadcaster:string,prediction:string,o:{settledH
   `INSERT INTO plot_private.plot_twitch_markets(namespace,broadcaster,prediction,wallet,outcomes,closes_at,timeout_at,chain_settled_at,title)
    VALUES($1,$2,$3,'wallet','["o1","o2"]',now()+($4*interval '1 hour'),now()+interval '1 day',$5,'Who wins?')`,
   [database.namespace,broadcaster,prediction,o.settledHoursAgo===undefined?1:-o.settledHoursAgo,o.settledHoursAgo===undefined?null:new Date()]);
+/** The feed lists only markets with a stored view. */
+const stored=(database:Database,broadcaster:string,prediction:string)=>database.query(
+  'INSERT INTO plot_private.plot_market_views(namespace,broadcaster,prediction,view) VALUES($1,$2,$3,$4)',[database.namespace,broadcaster,prediction,JSON.stringify({...view,chainStatus:'open'})]);
 const view:MarketView={chainStatus:'canceled',options:[{id:'o1',optionIndex:0,stake:'4'},{id:'o2',optionIndex:1,stake:'6'}],streamerBps:0,treasuryBps:0,streamerFee:'0',treasuryFee:'0'};
 const ids=(body:unknown)=>parsePlotMarkets(body).map(market=>market.id).sort();
 
 test('GET /markets: feed, plotBroadcaster and ids keep the response shape, without the network',sqlOptions,()=>withDatabase(async database=>{
   const {providers,calls}=offline();
   await insert(database,'123','plot-live');await insert(database,'123','helix-live');await insert(database,'456','plot-other');
+  for(const [broadcaster,prediction] of [['123','plot-live'],['123','helix-live'],['456','plot-other']])await stored(database,broadcaster,prediction);
   await insert(database,'123','plot-old',{settledHoursAgo:72});
   await database.query('INSERT INTO plot_private.plot_market_views(namespace,broadcaster,prediction,view,final) VALUES($1,$2,$3,$4,true)',[database.namespace,'123','plot-old',JSON.stringify(view)]);
   await serve(database,providers,async get=>{
@@ -97,7 +101,7 @@ test('GET /markets caches each scope for 1 s',sqlOptions,()=>withDatabase(async 
   await serve(database,offline().providers,async get=>{
     assert.deepEqual((await get()).body,{markets:[]});
     assert.deepEqual((await get('?plotBroadcaster=123')).body,{markets:[]});
-    await insert(database,'123','plot-new');
+    await insert(database,'123','plot-new');await stored(database,'123','plot-new');
     assert.deepEqual((await get()).body,{markets:[]},'still cached');
     assert.deepEqual((await get('?plotBroadcaster=123')).body,{markets:[]},'still cached');
     assert.deepEqual(ids((await get('?ids=123:plot-new')).body),['123:plot-new'],'another key reads the database');

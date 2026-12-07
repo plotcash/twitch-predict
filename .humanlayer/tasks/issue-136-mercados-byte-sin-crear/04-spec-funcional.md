@@ -29,7 +29,7 @@ Dado un mercado con `chainStatus:null`, `twitchStatus:"open"` y `closesAt` en el
 
 **CA-5. "Not created" cuando ya no puede crearse.**
 Dado un mercado con `chainStatus:null` y (`twitchStatus:"canceled"` o `closesAt` ya pasado), cuando el streamer abre su consola, entonces:
-- la tarjeta muestra el badge de texto `Not created` (no solo color) y la nota `This market was never created. No bets were taken.`;
+- la tarjeta muestra el badge de texto `Not created` (no solo color) y la nota `This market was not created.`;
 - no hay spinner (`BusyNote`) ni botones de acción (`Close bets`, `Confirm winner`, `Cancel and refund`);
 - si en la consola no hay otro mercado pendiente, el refresco vuelve a 10 s;
 - el `aria-label` del artículo es `<título>: Not created`;

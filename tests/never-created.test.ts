@@ -83,7 +83,9 @@ test('the feed leaves out a market without a stored view',sqlOptions,()=>withDat
   await database.query('INSERT INTO plot_private.plot_market_views(namespace,broadcaster,prediction,view,observed_at) VALUES($1,$2,$3,$4,now())',[database.namespace,'123','plot-linked',JSON.stringify(view('open'))]);
   await insert(database,'plot-fresh',{closesIn:10*60_000});
   await insert(database,'plot-expired');
-  await insert(database,'plot-ambiguous',{providerMarketId:'ambiguous:pm_x',closesIn:10*60_000});
+  // A real ambiguous create leaves provider_market_id empty and keeps the request id in the create command.
+  await insert(database,'plot-ambiguous',{closesIn:10*60_000});
+  await database.query(`INSERT INTO plot_private.plot_chain_commands(namespace,broadcaster,prediction,operation,decision,signature) VALUES($1,'123','plot-ambiguous','create','create','ambiguous:req_x')`,[database.namespace]);
   const feed=await readMarkets(database,providers);
   assert.deepEqual(feed.map(m=>m.predictionId),['plot-linked']);
 }));

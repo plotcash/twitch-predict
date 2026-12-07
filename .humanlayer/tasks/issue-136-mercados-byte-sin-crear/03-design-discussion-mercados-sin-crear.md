@@ -102,7 +102,7 @@ flowchart LR
 (El diagrama es mermaid porque en esta sesión no hay mecanismo visual.)
 
 ### UI
-- `marketStage` (`src/ui/plot-streamer-manager.tsx`): con `chainStatus===null`, si `twitchStatus==='canceled'` o `closesAt` ya pasó, devuelve `{badge:'Not created', note:'This market was never created. No bets were taken.', pending:false}`. Si no, mantiene "Creating".
+- `marketStage` (`src/ui/plot-streamer-manager.tsx`): con `chainStatus===null`, si `twitchStatus==='canceled'` o `closesAt` ya pasó, devuelve `{badge:'Not created', note:'This market was not created.', pending:false}`. Si no, mantiene "Creating".
 - El texto lleva badge, no solo color. Se valida a 360 y 320 px.
 
 ## Decisiones tomadas

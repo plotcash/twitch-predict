@@ -98,7 +98,7 @@ La respuesta suma `unlinkedMarkets: rows[0].unlinked`. `created_at` no tiene ín
 Va primero, antes de la regla actual de `chainStatus===null`:
 ```ts
 if (m.chainStatus===null && (m.twitchStatus==='canceled' || Date.parse(m.closesAt)<=Date.now()))
-  return {badge:'Not created', note:'This market was never created. No bets were taken.', pending:false};
+  return {badge:'Not created', note:'This market was not created.', pending:false};
 ```
 `ManagedMarket` no cambia: con `pending:false` muestra la nota en `<p>`, y como `chainStatus` es nulo no muestra botones. Tampoco cambian los estilos: el badge usa `MarketHead status`, que ya renderiza texto.
 
@@ -168,7 +168,7 @@ Antes de cerrar T7, correr `bash scripts/with-postgres.sh npx tsx --test tests/b
 2. `MarketProviders(plotFixture,[byteFixture])`, donde `byteFixture=fixtureProvider({config:{id:'byte-usdc-devnet',…asset USDC},marketViews:async refs=>refs.map(()=>({status:'absent'}))})`. Se corre `marketViewRefresher`. Para simular el provider no registrado se corre `reconcileTwitchMarkets(database.pool,database.namespace,()=>{throw new ProviderError('Market provider unavailable',503)})` y se espera el rechazo por `plot-byte-fresh`.
 3. Servidor propio con `cloudApp`, igual que el primer test del archivo. `GET /api/plot/v1/markets` trae solo `plot-live`. `?plotBroadcaster=123` trae los tres: el vencido con `twitchStatus:"canceled"` y el reciente con `"open"`.
 4. La consola usa `tests/fixtures/plot-manager-harness.tsx` (bundle con esbuild, igual que `plot-manager-layout.e2e.ts`). Se abre sobre el servidor propio (`base+'/manager-harness'`) y la ruta `?plotBroadcaster=123` se responde con el JSON real del paso 3. Con los anchos `[360,320]`:
-   - el artículo del vencido tiene `aria-label` `…: Not created`, contiene `Not created` y `This market was never created. No bets were taken.`, y no tiene botones;
+   - el artículo del vencido tiene `aria-label` `…: Not created`, contiene `Not created` y `This market was not created.`, y no tiene botones;
    - el reciente dice `Creating`;
    - `noHorizontalScroll` es verdadero;
    - el botón `Create market` mide al menos 44 px;

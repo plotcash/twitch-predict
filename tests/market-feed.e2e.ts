@@ -225,13 +225,14 @@ test('a market never created on its provider is not in the feed and the streamer
     const expired=page.getByRole('article',{name:'Expired Byte market: Not created'});
     await expect(expired).toBeVisible();
     await expect(expired).toContainText('Not created');
-    await expect(expired).toContainText('This market was never created. No bets were taken.');
+    await expect(expired).toContainText('This market was not created.');
     await expect(expired.getByRole('button')).toHaveCount(0);
     await expect(page.getByRole('article',{name:/Fresh Byte market/})).toContainText('Creating');
     expect(await noHorizontalScroll(page)).toBe(true);
     const create=await page.getByRole('button',{name:'Create market',exact:true}).boundingBox();
     expect(create!.height).toBeGreaterThanOrEqual(44);expect(create!.width).toBeGreaterThanOrEqual(44);
-    await page.screenshot({path:`${shots}/never-created-${width}.png`,fullPage:true,animations:'disabled'});
+    await expired.scrollIntoViewIfNeeded();
+    await expired.screenshot({path:`${shots}/never-created-${width}.png`,animations:'disabled'});
    }
    expect(errors).toEqual([]);
   }finally{await new Promise(resolve=>server.close(resolve));}

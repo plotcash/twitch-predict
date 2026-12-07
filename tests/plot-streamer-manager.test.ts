@@ -25,7 +25,7 @@ test('marketStage: Creating while it can still be created',()=>{
 });
 
 test('marketStage: Not created once canceled or past close',()=>{
- const note='This market was never created. No bets were taken.';
+ const note='This market was not created.';
  for(const [label,m] of [
   ['canceled with a future close',{twitchStatus:'canceled',chainStatus:null,closesAt:future()}],
   ['open past its close',{twitchStatus:'open',chainStatus:null,closesAt:past()}],

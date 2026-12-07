@@ -43,7 +43,8 @@ void main(){
  gl_FragColor=vec4(color,alpha);
 }`;
 const GLYPHS=[[400,310,280,390],[680,310,100,390],[782,388,258,310],[1038,320,174,380],[1218,260,182,440]];
-export function animateBalloonWordmark(root:HTMLElement,canvas:HTMLCanvasElement,paused:boolean,onReady:(ready:boolean)=>void){
+/** Paints `image` (the <img> React already shows) onto the canvas: one download, whichever candidate of its srcset the browser chose. */
+export function animateBalloonWordmark(root:HTMLElement,canvas:HTMLCanvasElement,image:HTMLImageElement,paused:boolean,onReady:(ready:boolean)=>void){
  const media=matchMedia('(prefers-reduced-motion: reduce)');
  if(media.matches||paused)return()=>{};
  const gl=canvas.getContext('webgl',{alpha:true,antialias:true,premultipliedAlpha:false,preserveDrawingBuffer:true});
@@ -87,7 +88,14 @@ export function animateBalloonWordmark(root:HTMLElement,canvas:HTMLCanvasElement
  const reduced=()=>{if(media.matches){stop();onReady(false);}else if(loaded&&!gl.isContextLost()){onReady(true);wake();}};
  const lost=(event:Event)=>{event.preventDefault();stop();onReady(false);};
  const ro=new ResizeObserver(layout),io=new IntersectionObserver(entries=>{visible=entries[0]?.isIntersecting??true;if(visible)wake();else stop();});
- const image=new Image();let loaded=false;
+ let loaded=false;
+ const upload=()=>{
+  if(disposed)return;
+  gl.bindTexture(gl.TEXTURE_2D,texture);gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL,1);gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,image);
+  gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.LINEAR);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE);
+  loaded=true;layout();ro.observe(root);io.observe(root);onReady(!media.matches);
+ };
+ const failed=()=>onReady(false);
  try{
   gl.attachShader(program,shader(gl.VERTEX_SHADER,VERTEX));gl.attachShader(program,shader(gl.FRAGMENT_SHADER,FRAGMENT));gl.linkProgram(program);
   if(!gl.getProgramParameter(program,gl.LINK_STATUS))throw new Error('Shader link failed');
@@ -97,18 +105,13 @@ export function animateBalloonWordmark(root:HTMLElement,canvas:HTMLCanvasElement
   const grid=gl.getAttribLocation(program,'a_grid');gl.enableVertexAttribArray(grid);gl.vertexAttribPointer(grid,2,gl.FLOAT,false,0,0);
   for(const name of ['u_view','u_glyph','u_frame','u_motion','u_pointer','u_activity','u_image','u_light'])locations[name]=gl.getUniformLocation(program,name);
   gl.uniform1i(locations.u_image,0);gl.enable(gl.BLEND);gl.blendFunc(gl.SRC_ALPHA,gl.ONE_MINUS_SRC_ALPHA);
-  image.onload=()=>{
-   if(disposed)return;
-   gl.bindTexture(gl.TEXTURE_2D,texture);gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL,1);gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,image);
-   gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.LINEAR);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE);
-   loaded=true;layout();ro.observe(root);io.observe(root);onReady(!media.matches);
-  };
-  image.onerror=()=>onReady(false);image.src='/brand/plot-wordmark.jpg';
+  if(image.complete&&image.naturalWidth>0)upload();
+  else{image.addEventListener('load',upload,{once:true});image.addEventListener('error',failed,{once:true});}
  }catch{onReady(false);}
  root.addEventListener('pointerenter',move);root.addEventListener('pointermove',move);root.addEventListener('pointerleave',leave);root.addEventListener('pointerdown',down);root.addEventListener('pointerup',up);root.addEventListener('pointercancel',leave);
  document.addEventListener('visibilitychange',visibility);media.addEventListener('change',reduced);canvas.addEventListener('webglcontextlost',lost);
  return()=>{
-  disposed=true;stop();ro.disconnect();io.disconnect();image.onload=image.onerror=null;
+  disposed=true;stop();ro.disconnect();io.disconnect();image.removeEventListener('load',upload);image.removeEventListener('error',failed);
   root.removeEventListener('pointerenter',move);root.removeEventListener('pointermove',move);root.removeEventListener('pointerleave',leave);root.removeEventListener('pointerdown',down);root.removeEventListener('pointerup',up);root.removeEventListener('pointercancel',leave);
   document.removeEventListener('visibilitychange',visibility);media.removeEventListener('change',reduced);canvas.removeEventListener('webglcontextlost',lost);
   gl.deleteBuffer(buffer);gl.deleteTexture(texture);gl.deleteProgram(program);for(const s of shaders)gl.deleteShader(s);

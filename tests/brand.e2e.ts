@@ -13,7 +13,7 @@ test('all branded surfaces load the canonical logo without cropping at compact a
     await page.emulateMedia({reducedMotion:'reduce'});
     for(const [name,path] of surfaces){
       await page.goto(path);
-      const logos=page.locator('img[src="/brand/plot-logo.webp"]:visible');
+      const logos=page.locator('img[src^="/brand/plot-logo."][src$=".webp"]:visible');
       await expect(logos.first(),`${name} at ${width}px`).toBeVisible();
       for(const logo of await logos.all()){
         await expect.poll(()=>logo.evaluate((img:HTMLImageElement)=>img.complete&&img.naturalWidth===480)).toBe(true);
@@ -23,7 +23,7 @@ test('all branded surfaces load the canonical logo without cropping at compact a
       }
       if(name==='componentes'){
         await page.getByRole('button',{name:'Identidad',exact:true}).click();
-        await expect(page.locator('.identity-logo img')).toHaveAttribute('src','/brand/plot-logo.webp');
+        await expect(page.locator('.identity-logo img')).toHaveAttribute('src',/^\/brand\/plot-logo\.[0-9a-f]{12}\.webp$/);
         await expect(page.locator('.identity-logo img')).toBeVisible();
       }
       await expect(page.locator('.plot-o,.phone-wordmark')).toHaveCount(0);

@@ -83,3 +83,21 @@ test('no ttf is published in public/fonts or public/showcase-fonts',()=>{
     .filter(line=>!line.endsWith('archivo-black.ttf'));
   assert.deepEqual(referenced,[]);
 });
+
+test('wordmark variants have the declared widths',async()=>{
+  const {default:sharp}=await import('../scripts/sharp.js');
+  const {wordmarkWidths}=await import('../src/brand.js');
+  for(const width of wordmarkWidths){
+    const meta=await sharp(`public/brand/plot-wordmark-${width}.webp`).metadata();
+    assert.equal(meta.format,'webp');
+    assert.equal(meta.width,width);
+    assert.equal(meta.height,Math.round(width*1008/1792));
+  }
+  // The 1575 candidate is the largest the page ever asks for: it must stay well under the JPG it replaces.
+  assert.ok(statSync('public/brand/plot-wordmark-1575.webp').size<20*1024);
+});
+
+test('regenerating the wordmark reproduces the committed webp files',async()=>{
+  const {wordmarkVariants}=await import('../scripts/optimize-images.js');
+  for(const {width,bytes} of await wordmarkVariants())assert.equal(Buffer.compare(Buffer.from(bytes),readFileSync(`public/brand/plot-wordmark-${width}.webp`)),0,`plot-wordmark-${width}.webp differs: run npm run assets:images`);
+});

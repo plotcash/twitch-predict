@@ -36,7 +36,7 @@ export const signInWithTestWallet = actions(() => (signInScreen.current ? [signI
 // for a moment. `waitOnce` waits only once in a row and the run would end with "no actions available":
 // keep Wait always on offer, and fail if the app never renders.
 const interactive = extract(state => state.document.querySelectorAll('button, a[href], input, textarea, select, [role="button"]').length > 0);
-export const waitWhileLoading = actions(() => ['Wait']);
+export const waitForApp = actions(() => ['Wait']);
 export const appRenders = eventually(() => interactive.current).within(20, 'seconds');
 
 // Mobile-first rules from AGENTS.md, checked in every state Bombadil reaches.

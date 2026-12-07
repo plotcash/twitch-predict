@@ -15,17 +15,17 @@ const position=(marketId:string)=>({marketId,optionId:'a',optionIndex:0,sequence
 const OLD_IDS=`/api/plot/v1/markets?ids=${encodeURIComponent(old.id)}`;
 
 /** `ids` answers each refresh in turn: a market list, an HTTP status, or 'network' for a failed request. */
-/** `byteFailures` is how many Byte account reads fail before they answer. */
+/** `byteFailures` is how many Byte account reads fail before they answer. `feedHold` keeps the feed request pending until it resolves. */
 function setup(o:{feed?:unknown[];positions?:string[];bytePositions?:string[];byteFailures?:number;ids?:(unknown[]|number|'network')[]}={}){
  const calls:string[]=[];
- const state={wallet:Keypair.generate().publicKey.toBase58(),positions:o.positions??[],bytePositions:o.bytePositions??[],feed:o.feed??[live],byteFailures:o.byteFailures??0};
+ const state={wallet:Keypair.generate().publicKey.toBase58(),positions:o.positions??[],bytePositions:o.bytePositions??[],feed:o.feed??[live],byteFailures:o.byteFailures??0,feedHold:null as Promise<void>|null};
  const ids=[...o.ids??[]];
  const fetchImpl=(async(url:string|URL|Request)=>{
   const {pathname,search}=new URL(String(url)),path=pathname+search;
   calls.push(path);
   const json=(value:unknown,status=200)=>new Response(JSON.stringify(value),{status});
   if(path==='/api/plot/v1/config')return json(plotConfig);
-  if(path==='/api/plot/v1/markets')return json({markets:state.feed});
+  if(path==='/api/plot/v1/markets'){await state.feedHold;return json({markets:state.feed});}
   if(path.startsWith('/api/plot/v1/markets?ids=')){
    const next=ids.shift()??500;
    if(next==='network')throw new TypeError('fetch failed');
@@ -146,7 +146,24 @@ test('the Byte lane is read on every refresh while the feed has Byte markets',as
  state.feed=[live];
  await controller.refresh();
  await controller.refresh();
- assert.equal(byteReads(),3);
+ // The refresh right after the feed loses its Byte markets still reads the lane once, because it no longer waits for the feed to decide.
+ assert.equal(byteReads(),4);
+});
+
+test('the Byte lane is read alongside the feed when the previous feed had Byte markets',async()=>{
+ const byteLive={...live,id:'b1:byte-live',broadcasterId:'b1',predictionId:'byte-live',marketIdentity:'ab'.repeat(32),providerId:BYTE_PROVIDER_ID};
+ const {controller,state,login,byteReads}=setup({feed:[live,byteLive]});
+ await login();
+ assert.deepEqual((await controller.refresh()).accounts[BYTE_PROVIDER_ID]?.positions,[]);
+ const before=byteReads();
+ let release!:()=>void;
+ state.feedHold=new Promise(resolve=>{release=resolve;});
+ const second=controller.refresh();
+ for(let i=0;i<50&&byteReads()===before;i++)await new Promise(resolve=>setImmediate(resolve));
+ assert.equal(byteReads(),before+1,'the Byte account is asked for before the feed answers');
+ release();
+ assert.deepEqual((await second).accounts[BYTE_PROVIDER_ID]?.positions,[]);
+ assert.equal(byteReads(),before+1);
 });
 
 test('a failed Byte lane read is tried again after 60 s, or right away when the feed has Byte markets',async t=>{

@@ -11,15 +11,15 @@ import {sqlOptions,testDatabaseUrl,withDatabase} from './fixtures/database.js';
 import {fixtureProvider} from './fixtures/provider.js';
 
 type Phase='open'|'locked'|'resolved'|'canceled';
-/** A provider that records every lifecycle call and lists, as positions, exactly the markets the router hands it. */
+/** A provider that records every lifecycle call and lists, as positions, exactly the markets it created. */
 function spy(id:string,symbol:string,decimals:number){
-  const calls:string[]=[],phases=new Map<string,Phase>();
+  const calls:string[]=[],phases=new Map<string,Phase>(),created:string[]=[];
   const provider:MarketProvider=fixtureProvider({
     config:{id,network:'devnet',asset:{id:symbol,symbol,decimals},execution:'solana'},
-    account:async(wallet,markets)=>({wallet,balance:'0',readStatus:'finalized',positions:markets.map(m=>({marketId:`${m.broadcaster}:${m.prediction}`,optionId:'0',optionIndex:0,sequence:'0',stake:'1',payout:null,claimed:false,chainStatus:phases.get(m.prediction)??'open'}))}),
+    account:async wallet=>({wallet,balance:'0',readStatus:'finalized',positions:created.map(marketId=>({marketId,optionId:'0',optionIndex:0,sequence:'0',stake:'1',payout:null,claimed:false,chainStatus:phases.get(marketId.slice(marketId.indexOf(':')+1))??'open'}))}),
     lifecycle:{
       exists:async(_b,prediction)=>phases.has(prediction),
-      create:async input=>{calls.push(`create ${input.prediction}`);phases.set(input.prediction,'open');return `sig-${calls.length}`;},
+      create:async input=>{calls.push(`create ${input.prediction}`);created.push(`${input.broadcaster}:${input.prediction}`);phases.set(input.prediction,'open');return `sig-${calls.length}`;},
       read:async(_b,prediction)=>({phase:phases.get(prediction)??'open',pool:10n,sides:2}),
       lock:async(_b,prediction)=>{calls.push(`lock ${prediction}`);phases.set(prediction,'locked');},
       resolve:async(_b,prediction,winner)=>{calls.push(`resolve ${prediction} ${winner}`);phases.set(prediction,'resolved');},

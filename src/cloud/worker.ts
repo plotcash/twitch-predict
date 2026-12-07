@@ -44,6 +44,8 @@ await Promise.all([
  // The chain view the feed shows: the API never reads the chain, so this loop always runs.
  loop('market-view-worker',canRun=>refreshViews(canRun),1000),
  ...(byte?.incentives?[loop('byte-incentive-worker',canRun=>byte.incentives!.registerPending(canRun))]:[]),
+ // Confirms Byte bets whose viewer never came back to reconcile them.
+ ...(byte?.reconcileSubmitted?[loop('byte-intent-worker',canRun=>byte.reconcileSubmitted!(canRun))]:[]),
  loop('twitch-chat-worker',canRun=>bot.sync(channel=>chatMarkets(database,providers,channel),canRun)),
  loop('twitch-worker',async canRun=>{
   let error:string|null=null;

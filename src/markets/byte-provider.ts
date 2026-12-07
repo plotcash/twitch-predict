@@ -31,6 +31,10 @@ const notFound=()=>new ProviderError('Not supported by this provider',404);
 const FAILED_READ_MS=30_000;
 /** How long a batched market read waits for Byte when the caller sets no limit; below the refresher's 5 s. */
 const BYTE_VIEWS_MS=3_000;
+/** Submitted bets an account read reconciles, newest first; the worker confirms the rest. */
+const RECONCILE_PER_READ=3;
+/** Time an account read waits for those reconciliations; below the 5 s poll and BYTE_VIEWS_MS. */
+const RECONCILE_READ_MS=1_500;
 /** Clock difference tolerated between the sponsor database (bets) and the app database (markets). */
 const CLOCK_SKEW_MS=60_000;
 /** A blockhash lasts 150 blocks (about a minute) and the wallet got it before the intent expired; this leaves room for slow slots. */
@@ -62,15 +66,33 @@ export function createByteUsdcProvider(d:{database:Database;key:string;runtime:B
   const accounts=new Accounts(database);
   const managed=new ManagedIntents(sponsorPool,buildBytePlaceBet({database,sponsorPool,partner,connection,now:d.now}),connection,new PublicKey(BYTE_PROGRAM),
     undefined,runtime.rentFunding,runtime.managedRecovery,rentScope);
+  // A reconciliation outlives the read that waited for it: a later read or the worker reuses the one still running for that intent.
+  const reconciling=new Map<string,ReturnType<ManagedIntents['reconcile']>>();
+  const reconcile=(userId:string,id:string)=>{
+    const running=reconciling.get(id);
+    if(running)return running;
+    const work=managed.reconcile(userId,id).finally(()=>reconciling.delete(id));
+    reconciling.set(id,work);
+    return work;
+  };
 
   const bets=async(wallet:string):Promise<Bet[]>=>{
     const {rows}=await sponsorPool.query<{id:string;user_id:string;status:string;signature:string|null;program_id:string;instruction:string;accounts:StoredAccount[];created_at:Date}>(
       "SELECT id,user_id,status,signature,program_id,instruction,accounts,created_at FROM plot_managed_intents WHERE wallet=$1 AND program_id=$2 AND operation='place_prediction' AND status IN ('submitted','confirmed')",
       [wallet,BYTE_PROGRAM]);
-    // The client that submitted a bet may never come back to reconcile it (another device, storage cleared).
-    await Promise.all(rows.map(async row=>{
-      if(row.status==='submitted'&&row.signature)row.status=(await managed.reconcile(row.user_id,row.id).catch(()=>row)).status;
-    }));
+    // The client that submitted a bet may never come back to reconcile it (another device, storage cleared). The read
+    // reconciles only the newest few and waits a bounded time; a late one still confirms the bet, for the next read.
+    const pending=rows.filter(row=>row.status==='submitted'&&row.signature).sort((a,b)=>new Date(b.created_at).getTime()-new Date(a.created_at).getTime()).slice(0,RECONCILE_PER_READ);
+    if(pending.length){
+      const settled=new Map<string,string>();let timer:ReturnType<typeof setTimeout>|undefined;
+      await Promise.race([
+        Promise.all(pending.map(async row=>{settled.set(row.id,(await reconcile(row.user_id,row.id).catch(()=>row)).status);})),
+        new Promise<void>(resolve=>{timer=setTimeout(resolve,RECONCILE_READ_MS);}),
+      ]);
+      clearTimeout(timer);
+      const arrived=new Map(settled);
+      for(const row of rows)row.status=arrived.get(row.id)??row.status;
+    }
     return rows.filter(row=>row.status==='submitted'||row.status==='confirmed').map(row=>{
       const bet=decodePlaceBetToken({programId:row.program_id,accounts:row.accounts,data:row.instruction});
       if(bet.bettor!==wallet)throw new Error('Byte intent of another wallet');
@@ -271,19 +293,24 @@ export function createByteUsdcProvider(d:{database:Database;key:string;runtime:B
     lifecycle,
     marketView,
     marketViews,
-    async account(wallet,markets){
+    async account(wallet,only){
       const [placed,balance]=await Promise.all([bets(wallet),usdcBalanceUnits(connection,wallet)]);
       const confirming=placed.some(entry=>entry.status==='submitted');
       if(!placed.length)return {wallet,balance:balance.toString(),readStatus:'finalized' as const,positions:[]};
       const byMarket=new Map<string,Bet[]>();
       for(const entry of placed)byMarket.set(entry.bet.market,[...byMarket.get(entry.bet.market)??[],entry]);
+      // Only markets that overlap the time these bets were placed; the exact check below stays the same.
+      const times=placed.map(entry=>entry.at);
       const {rows}=await database.query<{broadcaster:string;prediction:string;provider_market_id:string;created_at:Date|null;closes_at:Date}>(
-        'SELECT broadcaster,prediction,provider_market_id,created_at,closes_at FROM plot_private.plot_twitch_markets WHERE namespace=$1 AND provider_id=$2 AND provider_market_id IS NOT NULL',
-        [database.namespace,BYTE_PROVIDER_ID]);
+        `SELECT broadcaster,prediction,provider_market_id,created_at,closes_at FROM plot_private.plot_twitch_markets
+         WHERE namespace=$1 AND provider_id=$2 AND provider_market_id IS NOT NULL AND closes_at>=$3 AND (created_at IS NULL OR created_at<=$4)`,
+        [database.namespace,BYTE_PROVIDER_ID,new Date(Math.min(...times)-CLOCK_SKEW_MS),new Date(Math.max(...times)+CLOCK_SKEW_MS)]);
       // A bet is prepared while its market is open: only the markets open when one of these bets was prepared can hold them.
       const open=(row:typeof rows[number])=>placed.some(entry=>(!row.created_at||new Date(row.created_at).getTime()<=entry.at+CLOCK_SKEW_MS)&&new Date(row.closes_at).getTime()>=entry.at-CLOCK_SKEW_MS);
       const candidates=new Map(rows.filter(open).map(row=>[JSON.stringify([row.broadcaster,row.prediction]),row.provider_market_id]));
-      const targets=markets.flatMap(m=>{const pm=candidates.get(JSON.stringify([m.broadcaster,m.prediction]));return pm?[{...m,pm}]:[];});
+      // Without a list, every candidate; with one, the candidates on it, in its order.
+      const targets=only?only.flatMap(m=>{const pm=candidates.get(JSON.stringify([m.broadcaster,m.prediction]));return pm?[{broadcaster:m.broadcaster,prediction:m.prediction,pm}]:[];})
+        :rows.filter(open).map(row=>({broadcaster:row.broadcaster,prediction:row.prediction,pm:row.provider_market_id}));
       // Each market is read on its own: one Byte does not answer for hides nothing else.
       const read=await Promise.allSettled(targets.map(async m=>{
         const account=await chainOf(m.pm);
@@ -296,6 +323,14 @@ export function createByteUsdcProvider(d:{database:Database;key:string;runtime:B
       const unread=[...byMarket.keys()].some(account=>!covered.has(account));
       const readStatus=confirming||unread?'confirming' as const:'finalized' as const;
       return {wallet,balance:balance.toString(),readStatus,positions};
+    },
+    async reconcileSubmitted(canRun){
+      const {rows}=await sponsorPool.query<{id:string;user_id:string}>(
+        "SELECT id,user_id FROM plot_managed_intents WHERE program_id=$1 AND operation='place_prediction' AND status='submitted' AND signature IS NOT NULL ORDER BY created_at DESC LIMIT 100",[BYTE_PROGRAM]);
+      for(let i=0;i<rows.length;i+=5){
+        if(!await canRun())return;
+        await Promise.all(rows.slice(i,i+5).map(row=>reconcile(row.user_id,row.id).catch(()=>null)));
+      }
     },
     async invoke(action,actor,input){
       if(!INTENT_ACTIONS.includes(action))throw notFound();

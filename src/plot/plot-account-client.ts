@@ -1,3 +1,4 @@
+import { reportUnauthorized } from './unauthorized.js';
 export type PlotAccount = { wallet: string; balance: string | null; readStatus: 'finalized' | 'confirming'; positions: { marketId: string; optionId: string; optionIndex: number; sequence: string; stake: string; payout: string | null; claimed: boolean; chainStatus: 'open' | 'locked' | 'resolved' | 'canceled' }[] };
 const object = (x: unknown): x is Record<string, unknown> => !!x && typeof x === 'object' && !Array.isArray(x);
 const integer = (x: unknown) => typeof x === 'string' && /^(0|[1-9]\d*)$/.test(x) && BigInt(x) <= 18446744073709551615n;
@@ -16,6 +17,8 @@ export function plotTransport(base: string, token: () => Promise<string>, reques
     const session = await token(); if (!session) throw new Error('Sign in to Plot.');
     const response = await request(`${base}${path}`, { ...init, headers: { ...init.headers, authorization: `Bearer ${session}`, accept: 'application/json', 'content-type': 'application/json' } });
     // The server's own `code` travels with the error so callers can tell apart answers that share a status.
+    // A 401 means this session may have ended: the app re-reads it instead of waiting for its next poll.
+    if (response.status === 401) reportUnauthorized();
     if (!response.ok) { const body = await Promise.resolve().then(() => response.json()).catch(() => null) as { code?: unknown } | null; throw Object.assign(new Error(`PLOT request pending or rejected (${response.status}).`), { code: typeof body?.code === 'string' ? body.code : undefined }); }
     return response.json();
   } };

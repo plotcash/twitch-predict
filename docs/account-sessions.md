@@ -30,6 +30,13 @@ Cada inicio de sesión borra, después de crear la sesión nueva, las sesiones v
 
 En su próxima lectura de la cuenta recibe el 401: la web borra `pointsToken`, muestra "Sign in" con el aviso "Your session ended. Sign in again." y conserva las operaciones pendientes guardadas por wallet (`plot.*.v1.<scope>`, `plot.usdc.topup.v1.*`, `market.purchase.v1.*`). Después de que el SDK de Crossmint cargó, la web llama una vez a `managed.logout()` para cerrar también la sesión de Crossmint del navegador. Es del lado cliente y best-effort: si falla, el aviso se muestra igual. Sin `pointsToken` previo, o después de "Log out", no hay aviso.
 
+## Cómo se entera el cliente
+
+La web pide `GET /api/account/me` al cargar, cada 60 s con la app visible, al volver a la pestaña si la lectura de los 60 s tocaba mientras estaba oculta (`poll`, `src/ui/lib/poll.ts`), y apenas cualquier request autenticado a `/api/plot/v1/**` responde 401 (`plotTransport` avisa por `src/plot/unauthorized.ts`). Varios 401 seguidos se juntan en una sola relectura extra.
+
+- Cota: una sesión vencida o cerrada en otro dispositivo, o un cambio de rol (pasar a streamer), se ve en 60 s o menos con la app visible, o en la próxima acción si esa acción recibe 401.
+- Es una cota de UX, no de seguridad: el servidor valida el token en cada request (`src/cloud/provider-router.ts`), así que una sesión cerrada no puede hacer nada mientras la web todavía no lo muestra.
+
 ## Fuera de alcance
 
 - Cerrar la sesión de Crossmint desde el servidor (no hay API conocida) o en un navegador que no vuelve a abrir la app: conserva su sesión de Crossmint, pero sin token de Plot.

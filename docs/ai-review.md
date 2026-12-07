@@ -1,0 +1,19 @@
+# Reviews de agentes en el CI
+
+`.github/workflows/ai-review.yml` corre dos reviews en cada PR que no es draft: una con Codex y otra con Antigravity (`agy`). Cada una deja un comentario en la PR y lo actualiza en cada push. Son orientativas: no son checks requeridos y no corren en la merge queue. El prompt está en `.github/review/prompt.md`.
+
+## Dónde corren
+
+En el runner self-hosted `oracle-agents-review` (label `ai-review`), que es un servicio systemd en `oracle-agents` con el usuario `reviewer`. Ese usuario no tiene sudo ni acceso a `/home/agents`. Las dos CLIs usan las sesiones de cuenta iniciadas ahí, no API keys:
+
+- Codex: `~/.npm-global/bin/codex`, con la sesión de ChatGPT en `~/.codex/auth.json`.
+- Antigravity: `~/.local/bin/agy`, con la sesión de Google en `~/.gemini/antigravity-cli/`.
+
+El repo es público. Por eso el job no corre en PRs desde forks y el repo pide aprobación antes de correr workflows de cualquier colaborador externo (`approval_policy: all_external_contributors`). No lo bajes: un fork podría apuntar su propio workflow a este runner.
+
+## Mantenimiento
+
+- Volver a iniciar sesión: `ssh -t oracle-agents sudo -u reviewer -i codex login --device-auth` y `ssh -t oracle-agents sudo -u reviewer -i agy`.
+- Actualizar las CLIs: `sudo -u reviewer -i npm i -g @openai/codex` y `sudo -u reviewer -i agy update`.
+- Estado del runner: `sudo systemctl status actions.runner.plotcash-twitch-predict.oracle-agents-review`.
+- Modelos: por defecto, el de cada CLI. Para fijar otro, usá las variables del repo `CODEX_REVIEW_MODEL` y `AGY_REVIEW_MODEL`.

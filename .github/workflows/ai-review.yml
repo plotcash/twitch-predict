@@ -1,7 +1,9 @@
 name: AI review
-# Two independent model reviews of every PR: Gemini 4 Neon and GPT-6 Astra. Each posts and updates its own comment.
-# Advisory: neither is a required check and neither runs in the merge queue. A job without its API key skips.
-# The models only get read access: the comment is posted by a later step that never runs model output as code.
+# Two independent agent reviews of every PR, with Codex and Antigravity (agy), on the self-hosted runner
+# `oracle-agents-review` (label ai-review, user `reviewer` on oracle-agents). They use that user's account
+# logins, not API keys: docs/ai-review.md. Each posts and updates its own comment.
+# Advisory: neither is a required check and neither runs in the merge queue.
+# The agents only read: Codex runs in its read-only sandbox and agy in plan mode with its sandbox.
 on:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
@@ -16,75 +18,53 @@ env:
 jobs:
   review:
     name: Review (${{ matrix.reviewer }})
-    # Fork PRs get no secrets, and drafts are not ready for review.
+    # Never run code from a fork on the self-hosted runner. Drafts are not ready for review.
     if: >-
       !github.event.pull_request.draft
       && github.event.pull_request.head.repo.full_name == github.repository
-    runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    runs-on: ai-review
+    timeout-minutes: 25
     permissions: {contents: read, pull-requests: write}
     strategy:
       fail-fast: false
       matrix:
-        reviewer: [neon, astra]
+        reviewer: [codex, antigravity]
     steps:
-      - id: key
-        env:
-          REVIEWER: ${{ matrix.reviewer }}
-          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
-          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
-        run: |
-          case "$REVIEWER" in neon) key=$GEMINI_API_KEY name=GEMINI_API_KEY ;; astra) key=$OPENAI_API_KEY name=OPENAI_API_KEY ;; esac
-          if [ -n "$key" ]; then echo "present=true" >> "$GITHUB_OUTPUT"
-          else echo "::notice::$name is not set; skipping the $REVIEWER review."; fi
-      - if: steps.key.outputs.present
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v4
         with:
           fetch-depth: 0
           persist-credentials: false
-      - id: context
-        if: steps.key.outputs.present
-        env:
+      - env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
-          mkdir -p .review
+          rm -rf .review && mkdir .review
           git diff --no-color "$BASE_SHA...$HEAD_SHA" > .review/pr.diff
           gh pr view "$PR" --json title,body --jq '"# " + .title + "\n\n" + .body' > .review/pr.md
           wc -l .review/pr.diff
-          { echo 'prompt<<PROMPT_EOF'; cat .github/review/prompt.md; echo 'PROMPT_EOF'; } >> "$GITHUB_OUTPUT"
-      - id: neon
-        if: steps.key.outputs.present && matrix.reviewer == 'neon'
-        uses: google-github-actions/run-gemini-cli@v0.1.22
-        with:
-          gemini_api_key: ${{ secrets.GEMINI_API_KEY }}
-          gemini_model: ${{ vars.NEON_MODEL || 'gemini-4-neon' }}
-          prompt: ${{ steps.context.outputs.prompt }}
-          # Read-only tools: no shell, no file writes, no web.
-          settings: |
-            {"tools": {"exclude": ["run_shell_command", "write_file", "replace", "web_fetch", "google_web_search"]}}
-      - id: astra
-        if: steps.key.outputs.present && matrix.reviewer == 'astra'
-        uses: openai/codex-action@v1.14
-        with:
-          openai-api-key: ${{ secrets.OPENAI_API_KEY }}
-          model: ${{ vars.ASTRA_MODEL || 'gpt-6-astra' }}
-          effort: high
-          permission-profile: ':read-only'
-          prompt-file: .github/review/prompt.md
-          output-file: .review/astra.md
+      - name: Review with Codex
+        if: matrix.reviewer == 'codex'
+        env:
+          MODEL: ${{ vars.CODEX_REVIEW_MODEL }}
+        run: |
+          export PATH="$HOME/.local/bin:$HOME/.npm-global/bin:$PATH"
+          codex exec --ephemeral --sandbox read-only --skip-git-repo-check -c model_reasoning_effort=high \
+            ${MODEL:+--model "$MODEL"} --output-last-message .review/out.md - < .github/review/prompt.md
+      - name: Review with Antigravity
+        if: matrix.reviewer == 'antigravity'
+        env:
+          MODEL: ${{ vars.AGY_REVIEW_MODEL }}
+        run: |
+          export PATH="$HOME/.local/bin:$HOME/.npm-global/bin:$PATH"
+          agy --print "$(cat .github/review/prompt.md)" --mode plan --sandbox --effort high \
+            --disable-slash-commands --print-timeout 20m ${MODEL:+--model "$MODEL"} < /dev/null > .review/out.md
       - name: Post the review
-        if: steps.key.outputs.present
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           REVIEWER: ${{ matrix.reviewer }}
-          NEON_SUMMARY: ${{ steps.neon.outputs.summary }}
         run: |
-          case "$REVIEWER" in
-            neon) title='Gemini 4 Neon'; printf '%s\n' "$NEON_SUMMARY" > .review/out.md ;;
-            astra) title='GPT-6 Astra'; cp .review/astra.md .review/out.md ;;
-          esac
+          case "$REVIEWER" in codex) title=Codex ;; antigravity) title=Antigravity ;; esac
           [ -s .review/out.md ] || { echo "::error::The $REVIEWER review came back empty."; exit 1; }
           marker="<!-- ai-review:$REVIEWER -->"
           { echo "$marker"; echo "## Review de $title"; echo; echo "_Sobre ${HEAD_SHA:0:7}. Es orientativo: no bloquea el merge._"; echo

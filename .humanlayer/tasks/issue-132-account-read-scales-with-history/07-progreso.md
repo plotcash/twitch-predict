@@ -8,6 +8,8 @@
 | 2b Specs | ok: 04, 05, 06 (9 tareas; grupo A acoplado T-1,2,4,5,6,8,9; T-3 y T-7 independientes) |
 | 3 Implementación | ok: T-1..T-9 commiteadas |
 | 4 Review | sin bloqueantes; 2 menores arreglados en 6746376 |
+| 5 Tests | ok: lint, build, unit 677/0 fail, E2E 211 pass; flake previo de `loading.e2e.ts` (también en main) arreglado en ab29d45 |
+| 7 PR | merge de origin/main ok; abriendo PR |
 | T-1 Medir antes | ok: `medicion-antes.md` (803e1ee). N=200: 202 SQL/pedido, 5 getMultipleAccounts, 401 cuentas; p50 230 ms (RPC 0) / 667 ms (RPC 100 ms) |
 | T-2 Identidad por índice | ok: migración 027, `market-queries.ts`, autorización con 1 consulta indexada |
 | T-4 Descubrimiento PLOT | ok: `getProgramAccounts` por owner, sin vuelta al historial |
@@ -43,4 +45,4 @@ En plot.cash (opcional, lo corre el dueño antes y después del deploy):
 `for i in $(seq 20); do curl -s -o /dev/null -w '%{time_total}\n' -H "Authorization: Bearer $TOKEN" https://plot.cash/api/plot/v1/account; done`
 
 
-Próximo: tests (tester).
+Próximo: PR, encolar con `gh pr merge --merge --auto`, mirar CI.

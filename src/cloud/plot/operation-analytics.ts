@@ -15,12 +15,19 @@ export function placedPrediction(data:Uint8Array){
  return {option:bytes[8],amount_plot:Number(bytes.readBigUInt64LE(9))};
 }
 
+/** Wallets of the house bots (`PLOT_HOUSE_BOT_WALLETS`, comma separated). Entries that are not public keys are ignored. */
+export function houseBotWallets(env:NodeJS.ProcessEnv=process.env):ReadonlySet<string>{
+ const valid=(entry:string)=>{try{new PublicKey(entry);return true;}catch{return false;}};
+ return new Set((env.PLOT_HOUSE_BOT_WALLETS??'').split(',').map(entry=>entry.trim()).filter(entry=>entry&&valid(entry)));
+}
+
 /**
  * Reports bets and purchases once the server has verified them on chain. The browser asks about the same
  * operation many times, so every report carries the operation's stored id and creation date: PostHog keeps one.
- * Amounts come from the stored instruction or order, never from the request. Never throws.
+ * Amounts come from the stored instruction or order, never from the request. Bets of the house bots are not
+ * reported, so they do not count as viewers. Never throws.
  */
-export function operationReporter(analytics:Analytics,database:Database,sponsorPool:Pool,program:PublicKey){
+export function operationReporter(analytics:Analytics,database:Database,sponsorPool:Pool,program:PublicKey,excludedWallets:ReadonlySet<string>=houseBotWallets()){
  const config=PublicKey.findProgramAddressSync([Buffer.from('config')],program)[0];
  const address=({broadcaster,prediction}:Market)=>PublicKey.findProgramAddressSync([Buffer.from('market'),config.toBuffer(),Buffer.from(twitchMarketHash(broadcaster,prediction),'hex')],program)[0].toBase58();
  const known=new Map<string,Market>(),seen=new Set<string>();
@@ -40,6 +47,7 @@ export function operationReporter(analytics:Analytics,database:Database,sponsorP
   return undefined;
  };
  const intent=async(actor:MarketActor,id:string,managed:boolean)=>{
+  if(actor.wallet&&excludedWallets.has(actor.wallet))return;
   const {rows}=await sponsorPool.query<StoredIntent>(managed
    ?"SELECT operation,created_at,instruction,accounts FROM plot_managed_intents WHERE id=$1 AND wallet=$2 AND status<>'failed'"
    :"SELECT operation,created_at,unsigned_tx FROM plot_sponsor_intents WHERE id=$1 AND wallet=$2 AND status='confirmed'",[id,actor.wallet]);

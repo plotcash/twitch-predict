@@ -6,7 +6,7 @@ import {Pool} from 'pg';
 import {Keypair,PublicKey,Transaction} from '@solana/web3.js';
 import {Analytics,analyticsFromEnv,operationUuid,reportMarketCreated} from '../src/cloud/analytics.js';
 import {parseIntentEvent} from '../src/analytics/events.js';
-import {operationReporter,placedPrediction} from '../src/cloud/plot/operation-analytics.js';
+import {houseBotWallets,operationReporter,placedPrediction} from '../src/cloud/plot/operation-analytics.js';
 import {initializeManagedIntents} from '../src/cloud/plot/managed-intents.js';
 import {PlotSponsor,type SponsorPolicy,type SponsorDependencies} from '../src/plot/sponsor.js';
 import {buildIdlPlotInstruction,type PlotIdl} from '../src/plot/instructions.js';
@@ -16,6 +16,7 @@ import {cloudApp} from '../src/cloud/app.js';
 import {requestLimits} from '../src/cloud/request-limits.js';
 import {failureCode} from '../src/ui/lib/analytics.js';
 import type {MarketActor} from '../src/markets/provider.js';
+import type {Database} from '../src/cloud/database.js';
 import {sqlOptions,testDatabaseUrl,withDatabase} from './fixtures/database.js';
 import {withServer} from './fixtures/http.js';
 import {fixtureProvider} from './fixtures/provider.js';
@@ -109,6 +110,33 @@ test('the reported bet is the one stored in the instruction',()=>{
  const owner=Keypair.generate().publicKey;
  assert.deepEqual(placedPrediction(bet(owner,owner).data),{option:1,amount_plot:250});
  assert.throws(()=>placedPrediction(Buffer.alloc(8)));
+});
+
+/** A sponsor pool and database that only count queries: a filtered wallet must not reach them. */
+function countingPools(){
+ const queries:string[]=[];
+ const pool={query:async(sql:string)=>{queries.push(sql);return {rows:[]};}} as unknown as Pool;
+ return {pool,database:{pool,namespace:'test'} as unknown as Database,queries};
+}
+
+test('house bot wallets are not reported as bets',async()=>{
+ const bot=Keypair.generate().publicKey.toBase58(),viewer=Keypair.generate().publicKey.toBase58();
+ const {analytics,sent}=recorder(),{pool,database,queries}=countingPools();
+ const report=operationReporter(analytics,database,pool,program,houseBotWallets({PLOT_HOUSE_BOT_WALLETS:` ${bot} ,`}));
+ const actor=(wallet:string):MarketActor=>({id:randomUUID(),wallet,twitch:null,isStreamer:false});
+ await report('intent.reconcile',actor(bot),{id:randomUUID(),managed:true,body:{}},{status:'confirmed'});
+ await report('intent.submit',actor(bot),{id:randomUUID(),managed:true,body:{}},{status:'submitted'});
+ assert.deepEqual(queries,[],'a house bot bet never looks up its intent');
+ await report('intent.reconcile',actor(viewer),{id:randomUUID(),managed:true,body:{}},{status:'confirmed'});
+ assert.equal(queries.length,1,'any other wallet is looked up as before');
+ await analytics.close();assert.equal(sent.length,0);
+});
+
+test('house bot wallets ignore entries that are not public keys',()=>{
+ const a=Keypair.generate().publicKey.toBase58(),b=Keypair.generate().publicKey.toBase58();
+ assert.deepEqual([...houseBotWallets({PLOT_HOUSE_BOT_WALLETS:`${a}, ,not-a-key,${b},0x1234,,`})],[a,b]);
+ assert.equal(houseBotWallets({}).size,0);
+ assert.equal(houseBotWallets({PLOT_HOUSE_BOT_WALLETS:''}).size,0);
 });
 
 test('bets and purchases are reported once verified, with a stable id and date',sqlOptions,()=>withDatabase(async db=>{

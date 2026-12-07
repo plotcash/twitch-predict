@@ -45,6 +45,8 @@ export class PlotSponsor {
       signed_tx bytea, signature text, created_at timestamptz NOT NULL DEFAULT now(),
       UNIQUE(user_id, idempotency_key))`);
     await this.pool.query('ALTER TABLE plot_sponsor_intents ADD COLUMN IF NOT EXISTS operation text');
+    // Wallet lookups (recoverIntentOwner) use an index. Under the sponsor lock so the server and the worker starting together do not race.
+    await this.locked(c => c.query('CREATE INDEX IF NOT EXISTS plot_sponsor_intents_wallet ON plot_sponsor_intents (wallet)'));
   }
   private async locked<T>(fn: (client: PoolClient) => Promise<T>): Promise<T> {
     const c = await this.pool.connect();

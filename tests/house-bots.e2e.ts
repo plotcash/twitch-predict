@@ -54,7 +54,9 @@ test('house bots place opposite bets once through the real API',async()=>{
     }});
     const plot=fixtureProvider({config:{...fixtureProvider().config,id:'solana-devnet',network:'devnet'}});
     const providers=new MarketProviders(plot,[byte]);
-    const server=cloudApp(database,{AUTH_ORIGIN:'https://plot.example',DATABASE_URL:'postgres://unused@localhost/test'},providers).listen(0,'127.0.0.1');
+    // Without an Origin header the login message names AUTH_ORIGIN, not the local API: HOUSE_BOTS_AUTH_ORIGIN in production terms.
+    const authOrigin='https://plot.example';
+    const server=cloudApp(database,{AUTH_ORIGIN:authOrigin,DATABASE_URL:'postgres://unused@localhost/test'},providers).listen(0,'127.0.0.1');
     await once(server,'listening');
     const api=`http://127.0.0.1:${(server.address() as AddressInfo).port}`;
     try{
@@ -78,7 +80,7 @@ test('house bots place opposite bets once through the real API',async()=>{
       const wallets=[keypairs.a.publicKey.toBase58(),keypairs.b.publicKey.toBase58()];
       const run=async(fetchA:typeof fetch=fetch)=>{
         const lines:LogLine[]=[];
-        const deps:HouseBotsDeps={sessions:{a:new PlotSession({api,keypair:keypairs.a,fetch:fetchA}),b:new PlotSession({api,keypair:keypairs.b})},rpc:connection as unknown as BotRpc,
+        const deps:HouseBotsDeps={sessions:{a:new PlotSession({api,authOrigin,keypair:keypairs.a,fetch:fetchA}),b:new PlotSession({api,authOrigin,keypair:keypairs.b})},rpc:connection as unknown as BotRpc,
           settings:{amount:null,pollMs:15_000,closeMarginMs:20_000,minSolLamports:10_000_000},now:Date.now,log:line=>lines.push(line),sleep:async()=>{}};
         expect(await tick(deps,new Reporter(deps.log))).toBe('ok');
         return lines;

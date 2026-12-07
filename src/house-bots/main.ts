@@ -12,8 +12,8 @@ import type {BotId} from './plan.js';
 import {MIN_POLL_MS,runHouseBots,type HouseBotsSettings,type LogLine} from './run.js';
 
 export const HOUSE_BOTS_ENV:readonly string[]=['HOUSE_BOTS_API_URL','HOUSE_BOTS_RPC_URL','HOUSE_BOTS_KEYPAIR_A_FILE','HOUSE_BOTS_KEYPAIR_B_FILE',
-  'HOUSE_BOTS_AMOUNT','HOUSE_BOTS_POLL_SECONDS','HOUSE_BOTS_CLOSE_MARGIN_SECONDS','HOUSE_BOTS_MIN_SOL_LAMPORTS'];
-export type HouseBotsConfig={api:string;rpc:string;keypairs:Record<BotId,Keypair>;settings:HouseBotsSettings};
+  'HOUSE_BOTS_AMOUNT','HOUSE_BOTS_POLL_SECONDS','HOUSE_BOTS_CLOSE_MARGIN_SECONDS','HOUSE_BOTS_MIN_SOL_LAMPORTS','HOUSE_BOTS_AUTH_ORIGIN'];
+export type HouseBotsConfig={api:string;authOrigin:string;rpc:string;keypairs:Record<BotId,Keypair>;settings:HouseBotsSettings};
 type Io={stat:typeof stat;readFile:typeof readFile};
 type Loaded={ok:true;config:HouseBotsConfig}|{ok:false;variable:string;reason:string};
 
@@ -27,6 +27,13 @@ const value=(env:NodeJS.ProcessEnv,name:string)=>{const raw=env[name]?.trim();re
 const required=(env:NodeJS.ProcessEnv,name:string)=>value(env,name)??fail(name,'missing');
 const fail=(variable:string,reason:string):never=>{throw new ConfigError(variable,reason);};
 const url=(name:string,raw:string)=>{try{return new URL(raw);}catch{return fail(name,'not a URL');}};
+/** An origin: https, or http on localhost or 127.0.0.1, without path. */
+function origin(name:string,raw:string):string{
+  const parsed=url(name,raw);
+  if(parsed.protocol!=='https:'&&!(parsed.protocol==='http:'&&LOCAL_HOSTS.has(parsed.hostname)))fail(name,'not https');
+  if(parsed.pathname!=='/'||parsed.search||parsed.hash||parsed.username||parsed.password)fail(name,'must not have a path');
+  return parsed.origin;
+}
 function integer(env:NodeJS.ProcessEnv,name:string,fallback:number):number{
   const raw=value(env,name);
   if(raw===undefined)return fallback;
@@ -48,9 +55,10 @@ async function keypair(io:Io,name:string,path:string):Promise<Keypair>{
 
 export async function loadConfig(env:NodeJS.ProcessEnv,io:Io={stat,readFile}):Promise<Loaded>{
   try{
-    const api=url('HOUSE_BOTS_API_URL',required(env,'HOUSE_BOTS_API_URL'));
-    if(api.protocol!=='https:'&&!(api.protocol==='http:'&&LOCAL_HOSTS.has(api.hostname)))fail('HOUSE_BOTS_API_URL','not https');
-    if(api.pathname!=='/'||api.search||api.hash||api.username||api.password)fail('HOUSE_BOTS_API_URL','must not have a path');
+    const api=origin('HOUSE_BOTS_API_URL',required(env,'HOUSE_BOTS_API_URL'));
+    // The URI of the login message: the server's AUTH_ORIGIN, which in production is the API origin.
+    const authOriginRaw=value(env,'HOUSE_BOTS_AUTH_ORIGIN');
+    const authOrigin=authOriginRaw===undefined?api:origin('HOUSE_BOTS_AUTH_ORIGIN',authOriginRaw);
     const rpc=required(env,'HOUSE_BOTS_RPC_URL'),rpcUrl=url('HOUSE_BOTS_RPC_URL',rpc);
     if(rpcUrl.protocol!=='https:'&&rpcUrl.protocol!=='http:')fail('HOUSE_BOTS_RPC_URL','not a URL');
     const amountRaw=value(env,'HOUSE_BOTS_AMOUNT');
@@ -63,7 +71,7 @@ export async function loadConfig(env:NodeJS.ProcessEnv,io:Io={stat,readFile}):Pr
     const a=await keypair(io,'HOUSE_BOTS_KEYPAIR_A_FILE',required(env,'HOUSE_BOTS_KEYPAIR_A_FILE'));
     const b=await keypair(io,'HOUSE_BOTS_KEYPAIR_B_FILE',required(env,'HOUSE_BOTS_KEYPAIR_B_FILE'));
     if(a.publicKey.equals(b.publicKey))fail('HOUSE_BOTS_KEYPAIR_B_FILE','same wallet as HOUSE_BOTS_KEYPAIR_A_FILE');
-    return {ok:true,config:{api:api.origin,rpc,keypairs:{a,b},settings:{amount,pollMs:pollSeconds*1000,closeMarginMs:closeMarginSeconds*1000,minSolLamports}}};
+    return {ok:true,config:{api,authOrigin,rpc,keypairs:{a,b},settings:{amount,pollMs:pollSeconds*1000,closeMarginMs:closeMarginSeconds*1000,minSolLamports}}};
   }catch(error){
     if(error instanceof ConfigError)return {ok:false,variable:error.variable,reason:error.reason};
     throw error;
@@ -78,8 +86,8 @@ export async function main(env:NodeJS.ProcessEnv=process.env,io?:Io,signal:Abort
   try{
     const loaded=await loadConfig(env,io);
     if(!loaded.ok){log({event:'house_bots_config_error',variable:loaded.variable,reason:loaded.reason});return 78;}
-    const {api,rpc,keypairs,settings}=loaded.config;
-    const sessions={a:new PlotSession({api,keypair:keypairs.a,fetch:overrides.fetch}),b:new PlotSession({api,keypair:keypairs.b,fetch:overrides.fetch})};
+    const {api,authOrigin,rpc,keypairs,settings}=loaded.config;
+    const sessions={a:new PlotSession({api,authOrigin,keypair:keypairs.a,fetch:overrides.fetch}),b:new PlotSession({api,authOrigin,keypair:keypairs.b,fetch:overrides.fetch})};
     log({event:'house_bots_started',wallets:{a:sessions.a.wallet,b:sessions.b.wallet},api,amount:settings.amount?.toString()??'minBet',
       pollSeconds:settings.pollMs/1000,closeMarginSeconds:settings.closeMarginMs/1000,minSolLamports:settings.minSolLamports});
     const code=await runHouseBots({sessions,rpc:overrides.rpc??new Connection(rpc,'confirmed'),settings,now:Date.now,log,

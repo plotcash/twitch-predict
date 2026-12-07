@@ -64,6 +64,7 @@ Variables (también en `deploy/house-bots/env.example`):
 | `HOUSE_BOTS_POLL_SECONDS` | no | 15 | entero; menos de 15 se sube a 15 |
 | `HOUSE_BOTS_CLOSE_MARGIN_SECONDS` | no | 20 | entero; menos de 16 se sube a 16 |
 | `HOUSE_BOTS_MIN_SOL_LAMPORTS` | no | 10000000 | entero ≥ 0 |
+| `HOUSE_BOTS_AUTH_ORIGIN` | no | origen de `HOUSE_BOTS_API_URL` | mismas reglas que `HOUSE_BOTS_API_URL`; el `AUTH_ORIGIN` del servidor. En producción no hace falta |
 
 Con una variable mal, el proceso loguea `house_bots_config_error` con el nombre de la variable (nunca su contenido) y sale con 78. Se para con Ctrl+C (sale con 0).
 
@@ -117,6 +118,10 @@ Logs: `journalctl --user -u plot-house-bots` (con `-f` para seguirlos). Cada lí
 | `house_bots_crashed` | excepción inesperada; sale con 1 y systemd lo reinicia |
 
 Cada causa se loguea una vez por bot y mercado. Nunca se loguean claves, tokens ni transacciones.
+
+Antes de firmar el login, cada bot comprueba que el `message` del challenge sea exactamente el mensaje SIWS de Plot para su wallet, con `URI` igual a `HOUSE_BOTS_AUTH_ORIGIN` (por defecto, el origen de la API), y que no esté vencido. Si no, no firma nada y la apuesta termina como `api_unavailable` con `detail: unexpected challenge`; se reintenta en la próxima tanda. Si se repite contra un Plot local o de pruebas, poné en `HOUSE_BOTS_AUTH_ORIGIN` el `AUTH_ORIGIN` de ese servidor.
+
+Un 429 de la API (límite de pedidos) también es `api_unavailable`: el bot espera a la próxima tanda, no reintenta dentro de la misma.
 
 - **`insufficient_usdc` o `insufficient_sol`** (en `house_bot_bet`, con `detail` `have=… need=…`): la wallet de ese bot se quedó sin fondos. El otro bot sigue apostando. Fondear la wallet (sección "Fondear en devnet"); el proceso lo toma en la próxima tanda, sin reiniciar.
 - **`house_bots_refused`**: el servicio queda parado a propósito. Revisar `HOUSE_BOTS_API_URL` y `HOUSE_BOTS_RPC_URL` en `~/.config/plot-house-bots/env` (tienen que apuntar a un Plot y un RPC de devnet), corregir y `systemctl --user restart plot-house-bots`.

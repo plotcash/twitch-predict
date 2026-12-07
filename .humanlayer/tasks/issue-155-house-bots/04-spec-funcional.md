@@ -41,10 +41,15 @@ Dado un bot sin sesión,
 cuando necesita una llamada autenticada,
 entonces pide `POST /api/auth/challenge` con su wallet, firma el `message` con ed25519 usando su keypair, lo manda en base64 a `POST /api/auth/verify` y usa el token recibido como `Authorization: Bearer`. El token vive solo en memoria.
 
+**CA-4b · Solo firma el mensaje de login de Plot.**
+Dado un challenge cuyo `message` no es exactamente el SIWS que emite el servidor (`<host> wants you to sign in with your Solana account:\n<wallet>\n\nIniciar sesion en Prediction Mirror.\n\nURI: <origen>\nVersion: 1\nNonce: <hex>\nIssued At: <ISO>\nExpiration Time: <ISO>`), con la wallet del bot, `<origen>` igual a `HOUSE_BOTS_AUTH_ORIGIN` (por defecto el origen de `HOUSE_BOTS_API_URL`), `<host>` igual al host de ese origen y la expiración en el futuro,
+cuando el bot hace login,
+entonces no firma nada, no llama a `/api/auth/verify` y la llamada termina como `api_unavailable` con `detail: unexpected challenge`, que se reintenta en el tick siguiente.
+
 **CA-5 · Sesión vencida.**
 Dado un bot con token,
 cuando una llamada autenticada responde 401,
-entonces vuelve a hacer login una vez y repite la llamada una vez. Si vuelve a fallar (401 o el login falla), la llamada termina con un error (`api_unavailable` si es red o 5xx, `rejected` si es otro 4xx) y no se reintenta en ese tick.
+entonces vuelve a hacer login una vez y repite la llamada una vez. Si vuelve a fallar (401 o el login falla), la llamada termina con un error (`api_unavailable` si es red, 5xx o 429, `rejected` si es otro 4xx) y no se reintenta en ese tick.
 
 ### Feed y selección
 **CA-6 · Frecuencia.**
@@ -108,7 +113,7 @@ entonces:
 - si el prepare devuelve el intent en `submitted` o `confirmed`, la apuesta termina como `already_placed`, sin firmar ni hacer broadcast;
 - si lo devuelve en `prepared`, primero llama `/reconcile`; si así queda `submitted` o `confirmed`, es `already_placed`, y si sigue `prepared` firma y sigue con CA-9. Si el reconcile falla por un error transitorio (409 sin `code`, 5xx o red; por ejemplo, la recuperación de Crossmint del servidor no conoce la wallet del bot), firma igual: la cuenta de la apuesta con nonce 0 es única on-chain y el preflight rechaza una segunda. Cualquier otro rechazo del reconcile termina según CA-14;
 - si lo devuelve (o el reconcile lo deja) en `failed`, termina como `intent_failed` y no se reintenta mientras el mercado siga en el feed;
-- si sigue `prepared` pero la cuenta de la apuesta con nonce 0 (`bet` de ese mercado y esa wallet) ya existe on-chain, la apuesta ya está hecha aunque nadie guardó su firma (por ejemplo, el `/submit` después del broadcast falló, o fallaron la confirmación y el submit tardío). El bot mira esa cuenta antes de los saldos, porque la apuesta pudo llevarse su último USDC o SOL: si existe, no chequea saldos (CA-15) ni mira el vencimiento del intent. El bot no firma: busca la firma más vieja sin error de esa cuenta, la manda a `/submit` para registrarla en Plot y termina como `already_placed`, con la firma y el resultado del submit en `detail`. Es definitivo para ese bot y mercado si el submit responde o lo rechaza con un 4xx; si el submit falla de forma transitoria (5xx, red o 409 sin `code`) termina como `api_unavailable`, y si no encuentra la firma, como `rpc_unavailable`, y se reintenta en el próximo tick (el reintento es idempotente porque la cuenta sigue ahí). Lo mismo vale si el broadcast responde `preflight_rejected` y la cuenta ya existe.
+- si sigue `prepared` pero la cuenta de la apuesta con nonce 0 (`bet` de ese mercado y esa wallet) ya existe on-chain, la apuesta ya está hecha aunque nadie guardó su firma (por ejemplo, el `/submit` después del broadcast falló, o fallaron la confirmación y el submit tardío). El bot mira esa cuenta antes de los saldos, porque la apuesta pudo llevarse su último USDC o SOL: si existe, no chequea saldos (CA-15) ni mira el vencimiento del intent. El bot no firma: busca la firma más vieja sin error de esa cuenta, la manda a `/submit` para registrarla en Plot y termina como `already_placed`, con la firma y el resultado del submit en `detail`. Es definitivo para ese bot y mercado si el submit responde o lo rechaza con un 4xx; si el submit falla de forma transitoria (5xx, 429, red o 409 sin `code`) termina como `api_unavailable`, y si no encuentra la firma, como `rpc_unavailable`, y se reintenta en el próximo tick (el reintento es idempotente porque la cuenta sigue ahí). Lo mismo vale si el broadcast responde `preflight_rejected` y la cuenta ya existe.
 
 En ningún caso hay más de un intent por bot y mercado.
 
@@ -120,7 +125,7 @@ entonces la apuesta termina con un motivo de esta lista: `closing`, `insufficien
 - escribe una línea `house_bot_bet` con `kind:'failed'` y el motivo, una sola vez por `(bot, mercado, motivo)`, aunque se repita en ticks siguientes;
 - hace como máximo un intento por bot y mercado en cada tick;
 - con motivos terminales (`market_closed`, `limit`, `option_conflict`, `idempotency_conflict`, `intent_failed`, `unexpected_instruction`, `landed_with_error`, `rejected`) no vuelve a intentar ese par mientras el mercado siga en el feed;
-- con motivos transitorios (`closing`, `insufficient_usdc`, `insufficient_sol`, `expired`, `preflight_rejected`, `api_unavailable`, `rpc_unavailable`) vuelve a intentar en el tick siguiente, sin loguear de nuevo.
+- con motivos transitorios (`closing`, `insufficient_usdc`, `insufficient_sol`, `expired`, `preflight_rejected`, `api_unavailable`, `rpc_unavailable`) vuelve a intentar en el tick siguiente, sin loguear de nuevo. Un 429 del API (límites `auth` 120/min y `public` 1200/min) en cualquier ruta, login incluido, es `api_unavailable`: espera al tick siguiente y no reintenta dentro del mismo.
 
 Cuando un mercado sale del feed, se olvida su memoria de logs e intentos.
 

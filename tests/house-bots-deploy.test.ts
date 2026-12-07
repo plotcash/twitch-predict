@@ -7,7 +7,7 @@ import {fileURLToPath} from 'node:url';
 const root=resolve(dirname(fileURLToPath(import.meta.url)),'..');
 const read=(path:string)=>readFileSync(join(root,path),'utf8');
 const requiredVariables=['HOUSE_BOTS_API_URL','HOUSE_BOTS_RPC_URL','HOUSE_BOTS_KEYPAIR_A_FILE','HOUSE_BOTS_KEYPAIR_B_FILE'];
-const optionalVariables=['HOUSE_BOTS_AMOUNT','HOUSE_BOTS_POLL_SECONDS','HOUSE_BOTS_CLOSE_MARGIN_SECONDS','HOUSE_BOTS_MIN_SOL_LAMPORTS'];
+const optionalVariables=['HOUSE_BOTS_AMOUNT','HOUSE_BOTS_POLL_SECONDS','HOUSE_BOTS_CLOSE_MARGIN_SECONDS','HOUSE_BOTS_MIN_SOL_LAMPORTS','HOUSE_BOTS_AUTH_ORIGIN'];
 
 test('the unit never restarts a refusal and reads its env from the user config',()=>{
  const unit=read('deploy/house-bots/plot-house-bots.service');

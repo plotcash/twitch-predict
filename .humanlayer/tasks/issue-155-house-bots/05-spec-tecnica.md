@@ -57,7 +57,7 @@ export type IntentState={id:string;status:string;signature:string|null;expiresAt
 export type Submission={signature:string|null;status:'submitted'|'confirmed'|'failed'}; // null: intent abandonado ({signature:null,status:'failed'})
 export type PreparePlaceBet={wallet:string;operation:'place_prediction';parameters:{marketIdentity:string;option:number;amount:string;sequence:'0'}};
 export class PlotSession{
-  constructor(options:{api:string;keypair:Keypair;fetch?:typeof fetch});
+  constructor(options:{api:string;authOrigin?:string;keypair:Keypair;fetch?:typeof fetch;now?:()=>number});
   readonly wallet:string;
   config():Promise<ApiResult<PlotConfig>>;           // GET /api/plot/v1/config, sin auth
   markets():Promise<ApiResult<unknown[]>>;           // GET /api/plot/v1/markets, sin auth, devuelve body.markets
@@ -69,6 +69,7 @@ export class PlotSession{
 }
 ```
 - Login (CA-4): `POST /api/auth/challenge {address}` y después `POST /api/auth/verify {challengeId,signature}`, con `signature=Buffer.from(nacl.sign.detached(Buffer.from(message,'utf8'),secretKey)).toString('base64')`. Se hace la primera vez que una llamada autenticada lo necesita.
+- Challenge (CA-4b): antes de firmar, `message` tiene que coincidir entero con el SIWS de `src/auth.ts`: `${host} wants you to sign in with your Solana account:\n${wallet}\n\nIniciar sesion en Prediction Mirror.\n\nURI: ${origin}\nVersion: 1\nNonce: <[0-9a-f]+>\nIssued At: <ISO>\nExpiration Time: <ISO>`, con `wallet===this.wallet`, `origin===authOrigin`, `host===new URL(authOrigin).host`, las dos fechas en el formato exacto de `toISOString()` y la expiración posterior a `now()`. Nada antes ni después. Si no coincide, no firma ni llama a verify y devuelve `{kind:'network',message:'unexpected challenge'}` (→ `api_unavailable`). `authOrigin` es la opción del constructor (`HOUSE_BOTS_AUTH_ORIGIN`), por defecto el origen de `api`: el servidor arma `origin` con el header `Origin` si está permitido o con `AUTH_ORIGIN`, y el bot no manda `Origin`.
 - 401 (CA-5): borra el token, hace login una vez y repite la llamada una vez. Si falla de nuevo, devuelve `ApiFailure`.
 - Cuerpos de error: `{error,code?}`, que se copian a `message` y `code`. Si el cuerpo no es JSON, `message` es `HTTP <status>`. Si `fetch` lanza, devuelve `{kind:'network',message:error.message}`.
 - Cada request tiene timeout de 15 s (`AbortSignal.timeout`), que cuenta como `network`.
@@ -87,8 +88,8 @@ export function placeBet(session:PlotSession,rpc:BotRpc,bet:PlannedBet,settings:
 1. Si `bet.closesAt-now()<=closeMarginMs`, devuelve `closing`.
 2. Saldos (CA-15). Antes, `getAccountInfo(betAddress(bet.marketAccount,wallet,0n),'confirmed')`: si la cuenta bet con nonce 0 existe, la apuesta ya entró (y pudo llevarse el último USDC o SOL), así que no se chequean saldos y se sigue con el prepare (idempotente: devuelve la misma fila sin build ni fondeo de rent) hasta 4b. Si no existe: USDC = suma de `tokenAmount.amount` de `getParsedTokenAccountsByOwner(wallet,{mint:BYTE_USDC_MINT})`; si es menor que `amount`, devuelve `insufficient_usdc`. Si `getBalance(wallet)<minSolLamports`, devuelve `insufficient_sol`. En los dos casos `detail` lleva `have=<n> need=<n>`.
 3. `prepare(bet.idempotencyKey,{wallet,operation:'place_prediction',parameters:{marketIdentity,option,amount:String(amount),sequence:'0'}})`.
-4. Estado del intent (CA-13): `submitted` o `confirmed` devuelven `already_placed`; `failed` devuelve `intent_failed`; con `prepared` se llama `reconcile(id)` y, si queda `submitted` o `confirmed`, es `already_placed`, si queda `failed` es `intent_failed`, y si sigue `prepared` se continúa. Si el reconcile falla con un error transitorio (red, 5xx o 409 sin `code`: en producción `recover` es la recuperación de Crossmint y puede lanzar para una wallet que no es suya), se continúa igual con el intent `prepared`; es seguro porque la cuenta bet con nonce 0 es única on-chain y el preflight rechaza una segunda. Los demás errores del reconcile se mapean con §4.
-4b. Apuesta ya on-chain (CA-13): si sigue `prepared` y la cuenta del paso 2 existía, la apuesta ya está hecha aunque se haya perdido su firma (ni el servidor la guarda en el broadcast ni `/reconcile` la recupera para una wallet con keypair propio). Va antes del paso 5: un intent vencido con la apuesta on-chain también se registra. Sin firmar: `getSignaturesForAddress(cuenta,{limit:20},'confirmed')`, se toma la más vieja sin `err` (la que creó la cuenta) y se llama `submit(id,firma)`. Si el submit responde, devuelve `already_placed` con `signature`, `status` del submit y `detail:'submit <status>'`. Si falla de forma transitoria (red, 5xx o 409 sin `code`), devuelve `api_unavailable` con el `message`; si no hay firma, `rpc_unavailable` con `detail:'no signature found'`: los dos se reintentan en el próximo tick y el reintento es idempotente porque la cuenta sigue ahí. Con cualquier otro rechazo del submit (4xx definitivo) devuelve `already_placed` con `status:'on_chain'` y `detail:'submit failed: <message>'`. `already_placed` no es un fallo, así que el runner lo da por terminado. Sobrevive reinicios porque solo lee la cadena. Si la cuenta aparece después del paso 2, la cubre el `preflight_rejected` del paso 7.
+4. Estado del intent (CA-13): `submitted` o `confirmed` devuelven `already_placed`; `failed` devuelve `intent_failed`; con `prepared` se llama `reconcile(id)` y, si queda `submitted` o `confirmed`, es `already_placed`, si queda `failed` es `intent_failed`, y si sigue `prepared` se continúa. Si el reconcile falla con un error transitorio (red, 5xx, 429 o 409 sin `code`: en producción `recover` es la recuperación de Crossmint y puede lanzar para una wallet que no es suya), se continúa igual con el intent `prepared`; es seguro porque la cuenta bet con nonce 0 es única on-chain y el preflight rechaza una segunda. Los demás errores del reconcile se mapean con §4.
+4b. Apuesta ya on-chain (CA-13): si sigue `prepared` y la cuenta del paso 2 existía, la apuesta ya está hecha aunque se haya perdido su firma (ni el servidor la guarda en el broadcast ni `/reconcile` la recupera para una wallet con keypair propio). Va antes del paso 5: un intent vencido con la apuesta on-chain también se registra. Sin firmar: `getSignaturesForAddress(cuenta,{limit:20},'confirmed')`, se toma la más vieja sin `err` (la que creó la cuenta) y se llama `submit(id,firma)`. Si el submit responde, devuelve `already_placed` con `signature`, `status` del submit y `detail:'submit <status>'`. Si falla de forma transitoria (red, 5xx, 429 o 409 sin `code`), devuelve `api_unavailable` con el `message`; si no hay firma, `rpc_unavailable` con `detail:'no signature found'`: los dos se reintentan en el próximo tick y el reintento es idempotente porque la cuenta sigue ahí. Con cualquier otro rechazo del submit (4xx definitivo) devuelve `already_placed` con `status:'on_chain'` y `detail:'submit failed: <message>'`. `already_placed` no es un fallo, así que el runner lo da por terminado. Sobrevive reinicios porque solo lee la cadena. Si la cuenta aparece después del paso 2, la cubre el `preflight_rejected` del paso 7.
 5. Si `Date.parse(expiresAt)<=now()`, devuelve `expired` sin firmar.
 6. Verificación (CA-10): `decodePlaceBetToken(ix)` exige el layout exacto (programa, base64 canónico de 33 bytes con el discriminador, 9 cuentas con sus pubkeys y flags, bettor como único firmante y payer) y después `market===bet.marketAccount`, `bettor===wallet`, `option`, `amount`, `nonce===0n` y `minWeight===0n` (el servidor arma con 0, `bet-builder.ts`). Si falla o lanza, devuelve `unexpected_instruction`.
 7. `getLatestBlockhash('confirmed')`, `new Transaction({feePayer,blockhash,lastValidBlockHeight}).add(toInstruction(ix))`, `session.sign(tx)` y `broadcast(id,tx.serialize().toString('base64'))`. Si responde `preflight_rejected` y la cuenta bet de 4b ahora existe, sigue como 4b en lugar de devolver `preflight_rejected` (si no, reintentaría cada tick para siempre).
@@ -112,7 +113,7 @@ export function guard(session:PlotSession,rpc:BotRpc):Promise<{ok:true}|{ok:fals
 export function tick(deps:HouseBotsDeps,reporter:Reporter):Promise<'ok'|'refuse'>;
 export function runHouseBots(deps:HouseBotsDeps,signal:AbortSignal):Promise<number>; // 0 por señal, 78 refuse
 ```
-- `guard` (CA-17) usa `sessions.a.config()` (`network==='devnet'`) y `rpc.getGenesisHash()===DEVNET_GENESIS`. Si el API o el RPC fallan, no es refuse: devuelve `api_unavailable` o `rpc_unavailable`.
+- `guard` (CA-17) usa `sessions.a.config()` (`network==='devnet'`) y `rpc.getGenesisHash()===DEVNET_GENESIS`. Si el API o el RPC fallan (también con 429), no es refuse: devuelve `api_unavailable` o `rpc_unavailable`.
 - `tick`:
   1. Corre `guard`. Con refuse, loguea `house_bots_refused` y devuelve `'refuse'`. Si no está disponible, `reporter.once('global:<reason>', house_bots_unavailable)` y devuelve `'ok'`.
   2. Lee `sessions.a.markets()`; si falla, igual que el caso anterior con `step:'markets'`. Si responde bien, `reporter.clear('global:')`.
@@ -124,7 +125,7 @@ export function runHouseBots(deps:HouseBotsDeps,signal:AbortSignal):Promise<numb
 ### `src/house-bots/main.ts`
 ```ts
 export const HOUSE_BOTS_ENV:readonly string[]; // nombres de §5, en ese orden
-export type HouseBotsConfig={api:string;rpc:string;keypairs:Record<BotId,Keypair>;settings:HouseBotsSettings};
+export type HouseBotsConfig={api:string;authOrigin:string;rpc:string;keypairs:Record<BotId,Keypair>;settings:HouseBotsSettings};
 export function loadConfig(env:NodeJS.ProcessEnv,io?:{stat:typeof stat;readFile:typeof readFile}):Promise<{ok:true;config:HouseBotsConfig}|{ok:false;variable:string;reason:string}>;
 export function main(env?:NodeJS.ProcessEnv,io?:…,signal?:AbortSignal,overrides?:{fetch?:typeof fetch;rpc?:BotRpc;log?:(line:LogLine)=>void}):Promise<number>;
 ```
@@ -156,12 +157,13 @@ Ver el diagrama de secuencia en `03-design-discussion-house-bots.md`, "Flujo". E
 | prepare | 422 `code` en `below_min`, `above_max` o `pool_full` | `limit` |
 | broadcast | 409 con `message` que empieza con `This bet expired` | `expired` |
 | broadcast | 422 `code:'preflight_rejected'` | `preflight_rejected`; si la cuenta bet con nonce 0 ya existe, `already_placed` (§2, `bet.ts` 4b) |
-| submit de una apuesta ya on-chain (4b) | 5xx, red o 409 sin `code` | `api_unavailable` (se reintenta); sin firma de la cuenta, `rpc_unavailable`; otro 4xx, `already_placed` con `status:'on_chain'` |
-| reconcile de un intent `prepared` | 409 sin `code`, 5xx, timeout o red | no es error: se firma el intent `prepared` |
+| submit de una apuesta ya on-chain (4b) | 5xx, 429, red o 409 sin `code` | `api_unavailable` (se reintenta); sin firma de la cuenta, `rpc_unavailable`; otro 4xx, `already_placed` con `status:'on_chain'` |
+| reconcile de un intent `prepared` | 409 sin `code`, 5xx, 429, timeout o red | no es error: se firma el intent `prepared` |
 | broadcast y submit | 409 sin `code` (el RPC del server falló o la operación está pendiente) | `api_unavailable` |
 | intent | un `status` desconocido (ni `prepared`, `submitted`, `confirmed` ni `failed`) | `rejected` |
-| cualquiera | 5xx, timeout o red | `api_unavailable` |
-| cualquiera | 401 después del re-login, 403 y los demás 4xx | `rejected` |
+| cualquiera, login incluido | 5xx, 429 (límites `auth` 120/min y `public` 1200/min), timeout o red | `api_unavailable` (se reintenta en el tick siguiente, no dentro del mismo) |
+| login | `message` del challenge que no es el SIWS esperado (§2, CA-4b) | `api_unavailable` con `detail:'unexpected challenge'`, sin firmar |
+| cualquiera | 401 después del re-login, 403 y los demás 4xx (salvo 429) | `rejected` |
 | RPC del bot | excepción en saldos, cuenta bet, firmas o blockhash, o en la confirmación con un `submit` que no la acepta | `rpc_unavailable` |
 | RPC del bot | blockhash vencido al confirmar (`TransactionExpiredBlockheightExceededError`) | `expired` |
 | intent | `failed` (prepare, reconcile o submit, también con `signature:null`) | `intent_failed` |
@@ -180,6 +182,7 @@ Ver el diagrama de secuencia en `03-design-discussion-house-bots.md`, "Flujo". E
 | `HOUSE_BOTS_POLL_SECONDS` | bots | no | 15 | entero; menos de 15 se sube a 15 |
 | `HOUSE_BOTS_CLOSE_MARGIN_SECONDS` | bots | no | 20 | entero; menos de 16 se sube a 16 |
 | `HOUSE_BOTS_MIN_SOL_LAMPORTS` | bots | no | 10000000 | entero ≥ 0 |
+| `HOUSE_BOTS_AUTH_ORIGIN` | bots | no | origen de `HOUSE_BOTS_API_URL` | mismas reglas que `HOUSE_BOTS_API_URL`; el `AUTH_ORIGIN` del servidor, que va en el `URI` del login. En producción no hace falta |
 | `PLOT_HOUSE_BOT_WALLETS` | API | no | vacío | wallets separadas por comas |
 
 ## 6. Logs (una línea JSON por evento en stdout, con `ts` ISO)
@@ -199,7 +202,7 @@ Nunca se loguean la clave, el token, `message` o `challengeId` del login, la fir
 ## 7. Seguridad
 - **Claves.** Se leen una vez y solo `PlotSession` las guarda, en un campo privado con `toJSON` e `inspect` redefinidos. Se rechazan archivos con permisos de grupo u otros. El proceso no escribe archivos (chequeo estático en T6). Los errores de parseo no se muestran.
 - **Red.** El guard doble (`/config` + genesis del RPC) corre al arrancar y en cada tick, antes de cualquier login. La salida 78 no se reinicia (`RestartPreventExitStatus=78`). El API tiene que ser `https` en producción.
-- **Lo que se firma.** Solo la instrucción preparada, después de verificar su layout exacto con `decodePlaceBetToken` y mercado, bettor, opción, monto, nonce 0 y `minWeight` 0. Nunca si la cuenta bet con nonce 0 ya existe. El bot es su propio fee payer: no usa el sponsor de fees, y como tiene SOL propio, tampoco el de rent.
+- **Lo que se firma.** En el login, solo el SIWS exacto de Plot para la wallet del bot y `HOUSE_BOTS_AUTH_ORIGIN`, sin vencer (CA-4b). En la apuesta, solo la instrucción preparada, después de verificar su layout exacto con `decodePlaceBetToken` y mercado, bettor, opción, monto, nonce 0 y `minWeight` 0. Nunca si la cuenta bet con nonce 0 ya existe. El bot es su propio fee payer: no usa el sponsor de fees, y como tiene SOL propio, tampoco el de rent.
 - **Dinero.** Es USDC de devnet, con `minBet` (0,1 USDC) por defecto y una apuesta por bot y mercado garantizada por el servidor.
 - **Permisos.** Las cuentas de los bots son cuentas comunes creadas por el login de wallet; no son streamers ni operadores.
 - **Secretos de despliegue.** Las keypairs y el env viven en `~/.config/plot-house-bots/` de `meeting` en PVE, con modo 600. Nada entra al repo: `env.example` no tiene secretos.
@@ -246,6 +249,7 @@ Prohibido tocar: `src/cloud/lol-creation.ts`, `src/cloud/lol-resolution.ts`, `sr
 | CA-2 | `tests/house-bots-main.test.ts` | `rejects bad configuration naming the variable and never the content` | T6 |
 | CA-3 | `tests/house-bots-run.test.ts` y `tests/house-bots-main.test.ts` | `never logs secrets` (run) y `the process never writes files` (main, chequeo estático de `src/house-bots/*.ts`) | T5, T6 |
 | CA-4 | `tests/house-bots-client.test.ts` y `tests/house-bots.e2e.ts` | `signs in with the wallet and sends the token as a bearer` y `house bots place opposite bets once through the real API` | T3, T7 |
+| CA-4b | `tests/house-bots-client.test.ts` y `tests/house-bots-main.test.ts` | `signs only the exact SIWS message of the expected origin, before it expires`, `expects the URI of the auth origin when the API serves another one` y `loads two distinct chmod 600 keypairs and logs only public data` | T3, T6 |
 | CA-5 | `tests/house-bots-client.test.ts` | `signs in again once after a 401 and gives up after a second one` | T3 |
 | CA-6 | `tests/house-bots-run.test.ts` | `waits the poll interval between ticks, never less than 15 s, and never overlaps` | T5 |
 | CA-7 | `tests/house-bots-plan.test.ts` | `selects LoL Byte markets of operator and streamer and ignores the rest` | T2 |

@@ -18,12 +18,14 @@ const DONE=new Set(['submitted','confirmed']);
 const SIGNATURE_PAGE=20;
 const short=(text:string)=>text.slice(0,200);
 const failed=(reason:BetFailure,detail?:string):BetOutcome=>detail===undefined?{kind:'failed',reason}:{kind:'failed',reason,detail:short(detail)};
-/** Network, 5xx or 409 without code: the server could not answer, nothing was refused. */
-const transient=(error:ApiFailure)=>error.kind==='network'||error.status>=500||(error.status===409&&error.code===undefined);
+/** Network, 5xx or the API rate limit (429: auth 120/min, public 1200/min): retried on the next tick, never within it. */
+const busy=(error:ApiFailure)=>error.kind==='network'||error.status>=500||error.status===429;
+/** Network, 5xx, 429 or 409 without code: the server could not answer, nothing was refused. */
+const transient=(error:ApiFailure)=>busy(error)||(error.kind==='http'&&error.status===409&&error.code===undefined);
 
 /** The error table of the spec (§4). */
 function apiFailure(route:Route,error:ApiFailure):BetOutcome{
-  if(error.kind==='network'||error.status>=500)return failed('api_unavailable',error.message);
+  if(error.kind==='network'||busy(error))return failed('api_unavailable',error.message);
   const {status,code,message}=error;
   if(route==='prepare'&&status===409){
     if(code==='market_closed')return failed('market_closed',message);

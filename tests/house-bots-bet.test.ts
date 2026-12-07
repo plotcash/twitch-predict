@@ -181,8 +181,9 @@ test('records a bet that landed when its signature was lost, without signing aga
   // A submit that fails transiently is retried on the next tick; only a definitive refusal (or a submit OK) ends the pair.
   const refused=setup();
   refused.bot.land(betAddress(refused.bet.marketAccount,refused.wallet,0n),'sig-1');
-  refused.api.state.reply('submit',{status:500,body:{}},'down',generic,{status:422,body:{error:'Signature does not match'}});
+  refused.api.state.reply('submit',{status:500,body:{}},{status:429,body:{error:'Too many requests'}},'down',generic,{status:422,body:{error:'Signature does not match'}});
   assert.deepEqual(await refused.place(),{kind:'failed',reason:'api_unavailable',detail:'HTTP 500'});
+  assert.deepEqual(await refused.place(),{kind:'failed',reason:'api_unavailable',detail:'Too many requests'});
   assert.deepEqual(await refused.place(),{kind:'failed',reason:'api_unavailable',detail:'fetch failed'});
   assert.deepEqual(await refused.place(),{kind:'failed',reason:'api_unavailable',detail:'Operation pending verification or unavailable'});
   assert.deepEqual(await refused.place(),{kind:'already_placed',status:'on_chain',signature:'sig-1',detail:'submit failed: Signature does not match'});
@@ -215,7 +216,7 @@ test('a preflight rejection for a bet account that now exists records the bet',a
 test('signs a prepared intent when its reconcile fails transiently',async()=>{
   // The server's recovery may throw for a wallet it does not manage (409 without code); the bet account with nonce 0 is unique on-chain.
   const http=(status:number,error:string):FakeReply=>({status,body:{error}});
-  for(const [name,reply] of [['409 without code',http(409,'Operation pending verification or unavailable')],['503',http(503,'Unavailable')],['network','down']] as [string,FakeReply][]){
+  for(const [name,reply] of [['409 without code',http(409,'Operation pending verification or unavailable')],['503',http(503,'Unavailable')],['429',http(429,'Too many requests')],['network','down']] as [string,FakeReply][]){
     const h=setup();
     h.api.state.reply('reconcile',reply);
     const outcome=await h.place();
@@ -277,6 +278,13 @@ test('maps API and RPC failures to their reason',async()=>{
     ['prepare 403','prepare',[http(403,'Wallet not verified')],'rejected'],
     ['broadcast 422 mismatch','broadcast',[http(422,'The signed transaction does not match the prepared bet.')],'rejected'],
     ['prepare 400','prepare',[http(400,'Invalid data')],'rejected'],
+    // The API rate limits (auth 120/min, public 1200/min): a 429 waits for the next tick.
+    ['challenge 429','challenge',[http(429,'Too many requests')],'api_unavailable'],
+    ['verify 429','verify',[http(429,'Too many requests')],'api_unavailable'],
+    ['prepare 429','prepare',[http(429,'Too many requests')],'api_unavailable'],
+    ['broadcast 429','broadcast',[http(429,'Too many requests')],'api_unavailable'],
+    ['submit 429','submit',[http(429,'Too many requests')],'api_unavailable'],
+    ['a challenge that is not the SIWS message','challenge',[{status:200,body:{challengeId:'ab'.repeat(32),message:'Sign anything'}}],'api_unavailable'],
   ];
   for(const [name,route,replies,reason] of api){
     const h=setup();

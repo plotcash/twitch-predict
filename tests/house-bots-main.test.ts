@@ -29,6 +29,7 @@ test('loads two distinct chmod 600 keypairs and logs only public data',async()=>
     const loaded=await loadConfig(k.env);
     assert.ok(loaded.ok,JSON.stringify(loaded));
     assert.equal(loaded.config.api,'http://127.0.0.1:4010');
+    assert.equal(loaded.config.authOrigin,'http://127.0.0.1:4010','the login message names the API origin by default');
     assert.equal(loaded.config.rpc,'http://127.0.0.1:8899');
     assert.equal(loaded.config.keypairs.a.publicKey.toBase58(),k.a.publicKey.toBase58());
     assert.equal(loaded.config.keypairs.b.publicKey.toBase58(),k.b.publicKey.toBase58());
@@ -36,6 +37,11 @@ test('loads two distinct chmod 600 keypairs and logs only public data',async()=>
     const custom=await loadConfig({...k.env,HOUSE_BOTS_API_URL:'https://plot.cash',HOUSE_BOTS_AMOUNT:'250000',HOUSE_BOTS_POLL_SECONDS:'5',HOUSE_BOTS_CLOSE_MARGIN_SECONDS:'10',HOUSE_BOTS_MIN_SOL_LAMPORTS:'0'});
     assert.ok(custom.ok);
     assert.equal(custom.config.api,'https://plot.cash');
+    assert.equal(custom.config.authOrigin,'https://plot.cash');
+    const local=await loadConfig({...k.env,HOUSE_BOTS_AUTH_ORIGIN:'https://plot.example'});
+    assert.ok(local.ok);
+    assert.equal(local.config.authOrigin,'https://plot.example');
+    assert.equal(local.config.api,'http://127.0.0.1:4010');
     assert.deepEqual(custom.config.settings,{amount:250_000n,pollMs:15_000,closeMarginMs:16_000,minSolLamports:0});
     const slow=await loadConfig({...k.env,HOUSE_BOTS_POLL_SECONDS:'60',HOUSE_BOTS_CLOSE_MARGIN_SECONDS:'45',HOUSE_BOTS_AMOUNT:''});
     assert.ok(slow.ok);
@@ -49,7 +55,7 @@ test('loads two distinct chmod 600 keypairs and logs only public data',async()=>
     ]);
     const text=JSON.stringify(lines);
     for(const secret of k.secrets)assert.ok(!text.includes(secret));
-    assert.deepEqual(HOUSE_BOTS_ENV,['HOUSE_BOTS_API_URL','HOUSE_BOTS_RPC_URL','HOUSE_BOTS_KEYPAIR_A_FILE','HOUSE_BOTS_KEYPAIR_B_FILE','HOUSE_BOTS_AMOUNT','HOUSE_BOTS_POLL_SECONDS','HOUSE_BOTS_CLOSE_MARGIN_SECONDS','HOUSE_BOTS_MIN_SOL_LAMPORTS']);
+    assert.deepEqual(HOUSE_BOTS_ENV,['HOUSE_BOTS_API_URL','HOUSE_BOTS_RPC_URL','HOUSE_BOTS_KEYPAIR_A_FILE','HOUSE_BOTS_KEYPAIR_B_FILE','HOUSE_BOTS_AMOUNT','HOUSE_BOTS_POLL_SECONDS','HOUSE_BOTS_CLOSE_MARGIN_SECONDS','HOUSE_BOTS_MIN_SOL_LAMPORTS','HOUSE_BOTS_AUTH_ORIGIN']);
   }finally{await k.cleanup();}
 });
 
@@ -75,6 +81,9 @@ test('rejects bad configuration naming the variable and never the content',async
       [{HOUSE_BOTS_API_URL:'https://plot.cash/api'},'HOUSE_BOTS_API_URL','must not have a path'],
       [{HOUSE_BOTS_API_URL:'plot.cash'},'HOUSE_BOTS_API_URL','not a URL'],
       [{HOUSE_BOTS_RPC_URL:'devnet'},'HOUSE_BOTS_RPC_URL','not a URL'],
+      [{HOUSE_BOTS_AUTH_ORIGIN:'plot.example'},'HOUSE_BOTS_AUTH_ORIGIN','not a URL'],
+      [{HOUSE_BOTS_AUTH_ORIGIN:'http://plot.example'},'HOUSE_BOTS_AUTH_ORIGIN','not https'],
+      [{HOUSE_BOTS_AUTH_ORIGIN:'https://plot.example/login'},'HOUSE_BOTS_AUTH_ORIGIN','must not have a path'],
       [{HOUSE_BOTS_AMOUNT:'0.5'},'HOUSE_BOTS_AMOUNT','not an integer'],
       [{HOUSE_BOTS_AMOUNT:'0'},'HOUSE_BOTS_AMOUNT','must be positive'],
       [{HOUSE_BOTS_POLL_SECONDS:'fast'},'HOUSE_BOTS_POLL_SECONDS','not an integer'],

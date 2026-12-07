@@ -97,3 +97,52 @@ test('reads the submit of an abandoned intent, which has no signature',async()=>
   api.state.reply('submit',{status:200,body:{signature:null,status:'failed'}});
   assert.deepEqual(await session.submit('intent-1','sig'),{ok:true,value:{signature:null,status:'failed'}});
 });
+
+test('signs only the exact SIWS message of the expected origin, before it expires',async()=>{
+  const {api,keypair,session}=setup();
+  // The key is only read to sign: counting reads proves the challenge was never signed.
+  let keyReads=0;
+  const secretKey=keypair.secretKey;
+  Object.defineProperty(keypair,'secretKey',{get(){keyReads++;return secretKey;}});
+  const iso=(offset:number)=>new Date(Date.now()+offset).toISOString();
+  const siws=(over:{host?:string;wallet?:string;statement?:string;uri?:string;nonce?:string;issued?:string;expires?:string}={})=>
+    `${over.host??'127.0.0.1:4010'} wants you to sign in with your Solana account:\n${over.wallet??session.wallet}\n\n${over.statement??'Iniciar sesion en Prediction Mirror.'}\n\nURI: ${over.uri??API}\nVersion: 1\nNonce: ${over.nonce??'0e7719aa4b2ad20250112411'}\nIssued At: ${over.issued??iso(0)}\nExpiration Time: ${over.expires??iso(300_000)}`;
+  const other=Keypair.generate().publicKey.toBase58();
+  const cases:[string,string][]=[
+    ['another wallet',siws({wallet:other})],
+    ['another origin',siws({host:'plot.cash',uri:'https://plot.cash'})],
+    ['a host that is not the origin host',siws({host:'plot.cash'})],
+    ['a URI that is not the origin',siws({uri:'http://127.0.0.1:4010/login'})],
+    ['another statement',siws({statement:'Transfer all USDC.'})],
+    ['extra text after the message',`${siws()}\nResources:\n- https://evil.example`],
+    ['extra text before the message',`Hi\n${siws()}`],
+    ['a trailing newline',`${siws()}\n`],
+    ['a nonce that is not hex',siws({nonce:'not-a-nonce'})],
+    ['a date that is not ISO',siws({expires:'tomorrow'})],
+    ['an impossible date',siws({expires:'2099-13-40T25:61:61.000Z'})],
+    ['an expired challenge',siws({issued:iso(-600_000),expires:iso(-1)})],
+    ['an empty message',''],
+  ];
+  for(const [name,message] of cases){
+    api.state.reply('challenge',{status:200,body:{challengeId:'ab'.repeat(32),message}});
+    assert.deepEqual(await session.prepare('k',body(session.wallet)),{ok:false,error:{kind:'network',message:'unexpected challenge'}},name);
+  }
+  assert.equal(keyReads,0,'the key never signed');
+  assert.equal(api.count('verify'),0);
+  assert.equal(api.count('prepare'),0);
+  // The real challenge of the API is signed.
+  assert.equal((await session.prepare('k',body(session.wallet))).ok,true);
+  assert.equal(keyReads,1);
+  assert.equal(api.count('verify'),1);
+});
+
+test('expects the URI of the auth origin when the API serves another one',async()=>{
+  // The server writes AUTH_ORIGIN in the message when the request has no allowed Origin header.
+  const api=fakePlotApi({authOrigin:'https://plot.example'}),keypair=Keypair.generate();
+  const strict=new PlotSession({api:API,keypair,fetch:api.fetch});
+  assert.deepEqual(await strict.prepare('k',body(strict.wallet)),{ok:false,error:{kind:'network',message:'unexpected challenge'}});
+  assert.equal(api.count('verify'),0);
+  const configured=new PlotSession({api:API,authOrigin:'https://plot.example',keypair,fetch:api.fetch});
+  assert.equal((await configured.prepare('k',body(configured.wallet))).ok,true);
+  assert.equal(api.count('verify'),1);
+});

@@ -28,7 +28,8 @@ export function feedMarket(overrides:Record<string,unknown>={}):Record<string,un
     incentives:null,closesAt:new Date(Date.now()+300_000).toISOString(),timeoutAt:new Date(Date.now()+3_600_000).toISOString(),...overrides};
 }
 
-export function fakePlotApi(options:{network?:string;markets?:unknown[];now?:()=>number}={}){
+/** `authOrigin`: the URI of the login message, like the server's AUTH_ORIGIN; by default the origin the request went to. */
+export function fakePlotApi(options:{network?:string;markets?:unknown[];now?:()=>number;authOrigin?:string}={}){
   const now=options.now??Date.now;
   const state={
     down:false,network:options.network??'devnet',markets:options.markets??[] as unknown[],
@@ -66,8 +67,8 @@ export function fakePlotApi(options:{network?:string;markets?:unknown[];now?:()=
     if(programmed==='down')throw new TypeError('fetch failed');
     if(programmed)return programmed.text!==undefined?new Response(programmed.text,{status:programmed.status}):json(programmed.status,programmed.body??{});
     if(route==='challenge'){
-      const challengeId=randomBytes(32).toString('hex'),wallet=String(body.address);
-      const message=`plot.example wants you to sign in with your Solana account:\n${wallet}\n\nIniciar sesion en Prediction Mirror.\n\nURI: https://plot.example\nVersion: 1\nNonce: ${randomBytes(12).toString('hex')}\nIssued At: ${new Date(now()).toISOString()}\nExpiration Time: ${new Date(now()+300_000).toISOString()}`;
+      const challengeId=randomBytes(32).toString('hex'),wallet=String(body.address),origin=new URL(options.authOrigin??url.origin);
+      const message=`${origin.host} wants you to sign in with your Solana account:\n${wallet}\n\nIniciar sesion en Prediction Mirror.\n\nURI: ${origin.origin}\nVersion: 1\nNonce: ${randomBytes(12).toString('hex')}\nIssued At: ${new Date(now()).toISOString()}\nExpiration Time: ${new Date(now()+300_000).toISOString()}`;
       state.challenges.set(challengeId,{wallet,message});state.messages.push(message);state.challengeIds.push(challengeId);
       return json(200,{challengeId,message,expiresAt:new Date(now()+300_000).toISOString()});
     }

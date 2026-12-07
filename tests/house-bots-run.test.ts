@@ -77,15 +77,17 @@ test('does not retry terminal failures while the market stays in the feed',async
   assert.equal(h.api.count('prepare'),2,'one prepare per bot in 3 ticks');
   assert.deepEqual(bets(h.lines).map(line=>line.reason),['market_closed','market_closed']);
 
-  // A transient failure is retried on the next tick, and logged once.
-  const t=setup({markets:[feedMarket()]});
-  const down={status:503,body:{error:'Byte unavailable'}};
-  t.api.state.reply('prepare',down,down,down,down);
-  await tick(t.deps,t.reporter);
-  await tick(t.deps,t.reporter);
-  await tick(t.deps,t.reporter);
-  assert.equal(t.api.count('prepare'),6);
-  assert.deepEqual(bets(t.lines).map(line=>line.kind==='failed'?line.reason:line.kind).sort(),['api_unavailable','api_unavailable','placed','placed']);
+  // A transient failure (5xx or the API rate limit) is retried on the next tick, not within it, and logged once.
+  for(const down of [{status:503,body:{error:'Byte unavailable'}},{status:429,body:{error:'Too many requests'}}]){
+    const t=setup({markets:[feedMarket()]});
+    t.api.state.reply('prepare',down,down,down,down);
+    await tick(t.deps,t.reporter);
+    assert.equal(t.api.count('prepare'),2,String(down.status));
+    await tick(t.deps,t.reporter);
+    await tick(t.deps,t.reporter);
+    assert.equal(t.api.count('prepare'),6,String(down.status));
+    assert.deepEqual(bets(t.lines).map(line=>line.kind==='failed'?line.reason:line.kind).sort(),['api_unavailable','api_unavailable','placed','placed'],String(down.status));
+  }
 });
 
 test('keeps betting with the funded bot while the other one has no funds',async()=>{

@@ -31,16 +31,34 @@ const Verified=z.object({token:z.string()}).passthrough();
 type Request={method:'GET'|'POST';path:string;body?:unknown;key?:string};
 const invalid:ApiFailure={kind:'network',message:'Invalid response'};
 const errorBody=z.object({error:z.string(),code:z.string().optional()}).passthrough();
+const unexpectedChallenge:ApiFailure={kind:'network',message:'unexpected challenge'};
+const ISO=String.raw`\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z`;
+const escape=(text:string)=>text.replace(/[.*+?^${}()|[\]\\]/g,'\\$&');
+const isIso=(text:string)=>{const time=Date.parse(text);return Number.isFinite(time)&&new Date(time).toISOString()===text;};
+
+/**
+ * Only the exact SIWS message the server builds (src/auth.ts) for this wallet and origin, not expired yet:
+ * the key never signs free text an API answer chose.
+ */
+function isLoginMessage(message:string,wallet:string,origin:string,now:number):boolean{
+  const match=new RegExp(`^${escape(new URL(origin).host)} wants you to sign in with your Solana account:\n${escape(wallet)}\n\nIniciar sesion en Prediction Mirror\\.\n\n`
+    +`URI: ${escape(origin)}\nVersion: 1\nNonce: [0-9a-f]+\nIssued At: (${ISO})\nExpiration Time: (${ISO})$`).exec(message);
+  return match!==null&&isIso(match[1])&&isIso(match[2])&&Date.parse(match[2])>now;
+}
 
 export class PlotSession{
   readonly wallet:string;
   readonly #api:string;
+  readonly #authOrigin:string;
+  readonly #now:()=>number;
   readonly #keypair:Keypair;
   readonly #fetch:typeof fetch;
   #token:string|null=null;
 
-  constructor(options:{api:string;keypair:Keypair;fetch?:typeof fetch}){
+  /** `authOrigin`: the URI the server writes in the login message (its AUTH_ORIGIN); by default the origin of `api`. */
+  constructor(options:{api:string;authOrigin?:string;keypair:Keypair;fetch?:typeof fetch;now?:()=>number}){
     this.#api=options.api.replace(/\/+$/,'');this.#keypair=options.keypair;this.#fetch=options.fetch??fetch;
+    this.#authOrigin=new URL(options.authOrigin??this.#api).origin;this.#now=options.now??Date.now;
     this.wallet=options.keypair.publicKey.toBase58();
   }
 
@@ -74,6 +92,7 @@ export class PlotSession{
   async #login():Promise<ApiResult<null>>{
     const challenge=parse(await this.#send({method:'POST',path:'/api/auth/challenge',body:{address:this.wallet}},null),Challenge);
     if(!challenge.ok)return challenge;
+    if(!isLoginMessage(challenge.value.message,this.wallet,this.#authOrigin,this.#now()))return {ok:false,error:unexpectedChallenge};
     const signature=Buffer.from(nacl.sign.detached(Buffer.from(challenge.value.message,'utf8'),this.#keypair.secretKey)).toString('base64');
     const verified=parse(await this.#send({method:'POST',path:'/api/auth/verify',body:{challengeId:challenge.value.challengeId,signature}},null),Verified);
     if(!verified.ok)return verified;

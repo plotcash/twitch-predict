@@ -12,6 +12,20 @@ curl -fsS --retry 20 --retry-delay 1 --retry-all-errors -o /dev/null "$url/" || 
 for path in / /app /privacy /release.json /mobile-app.js; do
   curl -fsS -o /dev/null "$url$path" || { echo "web: $path failed" >&2; exit 1; }
 done
+# The cache policy of src/cloud/static-cache.ts: the pages revalidate, and every file they name by hash is kept for a year.
+revalidate='^cache-control: public, max-age=0, must-revalidate, s-maxage=60'
+immutable='^cache-control: public, max-age=31536000, immutable'
+hashed='^/(chunks/.+-[A-Z0-9]{8}\.js|.+\.[0-9a-f]{12}\.[a-z0-9]+)$'
+for page in / /app; do
+  headers=$(curl -fsS -D - -o /dev/null "$url$page" | tr -d '\r')
+  grep -qi "$revalidate" <<<"$headers" || { echo "web: $page does not revalidate" >&2; exit 1; }
+  assets=$(curl -fsS "$url$page" | grep -oE '(href|src)="/[^"]+"' | sed -E 's/^(href|src)="//; s/"$//' | grep -E "$hashed" | sort -u || true)
+  [ -n "$assets" ] || { echo "web: $page references no hashed asset" >&2; exit 1; }
+  for asset in $assets; do
+    headers=$(curl -fsS -D - -o /dev/null "$url$asset" | tr -d '\r') || { echo "web: $asset (from $page) failed" >&2; exit 1; }
+    grep -qi "$immutable" <<<"$headers" || { echo "web: $asset (from $page) is not immutable" >&2; exit 1; }
+  done
+done
 docker run --rm "${limits[@]}" --memory 320m "$api" sh -c '
   set -e
   for bundle in server worker; do node --check dist/cloud/$bundle.js; done

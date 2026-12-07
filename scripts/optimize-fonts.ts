@@ -19,9 +19,10 @@ export const fonts:{source:string;target:string;axes:Record<string,Axis>}[]=[
   {source:'assets/fonts/space-grotesk.woff2',target:'public/fonts/space-grotesk.woff2',axes:{wght:{min:400,max:700}}},
 ];
 
+// Hinting stays: on Linux Chrome (headless included) the unhinted subset rounds advances differently and the body text spaces unevenly.
 export async function subsetFont(spec:(typeof fonts)[number]):Promise<Uint8Array>{
   const source=await readFile(`${root}${spec.source}`);
-  return subsetFont_(source,FONT_TEXT,{targetFormat:'woff2',keepFeatures:[...FONT_FEATURES],variationAxes:spec.axes,noHinting:true});
+  return subsetFont_(source,FONT_TEXT,{targetFormat:'woff2',keepFeatures:[...FONT_FEATURES],variationAxes:spec.axes});
 }
 
 if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){

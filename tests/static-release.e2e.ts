@@ -1,7 +1,7 @@
 import {readdir,readFile} from 'node:fs/promises';
 import {test,expect} from '@playwright/test';
 import type {APIRequestContext} from '@playwright/test';
-import {HASHED_ASSET_PATTERN} from '../src/cloud/static-cache.js';
+import {HASHED_ASSET_PATTERN,IMMUTABLE} from '../src/cloud/static-cache.js';
 
 const hashed=new RegExp(HASHED_ASSET_PATTERN);
 const pages=['/','/app'] as const;
@@ -79,5 +79,53 @@ test('the inter preload matches its font-face url on / and /app',async({request}
     expect(declared,path).toBeDefined();
     expect(preload[0].value,path).toBe(declared);
     expect(preload[0].value).toMatch(/^\/fonts\/inter\.[0-9a-f]{12}\.woff2$/);
+  }
+});
+
+const absoluteUrls=(html:string)=>[
+  ...attributes(html,'link','href'),...attributes(html,'script','src'),...attributes(html,'img','src'),
+].map(({value})=>value).filter(value=>value.startsWith('/')&&/\.(?:css|js|webp|png|jpg|svg|woff2|ico)$/.test(value));
+
+test('every hashed asset of / and /app is 200 and immutable',async({request})=>{
+  for(const path of pages){
+    const html=await text(request,path);
+    const urls=new Set(absoluteUrls(html));
+    for(const {value} of attributes(html,'link','imagesrcset'))for(const candidate of value.split(','))urls.add(candidate.trim().split(/\s+/)[0]);
+    // What the page's JS asks for through assetUrl, declared in the meta.
+    const published=JSON.parse(html.match(/<meta name="plot-assets" content='([^']*)'>/)![1].replaceAll('&#39;',"'")) as Record<string,string>;
+    for(const name of Object.values(published))urls.add(name);
+    // And what its stylesheets load.
+    for(const sheet of attributes(html,'link','href').filter(({element})=>/rel="stylesheet"/.test(element)).map(({value})=>value))
+      for(const [,url] of (await text(request,sheet)).matchAll(/url\(\s*["']?([^"')\s]+)["']?\s*\)/g))if(!url.startsWith('data:')&&!url.startsWith('#'))urls.add(new URL(url,`http://x${sheet}`).pathname);
+    expect(urls.size,path).toBeGreaterThan(8);
+    for(const url of urls){
+      const response=await request.get(url);
+      expect(response.status(),`${path} → ${url}`).toBe(200);
+      expect(response.headers()['cache-control'],`${path} → ${url}`).toBe(IMMUTABLE);
+    }
+  }
+});
+
+test('heavy files are out of the release',async({request})=>{
+  for(const path of ['/brand/plot-logo-transparent.png','/brand/plot-logo.jpg','/brand/mascot-watching.png','/brand/plot-wordmark.jpg','/fonts/inter.ttf','/fonts/fraunces.ttf','/fonts/space-grotesk.ttf','/showcase-fonts/space-grotesk.ttf'])
+    expect((await request.get(path)).status(),path).toBe(404);
+});
+
+test('showcases and static pages load without 404s',async({page,baseURL})=>{
+  for(const path of ['/bet-input-options.html','/payout-showcase.html','/explorations/21st-concepts.html','/pitch/index.html','/privacy.html','/beta.html']){
+    const failures:string[]=[],images:string[]=[];
+    const listener=(response:import('@playwright/test').Response)=>{
+      const url=new URL(response.url());
+      if(url.origin===new URL(baseURL!).origin&&response.status()>=400)failures.push(`${response.status()} ${url.pathname}`);
+      if(/\.(?:png|jpg|webp)$/.test(url.pathname))images.push(url.pathname);
+    };
+    page.on('response',listener);
+    await page.goto(path,{waitUntil:'networkidle'});
+    page.off('response',listener);
+    expect(failures,path).toEqual([]);
+    if(path==='/privacy.html'){
+      expect(images.filter(image=>/\.png$/.test(image)),path).toEqual([]);
+      expect(images.some(image=>/^\/brand\/plot-logo\.[0-9a-f]{12}\.webp$/.test(image)),`${path} loads the webp logo`).toBe(true);
+    }
   }
 });

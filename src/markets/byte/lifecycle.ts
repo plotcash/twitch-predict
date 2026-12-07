@@ -36,6 +36,13 @@ export async function assertUsdcMarket(connection:Pick<Connection,'getAccountInf
   if(vault?.owner.toBase58()!==BYTE_TOKEN_PROGRAM)throw mismatch('token account');
 }
 
+/** Plot's phase for a Byte market. Plot stops taking bets at its close even though Byte's on-chain window stays open until closeMs. */
+export function bytePhase(market:ByteMarket,nowMs:number):'open'|'locked'|'resolved'|'canceled'{
+  if(market.status==='resolved')return 'resolved';
+  if(market.status==='invalid')return 'canceled';
+  return nowMs<market.closeMs?'open':'locked';
+}
+
 /**
  * Byte runs the market on its own program: Plot creates it, records the result and voids it. `plot_chain_commands.signature`
  * for `create` holds `pm_…` (linked), `ambiguous:<requestId>` (response lost) or `rejected:<pm_…>` (created but not matching).
@@ -102,11 +109,9 @@ export function byteLifecycle(d:ByteLifecycleDeps):ReconciledPlotMarketChain&{bi
     async read(broadcaster,prediction):Promise<ChainMarketState>{
       const bound=await binding(broadcaster,prediction);
       if(!bound)throw new ProviderError('Market not created',409);
-      const {market,outcomes}=bound,pool=market.total,sides=market.pools.filter(stake=>stake>0n).length;
-      if(market.status==='resolved')return {phase:'resolved',...(market.winner===null?{}:{winner:outcomes[market.winner]}),pool,sides};
-      if(market.status==='invalid')return {phase:'canceled',pool,sides};
-      // Plot stops taking bets at its close even though Byte's on-chain window stays open until closeMs.
-      return {phase:now()<market.closeMs?'open':'locked',pool,sides};
+      const {market,outcomes}=bound,pool=market.total,sides=market.pools.filter(stake=>stake>0n).length,phase=bytePhase(market,now());
+      if(phase==='resolved')return {phase,...(market.winner===null?{}:{winner:outcomes[market.winner]}),pool,sides};
+      return {phase,pool,sides};
     },
     async lock(){return undefined;},
     async resolve(broadcaster,prediction,winner){

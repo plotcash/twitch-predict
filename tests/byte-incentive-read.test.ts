@@ -12,6 +12,7 @@ import {DEVNET_GENESIS} from '../src/markets/byte/program.js';
 import type {IncentiveCapability,MarketProvider} from '../src/markets/provider.js';
 import {readMarkets} from '../src/markets/read.js';
 import {MarketProviders} from '../src/markets/registry.js';
+import {marketViewRefresher} from '../src/markets/views.js';
 import {byteFixture} from './fixtures/byte-transport.js';
 import {fixtureProvider} from './fixtures/provider.js';
 import {sqlOptions,withDatabase} from './fixtures/database.js';
@@ -38,7 +39,12 @@ async function harness(database:Database,env:NodeJS.ProcessEnv={}){
     m.closeMs=close.getTime();
     return m;
   };
-  const listed=async(prediction:string,registered:MarketProvider=provider)=>(await readMarkets(database,new MarketProviders(registered))).find(row=>row.predictionId===prediction)!;
+  // The feed shows the view the worker stored: one refresher cycle, then the read.
+  const listed=async(prediction:string,registered:MarketProvider=provider)=>{
+    const providers=new MarketProviders(registered);
+    await marketViewRefresher(database,providers)();
+    return (await readMarkets(database,providers)).find(row=>row.predictionId===prediction)!;
+  };
   return {fixture,provider,later,market,listed};
 }
 
@@ -47,7 +53,9 @@ test('PLOT markets read incentives null',sqlOptions,()=>withDatabase(async datab
     VALUES($1,'b1','plot-1','streamer','["0","1"]',now()+interval '1 hour',now()+interval '2 hours','solana-devnet','0')`,[database.namespace]);
   const plot=fixtureProvider({config:{id:'solana-devnet',network:'devnet',asset:{id:'plot',symbol:'PLOT',decimals:9},execution:'solana'},
     marketView:async()=>({chainStatus:'open',options:[{id:'0',optionIndex:0,stake:'0'},{id:'1',optionIndex:1,stake:'0'}],streamerBps:0,treasuryBps:0,streamerFee:null,treasuryFee:null})});
-  const [market]=await readMarkets(database,new MarketProviders(plot));
+  const providers=new MarketProviders(plot);
+  await marketViewRefresher(database,providers)();
+  const [market]=await readMarkets(database,providers);
   assert.equal(market.chainStatus,'open');
   assert.equal(market.incentives,null);
 }));

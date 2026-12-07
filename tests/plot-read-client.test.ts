@@ -67,3 +67,13 @@ test('unexpected incentives hide the bounty, not the market', () => {
  ];
  for (const value of bad) { const parsed = read(value); assert.equal(parsed.incentives, null, JSON.stringify(value)); assert.equal(parsed.id, 'm'); }
 });
+
+test('markets(ids) asks for those ids, and no ids or an empty list asks for the feed', async () => {
+ const paths: string[] = [];
+ const client = new PlotHttpReadClient('https://example.test', async url => { paths.push(url); return {ok:true, async json() { return { markets:[market] }; }}; });
+ assert.equal((await client.markets(['1:plot-a','2:p:b']))[0].id, 'm');
+ await client.markets([]); await client.markets();
+ assert.deepEqual(paths, ['https://example.test/api/plot/v1/markets?ids=1%3Aplot-a,2%3Ap%3Ab','https://example.test/api/plot/v1/markets','https://example.test/api/plot/v1/markets']);
+ const failing = new PlotHttpReadClient('https://example.test', async () => ({ok:false, async json() { return {}; }}));
+ await assert.rejects(failing.markets(['1:plot-a']));
+});

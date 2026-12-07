@@ -5,6 +5,7 @@ import {Connection,PublicKey,SystemProgram,Transaction,TransactionInstruction,ty
 import type {CreditReceipt,PlotChain} from './chain.js';
 import {twitchMarketHash,twitchOutcomeHash} from './identity.js';
 import type {ChainMarketState,ReconciledPlotMarketChain} from './twitch.js';
+import type {MarketReference,MarketView,MarketViewRead} from '../../markets/provider.js';
 
 export const TOKEN_2022=new PublicKey('TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb');
 const ASSOCIATED_TOKEN=new PublicKey('ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL');
@@ -114,8 +115,28 @@ export class SolanaPlotAdapter implements PlotChain,ReconciledPlotMarketChain {
   let sides=0;for(let i=0;i<m.count;i++)if(m.data.readBigUInt64LE(314+i*8)>0n)sides++;
   return {phase,pool:m.data.readBigUInt64LE(362),sides,...(phase==='resolved'?{winner}: {})};
  }
- async marketView(broadcaster:string,prediction:string){
-  const m=await this.market(broadcaster,prediction,true),phase=(['open','locked','resolved','canceled'] as const)[m.state],options:{id:string;optionIndex:number;stake:string}[]=[];
+ async marketView(broadcaster:string,prediction:string){return this.viewOf(await this.market(broadcaster,prediction,true));}
+ /** Every market in one batched account read. A config that does not match invalidates them all; a failed read keeps them unavailable. */
+ async marketViews(refs:MarketReference[]):Promise<MarketViewRead[]>{
+  if(!refs.length)return [];
+  const all=(status:'invalid'|'unavailable')=>refs.map(()=>({status}));
+  try{await this.assertConfigForRead();}catch(error){return all(error instanceof Error&&/^(Plot config mismatch|Invalid Config account)$/.test(error.message)?'invalid':'unavailable');}
+  const a=plotAddresses(this.config.program);
+  // A binding that rejects is a transient database error: it must not overwrite the last view.
+  const bindings=await Promise.all(refs.map(async ref=>{
+   try{const binding=await this.config.binding(ref.broadcaster,ref.prediction);return binding.identity===twitchMarketHash(ref.broadcaster,ref.prediction)?binding:'invalid' as const;}
+   catch{return 'unavailable' as const;}
+  }));
+  let accounts:(AccountInfo<Buffer>|null)[];
+  try{accounts=await this.many(refs.map(ref=>a.market(twitchMarketHash(ref.broadcaster,ref.prediction))));}catch{return all('unavailable');}
+  return bindings.map((binding,index):MarketViewRead=>{
+   if(typeof binding==='string')return {status:binding};
+   if(!accounts[index])return {status:'absent'};
+   try{return {status:'view',view:this.viewOf(this.parseMarket(binding,accounts[index]))};}catch{return {status:'invalid'};}
+  });
+ }
+ private viewOf(m:ReturnType<SolanaPlotAdapter['parseMarket']>):MarketView{
+  const phase=(['open','locked','resolved','canceled'] as const)[m.state],options:{id:string;optionIndex:number;stake:string}[]=[];
   for(let i=0;i<m.count;i++){
    const optionHash=m.data.subarray(105+i*32,137+i*32).toString('hex');
    const matches=Object.entries(m.binding.optionHashes).filter(([,value])=>value===optionHash);

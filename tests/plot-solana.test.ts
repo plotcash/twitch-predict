@@ -47,6 +47,45 @@ test('reads verified receipt and finalized balances and settlement from program 
  assert.deepEqual(batches,[5]);assert.equal(singles,1,'only the program config is read on its own');
 });
 
+test('marketViews reads N markets in one batch and classifies each one',async()=>{
+ const program=k(),mint=k(),payment=k(),resolver=k(),yes='11'.repeat(32),no='22'.repeat(32),a=plotAddresses(program),accounts=new Map<string,AccountInfo<Buffer>>();
+ const config=Buffer.alloc(174);tag('Config').copy(config);config[8]=1;mint.toBuffer().copy(config,41);payment.toBuffer().copy(config,73);resolver.toBuffer().copy(config,105);accounts.set(a.config.toBase58(),account(program,config));
+ const refs=['p1','p2','p3'].map(prediction=>({broadcaster:'b',prediction}));
+ const markets=refs.map(({broadcaster,prediction},index)=>{
+  const identity=twitchMarketHash(broadcaster,prediction),data=Buffer.alloc(449);tag('Market').copy(data);a.config.toBuffer().copy(data,8);data[40]=1;Buffer.from(identity,'hex').copy(data,41);
+  Buffer.from(yes,'hex').copy(data,105);Buffer.from(no,'hex').copy(data,137);data[297]=2;data.writeBigUInt64LE(BigInt(100*(index+1)),314);data.writeBigUInt64LE(50n,322);data.writeUInt16LE(100,442);data.writeUInt16LE(300,444);data[446]=index;
+  accounts.set(a.market(identity).toBase58(),account(program,data));return data;
+ });
+ const batches:string[][]=[];let singles=0,failBatch=false;
+ const transport:PlotSolanaTransport={async account(address){singles++;return accounts.get(address.toBase58())??null;},async accounts(addresses){batches.push(addresses.map(address=>address.toBase58()));if(failBatch)throw new Error('429');return addresses.map(address=>accounts.get(address.toBase58())??null);},async send(){return 'unused';}};
+ const bindings=new Map<string,()=>Promise<{identity:string;optionHashes:Record<string,string>}>>();
+ const adapter=()=>new SolanaPlotAdapter(transport,{program,mint,paymentAuthority:payment,resolver,binding:async(broadcaster,prediction)=>bindings.get(prediction)?.()??{identity:twitchMarketHash(broadcaster,prediction),optionHashes:{yes,no}}});
+ const view=(chainStatus:string,first:string)=>({status:'view',view:{chainStatus,options:[{id:'yes',optionIndex:0,stake:first},{id:'no',optionIndex:1,stake:'50'}],treasuryBps:100,streamerBps:300,streamerFee:chainStatus==='canceled'?'0':chainStatus==='resolved'?'0':null,treasuryFee:chainStatus==='canceled'?'0':chainStatus==='resolved'?'0':null}});
+ const plot=adapter();
+ assert.deepEqual(await plot.marketViews([]),[]);assert.equal(singles,0);assert.equal(batches.length,0);
+ assert.deepEqual(await plot.marketViews(refs),[view('open','100'),view('locked','200'),view('resolved','300')]);
+ assert.deepEqual(batches,[refs.map(r=>a.market(twitchMarketHash(r.broadcaster,r.prediction)).toBase58())],'one batched read with every market address');
+ assert.equal(singles,1,'the config is read on its own, once');
+ // The individual view keeps answering what it did before.
+ assert.deepEqual(await plot.marketView('b','p1'),view('open','100').view);
+ // A missing account is absent; invalid fees invalidate only that market.
+ accounts.delete(a.market(twitchMarketHash('b','p2')).toBase58());markets[2].writeUInt16LE(10001,442);
+ assert.deepEqual((await plot.marketViews(refs)).map(read=>read.status),['view','absent','invalid']);
+ markets[2].writeUInt16LE(100,442);
+ // A binding that rejects is a transient database error; one with another identity does not validate.
+ bindings.set('p1',async()=>{throw new Error('database down');});bindings.set('p3',async()=>({identity:twitchMarketHash('b','other'),optionHashes:{yes,no}}));
+ assert.deepEqual((await plot.marketViews(refs)).map(read=>read.status),['unavailable','absent','invalid']);
+ bindings.clear();
+ // The batched read failing leaves every market unavailable.
+ failBatch=true;assert.deepEqual((await plot.marketViews(refs)).map(read=>read.status),['unavailable','unavailable','unavailable']);failBatch=false;
+ // A config read that fails in transport is unavailable; a config that does not match makes every market invalid.
+ const configAddress=a.config.toBase58(),configAccount=accounts.get(configAddress)!;
+ const down=new SolanaPlotAdapter({...transport,async account(){throw new Error('timeout');}},{program,mint,paymentAuthority:payment,resolver,binding:async(broadcaster,prediction)=>({identity:twitchMarketHash(broadcaster,prediction),optionHashes:{yes,no}})});
+ assert.deepEqual((await down.marketViews(refs)).map(read=>read.status),['unavailable','unavailable','unavailable']);
+ config[8]=0;assert.deepEqual((await adapter().marketViews(refs)).map(read=>read.status),['invalid','invalid','invalid']);config[8]=1;
+ accounts.set(configAddress,account(k(),config));assert.deepEqual((await adapter().marketViews(refs)).map(read=>read.status),['invalid','invalid','invalid']);accounts.set(configAddress,configAccount);
+});
+
 test('network selection rejects remote localnet before connecting',async()=>{
  await assert.rejects(verifiedTestConnection('https://example.com','localnet','fixture'));
  await assert.rejects(verifiedTestConnection('http://127.0.0.1:8899','localnet'));

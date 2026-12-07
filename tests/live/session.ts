@@ -1,4 +1,5 @@
 import {test,expect,chromium,type Browser,type BrowserContext,type Locator,type Page,type Request} from '@playwright/test';
+import {closeShims,shimCdp} from './cdp-shim.js';
 import {execFileSync} from 'node:child_process';
 import {existsSync,readFileSync,rmSync} from 'node:fs';
 import {profileDir,type LiveRole} from './profiles.js';
@@ -35,7 +36,7 @@ export async function plotPage(role:LiveRole,cdp:string|undefined){
  // Chrome and Dia ask to approve each debugging connection; bring the app forward so the prompt is visible.
  const app=process.env[APP_ENV[role]];
  if(cdp&&app&&process.platform==='darwin')execFileSync('osascript',['-e',`tell application "${app.replace(/"/g,'')}" to activate`]);
- if(cdp){const browser=await chromium.connectOverCDP(cdp,{timeout:5*60_000});opened.push({browser});context=browser.contexts()[0];if(!context)throw new Error(`${role}: the browser has no open window`);}
+ if(cdp){const browser=await chromium.connectOverCDP(await shimCdp(cdp),{timeout:5*60_000});opened.push({browser});context=browser.contexts()[0];if(!context)throw new Error(`${role}: the browser has no open window`);}
  else{context=await chromium.launchPersistentContext(profileDir(role),{headless:process.env.PLOT_LIVE_HEADED!=='1',viewport:{width:390,height:844}});opened.push({context});}
  const page=await context.newPage();
  await page.setViewportSize({width:390,height:844});
@@ -61,6 +62,7 @@ export async function openCounter():Promise<Page>{
 export async function closeBrowsers(){
  for(const page of pages.splice(0))await page.close().catch(()=>{});
  for(const {browser,context} of opened.splice(0))await (browser??context)?.close().catch(()=>{});
+ await closeShims();
 }
 
 export function timeline(page:Page){

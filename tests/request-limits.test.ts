@@ -96,7 +96,7 @@ test('health answers the same with the shared limit full',sqlOptions,()=>withDat
   const response=await fetch(base+'/api/health');db.pool.query=original as typeof db.pool.query;
   assert.equal(queries,2,'health still reads the worker heartbeat and worker_status');
   assert.equal(response.status,200);assert.equal(response.headers.get('retry-after'),null);assert.equal(response.headers.get('cache-control'),'no-store');
-  assert.deepEqual(Object.keys(await response.json()).sort(),['marketMode','network','ok','protocol','service','sourceCheckedAt','sourceError','worker']);
+  assert.deepEqual(Object.keys(await response.json()).sort(),['marketMode','network','ok','protocol','service','sourceCheckedAt','sourceError','unlinkedMarkets','worker']);
  });
 }));
 

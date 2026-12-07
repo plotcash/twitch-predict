@@ -18,6 +18,30 @@ test.describe('public streamer web',()=>{
     await expect(page.getByText('sin dinero real')).toHaveCount(0);
   });
 
+  test('overlay follows the live stream and polls only when the stream is blocked',async({page})=>{
+    const channel=`obs_${randomUUID().replaceAll('-','').slice(0,8)}`;
+    const reads:string[]=[];
+    page.on('request',request=>{const {pathname}=new URL(request.url());if(pathname.startsWith('/api/plot/v1/markets'))reads.push(pathname);});
+    const feedReads=()=>reads.filter(path=>path==='/api/plot/v1/markets').length;
+    const streams=()=>reads.filter(path=>path==='/api/plot/v1/markets/stream').length;
+    await page.clock.install();
+    await page.goto(`${base}/overlay/twitch/${channel}`);
+    // The first event arrived: the overlay is loaded and stays on the stream, with no feed reads in 30 s.
+    await expect(page.getByText('No predictions yet.')).toBeVisible();
+    await page.clock.runFor(30_000);
+    expect(streams()).toBe(1);expect(feedReads()).toBe(0);
+    // With the stream blocked it polls every 10 s instead.
+    await page.route('**/api/plot/v1/markets/stream*',route=>route.abort());
+    reads.length=0;
+    await page.reload();
+    await page.clock.runFor(5_000);
+    await expect.poll(feedReads).toBe(1);
+    await page.clock.runFor(10_000);
+    await expect.poll(feedReads).toBe(2);
+    await expect(page.getByText('No predictions yet.')).toBeVisible();
+    await expect(page.getByRole('alert')).toHaveCount(0);
+  });
+
   test('landing search opens the channel page without watch writes',async({page})=>{
     const channel='eggsterr';
     await seedTwitch([]);

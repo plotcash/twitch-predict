@@ -5,7 +5,8 @@ import {PublicKey} from '@solana/web3.js';
 import type {Transaction} from '@solana/web3.js';
 import {PlotAccountClient,plotTransport,type PlotAccount,type PlotAuthenticatedTransport} from './plot-account-client.js';
 import {PlotHttpReadClient,type PlotReadMarket} from './plot-read-client.js';
-import {PlotHttpIntentApi,PlotIntentController,type IntentState,type PlotRequest} from './plot-intent-client.js';
+import {PlotHttpIntentApi,PlotIntentController,type IntentState,type PlotRequest,type ShownBet} from './plot-intent-client.js';
+import {shownBet,withPendingBet,type ShownAccount} from './pending-bet.js';
 import {PlotWalletSigner} from './plot-transaction-signer.js';
 import type {PlotSigningPolicy} from './plot-transaction-policy.js';
 import type {PlotStorage} from './storage.js';
@@ -29,9 +30,10 @@ export interface PlotUnifiedWallet {
 export interface PlotControllerSnapshot {
  wallet:string|null;
  readOnly:boolean;
- account:PlotAccount|null;
+ /** Accounts and markets include the bet the server verified but that has not finalized; balance and read status never do. */
+ account:ShownAccount|null;
  /** Account of each provider lane: the default one under its config id, Byte under its own. */
- accounts:Record<string,PlotAccount|null>;
+ accounts:Record<string,ShownAccount|null>;
  markets:PlotReadMarket[];
  /** False until the first market list arrives: an empty `markets` then means loading, not none. */
  marketsLoaded:boolean;
@@ -53,6 +55,8 @@ type ActiveSession={
  lanes:Map<string,Lane>;
  /** Bounties on Byte markets: their own operation, never one of the lanes, so they neither block nor show as bets. */
  bounty:ManagedIntentClient|null;
+ /** Signed by a managed wallet: only its verified bets show before they finalize; Phantom's wait, as before. */
+ managed:boolean;
 };
 const BYTE_INTENTS_PATH=`/api/plot/v1/providers/${BYTE_PROVIDER_ID}/managed-intents`;
 const usdc=(units:bigint)=>formatAssetAmount(units,{id:BYTE_USDC_MINT,symbol:'USDC',decimals:BYTE_USDC_DECIMALS});
@@ -110,16 +114,30 @@ export class PlotClientController {
   return this.options.fetchImpl??((url,init)=>fetch(url,init));
  }
 
+ /** What the UI shows. Checks before acting read `accountCache` and `laneAccounts`, never this. */
  snapshot():PlotControllerSnapshot {
+  const feed=this.extraMarkets.size?[...this.marketsCache,...[...this.extraMarkets.values()].filter(m=>!this.marketsCache.some(f=>f.id===m.id))]:this.marketsCache;
+  const lane=this.intentLane,read=lane===null?this.accountCache:this.laneAccounts[lane]??null;
+  const {markets,account}=withPendingBet(feed,read,this.intentCache);
+  const accounts:Record<string,ShownAccount|null>={...this.provider?{[this.provider.id]:this.accountCache}:{},...this.laneAccounts},key=lane??this.provider?.id;
+  if(key!==undefined&&account!==read)accounts[key]=account;
   return {
    wallet:this.active?.wallet??null,
    readOnly:this.readOnly,
-   account:this.accountCache,
-   accounts:{...this.provider?{[this.provider.id]:this.accountCache}:{},...this.laneAccounts},
-   markets:this.extraMarkets.size?[...this.marketsCache,...[...this.extraMarkets.values()].filter(m=>!this.marketsCache.some(f=>f.id===m.id))]:this.marketsCache,
+   account:lane===null?account:this.accountCache,
+   accounts,
+   markets,
    marketsLoaded:this.marketsLoaded,
    intent:this.intentCache,
   };
+ }
+
+ /** Markets pushed by the stream (or its polling): they replace the list without a request. A GET that started earlier never undoes them. */
+ applyMarkets(markets:PlotReadMarket[]):PlotControllerSnapshot {
+  this.marketsCache=markets;
+  this.marketsLoaded=true;
+  this.marketsRead={at:Date.now(),done:Promise.resolve()};
+  return this.snapshot();
  }
 
  async loadPublic():Promise<PlotControllerSnapshot> {
@@ -175,7 +193,7 @@ export class PlotClientController {
   // Phantom broadcasts a bounty on its own route, so it gets its own client.
   const bountyClient=client??(signer?new PhantomInstructionClient(signer,transport,wallet,BYTE_INCENTIVES_PATH,BOUNTY_NOT_SENT):null);
   const bounty=config.execution==='solana'&&bountyClient?new ManagedIntentClient(this.options.stateStore,transport,`${scope}.${BYTE_PROVIDER_ID}.incentive`,wallet,bountyClient,validateByteIncentive,BYTE_INCENTIVES_PATH):null;
-  const session:ActiveSession={wallet,transport,account:new PlotAccountClient(transport,wallet),intents,lanes,bounty};
+  const session:ActiveSession={wallet,transport,account:new PlotAccountClient(transport,wallet),intents,lanes,bounty,managed:!!client};
   const intent=await this.currentIntent(session,null);
   // A later login, such as the wallet becoming ready, replaces this one.
   if(login!==this.lastLogin)return this.snapshot();
@@ -309,12 +327,12 @@ export class PlotClientController {
     sequence:position?.sequence??'0',
    },
   };
-  return this.startIntent(route.lane,route.intents,request);
+  return this.startIntent(route.lane,route.intents,request,current.managed?shownBet(market,account,option.id):undefined);
  }
 
- private async startIntent(lane:string|null,intents:Intents,request:PlotRequest):Promise<PlotControllerSnapshot> {
+ private async startIntent(lane:string|null,intents:Intents,request:PlotRequest,shown?:ShownBet):Promise<PlotControllerSnapshot> {
   this.intentLane=lane;
-  await intents.start(this.options.randomId(),request);
+  await intents.start(this.options.randomId(),request,shown);
   this.intentCache=await intents.state();
   return this.snapshot();
  }

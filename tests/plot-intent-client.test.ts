@@ -78,3 +78,11 @@ test('the pending request is a snapshot, not a mutable reference', async () => {
  const api:PlotIntentApi={async prepare(_key,r){observed=r.parameters.amount!;return {id:'i',transaction:'YWJj',lastValidBlockHeight:4,status:'prepared'};},async submit(){},async reconcile(){return 'confirmed';}};
  const c=new PlotIntentController(storage(),api,{async sign(){return 'c2ln';}},'snapshot'); const started=c.start('key',local); local.parameters.amount='1'; await started; assert.equal(observed,'600');
 });
+test('a Phantom operation never keeps what the card showed', async () => {
+ const store=storage();
+ const api:PlotIntentApi={async prepare(){return {id:'i',transaction:'YWJj',lastValidBlockHeight:4,status:'prepared'};},async submit(){return 'submitted';},async reconcile(){return 'submitted';}};
+ const controller=new PlotIntentController(store,api,{async sign(){return 'c2ln';}},'phantom');
+ await controller.start('key',request,{marketId:'m',optionId:'y',stakeBefore:'0',poolBefore:'300'});
+ assert.equal((await controller.signAndSubmit()).stage,'submitted');
+ assert.equal((await controller.state())?.shown,undefined);
+});

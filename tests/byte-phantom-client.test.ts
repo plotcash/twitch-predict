@@ -7,7 +7,7 @@ import {PhantomInstructionClient} from '../src/plot/phantom-instruction-client.j
 import {BYTE_INCENTIVES_PATH,buildByteIncentiveTransfer} from '../src/markets/byte/incentive.js';
 import {PlotClientController} from '../src/plot/client-controller.js';
 import type {PlotAuthenticatedTransport} from '../src/plot/plot-account-client.js';
-import {NotSubmittedError,type ManagedInstruction} from '../src/plot/managed-wallet.js';
+import {NotSubmittedError,type ManagedInstruction,type ManagedWalletClient} from '../src/plot/managed-wallet.js';
 
 const keypair=Keypair.generate(),wallet=keypair.publicKey.toBase58();
 const marketAccount=Keypair.generate().publicKey.toBase58();
@@ -139,6 +139,49 @@ test('the controller bets on a Byte market with a browser signer through this cl
  assert.deepEqual(posts,[BYTE_INTENTS,`${BYTE_INTENTS}/intent-1/broadcast`,`${BYTE_INTENTS}/intent-1/submit`]);
  assert.deepEqual(calls.find(c=>c.path.endsWith('/submit'))?.body,{signature:sig});
  assert.equal(done.intent?.stage,'confirmed');
+});
+
+// CA-9/DQ2: Phantom bets on Byte through ManagedIntentClient too, but only a managed wallet's verified bet shows before it finalizes.
+for(const managed of [false,true])test(`a Byte bet verified at confirmed ${managed?'shows':'does not show'} as pending with ${managed?'a managed wallet':'Phantom'}`,async()=>{
+ const future=new Date(Date.now()+3_600_000).toISOString();
+ const venue={by:'Byte',account:marketAccount,minBet:'100000',maxBet:'5000000',maxPool:'10000000'};
+ const byteMarket={id:'b1:p1',broadcasterId:'b1',predictionId:'p1',marketIdentity:'cd'.repeat(32),title:'Byte market',options:[{id:'yes',label:'Yes',optionIndex:0,stake:'2000000'},{id:'no',label:'No',optionIndex:1,stake:'1000000'}],twitchStatus:'open',winnerId:null,chainStatus:'open',streamerBps:0,treasuryBps:0,streamerFee:null,treasuryFee:null,closesAt:future,timeoutAt:future,providerId:BYTE_PROVIDER_ID,asset:{id:BYTE_USDC_MINT,symbol:'USDC',decimals:6},venue};
+ const plotConfig={id:'solana-devnet',network:'devnet',asset:{id:'plot',symbol:'PLOT',decimals:0},execution:'solana',program:Keypair.generate().publicKey.toBase58(),mint:Keypair.generate().publicKey.toBase58()};
+ const byteAccount={wallet,balance:'20000000',readStatus:'finalized',positions:[{marketId:byteMarket.id,optionId:'yes',optionIndex:0,sequence:'2',stake:'300000',payout:null,claimed:false,chainStatus:'open'}]};
+ const values=new Map<string,string>();
+ const fetchImpl=(async(url:string|URL|Request,init?:RequestInit)=>{
+  const {pathname,search}=new URL(String(url)),path=pathname+search,method=init?.method??'GET';
+  const json=(value:unknown,status=200)=>new Response(JSON.stringify(value),{status});
+  if(path==='/api/plot/v1/config')return json(plotConfig);
+  if(path==='/api/plot/v1/markets')return json({markets:[byteMarket]});
+  if(path==='/api/plot/v1/account')return json({wallet,balance:'0',readStatus:'finalized',positions:[]});
+  if(path===`/api/plot/v1/account?providerId=${BYTE_PROVIDER_ID}`)return json(byteAccount);
+  if(path==='/api/managed-wallet/blockhash')return json({blockhash,lastValidBlockHeight:100});
+  if(path===BYTE_INTENTS&&method==='POST')return json({id:'intent-1',status:'prepared',expiresAt:future,instruction:placeBet()});
+  if(path===`${BYTE_INTENTS}/intent-1/broadcast`)return json({signature:'ok'});
+  // Verified at confirmed, not finalized yet.
+  if(path===`${BYTE_INTENTS}/intent-1/submit`)return json({status:'submitted'});
+  return json({error:'not found'},404);
+ }) as typeof fetch;
+ const signer={async connect(){return {publicKey:keypair.publicKey};},async signMessage():Promise<Uint8Array>{throw new Error('unused');},async signTransaction(tx:Transaction){tx.sign(keypair);return tx;}};
+ const client:ManagedWalletClient={providerName:'Test wallet',async executeInstructions(_instructions,{onPrepared}){await onPrepared?.('provider-ref');return {hash:'signature-1'};},async pay(){throw new Error('unused');}};
+ const controller=new PlotClientController({base:'https://plot.test',stateStore:{getItem:async k=>values.get(k)??null,setItem:async(k,v)=>{values.set(k,v);}},randomId:()=>'key-1',fetchImpl});
+ await controller.loginWithSession({wallet,token:'ab'.repeat(32),...managed?{client}:{signer}});
+ await controller.refresh();
+ await controller.preparePrediction({marketId:byteMarket.id,optionId:'yes',amount:'500000'});
+ const after=await controller.signAndSubmitIntent();
+ assert.equal(after.intent?.stage,'submitted');
+ const saved=[...values].find(([key])=>key.startsWith('plot.managed.intent.v1.')&&key.endsWith(`.${BYTE_PROVIDER_ID}`));
+ assert.ok(saved,'the Byte lane saved its operation');
+ const position=after.accounts[BYTE_PROVIDER_ID]?.positions.find(p=>p.marketId===byteMarket.id);
+ const pool=after.markets.find(m=>m.id===byteMarket.id)?.options.find(o=>o.id==='yes')?.stake;
+ if(managed){
+  assert.deepEqual(JSON.parse(saved[1]).shown,{marketId:byteMarket.id,optionId:'yes',stakeBefore:'300000',poolBefore:'2000000'});
+  assert.deepEqual([position?.stake,position?.pending,pool],['800000',true,'2500000']);
+ }else{
+  assert.equal('shown' in JSON.parse(saved[1]),false,'Phantom saves no shown bet');
+  assert.deepEqual([position?.stake,position?.pending,pool],['300000',undefined,'2000000'],'the card keeps what was read');
+ }
 });
 
 test('the controller frees the Byte lane when the server refuses the broadcast',async()=>{

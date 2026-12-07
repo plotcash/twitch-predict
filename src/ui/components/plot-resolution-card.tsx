@@ -1,13 +1,12 @@
 import {Check,Minus,RotateCcw,ShieldCheck,Trophy,X} from 'lucide-react';
 import type {PlotAccount} from '../../plot/plot-account-client.js';
+import type {ShownPosition} from '../../plot/pending-bet.js';
 import {plotChannelLabel,type PlotReadMarket} from '../../plot/plot-read-client.js';
 import {accountFinalized} from '../../plot/plot-action-guards.js';
 import {formatAssetAmount,plotAsset} from '../../markets/amount.js';
 import type {Asset} from '../../markets/provider.js';
 import {MatchEvidence} from './match-evidence.js';
 import {IncentiveResult} from './optimistic-incentive.js';
-
-type PlotPosition=PlotAccount['positions'][number];
 
 /** Settled or active personal receipt for u64 PLOT positions without Number precision loss. */
 export function PlotResolutionCard({
@@ -22,7 +21,8 @@ export function PlotResolutionCard({
  asset?:Asset;
  network?:string;
  account:PlotAccount|null;
- position:PlotPosition;
+ /** `pending`: verified on-chain, not finalized yet. */
+ position:ShownPosition;
  /** External venue (Byte) that pays to the wallet; its fees are inside the payout. Absent for PLOT. */
  paidBy?:string;
 }){
@@ -58,7 +58,7 @@ export function PlotResolutionCard({
    <dl className="phone-receipt">
     <div><dt>Your choice</dt><dd>{chosenLabel}</dd></div>
     <div><dt>Bet</dt><dd>{format(position.stake)} {asset.symbol}</dd></div>
-    <div><dt>Status</dt><dd>{market.chainStatus==='open'?'Open · awaiting close':'Awaiting resolution'}</dd></div>
+    <div><dt>Status</dt><dd>{position.pending?'Confirming your bet':market.chainStatus==='open'?'Open · awaiting close':'Awaiting resolution'}</dd></div>
    </dl>
   </div>;
  }

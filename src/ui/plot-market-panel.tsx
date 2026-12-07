@@ -22,6 +22,7 @@ import {formatAssetAmount,plotAsset} from '../markets/amount.js';
 import {useMarketProvider} from './use-market-provider.js';
 import {prefetchingFetch} from './lib/markets-prefetch.js';
 import {poll} from './lib/poll.js';
+import {subscribeMarkets} from './lib/subscribe-markets.js';
 import {track,trackFailure} from './lib/analytics.js';
 import {apiRequest,browserStore,sessionToken} from './lib/session.js';
 
@@ -119,20 +120,33 @@ export function PlotMarketExperience({wallet,canBet,managed,onAccount,initialQue
  // Only a signed operation blocks new bets; it is confirmed in the background, never by the user.
  const pending=intentPending(snapshot.intent);
  const refresh=async()=>{const result=await controller.refresh();setSnapshot(result);setLoadError('');};
- // One loop reads everything the feed shows. Markets are public, so they load before the session opens.
+ // Markets are public, so they load before the session opens; after that the stream (or its polling) keeps them current.
+ // With a session, a 10 s loop reads the account and reuses those markets.
  useEffect(()=>{
   let active=true;
   const load=async()=>{
    try{
     const first=!loaded.current;
-    const result=await (controller.snapshot().wallet?controller.refresh(first?5000:0,found=>{if(active)setSnapshot(found);}):controller.loadPublic());
+    const result=await (controller.snapshot().wallet?controller.refresh(first?5000:Infinity,found=>{if(active)setSnapshot(found);}):controller.loadPublic());
     if(result.wallet)loaded.current=true;
     if(active){setSnapshot(result);setLoadError('');}
    }catch(e){if(active)setLoadError(e instanceof Error?e.message:'Could not load markets.');}
   };
+  if(!snapshot.wallet){void load();return()=>{active=false;};}
   const stop=poll(load,()=>10000);
   return()=>{active=false;stop();};
  },[controller,snapshot.wallet]);
+ useEffect(()=>{
+  let active=true;
+  const stop=subscribeMarkets(markets=>{
+   if(!active)return;
+   const result=controller.applyMarkets(markets);
+   setSnapshot(result);
+   // Without a session the stream is the only reader, so markets arriving clear a failed first load.
+   if(!result.wallet)setLoadError('');
+  });
+  return()=>{active=false;stop();};
+ },[controller]);
  // While an operation is pending only its state matters: ask often at first, then at the usual pace.
  useEffect(()=>{
   if(!snapshot.wallet||!pending)return;
@@ -310,7 +324,7 @@ export function PlotMarketExperience({wallet,canBet,managed,onAccount,initialQue
    {shownGames.map(g=><Fragment key={g.id}>{segmented&&!game&&<h2 className="phone-game-title">{g.name}</h2>}{g.markets.map(m=>{
     const position=accountOf(m)?.positions.find(p=>p.marketId===m.id),marketAsset=assetOf(m);
     const enabled=canBet&&!snapshot.readOnly&&!busy&&!pending&&controller.predictionAvailable(m.id);
-    return <PlotMarketCard key={m.id} market={m} asset={marketAsset} enabled={enabled} chosenOutcome={position?.optionId} chosenStake={position?.stake} onChoose={optionId=>{setSelection({marketId:m.id,optionId});track('bet_sheet_opened',marketFact(m.id));controller.warmPrediction(m.id);}} onAddIncentive={enabled&&controller.incentiveAvailable(m.id)?outcomeId=>openBounty(m,outcomeId):undefined}>
+    return <PlotMarketCard key={m.id} market={m} asset={marketAsset} enabled={enabled} chosenOutcome={position?.optionId} chosenStake={position?.stake} chosenPending={!!position?.pending} onChoose={optionId=>{setSelection({marketId:m.id,optionId});track('bet_sheet_opened',marketFact(m.id));controller.warmPrediction(m.id);}} onAddIncentive={enabled&&controller.incentiveAvailable(m.id)?outcomeId=>openBounty(m,outcomeId):undefined}>
      {pendingBet?.marketIdentity===m.marketIdentity&&<BusyNote>{progress} your bet: {formatAssetAmount(pendingBet.amount??'0',marketAsset)} {marketAsset.symbol} on {m.options.find(o=>o.optionIndex===pendingBet.option)?.label??'your option'}…</BusyNote>}
      {adding?.marketId===m.id&&<BusyNote>Adding your bounty: {adding.amount} on {adding.label}…</BusyNote>}
      {!adding&&bountyNote?.marketId===m.id&&<p className="phone-feedback phone-bounty-note" role="status">{bountyNote.text}</p>}

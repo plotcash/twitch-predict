@@ -100,6 +100,7 @@ test('My bets shows won and lost positions read from the chain by the server, at
     for(const batch of chain.calls.batches.filter(keys=>keys.length>1))expect(batch).toHaveLength(4);
    }
    expect(errors).toEqual([]);
-  }finally{await new Promise(resolve=>server.close(resolve));}
+  // The page keeps the market stream open: close it too, or close() waits for it forever.
+  }finally{server.closeAllConnections();await new Promise(resolve=>server.close(resolve));}
  });
 });

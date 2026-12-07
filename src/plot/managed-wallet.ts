@@ -1,6 +1,6 @@
 import type {PlotAuthenticatedTransport} from './plot-account-client.js';
 import type {PlotStorage} from './storage.js';
-import {isJustPrepared,type IntentState,type PlotRequest} from './plot-intent-client.js';
+import {isJustPrepared,type IntentState,type PlotRequest,type ShownBet} from './plot-intent-client.js';
 import type {SolPurchase} from './sol-purchase.js';
 import {PLOT_PACKAGES,type NewPlotPackageId} from './packages.js';
 import {Buffer} from 'buffer';
@@ -132,11 +132,12 @@ export class ManagedIntentClient {
   private async load():Promise<IntentState|null>{const value=await this.store.getItem(this.storageKey);return value?JSON.parse(value) as IntentState:null;}
   private save(state:IntentState){return this.store.setItem(this.storageKey,JSON.stringify(state));}
   state(){return this.run(()=>this.load());}
-  start(key:string,request:PlotRequest){return this.run(async()=>{
+  /** `shown` is what the card showed; it is kept with the operation so a bet the server verified shows before it finalizes. */
+  start(key:string,request:PlotRequest,shown?:ShownBet){return this.run(async()=>{
     if(!key||key.length>128||request.wallet!==this.wallet)throw new Error('Invalid intent or wallet.');
     // An unsigned intent never reached the provider, so a new operation may replace it.
     const previous=await this.load();if(previous&&['submitting','submitted'].includes(previous.stage))throw new Error('An operation is still being reconciled.');
-    const state:IntentState={key,request,stage:'preparing'};await this.save(state);
+    const state:IntentState={key,request,stage:'preparing',...(shown?{shown}:{})};await this.save(state);
     this.client.prefetch?.();
     return this.prepare(state);
   });}

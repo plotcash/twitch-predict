@@ -54,6 +54,15 @@ El issue #134 bajó dos presupuestos en `tests/perf-budget.ts`: `font` (los cuat
 - Si el de `image` de la landing se pasa, mirá si el wordmark volvió a pesar más (una variante nueva en `public/brand/` o un `srcset` que ya no coincide con el preload).
 - Los números no se repiten en este documento: la única fuente es `tests/perf-budget.ts`.
 
+### Requests de `/app` en 30 s (issue #135)
+
+El issue #135 bajó `appSessionApiFirst30s` con la regla de arriba aplicada a lo medido tras el cambio. Bajó por dos motivos:
+
+- El feed llega por `GET /api/plot/v1/markets/stream` (SSE): una sola conexión por pestaña visible reemplaza los `GET /markets` cada 10 s. Si el stream falla, la app vuelve al polling de 10 s y pide lo mismo que antes.
+- La sesión (`GET /api/account/me`) se pide cada 60 s y ante un 401, no cada 10 s (ver `docs/account-sessions.md`).
+
+`tests/perf.e2e.ts` ignora los requests de tipo `eventsource` al esperar que la red quede quieta, porque el stream nunca termina. Igual cuenta como un request en el presupuesto y en `appSession.requests`.
+
 ### Fuentes e imágenes optimizadas
 
 Los originales viven en `assets/fonts/` y `assets/brand/` y no se publican. `npm run assets` regenera, a mano, lo que sí se publica (`public/fonts/inter.woff2`, `public/fonts/space-grotesk.woff2` y `public/brand/plot-wordmark-{525,1050,1575}.webp`) y esa salida se commitea. Un test vuelve a generar las fuentes y exige bytes idénticos a lo commiteado, y otro verifica los anchos de las variantes del wordmark.

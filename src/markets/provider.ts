@@ -45,8 +45,9 @@ export interface MarketProvider {
  reconcileSubmitted?(canRun:()=>Promise<boolean>):Promise<void>;
  marketView(broadcaster:string,prediction:string):Promise<MarketView>;
  /** One batched read, same order as `markets`. Never rejects because of one market. A provider that reads market by
-  * market answers within `timeoutMs`: what it could not read by then is 'unavailable'. */
- marketViews(markets:MarketReference[],o?:{timeoutMs?:number}):Promise<MarketViewRead[]>;
+  * market answers within `timeoutMs`: what it could not read by then is 'unavailable'. `commitment` (finalized by default)
+  * is the chain commitment the caller wants; a provider that does not read the chain directly may ignore it. */
+ marketViews(markets:MarketReference[],o?:{timeoutMs?:number;commitment?:'confirmed'|'finalized'}):Promise<MarketViewRead[]>;
  marketIdentity(broadcaster:string,prediction:string):string;
  lifecycle:ReconciledPlotMarketChain;
  invoke(action:ProviderAction,actor:MarketActor,input:ProviderInput):Promise<unknown>;

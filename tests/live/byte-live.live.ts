@@ -82,7 +82,7 @@ async function readyToSubmit(sheet:Locator,submit:Locator,what:string,page:Page=
 /** The bounty on Sí: its new total, or null when bounties are off (CA-10). */
 async function addBounty(market:LiveMarket,title:string):Promise<bigint|null>{
  return step('viewer adds a USDC bounty to Sí',async()=>{
-  if(!market.incentives?.canAdd){test.info().annotations.push({type:'bounty',description:'skipped: the market takes no bounties (PLOT_BYTE_INCENTIVES off, or a Crossmint streamer wallet Byte rejects)'});return null;}
+  if(!market.incentives?.canAdd){test.info().annotations.push({type:'bounty',description:'skipped: the market takes no bounties (PLOT_BYTE_INCENTIVES off, or an operator market)'});return null;}
   const yes=optionOf(market,'Sí'),card=viewerCard(title),before=bountyOf(viewerApp.market(title)??market,yes.id);
   await card.getByRole('button',{name:'Add USDC bounty to Sí'}).click({timeout:60_000});
   const sheet=viewer.getByRole('dialog',{name:'Add bounty'}),limits=sheet.locator('.phone-incentive-limits');

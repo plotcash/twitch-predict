@@ -4,7 +4,8 @@ import {createHash} from 'node:crypto';
 import {Keypair,PublicKey,type AccountInfo} from '@solana/web3.js';
 import {paymentReceiptKey} from '../src/cloud/plot/payment.js';
 import {twitchMarketHash,twitchOutcomeHash} from '../src/cloud/plot/identity.js';
-import {SolanaPlotAdapter,creditInstruction,changeMarketInstruction,resolveInstruction,plotAddresses,token2022Ata,TOKEN_2022,verifiedTestConnection,type PlotSolanaTransport} from '../src/cloud/plot/solana.js';
+import {SolanaPlotAdapter,creditInstruction,changeMarketInstruction,resolveInstruction,plotAddresses,token2022Ata,TOKEN_2022,verifiedTestConnection,finalizedRpcTransport,type PlotSolanaTransport} from '../src/cloud/plot/solana.js';
+import type {Connection} from '@solana/web3.js';
 const tag=(name:string)=>createHash('sha256').update(`account:${name}`).digest().subarray(0,8);
 const account=(owner:PublicKey,data:Buffer):AccountInfo<Buffer>=>({owner,data,lamports:1,executable:false,rentEpoch:0});
 const k=()=>Keypair.generate().publicKey;
@@ -84,6 +85,45 @@ test('marketViews reads N markets in one batch and classifies each one',async()=
  assert.deepEqual((await down.marketViews(refs)).map(read=>read.status),['unavailable','unavailable','unavailable']);
  config[8]=0;assert.deepEqual((await adapter().marketViews(refs)).map(read=>read.status),['invalid','invalid','invalid']);config[8]=1;
  accounts.set(configAddress,account(k(),config));assert.deepEqual((await adapter().marketViews(refs)).map(read=>read.status),['invalid','invalid','invalid']);accounts.set(configAddress,configAccount);
+});
+
+test('the feed reads market accounts in confirmed on request; account, receipts, lifecycle and payouts stay finalized',async()=>{
+ const program=k(),mint=k(),payment=k(),resolver=k(),owner=k(),identity=twitchMarketHash('b','p'),key='bb'.repeat(32),yes='11'.repeat(32),no='22'.repeat(32),a=plotAddresses(program),marketAddress=a.market(identity),accounts=new Map<string,AccountInfo<Buffer>>();
+ const config=Buffer.alloc(174);tag('Config').copy(config);config[8]=1;mint.toBuffer().copy(config,41);payment.toBuffer().copy(config,73);resolver.toBuffer().copy(config,105);accounts.set(a.config.toBase58(),account(program,config));
+ const receipt=Buffer.alloc(113);tag('PaymentReceipt').copy(receipt);receipt[8]=1;owner.toBuffer().copy(receipt,9);mint.toBuffer().copy(receipt,41);receipt.writeBigUInt64LE(600n,73);Buffer.from(key,'hex').copy(receipt,81);accounts.set(a.payment(key).toBase58(),account(program,receipt));
+ const market=Buffer.alloc(449);tag('Market').copy(market);a.config.toBuffer().copy(market,8);market[40]=1;Buffer.from(identity,'hex').copy(market,41);Buffer.from(yes,'hex').copy(market,105);Buffer.from(no,'hex').copy(market,137);market[297]=2;market.writeBigUInt64LE(600n,314);market.writeBigUInt64LE(400n,322);market.writeBigUInt64LE(1000n,362);market.writeBigUInt64LE(1000n,370);market[446]=2;market[447]=1;accounts.set(marketAddress.toBase58(),account(program,market));
+ const position=Buffer.alloc(92);tag('Position').copy(position);position[8]=1;marketAddress.toBuffer().copy(position,9);owner.toBuffer().copy(position,41);position[73]=1;position.writeBigUInt64LE(400n,74);
+ const positionAddress=a.position(marketAddress,owner);accounts.set(positionAddress.toBase58(),account(program,position));
+ const token=Buffer.alloc(165);mint.toBuffer().copy(token);owner.toBuffer().copy(token,32);token.writeBigUInt64LE(100n,64);token[108]=1;accounts.set(token2022Ata(owner,mint).toBase58(),account(TOKEN_2022,token));
+ // A connection that answers from the map and records the commitment of every read.
+ const reads:[string,unknown][]=[];
+ const connection={
+  async getAccountInfo(address:PublicKey,commitment:unknown){reads.push(['getAccountInfo',commitment]);return accounts.get(address.toBase58())??null;},
+  async getMultipleAccountsInfo(addresses:PublicKey[],commitment:unknown){reads.push(['getMultipleAccountsInfo',commitment]);return addresses.map(address=>accounts.get(address.toBase58())??null);},
+  async getProgramAccounts(_program:PublicKey,o:{commitment:unknown}){reads.push(['getProgramAccounts',o.commitment]);return [{pubkey:positionAddress,account:accounts.get(positionAddress.toBase58())!}];},
+ } as unknown as Connection;
+ const sent:number[]=[];
+ const transport={...finalizedRpcTransport(connection,async()=>'sent'),async sendMany(ixs:unknown[]){sent.push(ixs.length);return 'paid';}};
+ const binding=async()=>({identity,optionHashes:{yes,no}});
+ const adapter=new SolanaPlotAdapter(transport,{program,mint,paymentAuthority:payment,resolver,binding,markets:async()=>[{broadcaster:'b',prediction:'p',binding:await binding()}]});
+ const commitments=()=>{const out=reads.map(([method,commitment])=>`${method}:${String(commitment)}`);reads.length=0;return out;};
+ // The transport passes the commitment it is given, and finalized without one.
+ await transport.accounts!([marketAddress],'confirmed');await transport.accounts!([marketAddress]);
+ assert.deepEqual(commitments(),['getMultipleAccountsInfo:confirmed','getMultipleAccountsInfo:finalized']);
+ // A confirmed feed read uses confirmed only for the markets; the config is still checked finalized.
+ assert.equal((await adapter.marketViews([{broadcaster:'b',prediction:'p'}],'confirmed'))[0].status,'view');
+ assert.deepEqual(commitments(),['getAccountInfo:finalized','getMultipleAccountsInfo:confirmed']);
+ await adapter.marketViews([{broadcaster:'b',prediction:'p'}]);
+ assert.deepEqual(commitments(),['getMultipleAccountsInfo:finalized'],'finalized by default');
+ // Money stays finalized: the account (listed and discovered), the payment receipt, the lifecycle read and the payout.
+ assert.equal((await adapter.account(owner.toBase58(),[{broadcaster:'b',prediction:'p'}])).positions[0].payout,'1000');
+ assert.equal((await adapter.account(owner.toBase58())).positions.length,1);
+ assert.equal((await adapter.findPaymentReceipt(key))?.amount,'600');
+ assert.equal((await adapter.read('b','p')).phase,'resolved');
+ assert.equal(await adapter.payOut('b','p',{single:false,canRun:async()=>true}),1);assert.deepEqual(sent,[1]);
+ const money=commitments();
+ assert.ok(money.length>0);
+ assert.deepEqual(money.filter(read=>!read.endsWith(':finalized')),[],'no money read leaves finalized');
 });
 
 test('network selection rejects remote localnet before connecting',async()=>{

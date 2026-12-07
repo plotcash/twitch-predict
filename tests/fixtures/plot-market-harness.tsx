@@ -22,7 +22,9 @@ const askForCode=()=>new Promise<void>(resolve=>{
 const fakeClient:ManagedWalletClient={providerName:'Test wallet',executeInstructions:async(_instructions,{onPrepared})=>{
  if(params.get('provider')==='code')await askForCode();
  await onPrepared?.('provider-tx');
- calls++;(window as unknown as {plotTestCalls:number}).plotTestCalls=calls;return {hash:'2'.repeat(88)};
+ calls++;(window as unknown as {plotTestCalls:number}).plotTestCalls=calls;
+ (window as unknown as {plotTestSignedAt:number}).plotTestSignedAt=performance.now();
+ return {hash:'2'.repeat(88)};
 },pay:async()=>({})};
 // `provider=crossmint-expired` runs the real Crossmint adapter over a fake SDK: the first prepare asks for
 // the new-device code and then fails because the blockhash expired meanwhile, as the real SDK does.

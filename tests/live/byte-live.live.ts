@@ -82,7 +82,7 @@ async function readyToSubmit(sheet:Locator,submit:Locator,what:string,page:Page=
 /** The bounty on Sí: its new total, or null when bounties are off (CA-10). */
 async function addBounty(market:LiveMarket,title:string):Promise<bigint|null>{
  return step('viewer adds a USDC bounty to Sí',async()=>{
-  if(!market.incentives?.canAdd){test.info().annotations.push({type:'bounty',description:'skipped (PLOT_BYTE_INCENTIVES is off)'});return null;}
+  if(!market.incentives?.canAdd){test.info().annotations.push({type:'bounty',description:'skipped: the market takes no bounties (PLOT_BYTE_INCENTIVES off, or a Crossmint streamer wallet Byte rejects)'});return null;}
   const yes=optionOf(market,'Sí'),card=viewerCard(title),before=bountyOf(viewerApp.market(title)??market,yes.id);
   await card.getByRole('button',{name:'Add USDC bounty to Sí'}).click({timeout:60_000});
   const sheet=viewer.getByRole('dialog',{name:'Add bounty'}),limits=sheet.locator('.phone-incentive-limits');
@@ -156,8 +156,9 @@ test(`byte market resolves and pays: create, bounty, bet ${cfg.amount} USDC, res
  const title=`Live byte ${new Date().toISOString().slice(0,19)} resolve`;
  const market=await createByteMarket(title);
  await seeMarketOpen(title);
- const bounty=await addBounty(market,title);
+ // Byte caps a side's bounties at volume ÷ options, so the bet goes first.
  await betOn(market,title,{option:'Sí',amount:cfg.amount});
+ const bounty=await addBounty(market,title);
  await seeMarketOpen(title,counter);
  // The same account cannot bet on both options: the sheet shows "You already picked another option in this market."
  await betOn(market,title,{option:'No',amount:cfg.counterAmount,bettor:counter});
@@ -212,9 +213,9 @@ test(`byte market voids and refunds: create, bounty, bet ${cfg.amount} USDC, voi
   await viewer.getByRole('group',{name:'View bets'}).getByRole('button',{name:'Active'}).click();
   return balance;
  });
- const bounty=await addBounty(market,title);
- // A card top-up during the bet stays in the wallet after the refund.
+ // A card top-up during the bet stays in the wallet after the refund. Byte caps bounties at volume ÷ options: bet first.
  const expected=before+await betOn(market,title,{option:'Sí',amount:cfg.amount});
+ const bounty=await addBounty(market,title);
 
  await step('streamer closes bets and the one-sided market is canceled',async()=>{
   const managed=consoleMarket(title);

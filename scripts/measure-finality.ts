@@ -14,17 +14,22 @@ const USAGE='Usage: npx tsx scripts/measure-finality.ts --rpc <url> [--program <
 /** Nearest-rank percentile over a sorted copy. */
 const percentile=(values:number[],p:number)=>{if(!values.length)return null;const sorted=[...values].sort((a,b)=>a-b);return sorted[Math.min(sorted.length,Math.max(1,Math.ceil(p/100*sorted.length)))-1];};
 
-/** Time between seeing each program signature confirmed and seeing it finalized. Signatures first seen already finalized are skipped. */
+/**
+ * Time between seeing each program signature confirmed and seeing it finalized. Signatures first seen already finalized are
+ * skipped, and so are those of the first poll: they may have been confirmed long before it, so their delta would be short.
+ */
 export async function measureFinality(connection:FinalityConnection,program:PublicKey,o:FinalityOptions):Promise<FinalityResult>{
  const now=o.now??(()=>performance.now()),sleep=o.sleep??(ms=>new Promise<void>(resolve=>setTimeout(resolve,ms)));
  const started=now(),known=new Set<string>(),pending=new Map<string,number>(),deltas:number[]=[];
+ let first=true;
  while(deltas.length<o.samples&&now()-started<o.timeoutMs){
   const seenAt=now();
   for(const entry of await connection.getSignaturesForAddress(program,{limit:50},'confirmed')){
    if(known.has(entry.signature))continue;
    known.add(entry.signature);
-   if(entry.confirmationStatus==='confirmed'&&!entry.err)pending.set(entry.signature,seenAt);
+   if(!first&&entry.confirmationStatus==='confirmed'&&!entry.err)pending.set(entry.signature,seenAt);
   }
+  first=false;
   if(pending.size){
    const signatures=[...pending.keys()],{value}=await connection.getSignatureStatuses(signatures);
    const checkedAt=now();

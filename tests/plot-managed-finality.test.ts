@@ -76,6 +76,28 @@ test('submit answers confirmed when finalized, submitted when only confirmed, an
  }finally{await h.close();}
 });
 
+test('submit uses the finalized transaction when the confirmed read fails, and fails only when the read it needs failed',options,async()=>{
+ const h=await harness();try{
+  const final=await h.prepare('final'),seen=await h.prepare('seen'),lost=await h.prepare('lost'),tx=h.executed();
+  const answers:Record<string,Partial<Record<Commitment,VersionedTransactionResponse|null|Error>>>={
+   [signature('5')]:{finalized:tx,confirmed:new Error('confirmed read down')},
+   [signature('6')]:{finalized:new Error('finalized read down'),confirmed:tx},
+   [signature('7')]:{finalized:null,confirmed:new Error('confirmed read down')},
+  };
+  h.chain.getTransaction=async(sig,commitment)=>{const answer=answers[sig]?.[commitment]??null;if(answer instanceof Error)throw answer;return answer;};
+  assert.deepEqual(await h.service.submit('user',final.id,signature('5')),{signature:signature('5'),status:'confirmed'});
+  assert.deepEqual(await h.service.submit('user',seen.id,signature('6')),{signature:signature('6'),status:'submitted'});
+  await assert.rejects(h.service.submit('user',lost.id,signature('7')),/confirmed read down/);
+  assert.deepEqual(await h.stored(final.id),{status:'confirmed',signature:signature('5'),recent_blockhash:BLOCKHASH});
+  assert.deepEqual(await h.stored(seen.id),{status:'submitted',signature:signature('6'),recent_blockhash:BLOCKHASH});
+  assert.deepEqual(await h.stored(lost.id),{status:'prepared',signature:null,recent_blockhash:null});
+  // The same checks still apply to the finalized transaction used alone.
+  const other=await h.prepare('other');
+  answers[signature('8')]={finalized:h.executed({data:[9,9,9,9]}),confirmed:new Error('confirmed read down')};
+  await assert.rejects(h.service.submit('user',other.id,signature('8')),/The arguments do not match\./);
+ }finally{await h.close();}
+});
+
 test('submit still rejects a confirmed transaction that ran another instruction or failed on-chain',options,async()=>{
  const h=await harness();try{
   const other=await h.prepare('other'),broken=await h.prepare('broken');
@@ -105,7 +127,9 @@ test('reconcile fails a submitted bet only when its blockhash expired in finaliz
   h.chain.calls.length=0;
   assert.equal((await h.service.reconcile('user',legacy)).status,'submitted');
   assert.deepEqual(h.chain.calls,['getTransaction:finalized'],'no blockhash check for a legacy row');
+  h.chain.calls.length=0;
   assert.equal((await h.service.reconcile('user',expired)).status,'failed');
+  assert.deepEqual(h.chain.calls,['getTransaction:finalized',`isBlockhashValid:${BLOCKHASH}:finalized`,'getSignatureStatuses:true'],'blockhash checked in finalized, signature searched in the history');
   assert.equal((await h.service.getIntent('user',expired)).status,'failed');
   assert.deepEqual((await h.pool.query("SELECT id FROM plot_managed_intents WHERE status='submitted' ORDER BY id")).rows.map(row=>row.id),[valid,landed,legacy].sort());
  }finally{await h.close();}

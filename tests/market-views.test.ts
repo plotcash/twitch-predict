@@ -147,6 +147,22 @@ test('a provider is logged once when it goes down and once when it recovers',sql
   assert.deepEqual(infos.mock.calls.map(call=>call.arguments),[['market-view-worker: a recovered']]);
 }));
 
+test('a provider is not logged down and up every cycle when only one of its commitments fails',sqlOptions,t=>withDatabase(async database=>{
+  const errors=t.mock.method(console,'error',()=>{}),infos=t.mock.method(console,'info',()=>{});
+  let bothDown=false;
+  // The confirmed read answers; the finalized one does not, so its market keeps no view and is read every cycle.
+  const provider=fixtureProvider({config:{...fixtureProvider().config,id:'a'},marketViews:async(refs,o)=>refs.map(()=>o?.commitment==='finalized'||bothDown?{status:'unavailable'}:{status:'view',view:view('open','5')})});
+  const refresh=marketViewRefresher(database,new MarketProviders(provider),{timeoutMs:50});
+  await market(database,'live');await market(database,'settled',{settled:true});
+  await refresh();await refresh();await refresh();
+  assert.deepEqual(errors.mock.calls.map(call=>call.arguments),[],'one commitment answered, so the provider is up');
+  assert.deepEqual(infos.mock.calls.map(call=>call.arguments),[]);
+  // Both commitments failing is one outage, logged once.
+  bothDown=true;
+  await refresh();await refresh();
+  assert.deepEqual(errors.mock.calls.map(call=>call.arguments),[['market-view-worker: a unavailable']]);
+}));
+
 test('a market not yet settled is read in confirmed and never made final; a settled one is read in finalized',sqlOptions,()=>withDatabase(async database=>{
   const calls:[string|undefined,string[]][]=[];
   let hang=false;

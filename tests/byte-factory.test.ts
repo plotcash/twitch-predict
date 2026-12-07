@@ -15,6 +15,7 @@ import {createByteUsdcProvider} from '../src/markets/byte-provider.js';
 import {DEVNET_GENESIS} from '../src/markets/byte/program.js';
 import {createMarketProviders} from '../src/markets/factory.js';
 import {MarketProviders} from '../src/markets/registry.js';
+import {marketViewRefresher} from '../src/markets/views.js';
 import {byteFixture} from './fixtures/byte-transport.js';
 import {sqlOptions,testDatabaseUrl,withDatabase} from './fixtures/database.js';
 import {fixtureProvider} from './fixtures/provider.js';
@@ -70,7 +71,7 @@ test('the PLOT default with a Byte key keeps reading Byte markets',async()=>{
   assert.equal(providers.get('byte-usdc-devnet').config.id,'byte-usdc-devnet');
 });
 
-test('with Byte as default, config and packages are PLOT',async()=>{
+test('with Byte as default, config and packages are PLOT and the config names Byte as current',async()=>{
   const providers=await build({PLOT_MARKET_PROVIDER:'byte-usdc-devnet',PLOT_BYTE_API_KEY:KEY});
   const plot=providers.get('solana-devnet');
   const app=express().use('/api/plot/v1',providerRouter(providers,database,{} as Accounts));
@@ -80,7 +81,8 @@ test('with Byte as default, config and packages are PLOT',async()=>{
   try{
     const config=await fetch(base+'/config');
     assert.equal(config.status,200);
-    assert.deepEqual(await config.json(),JSON.parse(JSON.stringify(plot.config)));
+    const byte=providers.get('byte-usdc-devnet');
+    assert.deepEqual(await config.json(),JSON.parse(JSON.stringify({...plot.config,current:{id:byte.config.id,asset:byte.config.asset}})));
     const packages=await (await fetch(base+'/packages')).json();
     assert.deepEqual(packages,JSON.parse(JSON.stringify(plot.packages())));
     assert.ok(packages.packages.length>0);
@@ -116,6 +118,9 @@ test('Byte down: PLOT markets still work, Byte actions answer 503 and the worker
   await new Promise<void>(resolve=>server.once('listening',resolve));
   const base=`http://127.0.0.1:${(server.address() as AddressInfo).port}/api/plot/v1`;
   try{
+    // The feed shows the view the worker stored: Byte down writes nothing, PLOT writes its view.
+    await marketViewRefresher(docs,providers)();
+    fetched=0;
     const list=await fetch(base+'/markets');
     assert.equal(list.status,200);
     const markets=(await list.json()).markets as {predictionId:string;providerId:string;chainStatus:string|null;options:{stake:string|null}[];venue:unknown}[];

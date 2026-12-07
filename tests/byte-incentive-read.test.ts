@@ -12,6 +12,7 @@ import {DEVNET_GENESIS} from '../src/markets/byte/program.js';
 import type {IncentiveCapability,MarketProvider} from '../src/markets/provider.js';
 import {readMarkets} from '../src/markets/read.js';
 import {MarketProviders} from '../src/markets/registry.js';
+import {marketViewRefresher} from '../src/markets/views.js';
 import {byteFixture} from './fixtures/byte-transport.js';
 import {fixtureProvider} from './fixtures/provider.js';
 import {sqlOptions,withDatabase} from './fixtures/database.js';
@@ -31,14 +32,19 @@ async function harness(database:Database,env:NodeJS.ProcessEnv={}){
   const market=async(prediction:string,backed:string|null='o1')=>{
     const close=new Date(clock.now+600_000);
     await database.query(`INSERT INTO plot_private.plot_twitch_markets(namespace,broadcaster,prediction,wallet,outcomes,closes_at,timeout_at,title,outcome_labels,provider_id,backed_outcome)
-      VALUES($1,'b1',$2,'streamer-wallet','["o1","o2"]',$3,$4,'Who wins?','{"o1":"Win","o2":"Lose"}'::jsonb,'byte-usdc-devnet',$5)`,
+      VALUES($1,'b1',$2,'StreamerWa11et11111111111111111111111111','["o1","o2"]',$3,$4,'Who wins?','{"o1":"Win","o2":"Lose"}'::jsonb,'byte-usdc-devnet',$5)`,
     [database.namespace,prediction,close,new Date(close.getTime()+3_600_000),backed]);
     const pm=await provider.lifecycle.create!({broadcaster:'b1',prediction,outcomes:['o1','o2'],close:Math.floor(close.getTime()/1000),timeout:0,wallet:'streamer-wallet'});
     const m=fixture.state.markets.find(entry=>entry.id===pm)!;
     m.closeMs=close.getTime();
     return m;
   };
-  const listed=async(prediction:string,registered:MarketProvider=provider)=>(await readMarkets(database,new MarketProviders(registered))).find(row=>row.predictionId===prediction)!;
+  // The feed shows the view the worker stored: one refresher cycle, then the read.
+  const listed=async(prediction:string,registered:MarketProvider=provider)=>{
+    const providers=new MarketProviders(registered);
+    await marketViewRefresher(database,providers)();
+    return (await readMarkets(database,providers)).find(row=>row.predictionId===prediction)!;
+  };
   return {fixture,provider,later,market,listed};
 }
 
@@ -47,7 +53,9 @@ test('PLOT markets read incentives null',sqlOptions,()=>withDatabase(async datab
     VALUES($1,'b1','plot-1','streamer','["0","1"]',now()+interval '1 hour',now()+interval '2 hours','solana-devnet','0')`,[database.namespace]);
   const plot=fixtureProvider({config:{id:'solana-devnet',network:'devnet',asset:{id:'plot',symbol:'PLOT',decimals:9},execution:'solana'},
     marketView:async()=>({chainStatus:'open',options:[{id:'0',optionIndex:0,stake:'0'},{id:'1',optionIndex:1,stake:'0'}],streamerBps:0,treasuryBps:0,streamerFee:null,treasuryFee:null})});
-  const [market]=await readMarkets(database,new MarketProviders(plot));
+  const providers=new MarketProviders(plot);
+  await marketViewRefresher(database,providers)();
+  const [market]=await readMarkets(database,providers);
   assert.equal(market.chainStatus,'open');
   assert.equal(market.incentives,null);
 }));
@@ -97,6 +105,15 @@ test('read.ts exposes canAdd and backedOutcomeId',sqlOptions,()=>withDatabase(as
   assert.deepEqual((await h.listed('backed',enabled)).incentives,{canAdd:true,backedOutcomeId:'o2',options});
   assert.deepEqual((await h.listed('unbacked',enabled)).incentives,{canAdd:false,backedOutcomeId:null,options});
   assert.deepEqual((await h.listed('backed')).incentives,{canAdd:false,backedOutcomeId:'o2',options});
+}));
+
+test('canAdd is false when the venue takes no bounties for the streamer wallet (Crossmint, off curve)',sqlOptions,()=>withDatabase(async database=>{
+  const h=await harness(database);
+  (await h.market('swig','o1')).incentiveTotals=[0n,0n];
+  const seen:{wallet:string;operatorManaged:boolean}[]=[];
+  const refusing={...h.provider,incentives:{...capability,accepts:(m:{wallet:string;operatorManaged:boolean})=>{seen.push(m);return false;}}};
+  assert.equal((await h.listed('swig',refusing)).incentives?.canAdd,false);
+  assert.deepEqual(seen.at(-1),{wallet:'StreamerWa11et11111111111111111111111111',operatorManaged:false});
 }));
 
 test('missing, short or malformed incentiveTotals leave incentives null and the market bettable',sqlOptions,()=>withDatabase(async database=>{

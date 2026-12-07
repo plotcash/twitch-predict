@@ -6,7 +6,7 @@ import {ManagedLoginButton} from '../managed-login-button.js';
 import {PlotMascot} from './plot.js';
 import {apiRequest as request} from '../lib/session.js';
 import {track,trackFailure} from '../lib/analytics.js';
-import {phantomWallet,signInWithPhantom} from '../lib/phantom-sign-in.js';
+import {phantomWallet,signInWithPhantom,usePhantomInstalled} from '../lib/phantom-sign-in.js';
 
 /**
  * Start a provider connection for an account that is already signed in. The profile rows and
@@ -21,8 +21,9 @@ export async function connectProvider(provider:'twitch'|'google'|'phantom',optio
  await signInWithPhantom();
 }
 /** The one sign-in surface. It used to live on /onboarding; the app renders it inline. */
-export function AuthGate({onSignedIn}:{onSignedIn:()=>Promise<void>|void}){
- const [phase,setPhase]=useState('ready'),[error,setError]=useState(''),[installed,setInstalled]=useState(!!phantomWallet()?.isPhantom),[missingPhantom,setMissingPhantom]=useState(false);
+export function AuthGate({onSignedIn,notice}:{onSignedIn:()=>Promise<void>|void;notice?:string}){
+ const installed=usePhantomInstalled();
+ const [phase,setPhase]=useState('ready'),[error,setError]=useState(''),[missingPhantom,setMissingPhantom]=useState(false);
  const social=async(social:'twitch'|'google')=>{
   setError('');setPhase('connecting');
   try{
@@ -41,7 +42,7 @@ export function AuthGate({onSignedIn}:{onSignedIn:()=>Promise<void>|void}){
   setError('');
   let stage:'start'|'sign'='start';
   try{
-   if(!phantomWallet()?.isPhantom){setInstalled(false);setMissingPhantom(true);}
+   if(!phantomWallet()?.isPhantom)setMissingPhantom(true);
    setPhase('connecting');await signInWithPhantom(()=>{stage='sign';setPhase('signing');});
    localStorage.setItem('plotLoginMethod','phantom');track('signed_in',{method:'phantom'});await finish();
   }catch(problem){const failure=problem as Error&{code?:number};trackFailure('login',stage,problem);setError(failure.code===4001?'You canceled the connection or signature. You can try again.':failure.message);setPhase('ready');}
@@ -56,13 +57,13 @@ export function AuthGate({onSignedIn}:{onSignedIn:()=>Promise<void>|void}){
   if(wanted==='twitch'||wanted==='google'){void social(wanted);return;}
   if(wanted==='phantom'&&(!mobileBrowser()||phantomWallet()?.isPhantom)){void connect();}
  },[]);
- useEffect(()=>{const timer=setInterval(()=>setInstalled(!!phantomWallet()?.isPhantom),500);return()=>clearInterval(timer);},[]);
  const busy=phase!=='ready';
  return <section className="phone-sign-in" aria-label="Sign in">
   <div className="auth-progress"><span>Account and dashboard</span></div>
   <PlotMascot/>
   <h2>Your account, also<br/>on stream.</h2>
   <p>Access your points and bets from chat and the dashboard.</p>
+  {notice&&<p className="auth-notice" role="status">{notice}</p>}
   <div className="auth-social" role="group" aria-label="Ways to sign in">
    {/* Mobile browsers have no injected wallet: hand off to the Phantom app and return via deep link. */}
    <button type="button" disabled={busy} onClick={()=>{if(!installed&&!phantomWallet()?.isPhantom&&mobileBrowser()){startPhantomMobile(null);return;}void connect();}}>{busy?'Connecting…':'Continue with Phantom'}</button>

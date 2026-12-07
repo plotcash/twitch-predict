@@ -5,6 +5,9 @@ import {Keypair,PublicKey} from '@solana/web3.js';
 import {parseIntentEvent} from '../src/analytics/events.js';
 import {buildIdlPlotInstruction,type PlotIdl} from '../src/plot/instructions.js';
 
+/** The client also reads the account of each provider lane (`?providerId=`, CA-15); these markets are PLOT, so that lane holds nothing. */
+const laneAccount=(url:string,wallet:string)=>new URL(url).searchParams.has('providerId')?{wallet,balance:'0',readStatus:'finalized',positions:[]}:null;
+
 test('a legacy failed operation unlocks the market after server recovery without another wallet submission',async({page})=>{
  const bundle=await build({entryPoints:['tests/fixtures/plot-market-harness.tsx'],bundle:true,platform:'browser',format:'esm',write:false,alias:{crypto:'./src/ui/shims/node-crypto.ts'},define:{'process.env.NODE_ENV':'"production"'}});
  const wallet=Keypair.generate().publicKey.toBase58(),identity='d'.repeat(64);
@@ -51,7 +54,7 @@ test('on-chain bet recovers a lost registration response without signing twice',
   const u=new URL(route.request().url());let json:unknown={};let status=200;
   if(u.pathname.endsWith('/markets'))json={markets:[resolved?{...market,twitchStatus:'resolved',chainStatus:'resolved',winnerId:'yes',streamerFee:'5',treasuryFee:'5'}:market]};
   else if(u.pathname.endsWith('/packages'))json={packages:[]};
-  else if(u.pathname.endsWith('/account'))json={wallet:wallet.toBase58(),balance:claimed?'1090':confirmed?'900':'1000',readStatus:'finalized',positions:confirmed?[{marketId:market.id,optionId:'yes',optionIndex:0,sequence:'1',stake:'100',payout:resolved?'190':null,claimed,chainStatus:resolved?'resolved':'open'}]:[]};
+  else if(u.pathname.endsWith('/account'))json=laneAccount(u.href,wallet.toBase58())??{wallet:wallet.toBase58(),balance:claimed?'1090':confirmed?'900':'1000',readStatus:'finalized',positions:confirmed?[{marketId:market.id,optionId:'yes',optionIndex:0,sequence:'1',stake:'100',payout:resolved?'190':null,claimed,chainStatus:resolved?'resolved':'open'}]:[]};
   else if(u.pathname.endsWith('/managed-intents')){
    const operation=(route.request().postDataJSON() as {operation:'place_prediction'|'claim'}).operation;
    const ix=buildIdlPlotInstruction(idl,program,operation==='claim'?{operation,owner:wallet,mint,marketIdentity:Buffer.from(identity,'hex'),existingPosition:true}:{operation,owner:wallet,payer:wallet,allowOwnerPayer:true,mint,marketIdentity:Buffer.from(identity,'hex'),existingPosition:false,option:0,amount:100n,sequence:0n});
@@ -124,7 +127,7 @@ test('a restored managed wallet does not hijack a Phantom session',async({page})
  const market={id:'channel:read',broadcasterId:'channel',broadcasterLogin:'reader',predictionId:'read',marketIdentity:'8'.repeat(64),title:'Readable market',options:[{id:'yes',label:'Yes',optionIndex:0,stake:'100'},{id:'no',label:'No',optionIndex:1,stake:'0'}],twitchStatus:'open',chainStatus:'open',winnerId:null,treasuryBps:200,streamerBps:200,streamerFee:null,treasuryFee:null,closesAt:'2100-01-01T00:00:00Z',timeoutAt:'2100-01-02T00:00:00Z'};
  await page.route('**/plot-test-harness.js',route=>route.fulfill({contentType:'application/javascript',body:bundle.outputFiles[0].text}));
  await page.route('**/plot-test-harness?*',route=>route.fulfill({contentType:'text/html',body:'<div id="root"></div><script type="module" src="/plot-test-harness.js"></script>'}));
- await page.route('**/api/plot/v1/**',async route=>{await route.fulfill({json:new URL(route.request().url()).pathname.endsWith('/account')?{wallet,balance:'900',readStatus:'finalized',positions:[{marketId:market.id,optionId:'yes',optionIndex:0,sequence:'1',stake:'100',payout:null,claimed:false,chainStatus:'open'}]}:{markets:[market]}});});
+ await page.route('**/api/plot/v1/**',async route=>{await route.fulfill({json:new URL(route.request().url()).pathname.endsWith('/account')?laneAccount(route.request().url(),wallet)??{wallet,balance:'900',readStatus:'finalized',positions:[{marketId:market.id,optionId:'yes',optionIndex:0,sequence:'1',stake:'100',payout:null,claimed:false,chainStatus:'open'}]}:{markets:[market]}});});
  await page.goto(`/plot-test-harness?wallet=${wallet}&managedWallet=${other}&method=phantom`);
  // Without Phantom the bets are still readable; only betting needs it.
  await expect(page.getByText('To bet with this wallet, install Phantom and enable Solana Devnet.')).toBeVisible();
@@ -177,7 +180,7 @@ test('managed sign-in loads the account once and never asks for Phantom',async({
   const path=new URL(route.request().url()).pathname;let body:unknown={};
   if(path.endsWith('/markets')){marketReads++;body={markets:[{id:'channel:round',broadcasterId:'channel',broadcasterLogin:'fixture',broadcasterName:'Fixture',predictionId:'round',marketIdentity:identity,title:'Public market loads',options:[{id:'yes',label:'Yes',optionIndex:0,stake:'0'},{id:'no',label:'No',optionIndex:1,stake:'0'}],twitchStatus:'open',chainStatus:'open',winnerId:null,treasuryBps:200,streamerBps:200,streamerFee:null,treasuryFee:null,closesAt:'2100-01-01T00:00:00Z',timeoutAt:'2100-01-02T00:00:00Z'}]};}
   if(path.endsWith('/packages'))body={packages:[]};
-  if(path.endsWith('/account')){accountReads++;body={wallet,balance:'1000',readStatus:'finalized',positions:[]};}
+  if(path.endsWith('/account')){const lane=laneAccount(route.request().url(),wallet);if(!lane)accountReads++;body=lane??{wallet,balance:'1000',readStatus:'finalized',positions:[]};}
   await route.fulfill({json:body});
  });
  await page.goto(`/plot-test-harness?wallet=${wallet}`);
@@ -197,6 +200,8 @@ test('markets render while a slow account read and provider updates are pending'
  await page.route('**/plot-test-harness?*',route=>route.fulfill({contentType:'text/html',body:'<div id="root"></div><script type="module" src="/plot-test-harness.js"></script>'}));
  await page.route('**/api/plot/v1/**',async route=>{
   const path=new URL(route.request().url()).pathname;
+  const lane=path.endsWith('/account')&&laneAccount(route.request().url(),wallet);
+  if(lane){await route.fulfill({json:lane});return;}
   if(path.endsWith('/account')){
    accountReads++;await accountReady;
    await route.fulfill({json:{wallet,balance:'1000',readStatus:'finalized',positions:[]}});return;
@@ -254,7 +259,7 @@ test('My bets shows the newest rounds first regardless of account or market resp
  await page.route('**/plot-test-harness?*',route=>route.fulfill({contentType:'text/html',body:'<div id="root"></div><script type="module" src="/plot-test-harness.js"></script>'}));
  await page.route('**/api/plot/v1/**',route=>{
   const path=new URL(route.request().url()).pathname;
-  return route.fulfill({json:path.endsWith('/account')?{wallet,balance:'1000',readStatus:'finalized',positions}:path.endsWith('/markets')?{markets}:{packages:[]}});
+  return route.fulfill({json:path.endsWith('/account')?laneAccount(route.request().url(),wallet)??{wallet,balance:'1000',readStatus:'finalized',positions}:path.endsWith('/markets')?{markets}:{packages:[]}});
  });
  await page.goto(`/plot-test-harness?wallet=${wallet}`);
  await page.getByRole('button',{name:'My bets',exact:true}).click();

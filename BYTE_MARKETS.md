@@ -14,7 +14,8 @@ Habilitación, rollback y checklist de evidencia: [docs/deployment/byte-usdc.md]
 
 - Con `byte-usdc-devnet`, el arranque exige la key y red devnet (génesis verificado). Si falta algo, no arranca y no muestra la key.
 - Con el default PLOT y una key, Byte queda registrado como proveedor adicional para seguir leyendo, resolviendo y pagando los mercados Byte ya creados.
-- Compra de puntos, `/config`, `/packages` y la cuenta por defecto siguen en PLOT.
+- Saldo, compra y etiquetas de la app siguen al proveedor activo. Cada adapter trae su propia compra: con PLOT se venden paquetes de puntos (FIAT → USDC → PLOT); con Byte el espectador compra USDC con tarjeta (Crossmint). `/config` responde la config de PLOT y agrega `current` (`id` y `asset` del proveedor activo); el encabezado lee `/account?providerId=<current.id>` y la pestaña Balance elige la compra según `current`.
+- La cuenta por defecto (`/account` sin `providerId`), `/packages` y las rutas de intención sin proveedor siguen en PLOT, para que sus mercados se sigan resolviendo y pagando.
 - Programa, mint USDC `4zMMC9…`, token program y 6 decimales están fijos en código. Si la config pública de Byte los contradice o no se puede leer, se rechazan toda creación y apuesta (`Byte bets are paused.`).
 
 ## Topes
@@ -32,7 +33,7 @@ Habilitación, rollback y checklist de evidencia: [docs/deployment/byte-usdc.md]
 
 ## Creación ambigua y CLI de operador
 
-Un timeout, 5xx o corte de conexión no se reenvía nunca solo: queda marcado `ambiguous:…`, se alerta al operador y, si nadie lo resuelve, el mercado termina `never_created` al pasar su cierre más 60 s.
+Ante un timeout, un 5xx o un corte de conexión, la creación se reenvía una vez, enseguida, con la misma `Idempotency-Key` y el mismo body: Byte devuelve el mercado si ya lo había creado. Si tampoco hay respuesta, no se reenvía más: queda marcado `ambiguous:…` y se alerta al operador. Si nadie lo resuelve, el mercado termina `never_created` cuando pasan 60 s de su cierre.
 
 El operador revisa los mercados del partner en Byte y resuelve con:
 
@@ -56,6 +57,7 @@ npx tsx scripts/byte-ambiguous.ts absent <broadcaster> <prediction>
 ## Recarga (FIAT → USDC)
 
 - Solo con wallet gestionada.
+- Desde Balance: el espectador elige 5, 10, 20 o 50 USDC y paga con tarjeta. `POST /api/onramp/usdc` (`{units, receiptEmail}`, USDC enteros de 1 a 500) crea una orden de Crossmint por exactamente ese monto, sin descontar el saldo actual. La app consulta el saldo cada 4 s hasta que llega.
 - Si falta saldo, el sheet ofrece `Add {missing} USDC by card`: prepara la intención y pide `/api/plot/v1/markets/:b/:p/actions/:intentId/onramp`.
 - Abre el checkout de Crossmint por el faltante que calcula el servidor.
 - Al acreditarse, vuelve a preparar, validar y pedir confirmación.
@@ -77,7 +79,9 @@ npx tsx scripts/byte-ambiguous.ts absent <broadcaster> <prediction>
 
 ## Bounties
 
-Cada opción de un mercado Byte puede tener un incentivo en USDC que informa Byte. Los usuarios aportan desde su wallet con una transferencia al escrow que el servidor verifica y registra en Byte; solo la opción respaldable que eligió el streamer al crear el mercado acepta aportes, y solo con `PLOT_BYTE_INCENTIVES=1`. Ver `docs/deployment/byte-usdc.md`.
+Cada opción de un mercado Byte puede tener un incentivo en USDC que informa Byte. Los usuarios aportan desde su wallet con una transferencia al escrow que el servidor verifica y registra en Byte; solo la opción respaldable que eligió el streamer al crear el mercado acepta aportes, y solo con `PLOT_BYTE_INCENTIVES=1`. Byte paga los bounties ganadores a la wallet del streamer (`incentiveWallet`, fija al crear el mercado) y solo los acepta si ya hay algo apostado a esa opción. Ver `docs/deployment/byte-usdc.md`.
+
+Byte solo acepta como `incentiveWallet` una dirección dentro de la curva y responde `400 invalid incentiveWallet` a una wallet de Crossmint (Swig), que está fuera de la curva. Para un streamer con wallet de Crossmint, Plot crea el mercado sin `incentiveWallet`: el mercado funciona, pero no toma bounties hasta que Byte acepte esas wallets.
 
 ## Verificación
 

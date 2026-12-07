@@ -119,12 +119,16 @@ export function solanaProviderFromRuntime(database:Database,env:NodeJS.ProcessEn
  };
  return {
   config:{id:'solana-devnet',network:env.PLOT_TEST_NETWORK??'devnet',asset:{id:runtime.mint.toBase58(),symbol:'PLOT',decimals:0},execution:'solana',program:runtime.program.toBase58(),mint:runtime.mint.toBase58()},packages:offers,
-  account:(wallet,markets)=>chain.account(wallet,markets),marketView:(broadcaster,prediction)=>chain.marketView(broadcaster,prediction),marketIdentity:twitchMarketHash,lifecycle:chain,invoke,
+  account:(wallet,markets)=>chain.account(wallet,markets),marketView:(broadcaster,prediction)=>chain.marketView(broadcaster,prediction),marketViews:refs=>chain.marketViews(refs),marketIdentity:twitchMarketHash,lifecycle:chain,invoke,
   managedWalletConfig:()=>{if(!crossmint)throw new ProviderError('Crossmint is not configured',503);return {provider:'crossmint',clientApiKey:crossmint.clientApiKey,environment:crossmint.environment,chain:'solana',network:'devnet'};},
   paymentBalance:async wallet=>String(await usdcBalanceUnits(runtime.connection,wallet)),blockhash:()=>runtime.connection.getLatestBlockhash('confirmed'),
   topUpUsdc:async(wallet,receiptEmail,requiredUnits)=>{
    if(!crossmint)throw new ProviderError('Crossmint is not configured',503);
    return createUsdcTopUpOrder(crossmint,{wallet,receiptEmail,requiredUnits,balanceUnits:await usdcBalanceUnits(runtime.connection,wallet)});
+  },
+  buyUsdc:async(wallet,receiptEmail,units)=>{
+   if(!crossmint)throw new ProviderError('Crossmint is not configured',503);
+   return createUsdcTopUpOrder(crossmint,{wallet,receiptEmail,requiredUnits:units,balanceUnits:0n});
   },
   onramp:async(wallet,input)=>{if(!crossmint)throw new ProviderError('Crossmint is not configured',503);const pack=z.enum(Object.keys(PLOT_PACKAGES) as [NewPlotPackageId,...NewPlotPackageId[]]).parse(input.package);return createOnrampOrder(crossmint,{wallet,package:pack,receiptEmail:input.receiptEmail,balanceUnits:await usdcBalanceUnits(runtime.connection,wallet)});},close:runtime.close,
  };

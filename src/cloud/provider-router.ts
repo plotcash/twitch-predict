@@ -1,6 +1,6 @@
 import type {MarketProviders} from '../markets/registry.js';
 import {fundMarketIntent} from '../markets/funding.js';
-import {readMarkets} from '../markets/read.js';
+import {readMarkets,type MarketScope} from '../markets/read.js';
 import {Router,type Request} from 'express';
 import {z} from 'zod';
 import {SessionError} from '../identity.js';
@@ -12,13 +12,21 @@ import type {Database} from './database.js';
 import {TwitchProjection} from './plot/twitch.js';
 export function providerRouter(providers:MarketProviders,database:Database,accounts:Accounts){
  const provider=providers.current;
- // Point purchases, the public config and the default account stay PLOT even when new markets go to another provider.
+ // The default account and lane stay PLOT so its markets keep working; `current` tells the app which provider sets its balance and purchase.
  const plot=providers.plot??provider;
  const router=Router(),projection=new TwitchProjection(database.pool,database.namespace,provider.config.id);
  const marketCache=new Map<string,{expires:number;value:Promise<Awaited<ReturnType<typeof readMarkets>>>}>();
- const cachedMarkets=(filter?:string)=>{const key=filter??'',previous=marketCache.get(key);if(previous&&previous.expires>Date.now())return previous.value;const value=readMarkets(database,providers,filter).catch(error=>{marketCache.delete(key);throw error;});if(marketCache.size>=100)marketCache.delete(marketCache.keys().next().value!);marketCache.set(key,{expires:Date.now()+3000,value});return value;};
+ const cachedMarkets=(key:string,scope:MarketScope)=>{const previous=marketCache.get(key);if(previous&&previous.expires>Date.now())return previous.value;const value=readMarkets(database,providers,scope).catch(error=>{marketCache.delete(key);throw error;});if(marketCache.size>=100)marketCache.delete(marketCache.keys().next().value!);marketCache.set(key,{expires:Date.now()+1000,value});return value;};
+ // ?ids= lists up to 100 markets as broadcaster:prediction (split at the first ':'), deduplicated; never with plotBroadcaster.
+ const marketIds=z.string().transform(value=>value.split(',')).pipe(z.array(z.string().regex(/^[^:,\s]{1,128}:[^,\s]{1,128}$/)).min(1).max(100)).transform(ids=>[...new Set(ids)].sort());
+ const marketsQuery=z.object({plotBroadcaster:z.string().regex(/^\d{1,40}$/).optional(),ids:marketIds.optional()}).refine(query=>query.plotBroadcaster===undefined||query.ids===undefined);
+ const marketScope=(query:unknown):[string,MarketScope]=>{
+  const {plotBroadcaster,ids}=marketsQuery.parse(query);
+  if(ids)return [`ids:${ids.join(',')}`,{kind:'ids',ids:ids.map(id=>{const at=id.indexOf(':');return {broadcaster:id.slice(0,at),prediction:id.slice(at+1)};})}];
+  return plotBroadcaster?[`b:${plotBroadcaster}`,{kind:'broadcaster',id:plotBroadcaster}]:['feed',{kind:'feed'}];
+ };
  const actor=(request:Request)=>accounts.me(request.get('authorization')?.replace(/^Bearer /,'')??'');
- router.get('/config',(_req,res)=>{cacheConfig(res,'public').json(plot.config);});
+ router.get('/config',(_req,res)=>{cacheConfig(res,'public').json({...plot.config,current:{id:provider.config.id,asset:provider.config.asset}});});
  router.get('/packages',(_req,res)=>{const body=plot.packages();cacheConfig(res,'public').json(body);});
  router.get('/account',async(req,res)=>{
   try{
@@ -35,7 +43,7 @@ export function providerRouter(providers:MarketProviders,database:Database,accou
    res.status(error instanceof SessionError?401:error instanceof z.ZodError?400:503).json({error:'Account unavailable'});
   }
  });
- router.get('/markets',async(req,res)=>{try{const filter=z.string().regex(/^\d{1,40}$/).optional().parse(req.query.plotBroadcaster);res.json({markets:await cachedMarkets(filter)});}catch(error){res.status(error instanceof z.ZodError?400:503).json({error:'Markets unavailable'});}});
+ router.get('/markets',async(req,res)=>{try{const [key,scope]=marketScope(req.query);res.json({markets:await cachedMarkets(key,scope)});}catch(error){res.status(error instanceof z.ZodError?400:503).json({error:'Markets unavailable'});}});
  router.post('/markets',async(req,res)=>{try{const user=await actor(req);if(!user.isStreamer)throw new Error('Streamer permission required');const body=z.object({broadcaster:z.string(),prediction:z.string(),outcomes:z.array(z.string()),closesAt:z.string(),timeoutAt:z.string(),title:z.string().optional(),labels:z.record(z.string(),z.string()).optional()}).strict().parse(req.body);await projection.register(user,body);res.status(201).json({status:'registered'});}catch{res.status(403).json({error:'Market not registered'});}});
  const marketParams=z.object({broadcaster:z.string().min(1).max(128),prediction:z.string().min(1).max(128)});
  const providerId=z.string().regex(/^[a-z0-9-]{1,64}$/);

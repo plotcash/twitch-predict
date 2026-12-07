@@ -10,6 +10,7 @@ import {createByteUsdcProvider,type ByteRuntime} from '../src/markets/byte-provi
 import {BYTE_PROGRAM,BYTE_USDC_MINT,DEVNET_GENESIS,associatedTokenAddress,buildClaimToken,buildPlaceBetToken,createAtaIdempotent} from '../src/markets/byte/program.js';
 import {readMarkets} from '../src/markets/read.js';
 import {MarketProviders} from '../src/markets/registry.js';
+import {marketViewRefresher} from '../src/markets/views.js';
 import {byteFixture} from './fixtures/byte-transport.js';
 import {fixtureProvider} from './fixtures/provider.js';
 import {sqlOptions,withDatabase} from './fixtures/database.js';
@@ -95,7 +96,10 @@ test('marketView reports the Byte venue, its limits and the mapped phase',sqlOpt
   assert.deepEqual(view,{chainStatus:'open',options:[{id:'o1',optionIndex:0,stake:'300000'},{id:'o2',optionIndex:1,stake:'0'}],
     streamerBps:0,treasuryBps:0,streamerFee:null,treasuryFee:null,
     venue:{by:'Byte',account:m.chain.market,minBet:'100000',maxBet:'20000000',maxPool:'400000000'}});
-  const [listed]=await readMarkets(database,new MarketProviders(h.provider));
+  // The feed shows the view the worker stored.
+  const providers=new MarketProviders(h.provider);
+  await marketViewRefresher(database,providers)();
+  const [listed]=await readMarkets(database,providers);
   assert.deepEqual(listed.venue,view.venue);
   assert.equal(listed.chainStatus,'open');
   assert.equal(listed.asset?.symbol,'USDC');
@@ -330,7 +334,7 @@ test('readMarkets lists a Byte market without chain data when Byte is down',sqlO
 test('the provider lifecycle alerts the operator without the key and reports an ambiguous create',sqlOptions,()=>withDatabase(async database=>{
   const facts:{event:string;properties:unknown}[]=[];
   const analytics={enabled:true,fact:(event:string,properties:unknown)=>facts.push({event,properties})} as unknown as Analytics;
-  const h=await harness(database,{failNext:{create:'timeout'}},{analytics});
+  const h=await harness(database,{failNext:{create:'timeout-always'}},{analytics});
   const logged:string[]=[],original=console.error;
   console.error=(...args:unknown[])=>{logged.push(args.map(String).join(' '));};
   try{

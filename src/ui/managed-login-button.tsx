@@ -1,7 +1,7 @@
 import {useEffect,useRef,useState} from 'react';
 import type {ManagedWalletClient} from '../plot/managed-wallet.js';
 import {Button} from './components/button.js';
-import {useManagedWallet} from './managed-wallet-provider.js';
+import {preloadRuntime,useManagedWallet} from './managed-wallet-provider.js';
 import {trackFailure} from './lib/analytics.js';
 
 export type ManagedSession={wallet:string;token:string;client:ManagedWalletClient};
@@ -30,13 +30,16 @@ export function ManagedLoginButton({onSession,busy=false}:{onSession:(session:Ma
     const {jwt,address,client}=managed;
     void crossmintPlotSession(jwt,address).then(session=>onSession({...session,client})).catch(problem=>{done.current='';trackFailure('login','confirm',problem);setError(problem instanceof Error?problem.message:'Could not sign in.');}).finally(()=>setWorking(false));
   },[wanted,managed.status,managed.jwt,managed.address,managed.client]);
+  // The button only renders inside the login, so "login visible" holds: fetch the SDK chunk while idle, without mounting it.
+  useEffect(()=>{if(managed.enabled&&managed.status==='logged-out'&&!busy)preloadRuntime();},[managed.enabled,managed.status,busy]);
   if(!managed.enabled)return managed.status==='loading'?null:<p role="status">Google and email sign-in is not available right now.</p>;
-  const pending=working||['logging-in','creating-wallet'].includes(managed.status)&&wanted;
+  // Before a tap, `loading` is the app restoring a session (the button stays tappable: the tap waits and logs in if there is no session); after it, the tap is waiting for the SDK.
+  const pending=working||wanted&&['loading','logging-in','creating-wallet'].includes(managed.status);
+  const failure=error||(managed.status==='error'||wanted?managed.error:undefined);
   return <div className="managed-login">
-    <Button type="button" variant="secondary" loading={pending} disabled={busy||managed.status==='loading'} onClick={()=>{setWanted(true);done.current='';setError('');if(managed.status==='logged-out'||managed.status==='error')managed.login();}}>
+    <Button type="button" variant="secondary" loading={pending} disabled={busy||pending} onClick={()=>{setWanted(true);done.current='';setError('');if(managed.status==='logged-out'||managed.status==='error'||managed.status==='loading')managed.login();}}>
       {working?'Verifying…':pending?label[managed.status]??'Signing in…':'Continue with Google or email'}
     </Button>
-    {managed.error&&wanted&&<p role="alert" className="auth-error">{managed.error}</p>}
-    {error&&<p role="alert" className="auth-error">{error}</p>}
+    {failure&&<p role="alert" className="auth-error">{failure}</p>}
   </div>;
 }

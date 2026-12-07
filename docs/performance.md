@@ -89,7 +89,7 @@ npm run perf -- https://plot.cash/app --samples 3
 
 `--samples N` (entero entre 1 y 100, por defecto 8) es la cantidad de muestras por endpoint de API. Imprime dos tablas:
 
-- **Página**: una fila por perfil (`sin límite` y `4G lenta + CPU ×4`), cada uno en un contexto nuevo y sin caché, con TTFB, FCP, LCP, CLS, requests y KB transferidos. Una métrica que el navegador no reporta sale como `—`.
+- **Página**: una fila por perfil (`sin límite` y `4G lenta + CPU ×4`), cada uno en un contexto nuevo y sin caché, con TTFB, FCP, LCP, 1er /api, CLS, requests y KB transferidos. `1er /api` es el instante, desde el inicio de la navegación, en que sale el primer request del mismo origen a `/api/**` (el más temprano de los `resource` timing). Una métrica que el navegador no reporta sale como `—`.
 - **API**: una fila por endpoint (`/live`, `/api/health`, `/api/plot/v1/markets`, `/api/plot/v1/config`, sobre el origen de la URL) con status, muestras, p50 y p95 (nearest-rank). Las muestras se toman en serie y el tiempo es hasta recibir los headers.
 
 Sale con 0 si midió todo, 1 si alguna fila es `error` (red caída o timeout de 30 s; el resto se mide igual) y 2 si los argumentos son inválidos (no abre el navegador).
@@ -115,6 +115,24 @@ npm run perf -- https://plot.cash/
 Es la medición que cierra los criterios de peso y LCP de la landing del issue #134 (transferido de `/` de 250 KB o menos; LCP de `/` en el perfil `4G lenta + CPU ×4`, que se reporta contra la medición anterior). Se corre después del deploy y el resultado va en un comentario de la PR. Mirá la fila `4G lenta + CPU ×4` para el LCP y la columna "transferido" para el peso. El LCP de la landing lo sigue marcando `landing.js`, que este issue no toca.
 
 **Por qué el E2E no mide esto.** `tests/perf.e2e.ts` suma cuerpos de respuesta sin comprimir y el servidor E2E no comprime; en producción Cloudflare entrega brotli o zstd, con un nivel que no controlamos. Una estimación local de brotli daría números que no son los de producción. Por eso en CI los presupuestos por tipo traban lo que #134 reduce (`font` e `image` de la landing), y la transferencia comprimida y el LCP se miden con `npm run perf` contra `https://plot.cash/`. No compares una cifra con la otra.
+
+## Mediciones #133
+
+`/app` sin sesión, perfil `4G lenta + CPU ×4`, comando `npm run perf -- http://twitch-predict.localhost:1358/app --samples 3` contra el servidor E2E (`scripts/e2e-server.ts`, un servidor por vez). "Antes" es `origin/main` anterior a esta rama (`7e5ee38`) y "después" es esta rama. Las dos filas locales se midieron con el mismo `scripts/perf.ts` de esta rama (el de `main` no tiene la columna "1er /api"), apuntado a cada servidor. La mediana es de 3 corridas válidas.
+
+| Escenario | FCP | LCP | 1er /api | requests | KB transferidos |
+|---|---|---|---|---|---|
+| local antes | 6944 ms | 8636 ms | 6848 ms | 30 | 1141,3 (978,4 en una corrida) |
+| local después | 5264 ms | 5292 ms | 2000 ms | 21 | 717,6 |
+| plot.cash antes (ticket #133) | 2,2 s | 5,3 s | 4,8 s | — | — |
+
+Sin límite de red, local pasa de FCP 220 ms / LCP 296 ms / 1er /api 185 ms (30 requests) a FCP 112-196 ms / LCP 132-228 ms / 1er /api 33-95 ms (21 requests).
+
+Cómo leerla:
+
+- **Local no es plot.cash.** El servidor E2E no tiene Crossmint (no hay `clientApiKey` válida, así que no hay precarga ni chunk del SDK) y sirve los assets sin comprimir. Con la 4G lenta eso pesa mucho más que en producción, que comprime y está detrás de CDN. Por eso los FCP y LCP locales son más altos que los de plot.cash y solo sirven para comparar antes y después desde la misma máquina.
+- **Variación.** Entre corridas, "antes" quedó dentro de ±1 % en los tiempos y "después" dentro de ±7 % (una corrida dio FCP 5640 ms, LCP 5652 ms, 1er /api 2258 ms). Una corrida del "antes" cargó solo 25 requests y no reportó FCP ni LCP, y se descartó. Los KB de "antes" varían entre 978 y 1141 por la carga de imágenes y fuentes durante la ventana de medición.
+- **Meta en plot.cash.** LCP ≤ 2,5 s y 1er /api < 1,5 s. No se puede comprobar en local: se mide con `npm run perf -- https://plot.cash/app --samples 3` tras el despliegue y el resultado se comenta en el issue #133.
 
 ## CI
 

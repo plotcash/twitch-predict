@@ -1,6 +1,6 @@
 // Bombadil specification: every exported property and action generator is used.
 // Manual: https://antithesishq.github.io/bombadil/browser/3-specification-language.html
-import {always} from '@antithesishq/bombadil';
+import {always, eventually} from '@antithesishq/bombadil';
 import {actions, extract, registerCustomAction, type Point} from '@antithesishq/bombadil/browser';
 import {isAction, type Range} from '@antithesishq/bombadil/actions';
 import {clicks} from '@antithesishq/bombadil/browser/defaults/actions';
@@ -31,6 +31,13 @@ const signIn = registerCustomAction('signIn', async (_document, window, token: s
   window.location.reload();
 });
 export const signInWithTestWallet = actions(() => (signInScreen.current ? [signIn(sessionToken)] : []));
+
+// /app first loads a tiny entry and then the app code, so after a load or reload the page has nothing to click
+// for a moment. `waitOnce` waits only once in a row and the run would end with "no actions available":
+// keep Wait always on offer, and fail if the app never renders.
+const interactive = extract(state => state.document.querySelectorAll('button, a[href], input, textarea, select, [role="button"]').length > 0);
+export const waitForApp = actions(() => ['Wait']);
+export const appRenders = eventually(() => interactive.current).within(20, 'seconds');
 
 // Mobile-first rules from AGENTS.md, checked in every state Bombadil reaches.
 const horizontalOverflow = extract(state => state.document.documentElement.scrollWidth - state.window.innerWidth);

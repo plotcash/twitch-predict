@@ -43,7 +43,7 @@ test('docs/deployment/byte-usdc.md covers enablement with user OK, rollback keep
  assert.match(rollback,/mantener la key|manteniendo la key/i);
  const checklist=section(/^## Checklist de evidencia/m).split('\n### ')[0];
  assert.equal((checklist.match(/^- \[ \]/gm)??[]).length,7);
- assert.match(doc,/pendiente del operador/i);
+ assert.match(doc,/PLOT_MARKET_PROVIDER=byte-usdc-devnet/);
 });
 
 test('docs/plot-provider-design.md lists the valid provider ids',()=>{

@@ -26,7 +26,8 @@
     "perf": "tsx scripts/perf.ts",
     "assets:fonts": "tsx scripts/optimize-fonts.ts",
     "assets:images": "tsx scripts/optimize-images.ts",
-    "assets": "npm run assets:fonts && npm run assets:images"
+    "assets": "npm run assets:fonts && npm run assets:images",
+    "house-bots": "tsx src/house-bots/main.ts"
   },
   "keywords": [],
   "author": "",

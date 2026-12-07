@@ -100,13 +100,15 @@ export const FONT_FEATURES=['ccmp','locl','mark','mkmk','kern','liga','calt','rl
 export const fonts:{source:string;target:string;axes:Record<string,number|{min:number;max:number}>}[];
 // inter: assets/fonts/inter.woff2 → public/fonts/inter.woff2, wght 400–800, opsz conservado (sin fijar)
 // space-grotesk: assets/fonts/space-grotesk.woff2 → public/fonts/space-grotesk.woff2, wght 400–700
-export async function subsetFont(spec:(typeof fonts)[number]):Promise<Uint8Array>; // subset-font, targetFormat woff2, sin hinting
+export async function subsetFont(spec:(typeof fonts)[number]):Promise<Uint8Array>; // subset-font, targetFormat woff2, con hinting (ver nota)
 ```
 `scripts/optimize-images.ts` (nuevo):
 ```ts
 export async function wordmarkVariants():Promise<{width:number;bytes:Uint8Array}[]>; // sharp: assets/brand/plot-wordmark.jpg → WebP q80 effort 6, un archivo por cada wordmarkWidths
 ```
 Cada uno, al ejecutarse como script (`import.meta.url === pathToFileURL(process.argv[1]).href`), escribe en `public/`; las funciones exportadas no escriben, para que los tests las usen. `optimize-images.ts` importa `wordmarkWidths` de `src/brand.ts` (dueño único de los anchos).
+
+Nota sobre el hinting: el subset lo conserva (la spec decía "sin hinting"). En Linux Chrome, incluido headless, el subset sin hinting redondea los avances de otra manera y el texto del cuerpo queda con espacios desparejos. Conservarlo cuesta poco: Inter 41 412 B + Space Grotesk 18 772 B = 60 184 B, bajo el techo de 61 440 B de CA-5.
 
 `package.json`: devDependencies exactas `"subset-font": "2.10.0"` (T-1) y `"sharp": "0.35.0"` (T-3); scripts `"assets:fonts": "tsx scripts/optimize-fonts.ts"` (T-1), `"assets:images": "tsx scripts/optimize-images.ts"` y `"assets": "npm run assets:fonts && npm run assets:images"` (T-3). Actualizar `package-lock.json` con `npm install`.
 

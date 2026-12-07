@@ -111,8 +111,16 @@ test('heavy files are out of the release',async({request})=>{
     expect((await request.get(path)).status(),path).toBe(404);
 });
 
+test('bet-input-options fonts are served',async({request})=>{
+  // Its inline <style> is blocked by the CSP, so a browser visit proves nothing: ask for the font files it names.
+  const page='/bet-input-options.html',html=await text(request,page);
+  const fonts=[...html.matchAll(/url\(\s*["']?([^"')\s]+\.(?:woff2|ttf))["']?\s*\)/g)].map(([,url])=>new URL(url,`http://x${page}`).pathname);
+  expect(fonts.length).toBeGreaterThan(0);
+  for(const font of fonts)expect((await request.get(font)).status(),font).toBe(200);
+});
+
 test('showcases and static pages load without 404s',async({page,baseURL})=>{
-  for(const path of ['/bet-input-options.html','/payout-showcase.html','/explorations/21st-concepts.html','/pitch/index.html','/privacy.html','/beta.html']){
+  for(const path of ['/payout-showcase.html','/explorations/21st-concepts.html','/pitch/index.html','/privacy.html','/beta.html']){
     const failures:string[]=[],images:string[]=[];
     const listener=(response:import('@playwright/test').Response)=>{
       const url=new URL(response.url());

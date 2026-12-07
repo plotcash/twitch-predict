@@ -67,4 +67,12 @@
     try_files {path} {path}.html {path}/index.html
     file_server
   }
+  # A miss on a hashed name is never kept: the file may be published later.
+  handle_errors {
+    @hashedMiss path_regexp ^/(?:chunks/.+-[A-Z0-9]{8}\.js|.+\.[0-9a-f]{12}\.[a-z0-9]+)$
+    handle @hashedMiss {
+      header Cache-Control no-store
+      respond "" {err.status_code}
+    }
+  }
 }

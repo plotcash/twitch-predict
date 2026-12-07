@@ -26,6 +26,11 @@ for page in / /app; do
     grep -qi "$immutable" <<<"$headers" || { echo "web: $asset (from $page) is not immutable" >&2; exit 1; }
   done
 done
+# A hashed name that does not exist is a 404 that is never kept.
+headers=$(curl -sS -D - -o /dev/null "$url/fonts/inter.000000000000.woff2" | tr -d '\r')
+head -1 <<<"$headers" | grep -q ' 404' || { echo "web: a missing hashed font is not a 404" >&2; exit 1; }
+! grep -qi 'max-age=31536000' <<<"$headers" || { echo "web: a missing hashed font would be kept for a year" >&2; exit 1; }
+grep -qi '^cache-control: no-store' <<<"$headers" || { echo "web: a missing hashed font is not no-store" >&2; exit 1; }
 docker run --rm "${limits[@]}" --memory 320m "$api" sh -c '
   set -e
   for bundle in server worker; do node --check dist/cloud/$bundle.js; done

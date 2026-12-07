@@ -22,6 +22,7 @@ test('the Caddyfile carries the same pattern and policies',()=>{
  assert.ok(caddyfile.includes('match status 2xx 304'));
  assert.ok(caddyfile.includes('not path /api/* /auth/* /live /waitlist /downloads/*'));
  assert.ok(caddyfile.includes('header /downloads/* Cache-Control no-store'));
+ assert.match(caddyfile,/handle_errors \{\n\s+@hashedMiss path_regexp [^\n]+\n\s+handle @hashedMiss \{\n\s+header Cache-Control no-store\n/);
  // The Caddy regexp and the JS one must classify the same way.
  assert.equal(new RegExp(pattern).test('/chunks/a-ABCDEFGH.js'),true);
 });

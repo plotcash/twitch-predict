@@ -105,8 +105,10 @@ export function animateBalloonWordmark(root:HTMLElement,canvas:HTMLCanvasElement
   const grid=gl.getAttribLocation(program,'a_grid');gl.enableVertexAttribArray(grid);gl.vertexAttribPointer(grid,2,gl.FLOAT,false,0,0);
   for(const name of ['u_view','u_glyph','u_frame','u_motion','u_pointer','u_activity','u_image','u_light'])locations[name]=gl.getUniformLocation(program,name);
   gl.uniform1i(locations.u_image,0);gl.enable(gl.BLEND);gl.blendFunc(gl.SRC_ALPHA,gl.ONE_MINUS_SRC_ALPHA);
+  // The srcset can pick another candidate later (screen rotation), so every load uploads the texture again.
+  image.addEventListener('load',upload);
   if(image.complete&&image.naturalWidth>0)upload();
-  else{image.addEventListener('load',upload,{once:true});image.addEventListener('error',failed,{once:true});}
+  else image.addEventListener('error',failed,{once:true});
  }catch{onReady(false);}
  root.addEventListener('pointerenter',move);root.addEventListener('pointermove',move);root.addEventListener('pointerleave',leave);root.addEventListener('pointerdown',down);root.addEventListener('pointerup',up);root.addEventListener('pointercancel',leave);
  document.addEventListener('visibilitychange',visibility);media.addEventListener('change',reduced);canvas.addEventListener('webglcontextlost',lost);

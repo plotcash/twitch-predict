@@ -1,0 +1,14 @@
+[Unit]
+Description=Plot house bots (devnet)
+[Service]
+Type=simple
+WorkingDirectory=%h/plot-house-bots
+EnvironmentFile=%h/.config/plot-house-bots/env
+Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+ExecStart=%h/plot-house-bots/node_modules/.bin/tsx src/house-bots/main.ts
+Restart=on-failure
+RestartSec=30
+RestartPreventExitStatus=78
+TimeoutStopSec=60
+[Install]
+WantedBy=default.target

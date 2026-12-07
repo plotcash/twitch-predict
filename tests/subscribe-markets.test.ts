@@ -102,3 +102,33 @@ test('stop also ends the polling',async t=>{
  s.tick(5000);await s.settle();assert.equal(s.fetches(),1);
  s.stop();s.tick(60_000);await s.settle();assert.equal(s.fetches(),1);
 });
+
+test('from polling it retries the stream every 30 s, and a failed retry keeps one poll every 10 s',async t=>{
+ const s=setup(t);
+ s.sources[0].readyState=2;s.sources[0].emit('error');await s.settle();
+ assert.equal(s.fetches(),1);
+ for(let i=0;i<2;i++){s.tick(10_000);await s.settle();}
+ assert.equal(s.sources.length,1);assert.equal(s.fetches(),3);
+ s.tick(10_000);await s.settle();
+ assert.equal(s.sources.length,2);assert.equal(s.sources[1].url,s.sources[0].url);assert.equal(s.fetches(),4);
+ // Refused again (a 502 during a deploy): it keeps polling at the same pace, without an extra read.
+ s.sources[1].readyState=2;s.sources[1].emit('error');await s.settle();
+ assert.equal(s.sources[1].closed,true);assert.equal(s.fetches(),4);
+ for(let i=0;i<3;i++){s.tick(10_000);await s.settle();}
+ assert.equal(s.fetches(),7);assert.equal(s.sources.length,3);
+ // A retry that sends nothing within 5 s is dropped the same way.
+ s.tick(5000);await s.settle();
+ assert.equal(s.sources[2].closed,true);assert.equal(s.fetches(),7);
+ s.tick(5000);await s.settle();assert.equal(s.fetches(),8);
+});
+
+test('a retried stream that sends an event takes over from the polling',async t=>{
+ const s=setup(t);
+ s.tick(5000);await s.settle();assert.equal(s.fetches(),1);
+ for(let i=0;i<3;i++){s.tick(10_000);await s.settle();}
+ assert.equal(s.sources.length,2);assert.equal(s.fetches(),4);
+ s.sources[1].emit('markets',body(market('a')));
+ assert.deepEqual(s.seen.at(-1),['a:60']);
+ s.tick(120_000);await s.settle();
+ assert.equal(s.fetches(),4);assert.equal(s.sources.length,2);assert.equal(s.sources[1].closed,false);
+});

@@ -255,7 +255,7 @@ ALTER TABLE plot_managed_intents ADD COLUMN IF NOT EXISTS recent_blockhash text;
 5. `submit` verifica lo mismo que hoy, sigue con la fila bloqueada y solo paraleliza dos lecturas.
 6. `failed` en reconcile solo con el blockhash vencido en `finalized` y la firma ausente, y con `UPDATE … WHERE status='submitted'`.
 7. Stream:
-   - Pública, con los mismos datos y la misma validación de query (zod) que `GET /markets`, sin auth.
+   - Pública, sin auth, con los mismos datos que `GET /markets`, pero **solo el scope `feed`**: `?ids=` y `?plotBroadcaster=` responden 400 (cada clave distinta sería un tick de base por segundo; ningún cliente las usa). Desde el polling, el cliente reintenta el stream cada 30 s. Un cliente con más de 1 MiB sin enviar se desconecta.
    - Tope global de 2000 conexiones, con 429 y fallback del cliente.
    - Cuenta en el limitador `public` de `app.ts:127`.
    - No hay tope por IP porque `trust proxy` está en `false` (`app.ts:39`).

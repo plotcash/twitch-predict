@@ -104,6 +104,23 @@ test('past the global limit open refuses the client',async t=>{
  assert.ok(hub.open('b:2',read,client()));
 });
 
+test('a client that stops reading is cut off past the buffer limit, and the others keep the feed',async t=>{
+ t.mock.timers.enable({apis:['setInterval','setTimeout']});
+ const hub=marketStreamHub({maxBuffered:100}),{state,read}=source();
+ let buffered=0,destroyed=0;
+ const slow={...client(),buffered:()=>buffered,destroy:()=>{destroyed++;}},fast=client();
+ const closeSlow=hub.open('feed',read,slow)!;hub.open('feed',read,fast);await settle();
+ assert.equal(destroyed,0);assert.equal(hub.size(),2);
+ buffered=101;state.markets=[{id:'b'}];
+ t.mock.timers.tick(1000);await settle();
+ assert.equal(destroyed,1);assert.equal(hub.size(),1);
+ // Its response's own close comes after and changes nothing.
+ closeSlow();assert.equal(hub.size(),1);
+ state.markets=[{id:'c'}];
+ t.mock.timers.tick(25_000);await settle();
+ assert.equal(slow.chunks.length,2);assert.ok(fast.chunks.includes(': ping\n\n'));assert.ok(fast.chunks.includes(event([{id:'c'}])));
+});
+
 test('closeAll ends every stream, stops its timers and refuses new ones',async t=>{
  t.mock.timers.enable({apis:['setInterval','setTimeout']});
  const hub=marketStreamHub(),{state,read}=source();
@@ -136,7 +153,7 @@ test('GET /markets/stream sends the same body as GET /markets, unbuffered',sqlOp
  const app=cloudApp(database,{AUTH_ORIGIN:'https://plot.example',DATABASE_URL:testDatabaseUrl,PLOT_NAMESPACE:database.namespace},providers());
  await withServer(app,async url=>{
   const abort=new AbortController();
-  const response=await fetch(`${url}/api/plot/v1/markets/stream?plotBroadcaster=123`,{signal:abort.signal});
+  const response=await fetch(`${url}/api/plot/v1/markets/stream`,{signal:abort.signal});
   try{
    assert.equal(response.status,200);
    assert.match(response.headers.get('content-type')??'',/^text\/event-stream/);
@@ -144,11 +161,35 @@ test('GET /markets/stream sends the same body as GET /markets, unbuffered',sqlOp
    assert.equal(response.headers.get('x-accel-buffering'),'no');
    assert.equal(response.headers.get('content-encoding'),null);
    const chunk=await firstEvent(response);
-   const feed=await (await fetch(`${url}/api/plot/v1/markets?plotBroadcaster=123`)).text();
+   const feed=await (await fetch(`${url}/api/plot/v1/markets`)).text();
    assert.equal(chunk,`event: markets\ndata: ${feed}\n\n`);
    assert.deepEqual(JSON.parse(feed).markets.map((m:{id:string})=>m.id),['123:plot-live']);
   }finally{abort.abort();}
   assert.equal((await fetch(`${url}/api/plot/v1/markets/stream?ids=bad`)).status,400);
+ });
+}));
+
+test('GET /markets/stream serves only the feed: other scopes get 400 and open no feed of their own',sqlOptions,()=>withDatabase(async(database,accounts)=>{
+ const base=marketStreamHub(),keys=new Set<string>();
+ // Each distinct key would be one more database read per second.
+ const hub={...base,open:(...args:Parameters<typeof base.open>)=>{keys.add(args[0]);return base.open(...args);}};
+ const app=express().use('/api/plot/v1',providerRouter(providers(),database,accounts,{marketStreams:hub}));
+ await withServer(app,async url=>{
+  const aborts:AbortController[]=[];
+  try{
+   for(const query of ['','?v=1','?v=2']){
+    const abort=new AbortController();aborts.push(abort);
+    const response=await fetch(`${url}/api/plot/v1/markets/stream${query}`,{signal:abort.signal});
+    assert.equal(response.status,200);await firstEvent(response);
+   }
+   for(let i=0;i<50;i++){
+    for(const query of [`?plotBroadcaster=${i}`,`?ids=chan:p${i}`]){
+     const refused=await fetch(`${url}/api/plot/v1/markets/stream${query}`);
+     assert.equal(refused.status,400,query);assert.deepEqual(await refused.json(),{error:'Markets unavailable'});
+    }
+   }
+   assert.deepEqual([...keys],['feed']);assert.equal(base.size(),3);
+  }finally{for(const abort of aborts)abort.abort();base.closeAll();}
  });
 }));
 

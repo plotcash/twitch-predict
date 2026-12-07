@@ -163,6 +163,8 @@ if(!due&&!hasMarkets()&&!await markets.then(hasMarkets))return [];
 ```
 Nada más cambia en el cliente.
 
+Desvío aceptado (T-7): el refresh justo después de que el feed pierde sus mercados Byte todavía lee la lane una vez más (el feed anterior los tenía); se acepta esa lectura extra en esa transición a cambio de no esperar al feed en cada poll. Por eso el caso `the Byte lane is read on every refresh while the feed has Byte markets` de `tests/plot-client-extras.test.ts` espera 4 lecturas al final en vez de 3 (excepción a "casos existentes sin cambios" de §6.2).
+
 ## 3. Migraciones
 Las dos solo agregan; corren dentro de la transacción del runner (`database.ts:39-53`, `lock_timeout` 20 s, `statement_timeout` 60 s); sin `CONCURRENTLY`; idempotentes (`IF NOT EXISTS` / `CREATE OR REPLACE`, verificado re-aplicando la función con la columna generada ya creada). Si otro PR toma el mismo prefijo antes del merge, se renumeran al siguiente libre (la identidad es el nombre del archivo).
 

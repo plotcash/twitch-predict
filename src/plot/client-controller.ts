@@ -235,7 +235,9 @@ export class PlotClientController {
   const seen=this.laneReads?.wallet===current.wallet?this.laneReads.lanes:new Map<string,{positions:boolean}|{failedAt:number}>();
   const lanes=Promise.all([...current.lanes].map(async([id,lane])=>{
    const last=seen.get(id),due=!last||('positions' in last?last.positions:Date.now()-last.failedAt>=LANE_RETRY_MS);
-   if(!due&&!await markets.then(()=>this.marketsCache.some(m=>m.providerId===id)))return [];
+   const hasMarkets=()=>this.marketsCache.some(m=>m.providerId===id);
+   // The previous feed already had this lane's markets: read it alongside the new feed instead of after it.
+   if(!due&&!hasMarkets()&&!await markets.then(hasMarkets))return [];
    return [[id,await lane.account.read().catch(()=>null)] as const];
   })).then(found=>found.flat());
   const [account,,intent,laneAccounts]=await Promise.all([

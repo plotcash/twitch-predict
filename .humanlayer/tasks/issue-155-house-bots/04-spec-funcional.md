@@ -78,13 +78,13 @@ entonces:
 1. llama `POST /api/plot/v1/providers/byte-usdc-devnet/managed-intents` con `Idempotency-Key` y `{wallet, operation:'place_prediction', parameters:{marketIdentity, option:<optionIndex>, amount, sequence:'0'}}`;
 2. arma una transacción legacy con el bot como fee payer, un blockhash reciente del RPC y como única instrucción la que devolvió el prepare, y la firma con su keypair;
 3. la manda a `/broadcast`;
-4. espera la confirmación `confirmed` en el RPC;
+4. espera la confirmación `confirmed` en el RPC (si no la puede leer, igual sigue al paso 5: el servidor verifica la cadena);
 5. llama `/submit` con la firma.
 
 Termina con una línea `house_bot_bet` de tipo `placed`, con la firma y el estado (`submitted` o `confirmed`). El bot nunca arma la instrucción de Byte por su cuenta.
 
 **CA-10 · Instrucción inesperada.**
-Dado un prepare que devuelve una instrucción con otro programa, otra cuenta de mercado que la `venue.account` del feed, `data` que no mide 33 bytes o no empieza con el discriminador `PlaceBetToken`, `option` o `amount` distintos de los pedidos, o algún firmante que no sea la wallet del bot,
+Dado un prepare que devuelve una instrucción con otro programa, otra cuenta de mercado que la `venue.account` del feed, `data` que no mide 33 bytes o no empieza con el discriminador `PlaceBetToken`, `option` o `amount` distintos de los pedidos, un nonce distinto de 0, o algún firmante que no sea la wallet del bot,
 cuando el bot la recibe,
 entonces no firma, no llama a `/broadcast` y termina con `unexpected_instruction`.
 

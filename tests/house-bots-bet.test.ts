@@ -217,6 +217,10 @@ test('maps API and RPC failures to their reason',async()=>{
   unknown.bot.state.failing.add('confirmTransaction');
   unknown.api.state.reply('submit',http(409,generic));
   assert.deepEqual(await unknown.place(),{kind:'failed',reason:'rpc_unavailable',detail:'fetch failed'});
+  const landedUnread=setup();
+  landedUnread.bot.state.failing.add('confirmTransaction');
+  landedUnread.api.state.submitStatus='failed';
+  assert.deepEqual(await landedUnread.place(),{kind:'failed',reason:'intent_failed'});
 
   const expired=setup();
   expired.bot.state.confirmations.push(new TransactionExpiredBlockheightExceededError('sig'));

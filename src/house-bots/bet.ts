@@ -102,7 +102,7 @@ export async function placeBet(session:PlotSession,rpc:BotRpc,bet:PlannedBet,set
       // The bet may have landed anyway. The server reads the chain itself, so a submit it accepts records it.
       stage='api';
       const late=await session.submit(intent.id,signature);
-      if(late.ok&&late.value.status!=='failed')return {kind:'placed',signature:late.value.signature,status:late.value.status};
+      if(late.ok)return late.value.status==='failed'?failed('intent_failed'):{kind:'placed',signature:late.value.signature,status:late.value.status};
       return failed('rpc_unavailable',error instanceof Error?error.message:undefined);
     }
 

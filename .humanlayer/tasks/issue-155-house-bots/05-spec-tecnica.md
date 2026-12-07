@@ -87,9 +87,9 @@ export function placeBet(session:PlotSession,rpc:BotRpc,bet:PlannedBet,settings:
 3. `prepare(bet.idempotencyKey,{wallet,operation:'place_prediction',parameters:{marketIdentity,option,amount:String(amount),sequence:'0'}})`.
 4. Estado del intent (CA-13): `submitted` o `confirmed` devuelven `already_placed`; `failed` devuelve `intent_failed`; con `prepared` se llama `reconcile(id)` y, si queda `submitted` o `confirmed`, es `already_placed`, si queda `failed` es `intent_failed`, y si sigue `prepared` se continúa. Si el reconcile falla con un error transitorio (red, 5xx o 409 sin `code`: en producción `recover` es la recuperación de Crossmint y puede lanzar para una wallet que no es suya), se continúa igual con el intent `prepared`; es seguro porque la cuenta bet con nonce 0 es única on-chain y el preflight rechaza una segunda. Los demás errores del reconcile se mapean con §4.
 5. Si `Date.parse(expiresAt)<=now()`, devuelve `expired` sin firmar.
-6. Verificación (CA-10): `programId===BYTE_PROGRAM`; `accounts[0].pubkey===bet.marketAccount`; `data` decodificada mide 33 bytes, `subarray(0,8)` es igual a `PLACE_BET_TOKEN`, `data[8]===option` y `readBigUInt64LE(9)===amount`; el conjunto de `pubkey` con `isSigner` es exactamente `{wallet}`. Si falla, devuelve `unexpected_instruction`.
+6. Verificación (CA-10): `programId===BYTE_PROGRAM`; `accounts[0].pubkey===bet.marketAccount`; `data` decodificada mide 33 bytes, `subarray(0,8)` es igual a `PLACE_BET_TOKEN`, `data[8]===option`, `readBigUInt64LE(9)===amount` y el nonce `readBigUInt64LE(17)===0n`; el conjunto de `pubkey` con `isSigner` es exactamente `{wallet}`. Si falla, devuelve `unexpected_instruction`.
 7. `getLatestBlockhash('confirmed')`, `new Transaction({feePayer,blockhash,lastValidBlockHeight}).add(toInstruction(ix))`, `session.sign(tx)` y `broadcast(id,tx.serialize().toString('base64'))`.
-8. `confirmTransaction({signature,blockhash,lastValidBlockHeight},'confirmed')`. Si `value.err`, se llama igual a `submit` y se devuelve `landed_with_error`. Si lanza porque venció el blockhash, devuelve `expired`; si es cualquier otra excepción, `rpc_unavailable`.
+8. `confirmTransaction({signature,blockhash,lastValidBlockHeight},'confirmed')`. Si `value.err`, se llama igual a `submit` y se devuelve `landed_with_error`. Si lanza porque venció el blockhash, devuelve `expired`; con cualquier otra excepción se llama igual a `submit` (el servidor lee la cadena): si lo acepta sigue el paso 9, si no, `rpc_unavailable`.
 9. `submit(id,signature)`: con `submitted` o `confirmed` devuelve `placed`; con `failed`, `intent_failed`.
 
 ### `src/house-bots/run.ts`
@@ -158,7 +158,7 @@ Ver el diagrama de secuencia en `03-design-discussion-house-bots.md`, "Flujo". E
 | intent | un `status` desconocido (ni `prepared`, `submitted`, `confirmed` ni `failed`) | `rejected` |
 | cualquiera | 5xx, timeout o red | `api_unavailable` |
 | cualquiera | 401 después del re-login, 403 y los demás 4xx | `rejected` |
-| RPC del bot | excepción en saldos, blockhash o confirmación | `rpc_unavailable` |
+| RPC del bot | excepción en saldos o blockhash, o en la confirmación con un `submit` que no la acepta | `rpc_unavailable` |
 | RPC del bot | blockhash vencido al confirmar (`TransactionExpiredBlockheightExceededError`) | `expired` |
 | intent | `failed` (prepare, reconcile o submit) | `intent_failed` |
 | confirmación | `value.err` no nulo | `landed_with_error` |

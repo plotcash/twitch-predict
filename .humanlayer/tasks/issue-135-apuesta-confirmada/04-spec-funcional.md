@@ -95,7 +95,7 @@ entonces en los primeros 30 s (reloj virtual) hace menos requests a `/api/**` qu
 
 **CA-15 · La sesión se consulta cada 60 s y ante señales de cambio.**
 Dado un viewer con sesión y la app visible,
-entonces `GET /api/account/me` se pide al cargar, cada 60 s, apenas vuelve a la pestaña, y apenas cualquier request autenticado a `/api/plot/v1/**` responde 401.
+entonces `GET /api/account/me` se pide al cargar, cada 60 s, al volver a la pestaña si la lectura de 60 s venció mientras estaba oculta (semántica de `poll`), y apenas cualquier request autenticado a `/api/plot/v1/**` responde 401.
 Cuando la sesión se cerró en otro dispositivo o venció, el viewer ve `Your session ended. Sign in again.` en 60 s o menos con la app visible, o en su próxima acción si esa acción recibe 401. Un cambio de rol (pasar a streamer) se ve en el mismo plazo. La cota queda documentada en `docs/account-sessions.md`.
 
 ### Resolución y anchos

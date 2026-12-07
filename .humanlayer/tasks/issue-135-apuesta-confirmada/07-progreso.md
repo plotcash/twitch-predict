@@ -8,7 +8,10 @@ Tamaño: completo (complexity:high). Modelos: research sonnet, diseño opus, imp
 | 1 Research | hecho: 02 (síntesis), 02a server, 02b cliente, 02c tests |
 | 2 Diseño | hecho: 03 (DQ1=A solo apuesta propia, DQ2=A solo gestionadas, respondidas por ram4-dev); 04, 05, 06 |
 | 3 Implementación | hecho: T1–T9 commiteadas; extra: cierre de streams en SIGTERM; `Confirming` en fila propia (no se corta a 320) |
-| 4 Review | en curso |
+| 4 Review | hecho: 1 bloqueante (claves del stream → solo `feed`) + 7 menores arreglados; 2.º review: poll en vuelo y `query`; 3.º review: sin bloqueantes |
+| 5 Tests | hecho: typecheck/lint/build OK; unit 749 (747 pass, 2 skip); E2E 223 pass, 1 skip (Crossmint) tras merge de main |
+| 6 Loop | deadlock de init por 028 → `DO` con chequeo de columna; test del stream ajustado a #136 |
+| 7 PR | en curso |
 
 ## T1 · Línea de base (CA-1)
 
@@ -25,4 +28,6 @@ Tamaño: completo (complexity:high). Modelos: research sonnet, diseño opus, imp
 - Phantom en mercados Byte usa `ManagedIntentClient`: el overlay se arma solo con wallet gestionada (`ActiveSession.managed`), por DQ2.
 - CA-15: `me()` al volver a la pestaña solo si el poll de 60 s vencía mientras estaba oculta (semántica de `poll`).
 
-Próximo: review del diff completo.
+Fuera de alcance: 023 (`ADD COLUMN IF NOT EXISTS`) y los `CREATE INDEX IF NOT EXISTS` de 007/026 siguen tomando locks en cada arranque (preexistente).
+
+Próximo: abrir PR y encolar.

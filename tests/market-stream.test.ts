@@ -8,6 +8,7 @@ import {marketStreamHub} from '../src/cloud/market-stream.js';
 import {providerRouter} from '../src/cloud/provider-router.js';
 import {twitchMarketHash} from '../src/cloud/plot/identity.js';
 import {MarketProviders} from '../src/markets/registry.js';
+import type {MarketView} from '../src/markets/provider.js';
 import {fixtureProvider} from './fixtures/provider.js';
 import {sqlOptions,testDatabaseUrl,withDatabase} from './fixtures/database.js';
 import {withServer} from './fixtures/http.js';
@@ -147,9 +148,13 @@ const providers=()=>new MarketProviders(fixtureProvider({config:{id:'solana-devn
 const insert=(database:Parameters<Parameters<typeof withDatabase>[0]>[0],prediction:string)=>database.query(
  `INSERT INTO plot_private.plot_twitch_markets(namespace,broadcaster,prediction,wallet,outcomes,closes_at,timeout_at,title)
   VALUES($1,'123',$2,'wallet','["o1","o2"]',now()+interval '1 hour',now()+interval '1 day','Who wins?')`,[database.namespace,prediction]);
+/** The feed lists only markets with a stored view. */
+const stored=(database:Parameters<Parameters<typeof withDatabase>[0]>[0],prediction:string)=>database.query(
+ 'INSERT INTO plot_private.plot_market_views(namespace,broadcaster,prediction,view) VALUES($1,$2,$3,$4)',[database.namespace,'123',prediction,JSON.stringify(view)]);
+const view:MarketView={chainStatus:'open',options:[{id:'o1',optionIndex:0,stake:'4'},{id:'o2',optionIndex:1,stake:'6'}],streamerBps:0,treasuryBps:0,streamerFee:'0',treasuryFee:'0'};
 
 test('GET /markets/stream sends the same body as GET /markets, unbuffered',sqlOptions,()=>withDatabase(async database=>{
- await insert(database,'plot-live');
+ await insert(database,'plot-live');await stored(database,'plot-live');
  const app=cloudApp(database,{AUTH_ORIGIN:'https://plot.example',DATABASE_URL:testDatabaseUrl,PLOT_NAMESPACE:database.namespace},providers());
  await withServer(app,async url=>{
   const abort=new AbortController();

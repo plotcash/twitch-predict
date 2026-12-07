@@ -46,7 +46,7 @@ export async function usdcBalance(request:typeof fetch=fetch):Promise<bigint>{
 /** Closing never cancels a paid order. */
 function OnrampSheet({order,pack,waiting,onClose,children}:{order:OnrampOrder;pack:NewPlotPackageId;waiting:boolean;onClose:()=>void;children:ReactNode}){
  return <Sheet label="Pay by card" title={`Pay ${order.amountUsd} USD by card`} className="onramp-sheet" onClose={onClose}>
-  <p className="funding-muted">You need {order.amountUsdc} more USDC for {PLOT_PACKAGES[pack].plot} PLOT. Crossmint charges your card (fees included) and sends the USDC to your Plot wallet on Solana Devnet. The purchase continues on its own when it arrives.</p>
+  <p className="funding-muted">You need {order.amountUsdc} more USDC for {PLOT_PACKAGES[pack].plot} PLOT. The purchase continues on its own when it arrives.</p>
   <div className="onramp-frame">{children}</div>
   {waiting&&<p role="status" className="funding-muted">Waiting for your USDC…</p>}
  </Sheet>;

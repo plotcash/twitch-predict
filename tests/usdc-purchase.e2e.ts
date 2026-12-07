@@ -16,7 +16,8 @@ for(const width of [360,320])test(`with Byte the Balance tab buys USDC by card a
  await page.route('**/api/onramp/usdc',route=>{orders++;requested=route.request().postDataJSON();return route.fulfill({json:{orderId:'order-1',clientSecret:'secret',amountUsd:'10.45',amountUsdc:'10'}});});
  await open(page,`wallet=${wallet}&email=buyer@example.com`);
  await expect(page.getByRole('heading',{name:'Your USDC'})).toBeVisible();
- await expect(page.getByText('Balance 2.5 USDC')).toBeVisible();
+ // The header already shows the balance; the purchase box does not repeat it or explain Crossmint.
+ await expect(page.getByText(/^Balance\b|Crossmint charges/)).toHaveCount(0);
  // No PLOT points here: the purchase is USDC.
  await expect(page.getByText(/\bPLOT\b|points/)).toHaveCount(0);
  await expect(page.getByRole('radio',{name:'10 USDC'})).toBeChecked();
@@ -34,7 +35,6 @@ for(const width of [360,320])test(`with Byte the Balance tab buys USDC by card a
  balance='12500000';
  await expect(page.getByRole('status').filter({hasText:'Your 10 USDC arrived.'})).toBeVisible({timeout:15000});
  await expect(sheet).toBeHidden();
- await expect(page.getByText('Balance 12.5 USDC')).toBeVisible();
  expect(orders).toBe(1);
  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
 });

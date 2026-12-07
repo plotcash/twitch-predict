@@ -76,6 +76,7 @@ export const staticCacheControl=(path:string)=>new RegExp(HASHED_ASSET_PATTERN).
 - Redirects de las páginas estáticas (`/onboarding`, `/onboarding.html`, `/s/:platform/:login`, `/join/:platform/:login`, `/wallet.html`, `/byte`): `res.set('Cache-Control',REVALIDATE)` antes de `res.redirect` (CA-14, igual que Caddy). El 404 de un login inválido en `/s|join` también lleva REVALIDATE. `/api`, `/auth`, `/live`, `/waitlist` y `/downloads` siguen en `no-store`.
 
 ### 2.5 `deploy/Caddyfile`
+Nota: el bloque final `handle_errors` (solo para nombres con hash) responde 404 con `Cache-Control no-store` y cuerpo vacío; `header @hashed` no alcanza porque el 404 de `file_server` sale por la ruta de errores. Cumple CA-12/CA-16; las cabeceras de seguridad y la CSP siguen saliendo (CA-17).
 Después de `header /downloads/* Cache-Control no-store`, el bloque validado (D-12):
 ```
   @hashed path_regexp ^/(?:chunks/.+-[A-Z0-9]{8}\.js|.+\.[0-9a-f]{12}\.[a-z0-9]+)$

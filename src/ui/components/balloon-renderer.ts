@@ -79,7 +79,7 @@ export function animateBalloonWordmark(root:HTMLElement,canvas:HTMLCanvasElement
   canvas.dataset.motion=hover||pressed?'reacting':moving?'settling':'resting';
   if(!moving)stop();
  };
- const wake=()=>{if(!raf&&!disposed&&loaded&&!gl.isContextLost()&&visible&&!document.hidden&&!isReduced()){last=performance.now();raf=requestAnimationFrame(draw);}};
+ const wake=()=>{if(isReduced()||raf||disposed||!loaded||gl.isContextLost()||!visible||document.hidden)return;last=performance.now();raf=requestAnimationFrame(draw);};
  const layout=()=>{const box=root.getBoundingClientRect();width=Math.max(1,box.width);height=Math.max(1,box.height);const dpr=Math.min(devicePixelRatio||1,2);canvas.width=Math.round(width*dpr);canvas.height=Math.round(height*dpr);wake();};
  const move=(event:PointerEvent)=>{const box=root.getBoundingClientRect();targetX=Math.max(-1,Math.min(1,(event.clientX-box.left)/box.width*2-1));targetY=Math.max(-1,Math.min(1,(event.clientY-box.top)/box.height*2-1));hover=true;wake();};
  const leave=()=>{hover=false;pressed=false;targetX=targetY=0;wake();};

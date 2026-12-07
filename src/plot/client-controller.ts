@@ -132,6 +132,14 @@ export class PlotClientController {
   };
  }
 
+ /** Markets pushed by the stream (or its polling): they replace the list without a request. A GET that started earlier never undoes them. */
+ applyMarkets(markets:PlotReadMarket[]):PlotControllerSnapshot {
+  this.marketsCache=markets;
+  this.marketsLoaded=true;
+  this.marketsRead={at:Date.now(),done:Promise.resolve()};
+  return this.snapshot();
+ }
+
  async loadPublic():Promise<PlotControllerSnapshot> {
   if(!this.options.base)return this.snapshot();
   await this.readMarkets();

@@ -1,5 +1,5 @@
 import {test,expect,devices} from '@playwright/test';
-import type {BrowserContext,Page} from '@playwright/test';
+import type {BrowserContext,Page,Request} from '@playwright/test';
 import {signIn} from './fixtures/phantom.js';
 import {assetKinds,perfBudget} from './perf-budget.js';
 import type {AssetKind,LoadBudget,Scenario} from './perf-budget.js';
@@ -30,11 +30,15 @@ async function measureLoad(context:BrowserContext,path:'/'|'/app'):Promise<LoadM
   return measure;
 }
 
-/** Resuelve cuando hay 0 requests en vuelo durante 500 ms reales. Cuenta con request / requestfinished / requestfailed. */
+/**
+ * Resuelve cuando hay 0 requests en vuelo durante 500 ms reales. Cuenta con request / requestfinished / requestfailed.
+ * El stream de mercados (EventSource) queda abierto y nunca termina: no cuenta como en vuelo.
+ */
 function trackInFlight(page:Page){
   let inFlight=0;
-  page.on('request',()=>{inFlight++;});
-  const done=()=>{inFlight=Math.max(0,inFlight-1);};
+  const counted=(request:Request)=>request.resourceType()!=='eventsource';
+  page.on('request',request=>{if(counted(request))inFlight++;});
+  const done=(request:Request)=>{if(counted(request))inFlight=Math.max(0,inFlight-1);};
   page.on('requestfinished',done);
   page.on('requestfailed',done);
   return {async quiet(){

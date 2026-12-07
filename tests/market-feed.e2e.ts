@@ -118,7 +118,8 @@ test('the feed is served from the stored view: 2 h window, no network in the req
    }
    expect(calls).toEqual({marketView:0,marketViews:0});
    expect(errors).toEqual([]);
-  }finally{await new Promise(resolve=>server.close(resolve));}
+  // The page keeps the market stream open: close it too, or close() waits for it forever.
+  }finally{server.closeAllConnections();await new Promise(resolve=>server.close(resolve));}
  });
 });
 
@@ -134,6 +135,8 @@ test('My bets shows the result of a market that is not in the feed, asking for i
  await page.route('**/plot-test-harness?*',route=>route.fulfill({contentType:'text/html',body:'<!doctype html><meta name="viewport" content="width=device-width"><link rel="stylesheet" href="/style.css"><link rel="stylesheet" href="/points-ui.css"><link rel="stylesheet" href="/mobile-app.css"><div class="phone-app theme-ember"><div class="phone-content" id="root"></div></div><script type="module" src="/plot-test-harness.js"></script>'}));
  await page.route(/\/api\/plot\/v1\//,route=>{
   const url=new URL(route.request().url());
+  // No stream here: the feed is polled, so the counts below stay those of the polling.
+  if(url.pathname.endsWith('/markets/stream'))return route.abort();
   if(url.pathname.endsWith('/account'))return route.fulfill({json:{wallet,balance:'900',readStatus:'finalized',positions:url.searchParams.has('providerId')?[]:[{marketId:old.id,optionId:'yes',optionIndex:0,sequence:'1',stake:'100',payout:'150',claimed:true,chainStatus:'resolved'}]}});
   if(url.pathname.endsWith('/markets')){
    const ids=url.searchParams.get('ids');

@@ -178,6 +178,8 @@ test('managed sign-in loads the account once and never asks for Phantom',async({
  await page.route('**/plot-test-harness?*',route=>route.fulfill({contentType:'text/html',body:'<div id="root"></div><script type="module" src="/plot-test-harness.js"></script>'}));
  await page.route('**/api/plot/v1/**',async route=>{
   const path=new URL(route.request().url()).pathname;let body:unknown={};
+  // Only the first load counts here; without a stream the app would poll the feed again at once.
+  if(path.endsWith('/markets/stream')){await route.abort();return;}
   if(path.endsWith('/markets')){marketReads++;body={markets:[{id:'channel:round',broadcasterId:'channel',broadcasterLogin:'fixture',broadcasterName:'Fixture',predictionId:'round',marketIdentity:identity,title:'Public market loads',options:[{id:'yes',label:'Yes',optionIndex:0,stake:'0'},{id:'no',label:'No',optionIndex:1,stake:'0'}],twitchStatus:'open',chainStatus:'open',winnerId:null,treasuryBps:200,streamerBps:200,streamerFee:null,treasuryFee:null,closesAt:'2100-01-01T00:00:00Z',timeoutAt:'2100-01-02T00:00:00Z'}]};}
   if(path.endsWith('/packages'))body={packages:[]};
   if(path.endsWith('/account')){const lane=laneAccount(route.request().url(),wallet);if(!lane)accountReads++;body=lane??{wallet,balance:'1000',readStatus:'finalized',positions:[]};}

@@ -77,7 +77,7 @@ export async function createPlotRuntimeFromEnv(documents:Database,env:NodeJS.Pro
  try{
   const transport=await testRpcTransport({url:rpc,network,expectedLocalGenesis:localGenesis,payment,resolver});
   const queries=plotMarketQueries(documents.pool,documents.namespace);
-  const chain=new SolanaPlotAdapter(transport,{program,mint,paymentAuthority:payment.publicKey,resolver:resolver.publicKey,binding:queries.binding});
+  const chain=new SolanaPlotAdapter(transport,{program,mint,paymentAuthority:payment.publicKey,resolver:resolver.publicKey,binding:queries.binding,markets:queries.markets});
   const policy:SponsorPolicy={programId:program,maxFee:limit(env,'PLOT_SPONSOR_MAX_FEE'),maxRent:limit(env,'PLOT_SPONSOR_MAX_RENT'),maxPerUser:limit(env,'PLOT_SPONSOR_MAX_PER_USER'),maxGlobal:limit(env,'PLOT_SPONSOR_MAX_GLOBAL'),maxNewAccounts:count(env,'PLOT_SPONSOR_MAX_NEW_ACCOUNTS'),maxAccountsPerUser:count(env,'PLOT_SPONSOR_MAX_ACCOUNTS_PER_USER'),maxAccountsGlobal:count(env,'PLOT_SPONSOR_MAX_ACCOUNTS_GLOBAL'),maxRequestsPerHour:count(env,'PLOT_SPONSOR_MAX_REQUESTS_PER_HOUR'),discriminators:{place_prediction:discriminator('place_prediction'),claim:discriminator('claim')}};
   const baseSol=network==='devnet'?count(env,'PLOT_SOL_PRICE_600_LAMPORTS'):0;
   const solConfig=network==='devnet'?{recipient:required(env,'PLOT_SOL_RECIPIENT'),prices:{'600':baseSol,'400':count(env,'PLOT_SOL_PRICE_400_LAMPORTS'),...Object.fromEntries(Object.values(PLOT_PACKAGES).map(p=>[p.plot,Math.ceil(baseSol*Number(p.plot)/600)]))}}:undefined;

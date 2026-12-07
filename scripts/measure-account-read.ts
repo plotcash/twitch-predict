@@ -9,11 +9,10 @@ import {Keypair} from '@solana/web3.js';
 import {Accounts} from '../src/cloud/accounts.js';
 import {cloudApp} from '../src/cloud/app.js';
 import {Database} from '../src/cloud/database.js';
-import {twitchMarketHash,twitchOutcomeHash} from '../src/cloud/plot/identity.js';
-import {SolanaPlotAdapter} from '../src/cloud/plot/solana.js';
+import {twitchMarketHash} from '../src/cloud/plot/identity.js';
 import {fixtureProvider} from '../tests/fixtures/provider.js';
 import {withServer} from '../tests/fixtures/http.js';
-import {plotChain,seedPlotMarkets} from '../tests/fixtures/plot-chain.js';
+import {plotAdapter,plotChain,seedPlotMarkets} from '../tests/fixtures/plot-chain.js';
 
 export type MeasureOptions={markets:number[];positions:number;rpcMs:number[];runs:number};
 const OTHER_POSITIONS=300,WARMUP=3;
@@ -48,9 +47,7 @@ async function measureOne(url:string,markets:number,positions:number,rpcMs:numbe
   }
   for(let i=0;i<OTHER_POSITIONS;i++){const row=rows[i%rows.length];chain.addPosition({...row,owner:Keypair.generate().publicKey,option:i%2,stake:10n});}
   chain.setBalance(viewer,1_000n);
-  // The binding of src/cloud/plot/runtime.ts today: one query per market.
-  const binding=async(broadcaster:string,prediction:string)=>{const {rows}=await db.pool.query('SELECT outcomes FROM plot_private.plot_twitch_markets WHERE namespace=$1 AND broadcaster=$2 AND prediction=$3',[db.namespace,broadcaster,prediction]);if(!rows.length)throw new Error('Unknown market');return {identity:twitchMarketHash(broadcaster,prediction),optionHashes:Object.fromEntries((rows[0].outcomes as string[]).map(id=>[id,twitchOutcomeHash(broadcaster,prediction,id)]))};};
-  const adapter=new SolanaPlotAdapter(chain.transport,{program:chain.program,mint:chain.mint,paymentAuthority:chain.payment,resolver:chain.resolver,binding});
+  const adapter=plotAdapter(db,chain);
   const provider=fixtureProvider({config:{id:'solana-devnet',network:'test',asset:{id:'plot',symbol:'PLOT',decimals:0},execution:'solana'},marketIdentity:twitchMarketHash,
    account:(wallet,only)=>adapter.account(wallet,only)});
   const {token}=await new Accounts(db).walletLogin(viewer.toBase58()),meter=sqlMeter(db);

@@ -6,6 +6,7 @@ import type {CreditReceipt,PlotChain} from './chain.js';
 import {twitchMarketHash,twitchOutcomeHash} from './identity.js';
 import type {ChainMarketState,ReconciledPlotMarketChain} from './twitch.js';
 import type {MarketReference,MarketView,MarketViewRead} from '../../markets/provider.js';
+import type {PlotAccount} from '../../plot/plot-account-client.js';
 
 export const TOKEN_2022=new PublicKey('TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb');
 const ASSOCIATED_TOKEN=new PublicKey('ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL');
@@ -52,10 +53,16 @@ function checkedAccount(account:AccountInfo<Buffer>|null,program:PublicKey,name:
 }
 export type MarketBinding={identity:string; optionHashes:Record<string,string>};
 class MarketNotInitializedError extends Error {}
+export type PlotPositionAccount={pubkey:PublicKey;account:AccountInfo<Buffer>};
 /** No network or key is selected here. The integrator supplies a verified RPC and authority-specific sender. */
-export interface PlotSolanaTransport { account(address:PublicKey):Promise<AccountInfo<Buffer>|null>; accounts?(addresses:PublicKey[]):Promise<(AccountInfo<Buffer>|null)[]>; send(instruction:TransactionInstruction,authority:'payment'|'resolver'):Promise<string>; landed?(signature:string):Promise<boolean>; sendMany?(instructions:TransactionInstruction[],authority:'payment'|'resolver'):Promise<string>; /** Unclaimed position accounts of a market. */unclaimed?(program:PublicKey,market:PublicKey):Promise<AccountInfo<Buffer>[]> }
+export interface PlotSolanaTransport { account(address:PublicKey):Promise<AccountInfo<Buffer>|null>; accounts?(addresses:PublicKey[]):Promise<(AccountInfo<Buffer>|null)[]>; send(instruction:TransactionInstruction,authority:'payment'|'resolver'):Promise<string>; landed?(signature:string):Promise<boolean>; sendMany?(instructions:TransactionInstruction[],authority:'payment'|'resolver'):Promise<string>; /** Unclaimed position accounts of a market. */unclaimed?(program:PublicKey,market:PublicKey):Promise<AccountInfo<Buffer>[]>;
+ /** Every Position of an owner. Claimed and lost positions are never closed, so they are listed too. */
+ positions?(program:PublicKey,owner:PublicKey):Promise<PlotPositionAccount[]> }
+/** Markets of this namespace and provider by on-chain identity (hex), in display order. */
+export type PlotMarketLookup=(identities:string[])=>Promise<{broadcaster:string;prediction:string;binding:MarketBinding}[]>;
+type ParsedMarket=ReturnType<SolanaPlotAdapter['parseMarket']>;
 export class SolanaPlotAdapter implements PlotChain,ReconciledPlotMarketChain {
- constructor(private transport:PlotSolanaTransport,private config:{program:PublicKey;mint:PublicKey;paymentAuthority:PublicKey;resolver:PublicKey;binding:(broadcaster:string,prediction:string)=>Promise<MarketBinding>}){}
+ constructor(private transport:PlotSolanaTransport,private config:{program:PublicKey;mint:PublicKey;paymentAuthority:PublicKey;resolver:PublicKey;binding:(broadcaster:string,prediction:string)=>Promise<MarketBinding>;markets?:PlotMarketLookup}){}
  private configVerifiedAt=0;
  /** Read-only views reuse a verified config for a minute; writes and payments always re-check it. */
  private async assertConfigForRead(){if(Date.now()-this.configVerifiedAt<60_000)return;await this.assertConfig();this.configVerifiedAt=Date.now();}
@@ -135,7 +142,7 @@ export class SolanaPlotAdapter implements PlotChain,ReconciledPlotMarketChain {
    try{return {status:'view',view:this.viewOf(this.parseMarket(binding,accounts[index]))};}catch{return {status:'invalid'};}
   });
  }
- private viewOf(m:ReturnType<SolanaPlotAdapter['parseMarket']>):MarketView{
+ private viewOf(m:ParsedMarket):MarketView{
   const phase=(['open','locked','resolved','canceled'] as const)[m.state],options:{id:string;optionIndex:number;stake:string}[]=[];
   for(let i=0;i<m.count;i++){
    const optionHash=m.data.subarray(105+i*32,137+i*32).toString('hex');
@@ -148,30 +155,73 @@ export class SolanaPlotAdapter implements PlotChain,ReconciledPlotMarketChain {
   if(treasuryBps+streamerBps>10000n)throw new Error('Invalid market fees');
   return {chainStatus:phase,options,treasuryBps:Number(treasuryBps),streamerBps:Number(streamerBps),streamerFee:phase==='resolved'?(gross*streamerBps/10000n).toString():phase==='canceled'?'0':null,treasuryFee:phase==='resolved'?(gross*treasuryBps/10000n).toString():phase==='canceled'?'0':null};
  }
- async account(wallet:string,markets:{broadcaster:string;prediction:string}[]){
+ /** The wallet's balance and positions. With `only`, exactly those markets; without it, the markets it holds a position in. */
+ async account(wallet:string,only?:MarketReference[]):Promise<PlotAccount>{
+  return only?this.listedAccount(wallet,only):this.discoveredAccount(wallet);
+ }
+ private async listedAccount(wallet:string,markets:MarketReference[]):Promise<PlotAccount>{
   // Read-only: a verified config is reused for a minute, and every account comes from one batched read.
   await this.assertConfigForRead();const owner=new PublicKey(wallet),addresses=plotAddresses(this.config.program);
   const bindings=await Promise.all(markets.map(async item=>{const binding=await this.config.binding(item.broadcaster,item.prediction);if(binding.identity!==twitchMarketHash(item.broadcaster,item.prediction))throw new Error('Market identity mapping mismatch');return binding;}));
   const marketAddresses=bindings.map(binding=>addresses.market(binding.identity));
   const [token,...rest]=await this.many([token2022Ata(owner,this.config.mint),...marketAddresses,...marketAddresses.map(address=>addresses.position(address,owner))]);
-  let balance='0';
-  if(token){if(!token.owner.equals(TOKEN_2022)||token.data.length<165||!token.data.subarray(0,32).equals(this.config.mint.toBuffer())||!token.data.subarray(32,64).equals(owner.toBuffer())||![1,2].includes(token.data[108]))throw new Error('Invalid PLOT token account');balance=token.data.readBigUInt64LE(64).toString();}
-  const positions:{marketId:string;optionId:string;optionIndex:number;sequence:string;stake:string;payout:string|null;claimed:boolean;chainStatus:ChainMarketState['phase']}[]=[];
+  const balance=this.balanceOf(token,owner),positions:PlotAccount['positions']=[];
   for(const [index,item] of markets.entries()){
-   let m:ReturnType<SolanaPlotAdapter['parseMarket']>;
+   let m:ParsedMarket;
    try{m=this.parseMarket(bindings[index],rest[index]);}catch(error){if(error instanceof MarketNotInitializedError)continue;throw error;}
-   const marketAddress=marketAddresses[index];
    const data=checkedAccount(rest[markets.length+index],this.config.program,'Position',92);if(!data)continue;
-   if(data[8]!==1||!data.subarray(9,41).equals(marketAddress.toBuffer())||!data.subarray(41,73).equals(owner.toBuffer())||data[73]>=m.count||![0,1].includes(data[90]))throw new Error('Invalid position');
-   const optionHash=m.data.subarray(105+data[73]*32,137+data[73]*32).toString('hex'),optionId=Object.entries(m.binding.optionHashes).find(([,value])=>value===optionHash)?.[0];
-   if(!optionId)throw new Error('Position option mapping missing');
-   const stake=data.readBigUInt64LE(74),phase=(['open','locked','resolved','canceled'] as const)[m.state],payout=this.payout(m,data)?.toString()??null;
-   positions.push({marketId:`${item.broadcaster}:${item.prediction}`,optionId,optionIndex:data[73],sequence:data.readBigUInt64LE(82).toString(),stake:stake.toString(),payout,claimed:data[90]===1,chainStatus:phase});
+   positions.push(this.positionOf(item,m,marketAddresses[index],owner,data));
   }
-  return {wallet:owner.toBase58(),balance,positions,readStatus:'finalized' as const};
+  return {wallet:owner.toBase58(),balance,positions,readStatus:'finalized'};
+ }
+ /** Finds the owner's positions on chain (claimed and lost ones stay open), then reads only their markets. Never falls back to the history. */
+ private async discoveredAccount(wallet:string):Promise<PlotAccount>{
+  await this.assertConfigForRead();
+  const {positions:list}=this.transport,lookup=this.config.markets;
+  if(!list||!lookup)throw new Error('Account discovery unavailable');
+  const owner=new PublicKey(wallet),addresses=plotAddresses(this.config.program),ata=token2022Ata(owner,this.config.mint);
+  // Each position must be the owner's own PDA for its market: a node answering foreign accounts fails the read.
+  const found=new Map<string,{market:PublicKey;data:Buffer}>();
+  for(const {pubkey,account} of await list(this.config.program,owner)){
+   const data=checkedAccount(account,this.config.program,'Position',92);
+   if(!data||data[8]!==1||!data.subarray(41,73).equals(owner.toBuffer()))throw new Error('Invalid position');
+   const market=new PublicKey(data.subarray(9,41));
+   if(!addresses.position(market,owner).equals(pubkey))throw new Error('Invalid position');
+   if(!found.has(market.toBase58()))found.set(market.toBase58(),{market,data});
+  }
+  const held=[...found.values()];
+  if(!held.length){const [token]=await this.many([ata]);return {wallet:owner.toBase58(),balance:this.balanceOf(token,owner),positions:[],readStatus:'finalized'};}
+  const [token,...infos]=await this.many([ata,...held.map(item=>item.market)]);
+  const balance=this.balanceOf(token,owner),byIdentity=new Map<string,{index:number}>();
+  for(const [index,info] of infos.entries()){
+   const data=checkedAccount(info,this.config.program,'Market',449);if(!data)continue;
+   byIdentity.set(data.subarray(41,73).toString('hex'),{index});
+  }
+  const rows=byIdentity.size?await lookup([...byIdentity.keys()]):[],positions:PlotAccount['positions']=[];
+  for(const row of rows){
+   const item=byIdentity.get(row.binding.identity);
+   if(row.binding.identity!==twitchMarketHash(row.broadcaster,row.prediction)||!item||!addresses.market(row.binding.identity).equals(held[item.index].market))throw new Error('Market identity mapping mismatch');
+   let m:ParsedMarket;
+   try{m=this.parseMarket(row.binding,infos[item.index]);}catch(error){if(error instanceof MarketNotInitializedError)continue;throw error;}
+   positions.push(this.positionOf(row,m,held[item.index].market,owner,held[item.index].data));
+  }
+  return {wallet:owner.toBase58(),balance,positions,readStatus:'finalized'};
+ }
+ private balanceOf(token:AccountInfo<Buffer>|null,owner:PublicKey){
+  if(!token)return '0';
+  if(!token.owner.equals(TOKEN_2022)||token.data.length<165||!token.data.subarray(0,32).equals(this.config.mint.toBuffer())||!token.data.subarray(32,64).equals(owner.toBuffer())||![1,2].includes(token.data[108]))throw new Error('Invalid PLOT token account');
+  return token.data.readBigUInt64LE(64).toString();
+ }
+ /** One position as the app shows it: the same checks and money formula for a listed or a discovered market. */
+ private positionOf(item:MarketReference,m:ParsedMarket,market:PublicKey,owner:PublicKey,data:Buffer):PlotAccount['positions'][number]{
+  if(data[8]!==1||!data.subarray(9,41).equals(market.toBuffer())||!data.subarray(41,73).equals(owner.toBuffer())||data[73]>=m.count||![0,1].includes(data[90]))throw new Error('Invalid position');
+  const optionHash=m.data.subarray(105+data[73]*32,137+data[73]*32).toString('hex'),optionId=Object.entries(m.binding.optionHashes).find(([,value])=>value===optionHash)?.[0];
+  if(!optionId)throw new Error('Position option mapping missing');
+  const stake=data.readBigUInt64LE(74),phase=(['open','locked','resolved','canceled'] as const)[m.state],payout=this.payout(m,data)?.toString()??null;
+  return {marketId:`${item.broadcaster}:${item.prediction}`,optionId,optionIndex:data[73],sequence:data.readBigUInt64LE(82).toString(),stake:stake.toString(),payout,claimed:data[90]===1,chainStatus:phase};
  }
  /** A finished market's payout for one position: the refund if it was canceled, its share if it won, or zero. */
- private payout(m:ReturnType<SolanaPlotAdapter['parseMarket']>,position:Buffer):bigint|null{
+ private payout(m:ParsedMarket,position:Buffer):bigint|null{
   const stake=position.readBigUInt64LE(74);
   if(m.state===3)return stake;
   if(m.state!==2)return null;
@@ -185,7 +235,7 @@ export class SolanaPlotAdapter implements PlotChain,ReconciledPlotMarketChain {
   */
  async payOut(broadcaster:string,prediction:string,options:{single:boolean;canRun:()=>Promise<boolean>}):Promise<number>{
   const {unclaimed,sendMany}=this.transport;if(!unclaimed||!sendMany)throw new Error('Payout transport required');
-  let m:ReturnType<SolanaPlotAdapter['parseMarket']>;
+  let m:ParsedMarket;
   // A market that never reached the chain has no positions.
   try{m=await this.market(broadcaster,prediction);}catch(error){if(error instanceof MarketNotInitializedError)return 0;throw error;}
   if(m.state!==2&&m.state!==3)throw new Error('Market not finished');
@@ -235,6 +285,8 @@ export function finalizedRpcTransport(connection:Connection,send:PlotSolanaTrans
   accounts:async addresses=>{const out:(AccountInfo<Buffer>|null)[]=[];for(let i=0;i<addresses.length;i+=100)out.push(...await connection.getMultipleAccountsInfo(addresses.slice(i,i+100),'finalized'));return out;},
   send,
   // Anchor layout: discriminator at 0, market at 9, claimed at 90.
+  // Anchor layout: owner at 41. Claimed and lost positions stay open, so this lists every position of the owner.
+  positions:async(program,owner)=>(await connection.getProgramAccounts(program,{commitment:'finalized',filters:[{dataSize:92},{memcmp:{offset:0,bytes:bs58.encode(hash('account:Position'))}},{memcmp:{offset:41,bytes:owner.toBase58()}}]})).map(({pubkey,account})=>({pubkey,account})),
   unclaimed:async(program,market)=>(await connection.getProgramAccounts(program,{commitment:'finalized',filters:[{dataSize:92},{memcmp:{offset:0,bytes:bs58.encode(hash('account:Position'))}},{memcmp:{offset:9,bytes:market.toBase58()}},{memcmp:{offset:90,bytes:bs58.encode(Buffer.from([0]))}}]})).map(({account})=>account),
   // Landed means executed successfully; a missing or failed signature leaves the operation still to do.
   landed:async signature=>{const status=(await connection.getSignatureStatuses([signature],{searchTransactionHistory:true})).value[0];return !!status&&!status.err;},

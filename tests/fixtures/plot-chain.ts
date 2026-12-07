@@ -3,7 +3,8 @@ import {setTimeout as sleep} from 'node:timers/promises';
 import {Keypair,PublicKey,type AccountInfo} from '@solana/web3.js';
 import type {Database} from '../../src/cloud/database.js';
 import {twitchMarketHash,twitchOutcomeHash} from '../../src/cloud/plot/identity.js';
-import {plotAddresses,token2022Ata,TOKEN_2022,type PlotSolanaTransport} from '../../src/cloud/plot/solana.js';
+import {plotMarketQueries} from '../../src/cloud/plot/market-queries.js';
+import {SolanaPlotAdapter,plotAddresses,token2022Ata,TOKEN_2022,type PlotSolanaTransport} from '../../src/cloud/plot/solana.js';
 import type {MarketReference} from '../../src/markets/provider.js';
 
 export type PlotPhase='open'|'locked'|'resolved'|'canceled';
@@ -87,4 +88,10 @@ export async function seedPlotMarkets(db:Database,options:{count:number;phases?:
   [db.namespace,JSON.stringify(outcomes),close,new Date(close.getTime()+3_600_000),slice.map(r=>r.broadcaster),slice.map(r=>r.prediction),slice.map(r=>r.phase),slice.map((_,index)=>i+index)]);
  }
  return rows;
+}
+
+/** The PLOT adapter as the runtime builds it: bindings and markets from the database (plotMarketQueries), accounts from `chain`. */
+export function plotAdapter(db:Database,chain:PlotChain){
+ const queries=plotMarketQueries(db.pool,db.namespace);
+ return new SolanaPlotAdapter(chain.transport,{program:chain.program,mint:chain.mint,paymentAuthority:chain.payment,resolver:chain.resolver,binding:queries.binding,markets:queries.markets});
 }

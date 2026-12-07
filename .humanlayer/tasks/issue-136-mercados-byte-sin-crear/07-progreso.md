@@ -1,6 +1,4 @@
 # Progreso issue #136
-- Etapa 0: hecha.
-- Etapa 1 research: hecha.
-- Etapa 2 diseño: 03 escrito, sin preguntas abiertas.
-- Etapa 3 specs: 04, 05 y 06 escritos (CA-1..CA-13, T1..T8).
-- Próximo: implementación, empezando por T1 (test que falla, en un commit aparte).
+- Etapas 0-2 hechas (research, diseño, specs).
+- Etapa 3: T1 y T2 commiteadas (grupo A). Test 3 de never-created espera T3 (filtro feed).
+- Próximo: T3,T4,T5,T6 en paralelo; luego T7, review, tests, PR.

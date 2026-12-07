@@ -6,9 +6,10 @@ import {createServer} from 'node:http';
 import type {AddressInfo} from 'node:net';
 import {cloudApp} from '../src/cloud/app.js';
 import {twitchMarketHash} from '../src/cloud/plot/identity.js';
+import {reconcileTwitchMarkets} from '../src/cloud/plot/twitch.js';
 import {MarketProviders} from '../src/markets/registry.js';
 import {marketViewRefresher} from '../src/markets/views.js';
-import type {MarketView,MarketViewRead} from '../src/markets/provider.js';
+import {ProviderError,type MarketView,type MarketViewRead} from '../src/markets/provider.js';
 import {withDatabase,testDatabaseUrl} from './fixtures/database.js';
 import {fixtureProvider} from './fixtures/provider.js';
 
@@ -174,4 +175,66 @@ test('My bets shows the result of a market that is not in the feed, asking for i
   await page.getByRole('button',{name:'Active',exact:true}).click();
   await expect(page.getByText('Won the old round?')).toHaveCount(0);
  }
+});
+
+test('a market never created on its provider is not in the feed and the streamer console shows Not created',async({page})=>{
+ test.skip(!testDatabaseUrl,'Requires disposable PostgreSQL');
+ await mkdir(shots,{recursive:true});
+ const bundle=await build({entryPoints:['tests/fixtures/plot-manager-harness.tsx'],bundle:true,platform:'browser',format:'esm',write:false,alias:{crypto:'./src/ui/shims/node-crypto.ts'}});
+ await withDatabase(async(database)=>{
+  // Plain SQL: the lifecycle is not under test. Byte markets have no provider_market_id, as when their create never landed.
+  const seed=(prediction:string,providerId:string,closes:string,title:string)=>database.query(
+   `INSERT INTO plot_private.plot_twitch_markets(namespace,broadcaster,prediction,wallet,outcomes,closes_at,timeout_at,title,outcome_labels,provider_id,phase,created_at)
+    VALUES($1,'123',$2,'streamer-wallet','["yes","no"]'::jsonb,${closes},${closes}+interval '1 hour',$4,'{"yes":"Yes","no":"No"}'::jsonb,$3,'open',${closes}-interval '1 hour')`,[database.namespace,prediction,providerId,title]);
+  await seed('plot-live','solana-devnet',"now()+interval '1 hour'",'Live market');
+  await seed('plot-byte-expired','byte-usdc-devnet',"now()-interval '3 hours'",'Expired Byte market');
+  await seed('plot-byte-fresh','byte-usdc-devnet',"now()+interval '10 minutes'",'Fresh Byte market');
+  const view=(chainStatus:string):MarketView=>({chainStatus,options:[{id:'yes',optionIndex:0,stake:'60'},{id:'no',optionIndex:1,stake:'40'}],streamerBps:200,treasuryBps:200,streamerFee:null,treasuryFee:null});
+  const plot=fixtureProvider({config:plotConfig,marketIdentity:twitchMarketHash,marketViews:async refs=>refs.map(():MarketViewRead=>({status:'view',view:view('open')}))});
+  const byte=fixtureProvider({config:{id:'byte-usdc-devnet',network:'devnet',asset:{id:'usdc',symbol:'USDC',decimals:6},execution:'server'},marketViews:async refs=>refs.map(():MarketViewRead=>({status:'absent'}))});
+  const providers=new MarketProviders(plot,[byte]);
+  await marketViewRefresher(database,providers)();
+  // The reconciler cannot reach the Byte provider (unregistered in this process): the fresh market keeps failing, the expired one ends canceled.
+  await expect(reconcileTwitchMarkets(database.pool,database.namespace,()=>{throw new ProviderError('Market provider unavailable',503);})).rejects.toMatchObject({status:503});
+
+  const server=createServer();
+  await new Promise<void>(resolve=>server.listen(0,'127.0.0.1',resolve));
+  const base=`http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  server.on('request',cloudApp(database,{AUTH_ORIGIN:base,DATABASE_URL:testDatabaseUrl,PLOT_SERVE_WEB:'true',PLOT_WEB_ROOT:'dist/web',PLOT_E2E_LOCAL_ORIGIN:'true',PLOT_TEST_NETWORK:'localnet'},providers));
+  const errors:string[]=[];
+  page.on('pageerror',error=>errors.push(error.message));
+  type Item={predictionId:string;chainStatus:string|null;twitchStatus:string;venue:unknown};
+  const feed=async(path='')=>(await (await fetch(`${base}/api/plot/v1/markets${path}`)).json()).markets as Item[];
+  try{
+   // CA-1: the public feed lists only the market with a stored view.
+   expect((await feed()).map(item=>item.predictionId)).toEqual(['plot-live']);
+   // CA-3: the streamer scope shows the real status of the other two.
+   const own=await feed('?plotBroadcaster=123');
+   expect(own.map(item=>item.predictionId).sort()).toEqual(['plot-byte-expired','plot-byte-fresh','plot-live']);
+   expect(own.find(item=>item.predictionId==='plot-byte-expired')).toMatchObject({twitchStatus:'canceled',chainStatus:null,venue:null});
+   expect(own.find(item=>item.predictionId==='plot-byte-fresh')).toMatchObject({twitchStatus:'open',chainStatus:null,venue:null});
+
+   // CA-5: the console, with the real JSON of the streamer scope.
+   const json=await (await fetch(`${base}/api/plot/v1/markets?plotBroadcaster=123`)).text();
+   await page.route('**/manager-harness.js',route=>route.fulfill({contentType:'application/javascript',body:bundle.outputFiles[0].text}));
+   await page.route('**/manager-harness',route=>route.fulfill({contentType:'text/html',body:'<meta name="viewport" content="width=device-width"><link rel="stylesheet" href="/points-ui.css"><link rel="stylesheet" href="/mobile-app.css"><div id="root"></div><script type="module" src="/manager-harness.js"></script>'}));
+   await page.route(url=>url.pathname==='/api/plot/v1/markets'&&url.searchParams.get('plotBroadcaster')==='123',route=>route.fulfill({contentType:'application/json',body:json}));
+   for(const width of [360,320]){
+    await page.setViewportSize({width,height:740});
+    await page.goto(base+'/manager-harness');
+    const expired=page.getByRole('article',{name:'Expired Byte market: Not created'});
+    await expect(expired).toBeVisible();
+    await expect(expired).toContainText('Not created');
+    await expect(expired).toContainText('This market was not created.');
+    await expect(expired.getByRole('button')).toHaveCount(0);
+    await expect(page.getByRole('article',{name:/Fresh Byte market/})).toContainText('Creating');
+    expect(await noHorizontalScroll(page)).toBe(true);
+    const create=await page.getByRole('button',{name:'Create market',exact:true}).boundingBox();
+    expect(create!.height).toBeGreaterThanOrEqual(44);expect(create!.width).toBeGreaterThanOrEqual(44);
+    await expired.scrollIntoViewIfNeeded();
+    await expired.screenshot({path:`${shots}/never-created-${width}.png`,animations:'disabled'});
+   }
+   expect(errors).toEqual([]);
+  }finally{await new Promise(resolve=>server.close(resolve));}
+ });
 });

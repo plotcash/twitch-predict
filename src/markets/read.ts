@@ -3,11 +3,11 @@ import {publicMatch} from '../cloud/lol-resolution.js';
 import {twitchMarketHash} from '../cloud/plot/identity.js';
 import type {MarketProvider,MarketView} from './provider.js';
 import type {MarketProviders} from './registry.js';
-/** feed: every live market and the ones settled within 2 h. broadcaster: a channel's PLOT markets. ids: these markets, whatever their age. */
+/** feed: every live market with a stored view and the ones settled within 2 h. broadcaster: a channel's PLOT markets. ids: these markets, whatever their age. */
 export type MarketScope={kind:'feed'}|{kind:'broadcaster';id:string}|{kind:'ids';ids:{broadcaster:string;prediction:string}[]};
 /** One query: chain data comes from the view the market-view worker stored, never from the network. */
 export async function readMarkets(database:Database,providers:MarketProviders,scope:MarketScope={kind:'feed'}){
- const [filter,values]=scope.kind==='feed'?["AND (market.chain_settled_at IS NULL OR market.closes_at>now()-interval '2 hours')",[]]:
+ const [filter,values]=scope.kind==='feed'?["AND views.view IS NOT NULL AND (market.chain_settled_at IS NULL OR market.closes_at>now()-interval '2 hours')",[]]:
   scope.kind==='broadcaster'?["AND market.broadcaster=$2 AND market.prediction LIKE 'plot-%'",[scope.id]]:
   ['AND (market.broadcaster,market.prediction) IN (SELECT * FROM unnest($2::text[],$3::text[]))',[scope.ids.map(id=>id.broadcaster),scope.ids.map(id=>id.prediction)]];
  // The 100 kept put live markets first (a live market never drops out of the feed); the list keeps the usual order.

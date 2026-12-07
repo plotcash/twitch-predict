@@ -23,6 +23,8 @@ const time=(iso:string)=>new Date(iso).toLocaleTimeString([],{hour:'2-digit',min
 /** What the streamer sees for one market: the stage it is in, what happens next and, once settled, who won. */
 export function marketStage(m:Pick<Market,'twitchStatus'|'chainStatus'|'winnerId'|'closesAt'|'options'>){
  const winner=m.winnerId?m.options.find(o=>o.id===m.winnerId):undefined,winnerLabel=winner?.label??winner?.id??null;
+ // Without a provider link a market can only be created until it closes; after that (or once canceled) it never will be.
+ if(m.chainStatus===null&&(m.twitchStatus==='canceled'||Date.parse(m.closesAt)<=Date.now()))return {badge:'Not created',note:'This market was not created.',pending:false};
  if(m.chainStatus===null)return {badge:'Creating',note:'Creating the market on Solana…',pending:true};
  if(m.chainStatus==='resolved')return {badge:'Resolved',note:winnerLabel?`Winner: ${winnerLabel}`:'Resolved',pending:false};
  if(m.chainStatus==='canceled')return {badge:'Canceled',note:'Canceled · every bet was refunded',pending:false};

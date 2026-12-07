@@ -1,6 +1,7 @@
 import {createHash} from 'node:crypto';
 import type {Pool,PoolClient} from 'pg';
 import type {TwitchGame} from '../../twitch-stream.js';
+import {ProviderError} from '../../markets/provider.js';
 
 export type TwitchEvent={id:string;broadcaster:string;prediction:string;kind:'lock'|'resolve'|'cancel';winner?:string;source:'eventsub'|'helix'|'streamer'};
 /** Implementations authenticate EventSub/OAuth or query Helix before returning events. */
@@ -52,7 +53,7 @@ export interface ReconciledPlotMarketChain extends PlotMarketChain { read(broadc
 // A send fetches its blockhash right before signing, and `sent_at` is stamped once the send call returns or fails, so
 // the blockhash is older than `sent_at`. A finalized blockhash is valid for well under this window after that.
 export const STALE_COMMAND_SECONDS=120;
-type MarketRow={provider_id:string;broadcaster_login?:string|null;broadcaster:string;prediction:string;outcomes:string[];wallet:string;phase:string;winner:string|null;closes_at:Date;timeout_at:Date};
+type MarketRow={provider_id:string;provider_market_id?:string|null;broadcaster_login?:string|null;broadcaster:string;prediction:string;outcomes:string[];wallet:string;phase:string;winner:string|null;closes_at:Date;timeout_at:Date};
 /** Told once per market, by the process that recorded the end of its chain life. Must not throw. */
 export type MarketSettled=(market:{broadcaster:string;prediction:string;broadcaster_login?:string|null},result:'resolved'|'canceled'|'never_created')=>void;
 type Command={signature:string|null;sent:string|null;age:number|null};
@@ -77,16 +78,23 @@ async function send(pool:Pool,namespace:string,m:MarketRow,operation:string,subm
  try{signature=await submit();}
  finally{await pool.query('UPDATE plot_private.plot_chain_commands SET signature=COALESCE($5,signature),sent_at=now() WHERE namespace=$1 AND broadcaster=$2 AND prediction=$3 AND operation=$4',[namespace,m.broadcaster,m.prediction,operation,signature??null]);}
 }
+/** A market that was never created is final this long after its close, so a create still finalizing is not cut short. */
+const NEVER_CREATED_GRACE_MS=60_000;
+/** The only write of a market's end of life, in one UPDATE. `onSettled` is told once, by the process that wrote it. */
+async function settleMarket(pool:Pool,namespace:string,m:MarketRow,result:Parameters<MarketSettled>[1],onSettled?:MarketSettled){
+ // A market never created has no chain life and nobody to pay: it ends canceled and paid in the same write. One already resolved or canceled keeps its phase.
+ const sql=result==='never_created'
+  ?"UPDATE plot_private.plot_twitch_markets SET chain_settled_at=now(),payouts_settled_at=now(),phase=CASE WHEN phase IN ('open','locked') THEN 'canceled' ELSE phase END WHERE namespace=$1 AND broadcaster=$2 AND prediction=$3 AND chain_settled_at IS NULL"
+  :'UPDATE plot_private.plot_twitch_markets SET chain_settled_at=now() WHERE namespace=$1 AND broadcaster=$2 AND prediction=$3 AND chain_settled_at IS NULL';
+ const {rowCount}=await pool.query(sql,[namespace,m.broadcaster,m.prediction]);
+ if(rowCount)onSettled?.(m,result);
+}
 /** Observes one market on-chain and submits at most its next operation. Shared by the API (right after a streamer acts) and the worker. */
 export async function reconcileTwitchMarket(pool:Pool,namespace:string,chain:ReconciledPlotMarketChain,m:MarketRow,now=Date.now(),onSettled?:MarketSettled):Promise<'settled'|'submitted'|'waiting'>{
- const settle=async(result:Parameters<MarketSettled>[1])=>{
-  const {rowCount}=await pool.query('UPDATE plot_private.plot_twitch_markets SET chain_settled_at=now() WHERE namespace=$1 AND broadcaster=$2 AND prediction=$3 AND chain_settled_at IS NULL',[namespace,m.broadcaster,m.prediction]);
-  if(rowCount)onSettled?.(m,result);
- };
  if(chain.exists&&chain.create&&!await chain.exists(m.broadcaster,m.prediction)){
   const close=Math.floor(new Date(m.closes_at).getTime()/1000),timeout=Math.floor(new Date(m.timeout_at).getTime()/1000);
   // Never created and already past its close (plus margin for a create still finalizing): nothing can happen to it any more.
-  if(now>=close*1000+60_000){await settle('never_created');return 'settled';}
+  if(now>=close*1000+NEVER_CREATED_GRACE_MS){await settleMarket(pool,namespace,m,'never_created',onSettled);return 'settled';}
   if(m.phase!=='open'||close<=Math.floor(now/1000)+15||timeout<=close)return 'waiting';
   if(!await claim(pool,namespace,chain,m,'create','create'))return 'waiting';
   await send(pool,namespace,m,'create',()=>chain.create!({broadcaster:m.broadcaster,prediction:m.prediction,outcomes:m.outcomes,close,timeout,wallet:m.wallet}));
@@ -97,7 +105,7 @@ export async function reconcileTwitchMarket(pool:Pool,namespace:string,chain:Rec
   // Keep the projection in step when the chain ended the market on its own (no bets, bets on one side only, timeout).
   if(state.phase==='canceled'&&(m.phase==='open'||m.phase==='locked'))await pool.query(`UPDATE plot_private.plot_twitch_markets SET phase='canceled',source='chain' WHERE namespace=$1 AND broadcaster=$2 AND prediction=$3 AND phase IN ('open','locked')`,[namespace,m.broadcaster,m.prediction]);
   // A settled market has no further chain operation, so the worker stops reading it. `payFinishedMarkets` takes it from here.
-  await settle(state.phase);
+  await settleMarket(pool,namespace,m,state.phase,onSettled);
   return 'settled';
  }
  let operation:'lock'|'cancel'|'resolve'|null=null,decision='';
@@ -129,8 +137,15 @@ export async function reconcileTwitchMarkets(pool:Pool,namespace:string,chain:Ma
  let failure:unknown;
  for(const m of rows){
   if(!await canRun())break;
+  let lifecycle:ReconciledPlotMarketChain;
+  try{lifecycle=lifecycleFor(chain,m);}
+  catch(error){
+   // A provider this process does not know can never create the market. Once past its close nothing can happen to it, so it ends here instead of waiting forever.
+   if(error instanceof ProviderError&&error.status===503&&!m.provider_market_id&&now>=new Date(m.closes_at).getTime()+NEVER_CREATED_GRACE_MS){await settleMarket(pool,namespace,m,'never_created',onSettled);continue;}
+   failure??=error;continue;
+  }
   // One market failing (RPC hiccup, ambiguous send) must not hold back the others; the first error still surfaces.
-  try{await reconcileTwitchMarket(pool,namespace,lifecycleFor(chain,m),m,now,onSettled);}catch(error){failure??=error;}
+  try{await reconcileTwitchMarket(pool,namespace,lifecycle,m,now,onSettled);}catch(error){failure??=error;}
  }
  if(failure)throw failure;
 }

@@ -1,0 +1,106 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import type {Database} from '../src/cloud/database.js';
+import {payFinishedMarkets,reconcileTwitchMarket,reconcileTwitchMarkets,type MarketSettled,type ReconciledPlotMarketChain} from '../src/cloud/plot/twitch.js';
+import {ProviderError,type MarketView} from '../src/markets/provider.js';
+import {readMarkets} from '../src/markets/read.js';
+import {MarketProviders} from '../src/markets/registry.js';
+import {fixtureProvider} from './fixtures/provider.js';
+import {sqlOptions,withDatabase} from './fixtures/database.js';
+
+const HOUR=3_600_000;
+type Seed={closesIn?:number;providerMarketId?:string|null;phase?:string;providerId?:string};
+/** A market row like the ones Byte leaves behind when its create never lands: no provider_market_id, no stored view. */
+const insert=(database:Database,prediction:string,o:Seed={})=>{
+  const closes=new Date(Date.now()+(o.closesIn??-3*HOUR));
+  return database.query(`INSERT INTO plot_private.plot_twitch_markets(namespace,broadcaster,prediction,wallet,outcomes,closes_at,timeout_at,provider_id,provider_market_id,phase,title,outcome_labels)
+    VALUES($1,'123',$2,'wallet','["o1","o2"]',$3,$4,$5,$6,$7,'Who wins?','{"o1":"Yes","o2":"No"}'::jsonb)`,
+  [database.namespace,prediction,closes,new Date(closes.getTime()+HOUR),o.providerId??'byte-usdc-devnet',o.providerMarketId??null,o.phase??'open']);
+};
+const row=async(database:Database,prediction:string)=>(await database.query('SELECT phase,chain_settled_at,payouts_settled_at,provider_market_id FROM plot_private.plot_twitch_markets WHERE namespace=$1 AND broadcaster=$2 AND prediction=$3',[database.namespace,'123',prediction])).rows[0];
+const view=(chainStatus:string):MarketView=>({chainStatus,options:['o1','o2'].map((id,optionIndex)=>({id,optionIndex,stake:'5'})),streamerBps:100,treasuryBps:200,streamerFee:null,treasuryFee:null});
+const unregistered=()=>{throw new ProviderError('Market provider unavailable',503);};
+const collect=()=>{const settled:string[]=[];return {settled,onSettled:((m,result)=>settled.push(`${m.prediction}:${result}`)) as MarketSettled};};
+/** A provider that never created the market: exists() is false, and nothing else may be asked of it. */
+const neverCreated=():ReconciledPlotMarketChain=>({
+  exists:async()=>false,create:async()=>{throw new Error('create must not be sent');},read:async()=>{throw new Error('read must not be asked');},
+  lock:async()=>{},resolve:async()=>{},cancel:async()=>{},
+});
+
+test('an unregistered provider without provider_market_id ends canceled past close+60 s',sqlOptions,()=>withDatabase(async database=>{
+  const {settled,onSettled}=collect();
+  await insert(database,'expired');
+  await insert(database,'within-margin',{closesIn:-30_000});
+  await insert(database,'linked',{providerMarketId:'pm_x'});
+  // The unregistered provider keeps failing for the other two: the cycle reports it, and still settles the expired one.
+  await assert.rejects(()=>reconcileTwitchMarkets(database.pool,database.namespace,unregistered,Date.now(),undefined,onSettled),{status:503});
+  const expired=await row(database,'expired');
+  assert.equal(expired.phase,'canceled');
+  assert.ok(expired.chain_settled_at&&expired.payouts_settled_at);
+  assert.deepEqual(settled,['expired:never_created']);
+  // Nothing else changes, and a second cycle does not tell it again.
+  for(const prediction of ['within-margin','linked']){
+    const unchanged=await row(database,prediction);
+    assert.equal(unchanged.phase,'open');
+    assert.equal(unchanged.chain_settled_at,null);
+  }
+  await assert.rejects(()=>reconcileTwitchMarkets(database.pool,database.namespace,unregistered,Date.now(),undefined,onSettled),{status:503});
+  assert.deepEqual(settled,['expired:never_created']);
+}));
+
+test('exists()=false past close+60 s ends canceled, settled and paid, once',sqlOptions,()=>withDatabase(async database=>{
+  const {settled,onSettled}=collect();
+  await insert(database,'expired');
+  await insert(database,'resolved-before',{phase:'resolved'});
+  const run=async(prediction:string)=>{
+    const {rows}=await database.query('SELECT * FROM plot_private.plot_twitch_markets WHERE namespace=$1 AND broadcaster=$2 AND prediction=$3',[database.namespace,'123',prediction]);
+    return reconcileTwitchMarket(database.pool,database.namespace,neverCreated(),rows[0] as Parameters<typeof reconcileTwitchMarket>[3],Date.now(),onSettled);
+  };
+  assert.equal(await run('expired'),'settled');
+  const expired=await row(database,'expired');
+  assert.equal(expired.phase,'canceled');
+  assert.ok(expired.chain_settled_at&&expired.payouts_settled_at);
+  // A market already resolved keeps its phase.
+  assert.equal(await run('resolved-before'),'settled');
+  const resolved=await row(database,'resolved-before');
+  assert.equal(resolved.phase,'resolved');
+  assert.ok(resolved.chain_settled_at&&resolved.payouts_settled_at);
+  assert.deepEqual(settled,['expired:never_created','resolved-before:never_created']);
+  // The same row again emits nothing.
+  await run('expired');
+  assert.deepEqual(settled,['expired:never_created','resolved-before:never_created']);
+  // Neither the reconciler nor the payout reads them any more.
+  let reads=0;
+  const counting=(): ReconciledPlotMarketChain=>({...neverCreated(),payOut:async()=>{reads++;throw new Error('payOut must not be called');}});
+  await payFinishedMarkets(database.pool,database.namespace,counting);
+  await reconcileTwitchMarkets(database.pool,database.namespace,()=>{reads++;return neverCreated();});
+  assert.equal(reads,0);
+}));
+
+test('the feed leaves out a market without a stored view',sqlOptions,()=>withDatabase(async database=>{
+  const providers=new MarketProviders(fixtureProvider({config:{id:'byte-usdc-devnet',network:'devnet',asset:{id:'usdc',symbol:'USDC',decimals:6},execution:'server'}}));
+  await insert(database,'plot-linked',{closesIn:10*60_000});
+  await database.query('INSERT INTO plot_private.plot_market_views(namespace,broadcaster,prediction,view,observed_at) VALUES($1,$2,$3,$4,now())',[database.namespace,'123','plot-linked',JSON.stringify(view('open'))]);
+  await insert(database,'plot-fresh',{closesIn:10*60_000});
+  await insert(database,'plot-expired');
+  // A real ambiguous create leaves provider_market_id empty and keeps the request id in the create command.
+  await insert(database,'plot-ambiguous',{closesIn:10*60_000});
+  await database.query(`INSERT INTO plot_private.plot_chain_commands(namespace,broadcaster,prediction,operation,decision,signature) VALUES($1,'123','plot-ambiguous','create','create','ambiguous:req_x')`,[database.namespace]);
+  const feed=await readMarkets(database,providers);
+  assert.deepEqual(feed.map(m=>m.predictionId),['plot-linked']);
+}));
+
+test('broadcaster and ids scopes show the real status',sqlOptions,()=>withDatabase(async database=>{
+  const providers=new MarketProviders(fixtureProvider({config:{id:'byte-usdc-devnet',network:'devnet',asset:{id:'usdc',symbol:'USDC',decimals:6},execution:'server'}}));
+  await insert(database,'plot-fresh',{closesIn:10*60_000});
+  await insert(database,'plot-expired');
+  const ids={kind:'ids' as const,ids:[{broadcaster:'123',prediction:'plot-fresh'},{broadcaster:'123',prediction:'plot-expired'}]};
+  const shape=(markets:Awaited<ReturnType<typeof readMarkets>>)=>Object.fromEntries(markets.map(m=>[m.predictionId,[m.twitchStatus,m.chainStatus,m.venue]]));
+  const before={'plot-fresh':['open',null,null],'plot-expired':['open',null,null]};
+  assert.deepEqual(shape(await readMarkets(database,providers,{kind:'broadcaster',id:'123'})),before);
+  assert.deepEqual(shape(await readMarkets(database,providers,ids)),before);
+  await assert.rejects(()=>reconcileTwitchMarkets(database.pool,database.namespace,unregistered),{status:503});
+  const after={'plot-fresh':['open',null,null],'plot-expired':['canceled',null,null]};
+  assert.deepEqual(shape(await readMarkets(database,providers,{kind:'broadcaster',id:'123'})),after);
+  assert.deepEqual(shape(await readMarkets(database,providers,ids)),after);
+}));

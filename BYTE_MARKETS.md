@@ -35,6 +35,11 @@ Habilitación, rollback y checklist de evidencia: [docs/deployment/byte-usdc.md]
 
 Ante un timeout, un 5xx o un corte de conexión, la creación se reenvía una vez, enseguida, con la misma `Idempotency-Key` y el mismo body: Byte devuelve el mercado si ya lo había creado. Si tampoco hay respuesta, no se reenvía más: queda marcado `ambiguous:…` y se alerta al operador. Si nadie lo resuelve, el mercado termina `never_created` cuando pasan 60 s de su cierre.
 
+Un mercado vencido sin crear (sin `pm_…`: pendiente, `ambiguous:`, `rejected:` o con creación fallida) termina `canceled` y liquidado a los 60 s de su cierre, aun si su provider no está registrado en el proceso; el feed público no lo lista y la consola del streamer lo muestra como `Not created`. `scripts/byte-ambiguous.ts` sirve solo antes de ese momento.
+
+- Cada create que falla sin ambigüedad escribe en stderr `{"event":"byte_create_failed","broadcaster","prediction","reason","status"}`, con `reason` en `rejected|invalid|window|config|unavailable` y `status` solo si hay código HTTP. Nunca lleva la key ni el texto de Byte.
+- `GET /api/health` suma `unlinkedMarkets`: mercados creados hace entre 5 min y 24 h sin datos del provider. Si es mayor que 0 y no baja, revisá esos logs y el lease de `twitch-worker`.
+
 El operador revisa los mercados del partner en Byte y resuelve con:
 
 ```sh

@@ -52,6 +52,8 @@ test('a USDC market recovers its checkout and a PLOT market still dispatches cla
     ($1,'123','old-market','streamer','["0","1"]',now()+interval '1 hour',now()+interval '2 hours',$2),
     ($1,'123','usdc-market','streamer','["0","1"]',now()+interval '1 hour',now()+interval '2 hours',$3)`,
   [db.namespace,plotId,byteId]);
+  // The feed lists only markets with a stored view.
+  await db.query(`INSERT INTO plot_private.plot_market_views(namespace,broadcaster,prediction,view) VALUES($1,'123','old-market','{}'::jsonb),($1,'123','usdc-market','{}'::jsonb)`,[db.namespace]);
   const app=cloudApp(db,{AUTH_ORIGIN:'https://plot.example',DATABASE_URL:'postgres://unused@localhost/test'},new MarketProviders(byte,[plot]));
   const server=app.listen(0,'127.0.0.1');
   await once(server,'listening');

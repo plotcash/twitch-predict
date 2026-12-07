@@ -1,101 +1,39 @@
-import {test,expect,chromium,type Browser,type BrowserContext,type Page,type Request} from '@playwright/test';
-import {execFileSync} from 'node:child_process';
-import {existsSync,readFileSync,rmSync} from 'node:fs';
-import {profileDir} from './profiles.js';
-import {BET_FAILURE,assertPlaced,betOutcome,crossmintFailure,stakeLabel} from './bet-step.js';
+import {test,expect,type Page} from '@playwright/test';
+import {stakeLabel} from './bet-step.js';
+import {providerSkip} from './markets.js';
+import {awaitBetPlaced,awaitBetsOpen,closeBrowsers,createMarket,openBrowsers,step,timeline,watchApp} from './session.js';
 
 // Full market lifecycle against a deployed Plot, with two real signed-in browsers:
 // the streamer creates and closes; the viewer bets through the Crossmint wallet and is paid by the worker.
 // With a single bettor only one side has bets, so the market must be canceled and refunded without fees.
-const base=(process.env.PLOT_LIVE_URL??'https://plot.cash').replace(/\/$/,'');
-const streamerCdp=process.env.PLOT_STREAMER_CDP,viewerCdp=process.env.PLOT_VIEWER_CDP;
 const runs=Math.max(1,Number(process.env.PLOT_LIVE_RUNS??1));
 // Each fee is 2% rounded down, so below 50 PLOT it would be 0 anyway and the refund would prove nothing.
 const amount=process.env.PLOT_LIVE_AMOUNT??'50';
 if(!/^\d+$/.test(amount)||Number(amount)<50)throw new Error('PLOT_LIVE_AMOUNT must be a whole number of at least 50');
 const windowSeconds=process.env.PLOT_LIVE_WINDOW??'120';
 
-
-// A new device makes Crossmint email a code first. The suite taps "Send code" itself; whoever reads
-// the email writes the code to PLOT_LIVE_OTP_FILE (never committed) or types it in the viewer window.
-const otpFile=process.env.PLOT_LIVE_OTP_FILE;
-async function answerCodePrompt(page:Page){
- for(const frame of page.frames()){
-  const send=frame.getByRole('button',{name:/^send code$/i});
-  if(await send.count()&&await send.first().isVisible()){await send.first().click();console.log('[live] tapped "Send code"');return 'sent';}
- }
- if(!otpFile||!existsSync(otpFile))return 'waiting';
- const code=readFileSync(otpFile,'utf8').trim();if(!/^\d{4,8}$/.test(code))return 'waiting';
- for(const frame of page.frames()){
-  const field=frame.locator('input[autocomplete="one-time-code"], input[inputmode="numeric"], input[type="tel"]').first();
-  if(await field.count()&&await field.isVisible()){await field.click();await page.keyboard.type(code,{delay:80});rmSync(otpFile);console.log('[live] entered the emailed code');return 'entered';}
- }
- return 'waiting';
-}
-
-const opened:{browser?:Browser,context?:BrowserContext}[]=[];
-let streamer:Page,viewer:Page;
+let streamer:Page,viewer:Page,streamerApp:ReturnType<typeof watchApp>;
 // One connection for every run: each new CDP connection needs another approval, and a failed run would restart the worker.
 test.describe.configure({mode:'serial'});
 
-async function plotPage(role:'streamer'|'viewer',cdp:string|undefined){
- let context:BrowserContext;
- // Chrome and Dia ask to approve each debugging connection; bring the app forward so the prompt is visible.
- const app=process.env[role==='streamer'?'PLOT_STREAMER_APP':'PLOT_VIEWER_APP'];
- if(cdp&&app&&process.platform==='darwin')execFileSync('osascript',['-e',`tell application "${app.replace(/"/g,'')}" to activate`]);
- if(cdp){const browser=await chromium.connectOverCDP(cdp,{timeout:5*60_000});opened.push({browser});context=browser.contexts()[0];if(!context)throw new Error(`${role}: the browser has no open window`);}
- else{context=await chromium.launchPersistentContext(profileDir(role),{headless:process.env.PLOT_LIVE_HEADED!=='1',viewport:{width:390,height:844}});opened.push({context});}
- const page=await context.newPage();
- await page.setViewportSize({width:390,height:844});
- await page.goto(`${base}/app`);
- return page;
-}
-
-function timeline(page:Page){
- const rows:string[]=[];const started=Date.now(),marks:Record<string,number>={};
- const track=async(r:Request)=>{
-  const url=r.url();if(!/\/api\/plot\/|crossmint/.test(url)||r.method()==='OPTIONS'||r.method()==='GET'&&!/managed-intents/.test(url))return;
-  const res=await r.response().catch(()=>null);const t=r.timing();
-  rows.push(`${String(Date.now()-started).padStart(6)}ms  ${r.method()} ${res?.status()??'—'} ${Math.round(t.responseEnd)}ms  ${url.replace(base,'').split('?')[0]}`);
-  const failed=res?await crossmintFailure(url,res.status(),()=>res.text()):null;if(failed)rows.push(`        ${failed}`);
-  // First time each stage completes, measured from the click on the option.
-  const stage=/\/approvals$/.test(url)?'signed':/\/managed-intents\/[^/]+\/submit$/.test(url)?'submitted':/\/managed-intents$/.test(url)?'prepared':null;
-  if(stage&&!(stage in marks))marks[stage]=Date.now()-started;
- };
- page.on('requestfinished',track);page.on('requestfailed',track);
- return {rows,marks,started,stop:()=>{page.off('requestfinished',track);page.off('requestfailed',track);}};
-}
-
-async function step<T>(name:string,fn:()=>Promise<T>):Promise<T>{
- const t0=Date.now();const value=await test.step(name,fn);
- test.info().annotations.push({type:'timing',description:`${name}: ${Date.now()-t0} ms`});
- return value;
-}
-
 test.beforeAll(async()=>{
- streamer=await plotPage('streamer',streamerCdp);viewer=await plotPage('viewer',viewerCdp);
- await expect(streamer.getByRole('region',{name:'Streamer console'}),'the streamer browser must be signed in as a streamer').toBeVisible({timeout:60_000});
+ ({streamer,viewer}=await openBrowsers());
+ streamerApp=watchApp(streamer);
 });
 
-test.afterAll(async()=>{
- await streamer?.close().catch(()=>{});await viewer?.close().catch(()=>{});
- // For CDP this only disconnects: the user's own browsers stay open.
- for(const {browser,context} of opened)await (browser??context)?.close().catch(()=>{});
-});
+test.afterAll(closeBrowsers);
 
 for(let run=1;run<=runs;run++)test(`market lifecycle #${run}: create, bet ${amount} PLOT, close, void, refund`,async()=>{
  const title=`Live e2e ${new Date().toISOString().slice(0,19)} #${run}`;
  const panel=streamer.getByRole('region',{name:'Streamer console'});
  const managed=panel.locator('.phone-manager-chain-market',{hasText:title});
 
- await step('streamer creates the market',async()=>{
-  if(await panel.getByRole('button',{name:'Create market'}).isVisible())await panel.getByRole('button',{name:'Create market'}).click();
-  await streamer.getByLabel('Question').fill(title);
-  await streamer.getByLabel('Option 1').fill('Sí');await streamer.getByLabel('Option 2').fill('No');
-  await streamer.getByLabel('Betting window (seconds)').fill(windowSeconds);
-  await streamer.locator('#plot-market-composer').getByRole('button',{name:'Create market'}).click();
-  await expect(managed.locator('.phone-status')).toHaveText('Bets open',{timeout:90_000});
+ // A market from another provider is skipped before waiting for `Bets open`, which an unlinked Byte market never shows.
+ const market=await step('streamer creates the market',async()=>{
+  const created=await createMarket(streamer,streamerApp,{title,window:windowSeconds});
+  return providerSkip(created,'solana-devnet')?created:awaitBetsOpen(streamer,streamerApp,title);
  });
+ const skip=providerSkip(market,'solana-devnet');test.skip(skip!==null,skip??'');
 
  const card=viewer.locator('.phone-market',{hasText:title});
  await step('viewer sees the market open',async()=>{
@@ -109,20 +47,7 @@ for(let run=1;run<=runs;run++)test(`market lifecycle #${run}: create, bet ${amou
    await viewer.getByLabel('PLOT to bet').fill(amount);
    await expect(viewer.locator('.phone-bet-estimate')).toContainText(`If nobody bets against you${amount} PLOT back`);
    await viewer.getByRole('button',{name:/Confirm bet/}).click();
-   const failure=viewer.locator(BET_FAILURE),label=stakeLabel(amount);
-   const placed=card.getByRole('button',{name:/Sí/}).locator('.phone-outcome-stake',{hasText:label});
-   // On a new device Crossmint first asks for an emailed code: someone has to tap "Send code"
-   // and enter it in the viewer window, so the wait is longer and says so once.
-   let asked=false;
-   const deadline=Date.now()+300_000;let outcome=await betOutcome(failure,placed);
-   while(outcome==='waiting'&&Date.now()<deadline){
-    if(await viewer.getByText("Confirm it's you").count()){
-     if(!asked){asked=true;console.log(`[live] new device: Crossmint asks for an emailed code${otpFile?` (write it to ${otpFile})`:' (type it in the viewer window)'}`);test.info().annotations.push({type:'new-device',description:'Crossmint asked for an emailed code'});}
-     await answerCodePrompt(viewer);
-    }
-    await viewer.waitForTimeout(1000);outcome=await betOutcome(failure,placed);
-   }
-   assertPlaced(outcome,label,300);
+   await awaitBetPlaced(viewer,card,stakeLabel(amount));
    bet.marks.confirmed=Date.now()-bet.started;
   });
  }finally{bet.stop();

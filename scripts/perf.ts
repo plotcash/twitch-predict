@@ -46,7 +46,7 @@ export function formatTable(title:string,headers:string[],rows:string[][]):strin
 
 export type Profile='sin límite'|'4G lenta + CPU ×4';
 export const profiles:readonly Profile[]=['sin límite','4G lenta + CPU ×4'];
-export type PageMetrics={profile:Profile;ttfbMs?:number;fcpMs?:number;lcpMs?:number;cls?:number;requests:number;transferBytes:number}|{profile:Profile;error:string};
+export type PageMetrics={profile:Profile;ttfbMs?:number;fcpMs?:number;lcpMs?:number;firstApiMs?:number;cls?:number;requests:number;transferBytes:number}|{profile:Profile;error:string};
 export type ApiLatency={path:string;status:number;samples:number;p50Ms:number;p95Ms:number}|{path:string;error:string};
 export const apiPaths=['/live','/api/health','/api/plot/v1/markets','/api/plot/v1/config'] as const;
 export type PerfDeps={
@@ -60,8 +60,8 @@ const ms=(value:number|undefined)=>value===undefined?dash:String(Math.round(valu
 const kb=(bytes:number)=>(bytes/1024).toFixed(1);
 
 function pageRow(metrics:PageMetrics):string[]{
-  if('error' in metrics)return [`${metrics.profile} error: ${metrics.error}`,dash,dash,dash,dash,dash,dash];
-  return [metrics.profile,ms(metrics.ttfbMs),ms(metrics.fcpMs),ms(metrics.lcpMs),metrics.cls===undefined?dash:metrics.cls.toFixed(3),String(metrics.requests),kb(metrics.transferBytes)];
+  if('error' in metrics)return [`${metrics.profile} error: ${metrics.error}`,dash,dash,dash,dash,dash,dash,dash];
+  return [metrics.profile,ms(metrics.ttfbMs),ms(metrics.fcpMs),ms(metrics.lcpMs),ms(metrics.firstApiMs),metrics.cls===undefined?dash:metrics.cls.toFixed(3),String(metrics.requests),kb(metrics.transferBytes)];
 }
 
 function apiRow(latency:ApiLatency):string[]{
@@ -78,7 +78,7 @@ export async function main(argv=process.argv.slice(2),deps:PerfDeps=defaultDeps(
   for(const profile of profiles)pages.push(await deps.measurePage(url,profile));
   const apis:ApiLatency[]=[];
   for(const path of apiPaths)apis.push(await deps.measureApi(url.origin,path,samples));
-  deps.log(formatTable('Página',['perfil','TTFB (ms)','FCP (ms)','LCP (ms)','CLS','requests','transferido (KB)'],pages.map(pageRow)));
+  deps.log(formatTable('Página',['perfil','TTFB (ms)','FCP (ms)','LCP (ms)','1er /api (ms)','CLS','requests','transferido (KB)'],pages.map(pageRow)));
   deps.log('');
   deps.log(formatTable('API',['endpoint','status','muestras','p50 (ms)','p95 (ms)'],apis.map(apiRow)));
   return [...pages,...apis].some(row=>'error' in row)?1:0;
@@ -97,7 +97,8 @@ const observers=`(()=>{
 const readMetrics=`(()=>{
   const navigation=performance.getEntriesByType('navigation')[0];
   const fcp=performance.getEntriesByName('first-contentful-paint')[0];
-  return {ttfbMs:navigation?navigation.responseStart:undefined,fcpMs:fcp?fcp.startTime:undefined,lcpMs:window.__perf.lcp,cls:window.__perf.cls};
+  const api=performance.getEntriesByType('resource').filter(entry=>{try{const url=new URL(entry.name);return url.origin===location.origin&&url.pathname.startsWith('/api/');}catch{return false;}});
+  return {ttfbMs:navigation?navigation.responseStart:undefined,fcpMs:fcp?fcp.startTime:undefined,lcpMs:window.__perf.lcp,firstApiMs:api.length?Math.min(...api.map(entry=>entry.startTime)):undefined,cls:window.__perf.cls};
 })()`;
 
 const messageOf=(error:unknown):string=>{
@@ -128,7 +129,7 @@ async function measurePage(url:URL,profile:Profile):Promise<PageMetrics>{
     }
     await page.goto(url.href,{waitUntil:'networkidle',timeout:navigationTimeoutMs});
     await page.waitForTimeout(settleMs);
-    const metrics=await page.evaluate(readMetrics) as {ttfbMs?:number;fcpMs?:number;lcpMs?:number;cls?:number};
+    const metrics=await page.evaluate(readMetrics) as {ttfbMs?:number;fcpMs?:number;lcpMs?:number;firstApiMs?:number;cls?:number};
     const transferBytes=(await Promise.all(sizes)).reduce((sum,size)=>sum+size,0);
     return {profile,...metrics,requests,transferBytes};
   }catch(error){

@@ -1,6 +1,7 @@
 import {useEffect,useState} from 'react';
 import {providerConfig} from '../markets/client.js';
 import type {ProviderConfig} from '../markets/provider.js';
+import {startupFetch} from './lib/startup-prefetch.js';
 
 let request: Promise<ProviderConfig> | undefined;
 export function useMarketProvider(enabled = true) {
@@ -9,7 +10,7 @@ export function useMarketProvider(enabled = true) {
  useEffect(() => {
   if (!enabled) return;
   let active = true;
-  request ??= providerConfig(location.origin, fetch).catch(error => {request = undefined; throw error;});
+  request ??= providerConfig(location.origin, startupFetch).catch(error => {request = undefined; throw error;});
   void request.then(value => {if (active) setConfig(value);}, () => {if (active) setError(true);});
   return () => {active = false;};
  }, [enabled]);

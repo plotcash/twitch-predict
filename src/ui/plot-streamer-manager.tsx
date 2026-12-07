@@ -5,12 +5,19 @@ import {MarketHead} from './components/market-head.js';
 import {BusyNote,ErrorState,MarketSkeletons} from './components/list-state.js';
 import {PhoneGlass} from './components/phone-glass.js';
 import {Trophy,X} from 'lucide-react';
-import {formatAssetAmount,plotAsset} from '../markets/amount.js';
+import {formatPlot} from '../plot/ui-bridge.js';
 import type {Asset} from '../markets/provider.js';
+import {formatAssetAmount} from '../markets/amount.js';
 import {apiRequest as request} from './lib/session.js';
 import {poll} from './lib/poll.js';
 
-type Market={id:string;broadcasterId:string;predictionId:string;operatorManaged?:boolean;title:string|null;twitchStatus:string;chainStatus:string|null;winnerId:string|null;closesAt:string;streamerFee:string|null;/** Absent on PLOT markets. */asset?:Asset|null;options:{id:string;label:string|null;stake:string|null}[]};
+type Market={id:string;broadcasterId:string;predictionId:string;operatorManaged?:boolean;title:string|null;twitchStatus:string;chainStatus:string|null;winnerId:string|null;closesAt:string;streamerFee:string|null;options:{id:string;label:string|null;stake:string|null}[];asset?:Asset};
+/** Pool label of one option in the market's asset (Byte pools are USDC); PLOT, as before, when the market has no asset. */
+export function optionStakeLabel(stake:string|null,asset:Asset|undefined){
+ if(stake===null)return null;
+ if(!asset)return `${formatPlot(stake)} PLOT`;
+ return `${/^\d+$/.test(stake)?formatAssetAmount(stake,asset):stake} ${asset.symbol}`;
+}
 const time=(iso:string)=>new Date(iso).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'});
 
 /** What the streamer sees for one market: the stage it is in, what happens next and, once settled, who won. */
@@ -28,23 +35,22 @@ export function marketStage(m:Pick<Market,'twitchStatus'|'chainStatus'|'winnerId
 
 function ManagedMarket({market:m,channel,busy,winner,onWinner,onAction,readOnly}:{market:Market;channel:string;busy:boolean;readOnly:boolean;winner?:string;onWinner:(id:string)=>void;onAction:(kind:'lock'|'resolve'|'cancel')=>void}){
  const canManage=!readOnly&&!m.operatorManaged;
- const asset=m.asset??plotAsset,amount=(units:string)=>/^\d+$/.test(units)?`${formatAssetAmount(units,asset)} ${asset.symbol}`:`${units} ${asset.symbol}`;
  const stage=marketStage(m),open=canManage&&m.twitchStatus==='open'&&m.chainStatus==='open',choosing=canManage&&m.twitchStatus==='locked'&&m.chainStatus==='locked',settled=m.chainStatus==='resolved',title=m.title??'Market';
  return <PhoneGlass className="phone-market phone-manager-chain-market" data-stage={stage.badge}><article aria-label={`${title}: ${stage.badge}`}>
   <MarketHead channel={channel} status={stage.badge} avatar={false}/>
   <h2>{title}</h2>
   {stage.pending?<BusyNote className="phone-manager-stage">{stage.note}</BusyNote>:<p className="phone-manager-stage">{!canManage&&m.chainStatus==='locked'&&m.twitchStatus==='locked'?'Bets closed.':stage.note}</p>}
   <div className="phone-manager-chain-options" role={choosing?'radiogroup':'list'} aria-label={choosing?'Pick the winning result':settled?'Market result':'Market options'}>{m.options.map(o=>{
-   const label=o.label??o.id,stake=o.stake==null?null:amount(o.stake);
+   const label=o.label??o.id,stake=optionStakeLabel(o.stake??null,m.asset);
    if(choosing)return <label key={o.id} className="phone-manager-chain-option"><input type="radio" name={m.id} value={o.id} checked={winner===o.id} onChange={()=>onWinner(o.id)}/><span>{label}</span>{stake&&<small>{stake}</small>}</label>;
    const won=m.chainStatus!=='canceled'&&!!m.winnerId&&o.id===m.winnerId,lost=settled&&!!m.winnerId&&!won;
    const tag=won?(settled?'Winner':'Picked'):lost?'Lost':null;
    return <div key={o.id} role="listitem" className="phone-manager-chain-option phone-manager-result" data-result={won?'won':lost?'lost':undefined}>
     <span className="phone-manager-result-name">{won?<Trophy size={16} aria-hidden="true"/>:lost?<X size={16} aria-hidden="true"/>:null}{label}</span>
-    <small>{[tag,stake].filter(Boolean).join(' · ')}</small>
+    <small>{tag}{tag&&stake?' · ':''}{stake&&<span className="phone-manager-stake">{stake}</span>}</small>
    </div>;
   })}</div>
-  {canManage&&settled&&m.streamerFee&&<p className="phone-manager-fee">Your fee: {amount(m.streamerFee)}</p>}
+  {canManage&&settled&&m.streamerFee&&<p className="phone-manager-fee">Your fee: {optionStakeLabel(m.streamerFee,m.asset)}</p>}
   {(open||choosing)&&<div className="phone-manager-actions">
    {open&&<Button disabled={busy} onClick={()=>onAction('lock')}>Close bets</Button>}
    {choosing&&<><Button disabled={busy||winner===undefined} onClick={()=>onAction('resolve')}>Confirm winner</Button><Button disabled={busy} onClick={()=>onAction('cancel')}>Cancel and refund</Button></>}

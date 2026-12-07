@@ -1,7 +1,7 @@
-import {useMemo,type ReactNode} from 'react';
+import {useEffect,useMemo} from 'react';
 import {CrossmintAuthProvider,CrossmintEmbeddedCheckout,CrossmintProvider,CrossmintWalletProvider,SolanaWallet,useCrossmintAuth,useWallet} from '@crossmint/client-sdk-react-ui';
 import {crossmintWallet} from '../plot/crossmint-wallet.js';
-import {ManagedWalletContext,type ManagedWalletState} from './managed-wallet-context.js';
+import type {ManagedWalletState} from './managed-wallet-context.js';
 
 /**
  * Everything that touches the Crossmint SDK. It is loaded on demand (code-split) only when the
@@ -16,7 +16,8 @@ async function blockhash(){
   return body.blockhash;
 }
 
-function Bridge({children}:{children:ReactNode}){
+/** Publishes the SDK session upward; the host owns the state that consumers read. */
+function Bridge({clientApiKey,onState}:{clientApiKey:string;onState(state:ManagedWalletState):void}){
   const auth=useCrossmintAuth(),{wallet,status:walletStatus,error}=useWallet();
   const solana=useMemo(()=>{if(!wallet)return null;try{return SolanaWallet.from(wallet);}catch{return null;}},[wallet]);
   const client=useMemo(()=>solana?crossmintWallet({
@@ -30,16 +31,22 @@ function Bridge({children}:{children:ReactNode}){
     enabled:true,status,address:solana?.address,email:auth.user?.email,jwt:auth.jwt,client,
     error:walletStatus==='error'?(error?.message??'Could not load your wallet.'):undefined,
     login:()=>auth.login(),logout:()=>auth.logout(),
-    checkout:order=><CrossmintEmbeddedCheckout orderId={order.orderId} clientSecret={order.clientSecret} payment={{crypto:{enabled:false},fiat:{enabled:true,allowedMethods:{card:true,applePay:true,googlePay:true}}}}/>,
-  }),[status,solana,auth,client,walletStatus,error]);
-  return <ManagedWalletContext.Provider value={value}>{children}</ManagedWalletContext.Provider>;
+    // Rendered inside the app, outside this tree (the runtime is a sibling), so it brings its own provider.
+    checkout:order=><CrossmintProvider apiKey={clientApiKey}><CrossmintEmbeddedCheckout orderId={order.orderId} clientSecret={order.clientSecret} payment={{crypto:{enabled:false},fiat:{enabled:true,allowedMethods:{card:true,applePay:true,googlePay:true}}}}/></CrossmintProvider>,
+  }),[status,solana,auth,client,walletStatus,error,clientApiKey]);
+  useEffect(()=>onState(value),[value,onState]);
+  return null;
 }
 
-export default function CrossmintRuntime({clientApiKey,children}:{clientApiKey:string;children:ReactNode}){
+/** A module constant keeps the array identity stable across renders. */
+const loginMethods:('google'|'email')[]=['google','email'];
+
+/** A leaf next to the app, not a wrapper: mounting it late never remounts the app. */
+export default function CrossmintRuntime({clientApiKey,prefetchOAuthUrls,onState}:{clientApiKey:string;/** True only when a tap mounted it: restoring a session needs no OAuth URLs. */prefetchOAuthUrls:boolean;onState(state:ManagedWalletState):void}){
   return <CrossmintProvider apiKey={clientApiKey} consoleLogLevel="warn">
-    <CrossmintAuthProvider loginMethods={['google','email']} authModalTitle="Plot">
+    <CrossmintAuthProvider loginMethods={loginMethods} prefetchOAuthUrls={prefetchOAuthUrls} authModalTitle="Plot">
       <CrossmintWalletProvider createOnLogin={{chain:'solana',recoveryMethods:[{type:'email'}]}}>
-        <Bridge>{children}</Bridge>
+        <Bridge clientApiKey={clientApiKey} onState={onState}/>
       </CrossmintWalletProvider>
     </CrossmintAuthProvider>
   </CrossmintProvider>;

@@ -81,6 +81,8 @@ npx tsx scripts/byte-ambiguous.ts absent <broadcaster> <prediction>
 
 Cada opción de un mercado Byte puede tener un incentivo en USDC que informa Byte. Los usuarios aportan desde su wallet con una transferencia al escrow que el servidor verifica y registra en Byte; solo la opción respaldable que eligió el streamer al crear el mercado acepta aportes, y solo con `PLOT_BYTE_INCENTIVES=1`. Byte paga los bounties ganadores a la wallet del streamer (`incentiveWallet`, fija al crear el mercado) y solo los acepta si ya hay algo apostado a esa opción. Ver `docs/deployment/byte-usdc.md`.
 
+Byte solo acepta como `incentiveWallet` una dirección dentro de la curva y responde `400 invalid incentiveWallet` a una wallet de Crossmint (Swig), que está fuera de la curva. Para un streamer con wallet de Crossmint, Plot crea el mercado sin `incentiveWallet`: el mercado funciona, pero no toma bounties hasta que Byte acepte esas wallets.
+
 ## Verificación
 
 ```sh

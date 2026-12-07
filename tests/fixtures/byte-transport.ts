@@ -119,7 +119,8 @@ export function byteFixture(initial:Partial<ByteFixtureState>={}):{state:ByteFix
       if(typeof request.title!=='string'||request.currency!=='usdc'||!Array.isArray(options)||options.length!==2||!options.every(option=>typeof option==='string'&&option.length>0)
         ||typeof windowSecs!=='number'||!Number.isInteger(windowSecs)||windowSecs<60||windowSecs>604_800)return json({error:'invalid market'},400);
       const incentiveWallet=request.incentiveWallet;
-      if(incentiveWallet!==undefined&&(typeof incentiveWallet!=='string'||!/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(incentiveWallet)))return json({error:'invalid incentiveWallet'},400);
+      // Byte rejects an off-curve wallet (seen on devnet 2026-12-07 with a Crossmint streamer wallet).
+      if(incentiveWallet!==undefined&&(typeof incentiveWallet!=='string'||!/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(incentiveWallet)||!PublicKey.isOnCurve(new PublicKey(incentiveWallet).toBytes())))return json({error:'invalid incentiveWallet'},400);
       // Like Byte: the same key and body replay the market; the same key with another body is refused.
       const idempotencyKey=new Headers(init?.headers).get('idempotency-key')??undefined,requestBody=JSON.stringify(request);
       const existing=idempotencyKey?state.markets.find(m=>m.idempotencyKey===idempotencyKey):undefined;

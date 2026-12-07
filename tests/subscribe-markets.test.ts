@@ -6,15 +6,16 @@ import type {PlotReadMarket} from '../src/plot/plot-read-client.js';
 const market=(id:string,yes='60'):PlotReadMarket=>({id,broadcasterId:'chan',broadcasterLogin:'chan',broadcasterName:null,predictionId:id,marketIdentity:'5'.repeat(64),title:'Who wins?',gameId:null,gameName:null,options:[{id:'yes',label:'Yes',optionIndex:0,stake:yes},{id:'no',label:'No',optionIndex:1,stake:'40'}],twitchStatus:'open',chainStatus:'open',winnerId:null,treasuryBps:200,streamerBps:200,streamerFee:null,treasuryFee:null,closesAt:'2100-01-01T00:00:00Z',timeoutAt:'2100-01-02T00:00:00Z',match:null});
 
 /** A fake page, EventSource and feed: the test sends events and errors and counts what was opened and fetched. */
-function setup(t:TestContext,o:{hidden?:boolean}={}){
+function setup(t:TestContext,o:{hidden?:boolean;fetchMarkets?:()=>Promise<PlotReadMarket[]>}={}){
  const page=Object.assign(new EventTarget(),{hidden:!!o.hidden});
  (globalThis as {document?:unknown}).document=page;
  t.mock.timers.enable({apis:['setTimeout']});
  const sources:(EventSourceLike&{url:string;closed:boolean;emit(type:'markets'|'error',data?:string):void})[]=[];
- const seen:string[][]=[];let fetches=0;
+ const seen:string[][]=[];let fetches=0,errors=0;
  const stop=subscribeMarkets(markets=>seen.push(markets.map(m=>`${m.id}:${m.options[0].stake}`)),{
-  base:'https://plot.example',query:'?plotBroadcaster=1',
-  fetchMarkets:async()=>{fetches++;return [market('polled')];},
+  base:'https://plot.example',
+  fetchMarkets:async()=>{fetches++;return o.fetchMarkets?o.fetchMarkets():[market('polled')];},
+  onError:()=>{errors++;},
   eventSource:url=>{
    const listeners:Record<string,((event:MessageEvent)=>void)[]>={};
    const source={url,closed:false,readyState:0,
@@ -28,13 +29,13 @@ function setup(t:TestContext,o:{hidden?:boolean}={}){
  t.after(()=>{stop();delete (globalThis as {document?:unknown}).document;});
  const settle=async()=>{for(let i=0;i<5;i++)await Promise.resolve();};
  const show=(visible:boolean)=>{page.hidden=!visible;page.dispatchEvent(new Event('visibilitychange'));};
- return {sources,seen,fetches:()=>fetches,stop,settle,show,tick:(ms:number)=>t.mock.timers.tick(ms)};
+ return {sources,seen,fetches:()=>fetches,errors:()=>errors,stop,settle,show,tick:(ms:number)=>t.mock.timers.tick(ms)};
 }
 const body=(...markets:PlotReadMarket[])=>JSON.stringify({markets});
 
 test('a visible tab opens the stream and gets every valid event, ignoring invalid ones',async t=>{
  const s=setup(t);
- assert.equal(s.sources.length,1);assert.equal(s.sources[0].url,'https://plot.example/api/plot/v1/markets/stream?plotBroadcaster=1');
+ assert.equal(s.sources.length,1);assert.equal(s.sources[0].url,'https://plot.example/api/plot/v1/markets/stream');
  s.sources[0].emit('markets',body(market('a')));
  s.sources[0].emit('markets','not json');
  s.sources[0].emit('markets',JSON.stringify({markets:[{id:'broken'}]}));
@@ -131,4 +132,24 @@ test('a retried stream that sends an event takes over from the polling',async t=
  assert.deepEqual(s.seen.at(-1),['a:60']);
  s.tick(120_000);await s.settle();
  assert.equal(s.fetches(),4);assert.equal(s.sources.length,2);assert.equal(s.sources[1].closed,false);
+});
+
+test('a poll still in flight when the stream takes over neither reports its markets nor its error',async t=>{
+ const pending:{resolve(markets:PlotReadMarket[]):void;reject(error:Error):void}[]=[];
+ const s=setup(t,{fetchMarkets:()=>new Promise((resolve,reject)=>{pending.push({resolve,reject});})});
+ s.sources[0].readyState=2;s.sources[0].emit('error');await s.settle();
+ assert.equal(s.fetches(),1);
+ // The read hangs past the 30 s retry, and the retried stream sends fresher markets meanwhile.
+ s.tick(30_000);await s.settle();
+ assert.equal(s.sources.length,2);
+ s.sources[1].emit('markets',body(market('a','70')));
+ pending[0].resolve([market('a','60')]);await s.settle();
+ assert.deepEqual(s.seen,[['a:70']]);
+ // Same for a failed read: the stream is current, so there is nothing to report.
+ s.sources[1].readyState=2;s.sources[1].emit('error');await s.settle();
+ assert.equal(s.fetches(),2);
+ s.tick(30_000);await s.settle();
+ s.sources[2].emit('markets',body(market('a','80')));
+ pending[1].reject(new Error('offline'));await s.settle();
+ assert.deepEqual(s.seen,[['a:70'],['a:80']]);assert.equal(s.errors(),0);
 });

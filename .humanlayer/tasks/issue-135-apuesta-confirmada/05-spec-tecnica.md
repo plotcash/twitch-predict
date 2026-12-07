@@ -127,45 +127,54 @@ if(!tx){
 `src/cloud/market-stream.ts` (nuevo):
 
 ```ts
-export type MarketStreamClient = { write(chunk: string): void };
+/** `end` la cierra en el shutdown; `buffered` es lo que la respuesta todavía no mandó; `destroy` corta a un cliente que dejó de leer. */
+export type MarketStreamClient = { write(chunk: string): void; end?(): void; buffered?(): number; destroy?(): void };
 export type MarketStreamHub = {
-  /** null si se llegó al tope global; si no, la función que cierra la suscripción. */
+  /** null si se llegó al tope global o después de closeAll; si no, la función que cierra la suscripción (se puede llamar dos veces). */
   open(key: string, read: () => Promise<unknown[]>, client: MarketStreamClient): (() => void) | null;
   size(): number;
+  /** Shutdown: termina cada stream y para todos los timers, para que `server.close()` no los espere. */
+  closeAll(): void;
 };
 export const MAX_MARKET_STREAMS = 2000;
-export function marketStreamHub(o?: { tickMs?: number; heartbeatMs?: number; max?: number }): MarketStreamHub; // 1000, 25000, MAX_MARKET_STREAMS
+export const MAX_STREAM_BUFFERED = 1 << 20; // 1 MiB
+export function marketStreamHub(o?: { tickMs?: number; heartbeatMs?: number; max?: number; maxBuffered?: number }): MarketStreamHub; // 1000, 25000, MAX_MARKET_STREAMS, MAX_STREAM_BUFFERED
 ```
 
 Comportamiento:
 
-- Estado por `key`: `{clients: Set, last: string | null, timer, reading: boolean}`.
+- Estado por `key`: `{clients: Map<cliente, close>, waiting: Set, last: string | null, reading: boolean, read, timer}`.
 - `open`:
-  - Si `size() >= max`, devuelve `null`.
-  - Agrega el cliente. Si hay `last`, le escribe `event: markets\ndata: ${last}\n\n` en el acto; si no, dispara una lectura inmediata.
+  - Si ya corrió `closeAll` o `size() >= max`, devuelve `null`.
+  - Agrega el cliente. Nunca escribe en forma sincrónica: si hay `last`, se lo manda en un microtask (salvo que a ese cliente ya le haya llegado uno más nuevo); si no, dispara una lectura inmediata.
   - Arranca el tick de la clave si no estaba.
 - Tick cada `tickMs`, solo con clientes:
   - Si `reading`, saltea el tick.
-  - Si no, `read()` → `body = JSON.stringify({markets})`. Si `body !== last`, guarda `last` y escribe el evento a todos los clientes de la clave.
+  - Si no, `read()` → `body = JSON.stringify({markets})`. Si la clave sigue abierta y `body !== last`, guarda `last` y escribe el evento a todos los clientes de la clave.
   - Un error de `read()` no escribe nada y conserva `last`.
 - Heartbeat cada `heartbeatMs`: escribe `: ping\n\n` a todos los clientes. Un solo intervalo por hub, activo solo si `size() > 0`.
-- Cerrar la suscripción quita el cliente. Con 0 clientes en la clave, para su timer y borra su estado.
+- Cada escritura: si `write` tira, se ignora (el `close` de la respuesta quita al cliente). Si después quedan más de `maxBuffered` bytes sin mandar (`buffered()`), el cliente dejó de leer: se lo quita y se llama `destroy` (o `end`).
+- Cerrar la suscripción quita el cliente una sola vez. Con 0 clientes en la clave, para su timer y borra su estado.
+- `closeAll`: marca el hub cerrado, para el heartbeat y los ticks, vacía el estado y llama `end` en cada cliente. El navegador reconecta a otra instancia o cae al polling.
 - Todos los timers con `unref()`.
 
 `src/cloud/provider-router.ts` (junto a `router.get('/markets'…)`, `:43`):
 
 ```ts
-const hub=marketStreamHub();
+const streams=o.marketStreams??marketStreamHub(); // server.ts crea el hub y lo pasa, para cerrarlo en el SIGTERM
 router.get('/markets/stream',(req,res)=>{
   let key:string,scope:MarketScope;
-  try{[key,scope]=marketScope(req.query);}catch{res.status(400).json({error:'Markets unavailable'});return;}
-  const close=hub.open(key,()=>cachedMarkets(key,scope),{write:chunk=>{res.write(chunk);}});
+  try{[key,scope]=marketScope(req.query);if(scope.kind!=='feed')throw new Error('Only the feed streams');}catch{res.status(400).json({error:'Markets unavailable'});return;}
+  const close=streams.open(key,()=>cachedMarkets(key,scope),{write:chunk=>{res.write(chunk);},end:()=>{res.end();},buffered:()=>res.writableLength,destroy:()=>{res.destroy();}});
   if(!close){res.status(429).set('Retry-After','30').json({error:'Too many streams'});return;}
-  res.status(200).set({'Content-Type':'text/event-stream','Cache-Control':'no-store','X-Accel-Buffering':'no'});res.flushHeaders();
-  req.on('close',close);
+  res.status(200).set({'Content-Type':'text/event-stream','Cache-Control':'no-cache, no-transform','X-Accel-Buffering':'no'});
+  res.flushHeaders();
+  res.on('close',close); // la respuesta, no el request, se cierra cuando el cliente se va
 });
 ```
 
+- Solo el feed: cualquier otro scope (`plotBroadcaster`, `broadcaster`, …) responde 400. Cada scope distinto sería una lectura más por segundo en la base, y las apps filtran el feed ellas mismas.
+- `server.ts`: `process.on('SIGTERM',()=>{marketStreams.closeAll();server.close(…);})`.
 - Orden de la implementación: el hub no escribe nada antes del `flushHeaders`. El primer evento sale en el microtask siguiente o tras la lectura.
 - La lectura usa `cachedMarkets`, así que el hub escribe la misma caché de 1 s que `GET /markets`.
 - El cuerpo del evento es exactamente `{markets}`, la misma forma que `GET /markets`.
@@ -176,20 +185,22 @@ router.get('/markets/stream',(req,res)=>{
 export type EventSourceLike = { readyState: number; addEventListener(type: 'markets' | 'error', listener: (event: MessageEvent) => void): void; close(): void };
 export function subscribeMarkets(
   onMarkets: (markets: PlotReadMarket[]) => void,
-  o?: { base?: string; query?: string; fetchMarkets?: () => Promise<PlotReadMarket[]>; eventSource?: (url: string) => EventSourceLike; firstEventMs?: number },
+  o?: { base?: string; fetchMarkets?: () => Promise<PlotReadMarket[]>; eventSource?: (url: string) => EventSourceLike; firstEventMs?: number; onError?: () => void },
 ): () => void;
-// valores por defecto: base location.origin, query '', fetchMarkets new PlotHttpReadClient(base).markets(), eventSource url=>new EventSource(url), firstEventMs 5000
+// valores por defecto: base location.origin, fetchMarkets new PlotHttpReadClient(base).markets(), eventSource url=>new EventSource(url), firstEventMs 5000
 ```
 
-- **Pestaña visible:** abre `${base}/api/plot/v1/markets/stream${query}`.
-  - Evento `markets`: `parsePlotMarkets(JSON.parse(data).markets)` (o el parser equivalente de `plot-read-client.ts`) → `onMarkets`. Un evento inválido se ignora. Cada evento válido pone en 0 el contador de errores.
-- **Caída a polling (fallback):** se cierra el EventSource y corre `poll(async()=>onMarkets(await fetchMarkets()),()=>10000)` de `src/ui/lib/poll.ts`. Pasa cuando:
+- **Pestaña visible:** abre `${base}/api/plot/v1/markets/stream`, siempre el feed (el servidor rechaza otros scopes con 400).
+  - Evento `markets`: `parsePlotMarkets(JSON.parse(data))` → `onMarkets`. Un evento inválido se ignora. Cada evento válido pone en 0 el contador de errores, cancela la espera del primer evento y para el polling si estaba.
+- **Caída a polling (fallback):** se cierra el EventSource y, si no estaba ya, corre `poll(…,()=>10000)` de `src/ui/lib/poll.ts`, que llama `onMarkets(await fetchMarkets())` o, si falla la lectura, `onError`. Pasa cuando:
   - no llega un `markets` válido en `firstEventMs`;
-  - hay un `error` con `readyState === 2` (CLOSED: respuesta no-200 como el 429, o content-type distinto);
+  - hay un `error` con `readyState === 2` (CLOSED: respuesta no-200 como el 429 o el 400, o content-type distinto);
   - hay 3 `error` seguidos sin un evento válido en el medio.
-- **Pestaña oculta:** cierra el EventSource o para el polling, y limpia timers. Al volver a visible arranca de cero con el stream; si vuelve a fallar, cae otra vez al polling.
+- **Reintento del stream:** cada fallback programa otro intento del stream a los 30 s (el `Retry-After` del 429, que EventSource no expone). El polling sigue mientras tanto, sin lecturas extra; el primer evento válido del reintento para el polling, y un reintento fallido deja el polling como estaba y programa el siguiente.
+- **Poll vigente:** cada polling tiene un número; cerrar el polling (evento del stream, pestaña oculta, `stop()`) lo cambia. Un `fetchMarkets` que termina después no llama `onMarkets` ni `onError`, así no pisa con un dato viejo lo que trajo el stream.
+- **Pestaña oculta:** cierra el EventSource y el polling, y limpia timers (incluido el reintento). Al volver a visible arranca de cero con el stream; si vuelve a fallar, cae otra vez al polling.
 - `stop()` cierra todo y saca el listener de `visibilitychange`.
-- Nunca muestra errores: el que llama solo recibe mercados.
+- Nunca muestra errores del stream: el que llama solo recibe mercados, y `onError` solo se entera de un poll fallido.
 
 Uso:
 
@@ -238,9 +249,16 @@ export async function measureFinality(connection: FinalityConnection, program: P
 ```sql
 -- Blockhash of the verified transaction, so reconcile can tell when a confirmed one can no longer land (#135).
 -- Additive and nullable: the previous code neither reads nor writes it. Also applied to the sponsor database by initializeManagedIntents.
-ALTER TABLE plot_managed_intents ADD COLUMN IF NOT EXISTS recent_blockhash text;
+-- Only when missing: ADD COLUMN IF NOT EXISTS takes an AccessExclusiveLock even if the column exists, and every restart runs this.
+DO $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema=current_schema() AND table_name='plot_managed_intents' AND column_name='recent_blockhash') THEN
+    ALTER TABLE plot_managed_intents ADD COLUMN recent_blockhash text;
+  END IF;
+END $$;
 ```
 
+- Solo hace el `ALTER` si falta la columna: `ADD COLUMN IF NOT EXISTS` pide `AccessExclusiveLock` aunque la columna exista, y `initializeManagedIntents` corre en cada arranque de API y worker. Con el lock, un arranque esperaba a cualquier lectura de intents en curso y podía terminar en deadlock con una consulta que lee intents y después `plot_byte_incentives` (lockeada antes por `023`).
 - Se agrega a `initializeManagedIntents` (`managed-intents.ts:27`), después de `026`.
 - El runner de la base de la app (`src/cloud/database.ts:47`) la toma solo por el nombre.
 - Compatibilidad: con la columna presente, el código anterior sigue andando, porque su `INSERT` no la nombra y `SELECT *` solo trae una columna más. Un rollback del código no necesita deshacerla.

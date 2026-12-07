@@ -161,3 +161,14 @@ test('the blockhash migration is idempotent, nullable and keeps the previous ins
   assert.deepEqual(await h.stored(id),{status:'prepared',signature:null,recent_blockhash:null});
  }finally{await h.close();}
 });
+
+test('initializing again does not wait on a reader of the intents (no AccessExclusiveLock once 028 is applied)',options,async()=>{
+ const h=await harness();
+ const {rows:[{schema}]}=await h.pool.query<{schema:string}>('SELECT current_schema() AS schema');
+ // A restart of the API or the worker while a request is reading intents inside its transaction.
+ const reader=await h.pool.connect(),restart=new pg.Pool({connectionString:url,max:1,options:`-c search_path=${schema} -c lock_timeout=1000`});
+ try{
+  await reader.query('BEGIN');await reader.query('SELECT count(*) FROM plot_managed_intents');
+  await initializeManagedIntents(restart);
+ }finally{await reader.query('ROLLBACK');reader.release();await restart.end();await h.close();}
+});

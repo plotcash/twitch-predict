@@ -15,12 +15,17 @@ export type ByteLifecycleDeps={database:Database;partner:BytePartnerClient;
 export type ByteBinding={pm:string;market:ByteMarket;outcomes:string[]};
 
 const MIN_WINDOW_SECS=60,MAX_WINDOW_SECS=604_800;
-type Row={title:string|null;outcomes:string[];outcome_labels:Record<string,string>|null;provider_market_id:string|null};
+type Row={title:string|null;outcomes:string[];outcome_labels:Record<string,string>|null;provider_market_id:string|null;
+  wallet:string;operator_managed:boolean;backed_outcome:string|null};
 
-/** Byte's answer must be a USDC market with exactly the options sent, held by the Byte program with a USDC token account. */
-export async function assertUsdcMarket(connection:Pick<Connection,'getAccountInfo'>,m:ByteMarket,options:string[]):Promise<void>{
+/**
+ * Byte's answer must be a USDC market with exactly the options sent, held by the Byte program with a USDC token account.
+ * With `incentiveWallet`, Byte must pay bounties to that wallet.
+ */
+export async function assertUsdcMarket(connection:Pick<Connection,'getAccountInfo'>,m:ByteMarket,options:string[],incentiveWallet?:string):Promise<void>{
   const mismatch=(reason:string)=>new ByteError('mismatch',null,`The Byte market does not match: ${reason}.`);
   if(m.currency!=='usdc')throw mismatch('currency');
+  if(incentiveWallet!==undefined&&m.incentiveWallet!==incentiveWallet)throw mismatch('incentive wallet');
   if(m.options.length!==options.length||m.options.some((option,i)=>option!==options[i]))throw mismatch('options');
   if(m.pools.length!==2)throw mismatch('pools');
   let address:PublicKey,token:PublicKey;
@@ -31,6 +36,13 @@ export async function assertUsdcMarket(connection:Pick<Connection,'getAccountInf
   if(vault?.owner.toBase58()!==BYTE_TOKEN_PROGRAM)throw mismatch('token account');
 }
 
+/** Plot's phase for a Byte market. Plot stops taking bets at its close even though Byte's on-chain window stays open until closeMs. */
+export function bytePhase(market:ByteMarket,nowMs:number):'open'|'locked'|'resolved'|'canceled'{
+  if(market.status==='resolved')return 'resolved';
+  if(market.status==='invalid')return 'canceled';
+  return nowMs<market.closeMs?'open':'locked';
+}
+
 /**
  * Byte runs the market on its own program: Plot creates it, records the result and voids it. `plot_chain_commands.signature`
  * for `create` holds `pm_…` (linked), `ambiguous:<requestId>` (response lost) or `rejected:<pm_…>` (created but not matching).
@@ -38,7 +50,7 @@ export async function assertUsdcMarket(connection:Pick<Connection,'getAccountInf
 export function byteLifecycle(d:ByteLifecycleDeps):ReconciledPlotMarketChain&{binding(broadcaster:string,prediction:string):Promise<ByteBinding|null>}{
   const {database,partner}=d,now=d.now??Date.now;
   const row=async(broadcaster:string,prediction:string)=>(await database.query<Row>(
-    'SELECT title,outcomes,outcome_labels,provider_market_id FROM plot_private.plot_twitch_markets WHERE namespace=$1 AND broadcaster=$2 AND prediction=$3 AND provider_id=$4',
+    'SELECT title,outcomes,outcome_labels,provider_market_id,wallet,operator_managed,backed_outcome FROM plot_private.plot_twitch_markets WHERE namespace=$1 AND broadcaster=$2 AND prediction=$3 AND provider_id=$4',
     [database.namespace,broadcaster,prediction,BYTE_PROVIDER_ID])).rows[0];
   const linked=async(broadcaster:string,prediction:string)=>{
     const market=await row(broadcaster,prediction);
@@ -63,19 +75,25 @@ export function byteLifecycle(d:ByteLifecycleDeps):ReconciledPlotMarketChain&{bi
       const windowSecs=input.close-Math.floor(now()/1000);
       if(windowSecs<MIN_WINDOW_SECS||windowSecs>MAX_WINDOW_SECS)throw new ProviderError('Market window out of range for Byte',422);
       const requestId=createHash('sha256').update(JSON.stringify([database.namespace,broadcaster,prediction])).digest('hex').slice(0,32);
+      // Bounties go to the streamer's own wallet. An operator market has no streamer wallet (it holds Plot's), so it takes none.
+      const incentiveWallet=market.backed_outcome!==null&&!market.operator_managed?market.wallet:undefined;
+      const body={title:market.title,options,windowSecs,currency:'usdc' as const,...(incentiveWallet?{incentiveWallet}:{})};
       // A read without side effects: if the config does not match, fail before creating anything.
       await partner.config();
       let created:ByteMarket;
-      try{created=await partner.create({title:market.title,options,windowSecs,currency:'usdc'},{idempotencyKey:requestId});}
-      catch(error){
-        // Byte may have created it: never resend on its own; the operator resolves it.
+      try{
+        // Byte replays the same key and body, so a lost response is sent again once, right away, with the same body.
+        try{created=await partner.create(body,{idempotencyKey:requestId});}
+        catch(error){if(error instanceof ByteError&&error.kind==='ambiguous')created=await partner.create(body,{idempotencyKey:requestId});else throw error;}
+      }catch(error){
+        // Still unconfirmed: the reconciler never resends (the window, and so the body, changed); the operator resolves it.
         if(error instanceof ByteError&&error.kind==='ambiguous'){d.alert('create_ambiguous',who);return `ambiguous:${requestId}`;}
         throw error; // A rejection leaves the signature empty, so the reconciler retries after 120 s.
       }
       const rejected=()=>{d.alert('create_mismatch',{...who,detail:created.id});return `rejected:${created.id}`;};
       // Byte already created it: from here no error may leave the signature empty, or the reconciler would POST again.
       try{
-        await assertUsdcMarket(d.connection,created,options);
+        await assertUsdcMarket(d.connection,created,options,incentiveWallet);
         const {rowCount}=await database.query('UPDATE plot_private.plot_twitch_markets SET provider_market_id=$5 WHERE namespace=$1 AND broadcaster=$2 AND prediction=$3 AND provider_id=$4 AND provider_market_id IS NULL',
           [database.namespace,broadcaster,prediction,BYTE_PROVIDER_ID,created.id]);
         return rowCount?created.id:rejected();
@@ -91,11 +109,9 @@ export function byteLifecycle(d:ByteLifecycleDeps):ReconciledPlotMarketChain&{bi
     async read(broadcaster,prediction):Promise<ChainMarketState>{
       const bound=await binding(broadcaster,prediction);
       if(!bound)throw new ProviderError('Market not created',409);
-      const {market,outcomes}=bound,pool=market.total,sides=market.pools.filter(stake=>stake>0n).length;
-      if(market.status==='resolved')return {phase:'resolved',...(market.winner===null?{}:{winner:outcomes[market.winner]}),pool,sides};
-      if(market.status==='invalid')return {phase:'canceled',pool,sides};
-      // Plot stops taking bets at its close even though Byte's on-chain window stays open until closeMs.
-      return {phase:now()<market.closeMs?'open':'locked',pool,sides};
+      const {market,outcomes}=bound,pool=market.total,sides=market.pools.filter(stake=>stake>0n).length,phase=bytePhase(market,now());
+      if(phase==='resolved')return {phase,...(market.winner===null?{}:{winner:outcomes[market.winner]}),pool,sides};
+      return {phase,pool,sides};
     },
     async lock(){return undefined;},
     async resolve(broadcaster,prediction,winner){

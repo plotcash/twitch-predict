@@ -8,13 +8,15 @@ import {
 import {SWIG_PROGRAM} from '../../src/cloud/plot/swig-execution.js';
 
 export type FixtureMarket={id:string;title:string;options:string[];currency:string;status:'open'|'resolved'|'invalid';openMs:number;closeMs:number;
-  chain:{market:string;settled:boolean};pools:bigint[];total:bigint;bettors:number;winner:number|null;weightNow:bigint|null;invalidReason:string|null;idempotencyKey?:string;
+  chain:{market:string;settled:boolean};pools:bigint[];total:bigint;bettors:number;winner:number|null;weightNow:number|null;invalidReason:string|null;idempotencyKey?:string;
+  /** The create body Byte keeps for its idempotency key. */
+  requestBody?:string;incentiveWallet?:string|null;
   /** Sent as Byte does: base units per option. Anything else is sent as is, to test malformed totals. */
   incentiveTotals?:bigint[]|unknown;incentives?:unknown};
 /** Byte's `incentive-quote` in base units; `deadline` in ms. */
 export type FixtureQuote={open:boolean;min:bigint;room:bigint;max?:bigint|null;deadline:number;reason?:string};
 export type ByteFixtureState={markets:FixtureMarket[];balances:Record<string,bigint>;accounts:Map<string,{owner:string;data?:Buffer}>;
-  transactions:Map<string,VersionedTransactionResponse>;failNext?:{create?:'timeout'|500|409|'wrong-currency'|'wrong-owner';resolve?:409};
+  transactions:Map<string,VersionedTransactionResponse>;failNext?:{create?:'timeout'|'timeout-always'|500|'500-always'|409|'wrong-currency'|'wrong-owner'|'wrong-incentive-wallet';resolve?:409};
   config?:Partial<{programId:string;mint:string;tokenProgram:string;decimals:number;maxBet:number;maxPool:number}>;calls:string[];
   /** `sol.escrow` in /api/bets/open; null leaves it out. Default: Byte's escrow. */
   escrow?:string|null;
@@ -64,7 +66,7 @@ const encodeBet=(b:{market:string;bettor:string;option:number;amount:bigint;nonc
 const decodeBet=(data:Buffer)=>({market:new PublicKey(data.subarray(0,32)).toBase58(),bettor:new PublicKey(data.subarray(32,64)).toBase58(),option:data[64],amount:data.readBigUInt64LE(65),rentPayer:new PublicKey(data.subarray(81,113)).toBase58()});
 
 const marketJson=(m:FixtureMarket)=>({id:m.id,title:m.title,options:m.options,currency:m.currency,status:m.status,openMs:m.openMs,closeMs:m.closeMs,
-  chain:m.chain,pools:m.pools.map(Number),total:Number(m.total),bettors:m.bettors,winner:m.winner,weightNow:m.weightNow===null?null:Number(m.weightNow),invalidReason:m.invalidReason,
+  chain:m.chain,pools:m.pools.map(Number),total:Number(m.total),bettors:m.bettors,winner:m.winner,weightNow:m.weightNow,invalidReason:m.invalidReason,incentiveWallet:m.incentiveWallet??null,
   ...(m.incentiveTotals===undefined?{}:{incentiveTotals:Array.isArray(m.incentiveTotals)?m.incentiveTotals.map(v=>typeof v==='bigint'?Number(v):v):m.incentiveTotals}),
   ...(m.incentives===undefined?{}:{incentives:m.incentives})});
 
@@ -108,24 +110,33 @@ export function byteFixture(initial:Partial<ByteFixtureState>={}):{state:ByteFix
     if(new Headers(init?.headers).get('authorization')!==`Bearer ${KEY}`)return json({error:'needs a partner key'},401);
     if(url.pathname==='/api/partner/markets'&&method==='POST'){
       const failure=state.failNext?.create;
-      if(state.failNext)delete state.failNext.create;
-      if(failure===500)return json({error:'upstream failure'},500);
+      // An `-always` failure repeats until the test clears it.
+      if(state.failNext&&!String(failure).endsWith('-always'))delete state.failNext.create;
+      if(failure===500||failure==='500-always')return json({error:'upstream failure'},500);
       if(failure===409)return json({error:'conflict'},409);
       const request=await body();
       const options=request.options,windowSecs=request.windowSecs;
       if(typeof request.title!=='string'||request.currency!=='usdc'||!Array.isArray(options)||options.length!==2||!options.every(option=>typeof option==='string'&&option.length>0)
         ||typeof windowSecs!=='number'||!Number.isInteger(windowSecs)||windowSecs<60||windowSecs>604_800)return json({error:'invalid market'},400);
-      const idempotencyKey=new Headers(init?.headers).get('idempotency-key')??undefined;
+      const incentiveWallet=request.incentiveWallet;
+      if(incentiveWallet!==undefined&&(typeof incentiveWallet!=='string'||!/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(incentiveWallet)))return json({error:'invalid incentiveWallet'},400);
+      // Like Byte: the same key and body replay the market; the same key with another body is refused.
+      const idempotencyKey=new Headers(init?.headers).get('idempotency-key')??undefined,requestBody=JSON.stringify(request);
       const existing=idempotencyKey?state.markets.find(m=>m.idempotencyKey===idempotencyKey):undefined;
-      if(existing)return json({market:marketJson(existing)},201);
+      if(existing&&existing.requestBody!==requestBody)return json({error:'this Idempotency-Key was already used with a different request'},422);
+      if(existing){
+        if(failure==='timeout-always')throw timeout();
+        return json({market:marketJson(existing),replayed:true},200);
+      }
       const account=Keypair.generate().publicKey.toBase58(),openMs=Date.now();
       const market:FixtureMarket={id:`pm_${Keypair.generate().publicKey.toBase58().slice(0,16)}`,title:request.title,options:options as string[],
         currency:failure==='wrong-currency'?'sol':'usdc',status:'open',openMs,closeMs:openMs+windowSecs*1000,chain:{market:account,settled:false},
-        pools:[0n,0n],total:0n,bettors:0,winner:null,weightNow:null,invalidReason:null,idempotencyKey};
+        pools:[0n,0n],total:0n,bettors:0,winner:null,weightNow:0.986735,invalidReason:null,idempotencyKey,requestBody,
+        incentiveWallet:failure==='wrong-incentive-wallet'?Keypair.generate().publicKey.toBase58():typeof incentiveWallet==='string'?incentiveWallet:null};
       state.markets.push(market);
       state.accounts.set(account,{owner:failure==='wrong-owner'?SYSTEM:BYTE_PROGRAM});
       state.accounts.set(ata(account),{owner:BYTE_TOKEN_PROGRAM});tokenOwners.set(ata(account),account);
-      if(failure==='timeout')throw timeout(); // Byte created it; the response was lost.
+      if(failure==='timeout'||failure==='timeout-always')throw timeout(); // Byte created it; the response was lost.
       return json({market:marketJson(market)},201);
     }
     const action=/^\/api\/partner\/markets\/([^/]+)(?:\/(resolve|invalidate|incentives))?$/.exec(url.pathname);

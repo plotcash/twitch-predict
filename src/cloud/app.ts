@@ -25,9 +25,13 @@ import {createMarketInput,registerMarket} from './create-market.js';
 import type {LolCreationSources} from './lol-creation.js';
 import {lolOperatorRouter} from './lol-operator-router.js';
 import {Analytics,marketFact,reportMarketCreated} from './analytics.js';
+import {requestLimits,type RequestLimits} from './request-limits.js';
+import {cacheConfig} from './config-cache.js';
 import {anonymousIdSchema,parseIntentEvent,type FactEvents} from '../analytics/events.js';
-export function cloudApp(documents:Database,env:NodeJS.ProcessEnv=process.env,markets?:MarketProvider|MarketProviders,options:{lolSources?:LolCreationSources;stream?:Pick<TwitchStream,'game'>;analytics?:Analytics}={}){
+export function cloudApp(documents:Database,env:NodeJS.ProcessEnv=process.env,markets?:MarketProvider|MarketProviders,options:{lolSources?:LolCreationSources;stream?:Pick<TwitchStream,'game'>;analytics?:Analytics;requestLimits?:RequestLimits}={}){
  const analytics=options.analytics??new Analytics();
+ const limits=options.requestLimits??requestLimits();
+ const tooMany=(res:express.Response,retryAfter:number,error:string)=>{res.set('Retry-After',String(retryAfter)).status(429).json({error});};
  const providers=markets instanceof MarketProviders?markets:markets?new MarketProviders(markets):undefined;
  const plot=providers?.current;
  const walletProvider=providers?.plot??plot;
@@ -88,7 +92,7 @@ export function cloudApp(documents:Database,env:NodeJS.ProcessEnv=process.env,ma
   const native=req.path==='/waitlist'||req.is('application/x-www-form-urlencoded');
   const origin=activeOrigin();
   try{
-   if(!await documents.allowRequest('waitlist',120)){res.status(429).json({error:'Too many sign-ups. Try again in a minute.'});return;}
+   const decision=limits.take('waitlist');if(!decision.allowed){tooMany(res,decision.retryAfter,'Too many sign-ups. Try again in a minute.');return;}
    const joined=await waitlist.join(req.body?.email),visitor=anonymousIdSchema.safeParse(req.body?.anonymousId);
    if(joined)analytics.fact('waitlist_joined',{},{person:visitor.success?visitor.data:undefined});
    if(native){res.redirect(303,`${origin}/waitlist-success.html`);return;}
@@ -104,7 +108,7 @@ export function cloudApp(documents:Database,env:NodeJS.ProcessEnv=process.env,ma
   let input;
   try{input=parseIntentEvent(req.body);}catch{res.status(400).json({error:'Invalid event'});return;}
   if(analytics.enabled)try{
-   if(await documents.allowRequest('events',1200)){
+   if(limits.take('events').allowed){
     const token=bearer(req),account=token?await accounts.me(token).catch(()=>undefined):undefined;
     analytics.intent(input.event,input.properties,{anonymousId:input.anonymousId,account});
    }
@@ -114,11 +118,13 @@ export function cloudApp(documents:Database,env:NodeJS.ProcessEnv=process.env,ma
  app.get('/live',(_req,res)=>res.json({ok:true}));
  app.get('/api/health',route(async(_req,res)=>{const heartbeat=await documents.heartbeat(),{rows}=await documents.query("SELECT checked_at,source_error FROM plot_private.worker_status WHERE namespace=$1 AND worker='markets'",[documents.namespace]);res.json({ok:true,service:'plot-mobile',marketMode:'plot',network:'devnet',protocol:'PLOT',worker:heartbeat?.active?'active':'idle',sourceError:rows[0]?.source_error??null,sourceCheckedAt:rows[0]?.checked_at??null});}));
  const auth=new CloudAuth(accounts,documents,crossmintVerifier),twitch=new CloudTwitchAuth(accounts,documents,{clientId:env.TWITCH_CLIENT_ID??'',clientSecret:env.TWITCH_CLIENT_SECRET??'',origin:activeOrigin}),google=new CloudGoogleAuth(accounts,documents,{clientId:env.GOOGLE_CLIENT_ID??'',clientSecret:env.GOOGLE_CLIENT_SECRET,origin:activeOrigin});
- app.use(async(req,res,next)=>{
-  const limited=req.path.startsWith('/api/')||req.path.startsWith('/auth/');
-  const staticConfig=req.method==='GET'&&(req.path.endsWith('/config')||req.path==='/api/plot/v1/packages');
+ app.use((req,res,next)=>{
+  // Express routes ignore case, so the limit must too: /API/... would otherwise skip it.
+  const path=req.path.toLowerCase(),limited=path.startsWith('/api/')||path.startsWith('/auth/');
+  const staticConfig=req.method==='GET'&&(path.endsWith('/config')||path==='/api/plot/v1/packages');
   if(!limited||staticConfig){next();return;}
-  try{const name=req.path.startsWith('/api/auth/')||req.path.startsWith('/auth/')?'auth':'public';if(!await documents.allowRequest(name,name==='auth'?120:1200)){res.set('Retry-After','60').status(429).json({error:'Too many requests. Try again in a minute.'});return;}next();}catch{res.status(503).json({error:'Database unavailable'});}
+  const decision=limits.take(path.startsWith('/api/auth/')||path.startsWith('/auth/')?'auth':'public');
+  if(!decision.allowed){tooMany(res,decision.retryAfter,'Too many requests. Try again in a minute.');return;}next();
  });
  if(providers)app.use('/api/plot/v1',providerRouter(providers,documents,accounts));
  const context=(_res:express.Response)=>({points:accounts,auth,twitch,google});
@@ -129,20 +135,20 @@ export function cloudApp(documents:Database,env:NodeJS.ProcessEnv=process.env,ma
   return result;
  };
  const isTrustedOriginHeader=(req:express.Request)=>{const o=req.get('origin');return !!o&&allowedOrigins.has(o);};
- app.get('/api/auth/config',(_req,res)=>res.json({origin:activeOrigin()}));
+ app.get('/api/auth/config',(_req,res)=>{const body={origin:activeOrigin()};cacheConfig(res,'private').json(body);});
  app.post('/api/auth/challenge',route(async(req,res)=>{const i=z.object({address:z.string().min(32).max(44)}).parse(req.body);res.json(await context(res).auth.challenge(i.address,activeOrigin(),bearer(req)||undefined));}));
  app.post('/api/auth/verify',route(async(req,res)=>{const i=z.object({challengeId:z.string().regex(/^[a-f0-9]{64}$/),signature:z.string().max(128)}).parse(req.body);res.json(signedIn(await context(res).auth.authenticate(i.challengeId,i.signature,activeOrigin()),'phantom'));}));
  app.post('/api/auth/crossmint/session',route(async(req,res)=>{const i=z.object({jwt:z.string().min(20).max(8192)}).parse(req.body);res.json(signedIn(await context(res).auth.crossmintSession(i.jwt),'crossmint'));}));
  app.post('/api/onramp/orders',route(async(req,res)=>{if(!walletProvider)throw new Error('Provider unavailable');const input=z.object({package:z.string(),receiptEmail:z.string().max(254)}).parse(req.body),account=await accounts.me(bearer(req));if(!account.wallet)throw new Error('Wallet required');res.json(await walletProvider.onramp(account.wallet,input));}));
  app.get('/api/managed-wallet/usdc-balance',route(async(req,res)=>{const account=await accounts.me(bearer(req));if(!walletProvider||!account.wallet)throw new Error('Wallet required');res.json({units:await walletProvider.paymentBalance(account.wallet)});}));
  app.get('/api/managed-wallet/blockhash',route(async(_req,res)=>{if(!walletProvider)throw new Error('Provider unavailable');res.json(await walletProvider.blockhash());}));
- app.get('/api/managed-wallet/config',route((_req,res)=>{if(!walletProvider){res.status(503).json({error:'Provider unavailable'});return;}res.json(walletProvider.managedWalletConfig());}));
+ app.get('/api/managed-wallet/config',route((_req,res)=>{if(!walletProvider){res.status(503).json({error:'Provider unavailable'});return;}const body=walletProvider.managedWalletConfig();cacheConfig(res,'public').json(body);}));
  const cookieSecure=new URL(config.origin).protocol==='https:';
  const cookieName='twitch_link',cookieOptions={httpOnly:true,secure:cookieSecure,sameSite:'lax' as const,path:'/',maxAge:600000};
  const cookie=(req:express.Request)=>{const value=req.get('cookie')?.split(';').map(v=>v.trim()).find(v=>v.startsWith(cookieName+'='))?.slice(cookieName.length+1)??'';return /^[a-f0-9]{64}$/.test(value)?value:'';};
  const googleCookieName='google_link';
  const googleCookie=(req:express.Request)=>{const value=req.get('cookie')?.split(';').map(v=>v.trim()).find(v=>v.startsWith(googleCookieName+'='))?.slice(googleCookieName.length+1)??'';return /^[a-f0-9]{64}$/.test(value)?value:'';};
- app.get('/api/google/config',(_req,res)=>res.json({configured:context(res).google.configured}));
+ app.get('/api/google/config',(_req,res)=>{const body={configured:context(res).google.configured};cacheConfig(res,'public').json(body);});
  app.post('/api/google/start',route(async(req,res)=>{
   if(!isTrustedOriginHeader(req))throw new Error('Open the app to connect Google');
   const sessionToken=bearer(req)||undefined;
@@ -170,18 +176,18 @@ export function cloudApp(documents:Database,env:NodeJS.ProcessEnv=process.env,ma
    if(!/^[a-zA-Z0-9_]{2,40}$/.test(query)){res.status(400).json({error:'Enter at least two characters of the Twitch username.'});return;}
    try{res.json({channels:await channelSearch.search(query)});}catch{res.status(503).json({error:'We could not reach Twitch. Try again.'});}
   });
- app.get('/api/twitch/config',(_req,res)=>res.json({configured:context(res).twitch.configured,origin:activeOrigin(),deployment:'supabase-unified'}));
+ app.get('/api/twitch/config',(_req,res)=>{const body={configured:context(res).twitch.configured,origin:activeOrigin(),deployment:'supabase-unified'};cacheConfig(res,'private').json(body);});
  const botCookieName='twitch_bot';
  const botCookie=(req:express.Request)=>req.get('cookie')?.split(';').map(v=>v.trim()).find(v=>v.startsWith(botCookieName+'='))?.slice(botCookieName.length+1)??'';
  app.get('/api/twitch/bot/status',route(async(req,res)=>res.json(await bot.status(bearer(req)||undefined))));
  app.post('/api/twitch/bot/start',route(async(req,res)=>{
   if(!isTrustedOriginHeader(req))throw new Error('Open the app to add the bot');
-  if(!await documents.allowRequest('bot-auth',60)){res.status(429).json({error:'Too many pending connections'});return;}
+  const decision=limits.take('bot-auth');if(!decision.allowed){tooMany(res,decision.retryAfter,'Too many pending connections');return;}
   const result=await bot.start('channel',bearer(req));res.cookie(botCookieName,result.cookie,cookieOptions).json({url:result.url});
  }));
  app.post('/api/twitch/bot/account/start',route(async(req,res)=>{
   if(!isTrustedOriginHeader(req))throw new Error('Open the app to authorize plotfun');
-  if(!await documents.allowRequest('bot-auth',60)){res.status(429).json({error:'Too many pending connections'});return;}
+  const decision=limits.take('bot-auth');if(!decision.allowed){tooMany(res,decision.retryAfter,'Too many pending connections');return;}
   const result=await bot.start('account');res.cookie(botCookieName,result.cookie,cookieOptions).json({url:result.url});
  }));
  app.get('/auth/twitch/bot/callback',async(req,res)=>{
@@ -205,6 +211,7 @@ export function cloudApp(documents:Database,env:NodeJS.ProcessEnv=process.env,ma
  app.post('/api/twitch/complete',route(async(req,res)=>{const i=z.object({ticket:z.string().regex(/^[a-f0-9]{64}$/)}).parse(req.body);const r=signedIn(await context(res).twitch.complete(bearer(req)||undefined,i.ticket,cookie(req)),'twitch');res.clearCookie(cookieName,{...cookieOptions,maxAge:undefined}).json(r);}));
  app.post('/api/twitch/disconnect',route(async(req,res)=>res.json(await context(res).points.unlinkTwitch(bearer(req)))));
  app.post('/api/account/logout',route(async(req,res)=>{await accounts.logout(bearer(req));res.json({ok:true});}));
+ app.post('/api/account/sessions/close-others',route(async(req,res)=>res.json({closed:await accounts.logoutOthers(bearer(req))})));
  app.get(['/api/account/me','/api/points/me'],route(async(req,res)=>res.json(await accounts.me(bearer(req)))));
  if(plot&&providers){
   const projection=new TwitchProjection(documents.pool,documents.namespace,plot.config.id);

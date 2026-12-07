@@ -19,7 +19,8 @@ export type PlotReadMarket = {
 export type PlotIncentives = { canAdd: boolean; backedOutcomeId: string | null; options: MarketIncentive[] };
 /** An external venue (Byte) with its own bet limits, in base units of the market asset. */
 export type PlotVenue = { by: string; account: string; minBet: string; maxBet: string; maxPool: string };
-export interface PlotReadPort { markets(): Promise<PlotReadMarket[]> }
+/** Without ids, or with an empty list, the public feed; with ids, only those markets (`broadcaster:prediction`). */
+export interface PlotReadPort { markets(ids?: readonly string[]): Promise<PlotReadMarket[]> }
 type Fetcher = (url: string, init: RequestInit) => Promise<{ ok: boolean; json(): Promise<unknown> }>;
 const record = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 const amount = (v: unknown) => typeof v === 'string' && /^(0|[1-9]\d*)$/.test(v) && BigInt(v) <= 18446744073709551615n;
@@ -66,8 +67,9 @@ export function parsePlotMarkets(body: unknown): PlotReadMarket[] {
 }
 export class PlotHttpReadClient implements PlotReadPort {
   constructor(private readonly base: string, private readonly request: Fetcher = (url,init) => fetch(url,init)) {}
-  async markets() {
-    const response = await this.request(`${this.base}/api/plot/v1/markets`, { headers: { accept: 'application/json' } });
+  async markets(ids?: readonly string[]) {
+    const query = ids?.length ? `?ids=${ids.map(encodeURIComponent).join(',')}` : '';
+    const response = await this.request(`${this.base}/api/plot/v1/markets${query}`, { headers: { accept: 'application/json' } });
     if (!response.ok) throw new Error('Could not load PLOT markets.');
     return parsePlotMarkets(await response.json());
   }

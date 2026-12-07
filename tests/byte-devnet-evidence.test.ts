@@ -9,6 +9,7 @@ import {DEFAULT_INCENTIVE_OUT,runByteEvidence,runByteIncentiveEvidence} from '..
 import {byteFixture} from './fixtures/byte-transport.js';
 
 const DAY=86_400_000;
+const STREAMER=Keypair.generate().publicKey.toBase58();
 
 // Local stand-in for RPC simulation: reports the program's cap errors for a PlaceBetToken.
 function withSimulation(fixture:ReturnType<typeof byteFixture>){
@@ -135,7 +136,7 @@ function incentiveSetup(){
 test('incentive step records totals before and after, the transfer, the partner response without the key and the resubmission',async()=>{
   const {fixture,keypair,wallet,partner,connection}=incentiveSetup();
   const {io,written,prompts}=fakeIo();
-  const md=await runByteIncentiveEvidence({partner,connection,io,wallet,keypair,now:()=>Date.now()+DAY});
+  const md=await runByteIncentiveEvidence({partner,connection,io,wallet,keypair,now:()=>Date.now()+DAY,incentiveWallet:STREAMER});
   assert.equal(DEFAULT_INCENTIVE_OUT,'.humanlayer/tasks/issue-111-byte-incentives/08-evidencia-devnet.md');
   assert.deepEqual(written,[md]);
   assert.match(md,/^# Byte bounties devnet evidence/);
@@ -144,12 +145,17 @@ test('incentive step records totals before and after, the transfer, the partner 
   assert.equal(market.currency,'usdc');
   assert.ok(md.includes(market.id));
 
-  // One transferChecked of 1 USDC from the wallet to the escrow's USDC account, signed by the evidence keypair.
+  // Bounties go to the streamer's wallet, and Byte takes them only once that side has a bet.
+  assert.equal(market.incentiveWallet,STREAMER);
+  assert.ok(md.includes(STREAMER));
+  // A 1 USDC bet on the backed option, then one transferChecked of 1 USDC to the escrow's USDC account, both signed by the evidence keypair.
   const signatures=[...fixture.state.transactions.keys()];
-  assert.equal(signatures.length,1);
-  const [signature]=signatures;
+  assert.equal(signatures.length,2);
+  const [bet,signature]=signatures;
+  assert.ok(md.includes(bet));
+  assert.match(md,/PlaceBetToken on the backed option/);
   assert.ok(md.includes(signature));
-  assert.equal(fixture.state.balances[associatedTokenAddress(wallet)],9_000_000n);
+  assert.equal(fixture.state.balances[associatedTokenAddress(wallet)],8_000_000n);
   assert.equal(fixture.state.balances[associatedTokenAddress(BYTE_ESCROW)],1_000_000n);
 
   // Registered with the partner route, then the same signature and key again: Byte counts it once.
@@ -169,6 +175,7 @@ test('incentive step records totals before and after, the transfer, the partner 
   assert.equal(market.status,'resolved');
   assert.match(md,/## Funds after (resolution|invalidation)/);
   assert.match(md,/Escrow USDC/);
+  assert.match(md,/Incentive wallet \(streamer\) USDC/);
   assert.ok(md.includes(associatedTokenAddress(BYTE_ESCROW)));
 
   for(const text of [...written,...prompts])assert.ok(!text.includes(fixture.key));
@@ -177,7 +184,7 @@ test('incentive step records totals before and after, the transfer, the partner 
 test('the incentive step aborts before any POST when the RPC genesis is not devnet',async()=>{
   const {fixture,keypair,wallet,partner,connection}=incentiveSetup();
   const {io,written}=fakeIo();
-  await assert.rejects(runByteIncentiveEvidence({partner,connection:{...connection,getGenesisHash:async()=>Keypair.generate().publicKey.toBase58()},io,wallet,keypair,now:()=>Date.now()+DAY}),/genesis/i);
+  await assert.rejects(runByteIncentiveEvidence({partner,connection:{...connection,getGenesisHash:async()=>Keypair.generate().publicKey.toBase58()},io,wallet,keypair,now:()=>Date.now()+DAY,incentiveWallet:STREAMER}),/genesis/i);
   assert.deepEqual(posts(fixture.state.calls),[]);
   assert.deepEqual(written,[]);
 });
@@ -186,7 +193,7 @@ test('the incentive step aborts before any POST when Byte reports another escrow
   const {fixture,keypair,wallet,partner,connection}=incentiveSetup();
   fixture.state.escrow=Keypair.generate().publicKey.toBase58();
   const {io,written}=fakeIo();
-  await assert.rejects(runByteIncentiveEvidence({partner,connection,io,wallet,keypair,now:()=>Date.now()+DAY}),/escrow/i);
+  await assert.rejects(runByteIncentiveEvidence({partner,connection,io,wallet,keypair,now:()=>Date.now()+DAY,incentiveWallet:STREAMER}),/escrow/i);
   assert.deepEqual(posts(fixture.state.calls),[]);
   assert.deepEqual(written,[]);
 });

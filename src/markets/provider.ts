@@ -27,11 +27,20 @@ export type MarketView={chainStatus:string;options:{id:string;optionIndex:number
  venue?:{by:string;account:string;minBet:string;maxBet:string;maxPool:string};
  /** Bounty per option as the venue reports it. Absent: unknown, so nothing is shown. */
  incentives?:MarketIncentive[]};
+/** The result of reading one market from its source. Only 'unavailable' keeps the previous view. */
+export type MarketViewRead=
+ |{status:'view';view:MarketView} // answered and valid
+ |{status:'absent'} // answered: the market does not exist (not created)
+ |{status:'invalid'} // answered something that does not validate
+ |{status:'unavailable'}; // did not answer: timeout, transport, 5xx, ambiguous
 export interface MarketProvider {
  config:ProviderConfig;
  packages():PurchaseCatalog & Record<string,unknown>;
  account(wallet:string,markets:{broadcaster:string;prediction:string}[]):Promise<PlotAccount>;
  marketView(broadcaster:string,prediction:string):Promise<MarketView>;
+ /** One batched read, same order as `markets`. Never rejects because of one market. A provider that reads market by
+  * market answers within `timeoutMs`: what it could not read by then is 'unavailable'. */
+ marketViews(markets:MarketReference[],o?:{timeoutMs?:number}):Promise<MarketViewRead[]>;
  marketIdentity(broadcaster:string,prediction:string):string;
  lifecycle:ReconciledPlotMarketChain;
  invoke(action:ProviderAction,actor:MarketActor,input:ProviderInput):Promise<unknown>;

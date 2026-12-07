@@ -7,7 +7,8 @@ import {HelixPredictionSource,ensurePredictionSubscriptions} from './plot/twitch
 import {TwitchProjection,payFinishedMarkets,reconcileTwitchMarkets} from './plot/twitch.js';
 import {analyticsFromEnv,marketFact} from './analytics.js';
 import {createMarketProviders} from '../markets/factory.js';
-import {readMarkets} from '../markets/read.js';
+import {chatMarkets} from '../markets/read.js';
+import {marketViewRefresher} from '../markets/views.js';
 import {BYTE_PROVIDER_ID} from '../markets/byte/program.js';
 import {LolCreation,lolMarketWallet} from './lol-creation.js';
 import {LolResolution} from './lol-resolution.js';
@@ -18,14 +19,14 @@ const providers=await createMarketProviders(database,process.env,analytics),proj
 const bot=new CloudTwitchBot(database,{clientId:process.env.TWITCH_CLIENT_ID??'',clientSecret:process.env.TWITCH_CLIENT_SECRET??'',origin:config.origin});
 let stopping=false,lastSubscriptionCheck=0;
 process.on('SIGTERM',()=>{stopping=true;});process.on('SIGINT',()=>{stopping=true;});
-async function loop(name:string,work:(canRun:()=>Promise<boolean>)=>Promise<void>){
+async function loop(name:string,work:(canRun:()=>Promise<boolean>)=>Promise<void>,pauseMs=5000){
  while(!stopping){
   let lost=false;
   try{if(await database.lease(name,owner,30)){
    const renew=setInterval(()=>{void database.lease(name,owner,30).then(ok=>{if(!ok)lost=true;}).catch(()=>{lost=true;});},8000);
    try{await work(async()=>!stopping&&!lost&&await database.ownsLease(name,owner));}finally{clearInterval(renew);}
   }}catch{console.error(`${name} cycle unavailable; retrying`);}
-  if(!stopping)await delay(5000);
+  if(!stopping)await delay(pauseMs);
  }
  await database.release(name,owner).catch(()=>{});
 }
@@ -33,16 +34,17 @@ const lol=process.env.PLOT_LOL_CREATION_ENABLED==='true'?new LolCreation(databas
 const lolResolution=new LolResolution(database);
 // Registers verified Byte bounties with Byte; only when the operator enabled them (PLOT_BYTE_INCENTIVES).
 const byte=(()=>{try{return providers.get(BYTE_PROVIDER_ID);}catch{return null;}})();
+// One instance: it remembers the reads still in flight and the providers that are down between cycles.
+const refreshViews=marketViewRefresher(database,providers);
 await Promise.all([
  ...(lol?[loop('lol-creation-worker',canRun=>lol.tick(canRun))]:[]),
  // Its own loop: paying a large market never delays closing or resolving another.
  loop('payout-worker',canRun=>payFinishedMarkets(database.pool,database.namespace,id=>providers.get(id).lifecycle,canRun,undefined,(market,attempts)=>analytics.fact('market_paid_out',{...marketFact(market),attempts},{operation:`${market.broadcaster}:${market.prediction}`}))),
  loop('lol-resolution-worker',canRun=>lolResolution.tick(canRun)),
+ // The chain view the feed shows: the API never reads the chain, so this loop always runs.
+ loop('market-view-worker',canRun=>refreshViews(canRun),1000),
  ...(byte?.incentives?[loop('byte-incentive-worker',canRun=>byte.incentives!.registerPending(canRun))]:[]),
- loop('twitch-chat-worker',canRun=>bot.sync(async channel=>{
-  const markets=await readMarkets(database,providers,channel);
-  return markets.filter(market=>market.chainStatus==='open'&&Date.parse(market.closesAt)>Date.now()).map(market=>({id:market.id,title:market.title??'Prediction'}));
- },canRun)),
+ loop('twitch-chat-worker',canRun=>bot.sync(channel=>chatMarkets(database,providers,channel),canRun)),
  loop('twitch-worker',async canRun=>{
   let error:string|null=null;
   if(process.env.PLOT_ONCHAIN_TWITCH_ENABLED==='true'&&await canRun())try{

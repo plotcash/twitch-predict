@@ -38,7 +38,7 @@ function config(overrides:Record<string,unknown>={},usdc:Record<string,unknown>=
 function market(overrides:Record<string,unknown>={}){
   return {id:'pm_abc123',title:'Who wins?',options:['Yes','No'],currency:'usdc',status:'open',bettable:true,
     openMs:1_000,closeMs:61_000,chain:{market:MARKET_ACCOUNT,settled:false},pools:[100_000,'250000'],total:'350000',
-    bettors:2,winner:null,invalidReason:null,weightNow:'1000000',...overrides};
+    bettors:2,winner:null,invalidReason:null,weightNow:0.986735,...overrides};
 }
 
 const createBody={title:'Who wins?',options:['Yes','No'] as [string,string],windowSecs:60,currency:'usdc' as const};
@@ -160,15 +160,15 @@ test('amounts arrive as bigint from numbers or strings',async()=>{
   const read=await client.market('pm_abc123');
   assert.deepEqual(read.pools,[100_000n,250_000n]);
   assert.equal(read.total,350_000n);
-  assert.equal(read.weightNow,1_000_000n);
   assert.equal(read.winner,null);
   const settings=await client.config();
   assert.equal(settings.maxBet,25_000_000n);
   assert.equal(settings.maxPool,500_000_000n);
-  const withoutWeight=market();
-  delete (withoutWeight as Record<string,unknown>).weightNow;
-  const other=new BytePartnerClient({key:KEY,fetch:stub(json({market:withoutWeight})).fetch});
-  assert.equal((await other.market('pm_abc123')).weightNow,null);
+  // Byte sends weightNow as a decimal, or null once the market closes: neither may break the read.
+  for(const weightNow of [0.986735,null]){
+    const other=new BytePartnerClient({key:KEY,fetch:stub(json({market:market({weightNow})})).fetch});
+    assert.equal((await other.market('pm_abc123')).total,350_000n);
+  }
   await rejectsWith(new BytePartnerClient({key:KEY,fetch:stub(json({market:market({total:'1.5'})})).fetch}).market('pm_abc123'),'ambiguous',null);
 });
 
@@ -266,7 +266,7 @@ test('addIncentive posts the option and signature with the partner key and idemp
 
 test('addIncentive: 4xx rejected, 5xx and timeout ambiguous, never relaying the body',async()=>{
   const add=(fetch:typeof globalThis.fetch,timeoutMs?:number)=>new BytePartnerClient({key:KEY,fetch,timeoutMs}).addIncentive('pm_abc123',{option:0,tx:'sig'},{idempotencyKey:'intent-1'});
-  for(const status of [400,401,404,409])await rejectsWith(add(stub(json({error:`${SECRET_BODY} ${KEY}`},status)).fetch),'rejected',status);
+  for(const status of [400,401,404])await rejectsWith(add(stub(json({error:`${SECRET_BODY} ${KEY}`},status)).fetch),'rejected',status);
   for(const status of [500,502,503])await rejectsWith(add(stub(new Response(`${SECRET_BODY} ${KEY}`,{status})).fetch),'ambiguous',status);
   const hanging=(async(_input:string|URL|Request,init:RequestInit={})=>new Promise<Response>((_resolve,reject)=>{
     const alive=setTimeout(()=>reject(new Error('timeout never fired')),5_000);
@@ -278,6 +278,17 @@ test('addIncentive: 4xx rejected, 5xx and timeout ambiguous, never relaying the 
 test('addIncentive: any 2xx is a registration, with or without a JSON body',async()=>{
   const add=(reply:Response)=>new BytePartnerClient({key:KEY,fetch:stub(reply).fetch}).addIncentive('pm_abc123',{option:0,tx:'sig'},{idempotencyKey:'intent-1'});
   for(const reply of [new Response(null,{status:201}),new Response(null,{status:204}),new Response('<html>ok</html>',{status:200}),json({ok:true},202)])await add(reply);
+});
+
+test('addIncentive: a 409 counts as recorded only when the market lists that signature on that option',async()=>{
+  const conflict=()=>json({error:'that deposit was already used'},409);
+  const listing=(incentives:unknown)=>json({market:market({incentives,incentiveTotals:[500000,0]})});
+  const add=(...replies:Reply[])=>{const s=stub(...replies);return {calls:s.calls,done:new BytePartnerClient({key:KEY,fetch:s.fetch}).addIncentive('pm_abc123',{option:0,tx:'sig'},{idempotencyKey:'intent-1'})};};
+  const recorded=add(conflict,listing([{option:0,tx:'sig'}]));
+  await recorded.done;
+  assert.match(recorded.calls[1].url,/\/api\/partner\/markets\/pm_abc123$/);
+  await rejectsWith(add(conflict,listing([{option:1,tx:'sig'},{option:0,tx:'other'}])).done,'rejected',409);
+  await rejectsWith(add(conflict,json({market:{}})).done,'ambiguous',null);
 });
 
 test('addIncentive: 408 and 429 are ambiguous, so the worker retries them',async()=>{

@@ -7,6 +7,7 @@ import {CloudTwitchAuth} from '../src/cloud/twitch-auth.js';
 import {cloudApp} from '../src/cloud/app.js';
 import {Database} from '../src/cloud/database.js';
 import {Accounts} from '../src/cloud/accounts.js';
+import {requestLimits} from '../src/cloud/request-limits.js';
 import {withDatabase,sqlOptions,testDatabaseUrl} from './fixtures/database.js';
 import {withServer} from './fixtures/http.js';
 import {fixtureProvider} from './fixtures/provider.js';
@@ -75,12 +76,14 @@ test('generic HTTP uses the selected provider, scoped SQL identity and no legacy
 }));
 
 test('waitlist HTTP validates native forms, foreign origins and rate limits',sqlOptions,()=>withDatabase(async db=>{
- await withServer(cloudApp(db,config,fixtureProvider()),async base=>{
+ const limits=requestLimits();
+ await withServer(cloudApp(db,config,fixtureProvider(),{requestLimits:limits}),async base=>{
   const signup=(email:string)=>fetch(base+'/api/waitlist',{method:'POST',headers:{'content-type':'application/json',origin:config.AUTH_ORIGIN},body:JSON.stringify({email})});
   const responses=await Promise.all([signup('viewer@example.com'),signup('VIEWER@example.com')]);for(const response of responses)assert.equal(response.status,200);
   assert.equal((await signup('invalid')).status,400);
   const native=await fetch(base+'/api/waitlist',{method:'POST',headers:{'content-type':'application/x-www-form-urlencoded',origin:config.AUTH_ORIGIN},body:new URLSearchParams({email:'native@example.com'}),redirect:'manual'});assert.equal(native.status,303);
   assert.equal((await db.query('SELECT 1 FROM plot_private.waitlist WHERE namespace=$1',[db.namespace])).rowCount,2);
-  await db.query("UPDATE plot_private.request_limits SET requests=120 WHERE namespace=$1 AND name='waitlist'",[db.namespace]);assert.equal((await signup('limited@example.com')).status,429);
+  while(limits.take('waitlist').allowed)continue;
+  const limited=await signup('limited@example.com');assert.equal(limited.status,429);assert.match(limited.headers.get('retry-after')??'',/^([1-9]|[1-5]\d|60)$/);
  });
 }));

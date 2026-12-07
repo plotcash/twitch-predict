@@ -1,13 +1,13 @@
 # Workflow por issues
 
-Un problema se convierte en uno o más issues; cada issue lo resuelve un agente en instabox hasta dejar una PR probada; el agente la encola y, si pasa todo el CI, se mergea y despliega sola.
+Un problema se convierte en uno o más issues; cada issue lo resuelve un agente en la VPS de OVH (`ovh-agents`) hasta dejar una PR probada; el agente la encola y, si pasa todo el CI, se mergea y despliega sola.
 
 ```text
 Claude (skill rstack:plan-issues) ── chico ──► se hace en la sesión
         │ grande
         ▼
 Issues: agent:ready + complexity:*
-        │  dispatcher en instabox, cada minuto, sin límite de agentes
+        │  dispatcher en ovh-agents, cada minuto, sin límite de agentes
         ▼
 Thread de T3 Code con su worktree (skill rstack:issue-worker)
   research → diseño → specs → implementación → review → tests ─┐
@@ -51,19 +51,22 @@ Release (Actions): imágenes en GHCR ──► la VM las baja y despliega ──
 
 Las skills y los subagentes vienen del plugin rstack (`claude plugin install rstack@cursor-plugins`, del marketplace `ram4-dev/pstack`). Cada subagente arranca con contexto vacío y recibe rutas, no conversación. Las specs en archivos son la fuente de verdad, y con `07-progreso.md` un thread cortado se retoma.
 
-## Dispatcher (instabox)
+## Dispatcher (ovh-agents)
 
-El dispatcher es `issue-factory` de rstack: sirve para cualquier repo y cualquier VM. Su README explica la instalación y la config. En instabox:
+El dispatcher es `issue-factory` de rstack: sirve para cualquier repo y cualquier VM. Su README explica la instalación y la config. Corre en la VPS de OVH `ovh-agents`, como el usuario `agents` (`ssh ovh-agents`, después `sudo -iu agents`), junto con otros repos de la misma config:
 
 ```sh
+set -a; . ~/.config/agents.env; set +a                 # token de Claude, lo pide install
 git -C ~/pstack pull && node ~/pstack/rstack/factory/issue-factory.mjs install   # instalar o actualizar
-node ~/.local/share/issue-factory/issue-factory.mjs add plotcash/twitch-predict --path /data/home/projects/twitch-predict
+node ~/.local/share/issue-factory/issue-factory.mjs add plotcash/twitch-predict --path /home/agents/projects/twitch-predict --owner ram4-dev
 systemctl --user enable --now issue-factory.timer      # arrancar
-systemctl --user disable --now issue-factory.timer     # pausar
+systemctl --user disable --now issue-factory.timer     # pausar (todos los repos de la máquina)
 journalctl --user -u issue-factory -f                  # ver qué hace
 DRY_RUN=1 node ~/.local/share/issue-factory/issue-factory.mjs run
 ```
 
+- Un solo dispatcher por repo: si se mueve de máquina, primero apagá el timer en la vieja y esperá a que no quede ningún issue en `agent:running` (la otra máquina no encuentra su thread y lo marca `agent:failed`). Antes corría en instabox, hoy apagado.
+- `agents` no tiene sudo: `.rstack/machine-setup.sh` se corre a mano desde `ubuntu`.
 - Solo toma issues escritos por `ram4-dev` (el `owner` del repo en la config). El repo es público, pero solo quien tiene escritura puede poner labels.
 - Si un thread se corta, lo continúa hasta 3 veces y después marca `agent:failed`.
 - Al cerrarse el issue borra el worktree, salvo que tenga cambios sin commitear.
@@ -113,7 +116,7 @@ Lo que las skills de rstack leen de este repo. Las claves están en `rstack/skil
 | complejidad | `complexity:low` (un módulo, patrón existente, sin decisiones): Sonnet 5.5 medium · `complexity:medium` (varios archivos o capas, alguna decisión): Sonnet 5.5 high · `complexity:high` (dinero, concurrencia, seguridad, on-chain, migraciones delicadas o arquitectura nueva): Opus 5.5 high |
 | modelos por etapa | Research: haiku / sonnet / sonnet · Diseño y specs: sonnet / opus / opus · Implementación: sonnet / sonnet / opus · Review: opus siempre · Tests: sonnet siempre (low / medium / high) |
 | preparar | `npm ci` |
-| verificar | `npm run typecheck && npm run lint && npm run build` · unitarios: `bash scripts/with-postgres.sh npm test` (un archivo: `bash scripts/with-postgres.sh npx tsx --test <archivo>`) · E2E: `INSTABOX_HEADLESS=1 bash scripts/with-postgres.sh npx playwright test`, en `tests/*.e2e.ts` |
+| verificar | `npm run typecheck && npm run lint && npm run build` · unitarios: `bash scripts/with-postgres.sh npm test` (un archivo: `bash scripts/with-postgres.sh npx tsx --test <archivo>`) · E2E: `bash scripts/with-postgres.sh npx playwright test`, en `tests/*.e2e.ts` |
 | UI | Primero 360 px y también 320 px; leer `AGENTS.md`, `DESIGN.md` y `.agents/skills/responsive-design/SKILL.md`; capturas en `test-results/issue/` |
 | probar la PR | `npm run try-pr -- <PR>` más los pasos en pantalla. La PR lista los **pasos manuales de despliegue** (variables nuevas, programa on-chain) o "ninguno". **Demostración obligatoria:** el cuerpo lleva capturas embebidas (`![…](…)` o `<img>`; antes y después si cambia la UI) o la PR agrega o modifica un `tests/**/*.e2e.ts`; si no, falla el check `PR demo` y la cola no la mergea (ver [Check PR demo](#check-pr-demo)). El label `no-demo` lo pone solo el dueño, nunca el agente |
 | merge | Al abrir la PR, sin esperar OK: `gh pr merge <PR> --merge --auto`. La merge queue corre todo el CI requerido sobre `main`, mergea y despliega en plot.cash. Si sale de la cola, arreglar la causa, pushear y volver a encolar. Excepción: si la PR tiene **pasos manuales de despliegue** (variables nuevas, programa on-chain), no la encoles; dejá `agent:review` y esperá a `ram4-dev` |

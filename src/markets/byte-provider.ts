@@ -12,11 +12,11 @@ import {usdcBalanceUnits} from '../cloud/plot/onramp.js';
 import type {PlotAccount} from '../plot/plot-account-client.js';
 import {buildBytePlaceBet,bytePlaceBetRequest} from './byte/bet-builder.js';
 import {byteIncentives} from './byte/incentives.js';
-import {byteLifecycle,type ByteAlert} from './byte/lifecycle.js';
-import {BytePartnerClient} from './byte/partner-client.js';
+import {byteLifecycle,bytePhase,type ByteAlert} from './byte/lifecycle.js';
+import {ByteError,BytePartnerClient} from './byte/partner-client.js';
 import {bytePayout} from './byte/payout.js';
 import {BYTE_MIN_BET,BYTE_PROGRAM,BYTE_PROVIDER_ID,BYTE_USDC_DECIMALS,BYTE_USDC_MINT,DEVNET_GENESIS,decodePlaceBetToken,type PlaceBet} from './byte/program.js';
-import {ProviderError,type MarketActor,type MarketProvider,type ProviderAction} from './provider.js';
+import {ProviderError,type MarketActor,type MarketProvider,type MarketReference,type MarketView,type MarketViewRead,type ProviderAction} from './provider.js';
 import {recoverIntentOwner} from './solana-provider.js';
 
 /** What Byte borrows from the PLOT runtime: the devnet RPC, the sponsor database and its rent and recovery settings. */
@@ -29,6 +29,8 @@ type Position=PlotAccount['positions'][number];
 const notFound=()=>new ProviderError('Not supported by this provider',404);
 /** A Byte read that failed is not repeated for this long, so a market Byte does not serve does not slow every account read. */
 const FAILED_READ_MS=30_000;
+/** How long a batched market read waits for Byte when the caller sets no limit; below the refresher's 5 s. */
+const BYTE_VIEWS_MS=3_000;
 /** Clock difference tolerated between the sponsor database (bets) and the app database (markets). */
 const CLOCK_SKEW_MS=60_000;
 /** A blockhash lasts 150 blocks (about a minute) and the wallet got it before the intent expired; this leaves room for slow slots. */
@@ -213,22 +215,62 @@ export function createByteUsdcProvider(d:{database:Database;key:string;runtime:B
     }
   };
 
+  /** One row read and one Byte read (cached 3 s); the phase comes from the same market answer. */
+  const marketView=async(broadcaster:string,prediction:string):Promise<MarketView>=>{
+    const bound=await lifecycle.binding(broadcaster,prediction);
+    if(!bound)throw new ProviderError('Market not created',409);
+    const {market,outcomes}=bound;
+    if(market.pools.length!==outcomes.length)throw new ByteError('mismatch',null,'Option mapping mismatch');
+    const config=await partner.config();
+    return {chainStatus:bytePhase(market,clock()),options:outcomes.map((id,optionIndex)=>({id,optionIndex,stake:market.pools[optionIndex].toString()})),
+      streamerBps:0,treasuryBps:0,streamerFee:null,treasuryFee:null,
+      venue:{by:'Byte',account:market.chain.market,minBet:BYTE_MIN_BET.toString(),maxBet:config.maxBet.toString(),maxPool:config.maxPool.toString()},
+      ...(market.incentives?{incentives:outcomes.map((outcomeId,i)=>({outcomeId,amount:market.incentives!.totals[i].toString(),backers:market.incentives!.backers?.[i]??null}))}:{})};
+  };
+  // A timeout or rate limit is Byte not answering: the last snapshot stays, unlike a market Byte refuses.
+  const BYTE_BUSY=[408,429];
+  // At most 10 reads at a time, so a backfill never bursts against Byte; a slow market holds one slot, not a group.
+  // It answers within `timeoutMs`: a market not read by then is 'unavailable' and is read again next cycle.
+  // A read that outlives its answer (Byte may take 20 s) keeps its slot across calls until it settles, and its market is
+  // 'unavailable' without being asked again, so abandoned reads never stack.
+  // Each market's error is classified on its own. A market Byte left unanswered last time, or answered only after the
+  // call's time limit, is read after the others, so ten slow markets never keep the healthy ones from their slots.
+  const pendingViews=new Map<string,Promise<MarketViewRead>>(),unanswered=new Set<string>();
+  const viewKey=(ref:MarketReference)=>JSON.stringify([ref.broadcaster,ref.prediction]);
+  const readView=(ref:MarketReference,slowMs:number)=>{
+    const key=viewKey(ref),started=Date.now();
+    const read=marketView(ref.broadcaster,ref.prediction).then(
+      (view):MarketViewRead=>({status:'view',view}),
+      (error):MarketViewRead=>({status:error instanceof ProviderError&&error.status===409?'absent':error instanceof ByteError&&(error.kind==='mismatch'||error.kind==='rejected'&&!BYTE_BUSY.includes(error.status??0))?'invalid':'unavailable'}))
+      .then(result=>{pendingViews.delete(key);if(result.status==='unavailable'||Date.now()-started>=slowMs){if(unanswered.size>=1_000)unanswered.clear();unanswered.add(key);}else unanswered.delete(key);return result;});
+    pendingViews.set(key,read);
+    return read;
+  };
+  const marketViews=async(refs:MarketReference[],o:{timeoutMs?:number}={})=>{
+    const out:MarketViewRead[]=refs.map(()=>({status:'unavailable'}));
+    const order=refs.map((_,i)=>i).sort((a,b)=>Number(unanswered.has(viewKey(refs[a])))-Number(unanswered.has(viewKey(refs[b]))));
+    let next=0,expired=false,timer:ReturnType<typeof setTimeout>|undefined;
+    const deadline=new Promise<void>(resolve=>{timer=setTimeout(resolve,o.timeoutMs??BYTE_VIEWS_MS);});
+    const lane=async()=>{
+      while(!expired&&next<refs.length){
+        if(pendingViews.size>=10){await Promise.race([...pendingViews.values(),deadline]);continue;}
+        const index=order[next++],ref=refs[index];
+        if(pendingViews.has(viewKey(ref)))continue; // still being read: 'unavailable'
+        out[index]=await readView(ref,o.timeoutMs??BYTE_VIEWS_MS);
+      }
+    };
+    await Promise.race([Promise.all(Array.from({length:Math.min(10,refs.length)},lane)),deadline])
+      .finally(()=>{expired=true;clearTimeout(timer);});
+    return [...out]; // A read that lands later is not part of this answer.
+  };
+
   return {
     config:{id:BYTE_PROVIDER_ID,network:'devnet',asset:{id:BYTE_USDC_MINT,symbol:'USDC',decimals:BYTE_USDC_DECIMALS},execution:'solana',program:BYTE_PROGRAM,mint:BYTE_USDC_MINT},
     packages:()=>({offers:[]}),
     marketIdentity:twitchMarketHash,
     lifecycle,
-    async marketView(broadcaster,prediction){
-      const bound=await lifecycle.binding(broadcaster,prediction);
-      if(!bound)throw new ProviderError('Market not created',409);
-      const {market,outcomes}=bound;
-      if(market.pools.length!==outcomes.length)throw new Error('Option mapping mismatch');
-      const [state,config]=await Promise.all([lifecycle.read(broadcaster,prediction),partner.config()]);
-      return {chainStatus:state.phase,options:outcomes.map((id,optionIndex)=>({id,optionIndex,stake:market.pools[optionIndex].toString()})),
-        streamerBps:0,treasuryBps:0,streamerFee:null,treasuryFee:null,
-        venue:{by:'Byte',account:market.chain.market,minBet:BYTE_MIN_BET.toString(),maxBet:config.maxBet.toString(),maxPool:config.maxPool.toString()},
-        ...(market.incentives?{incentives:outcomes.map((outcomeId,i)=>({outcomeId,amount:market.incentives!.totals[i].toString(),backers:market.incentives!.backers?.[i]??null}))}:{})};
-    },
+    marketView,
+    marketViews,
     async account(wallet,markets){
       const [placed,balance]=await Promise.all([bets(wallet),usdcBalanceUnits(connection,wallet)]);
       const confirming=placed.some(entry=>entry.status==='submitted');

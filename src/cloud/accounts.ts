@@ -1,34 +1,49 @@
 import {createHash,randomBytes,randomUUID} from 'node:crypto';
 import {SessionError,type AccountProfile,type TwitchIdentity,type GoogleIdentity,type IdentityStore} from '../identity.js';
 import type {Database} from './database.js';
+import {sessionPolicy,type SessionPolicy} from './session-policy.js';
 export const tokenHash=(token:string)=>createHash('sha256').update(token).digest('hex');
 type Identity={id:string;login?:string;displayName?:string;email?:string;linkedAt?:string};
 export class Accounts implements IdentityStore {
- constructor(readonly database:Database){}
+ constructor(readonly database:Database,private readonly policy:SessionPolicy=sessionPolicy()){}
  private get namespace(){return this.database.namespace;}
- async profile(id:string):Promise<AccountProfile>{
-  const {rows}=await this.database.query(`SELECT account.id,account.name,COALESCE(role.is_streamer,false) AS is_streamer,
+ private async read(from:string,where:string,values:unknown[],prefix=''):Promise<AccountProfile>{
+  const {rows}=await this.database.query(`${prefix}SELECT account.id,account.name,COALESCE(role.is_streamer,false) AS is_streamer,
    wallet.subject AS wallet,twitch.subject AS twitch_id,twitch.login,twitch.display_name AS twitch_name,twitch.linked_at AS twitch_at,
    google.subject AS google_id,google.display_name AS google_name,google.email,google.linked_at AS google_at,
    EXISTS(SELECT 1 FROM plot_private.plot_twitch_markets market WHERE market.namespace=account.namespace
     AND market.broadcaster=twitch.subject AND market.operator_managed) AS has_channel_market_history
-   FROM plot_private.accounts account
+   FROM ${from}
    LEFT JOIN plot_private.identity_roles role ON role.namespace=account.namespace AND role.account_id=account.id
    LEFT JOIN plot_private.account_identities wallet ON wallet.namespace=account.namespace AND wallet.account_id=account.id AND wallet.provider='wallet'
    LEFT JOIN plot_private.account_identities twitch ON twitch.namespace=account.namespace AND twitch.account_id=account.id AND twitch.provider='twitch'
    LEFT JOIN plot_private.account_identities google ON google.namespace=account.namespace AND google.account_id=account.id AND google.provider='google'
-   WHERE account.namespace=$1 AND account.id=$2`,[this.namespace,id]);
+   WHERE ${where}`,values);
   const row=rows[0];if(!row)throw new SessionError('Invalid session. Sign in again.');
   return {id:row.id,name:row.name,wallet:row.wallet??null,isStreamer:row.is_streamer,streamerChannels:row.is_streamer&&row.login?[row.login]:[],
    ...(row.has_channel_market_history?{hasChannelMarketHistory:true}:{}),
    twitch:row.twitch_id?{id:row.twitch_id,login:row.login,displayName:row.twitch_name,linkedAt:row.twitch_at.toISOString()}:null,
    google:row.google_id?{id:row.google_id,displayName:row.google_name,email:row.email??undefined,linkedAt:row.google_at.toISOString()}:null};
  }
- async me(token:string){
+ async profile(id:string):Promise<AccountProfile>{return this.read('plot_private.accounts account','account.namespace=$1 AND account.id=$2',[this.namespace,id]);}
+ async me(token:string):Promise<AccountProfile>{
   if(!token)throw new SessionError('Sign in to continue.');
-  const {rows}=await this.database.query('SELECT account_id FROM plot_private.account_sessions WHERE namespace=$1 AND token_hash=$2',[this.namespace,tokenHash(token)]);
-  if(!rows[0])throw new SessionError('Invalid session. Sign in again.');return this.profile(rows[0].account_id);
+  // One statement: only a session inside both limits is read, and it is renewed at most once per touch interval.
+  return this.read('session JOIN plot_private.accounts account ON account.namespace=session.namespace AND account.id=session.account_id','true',
+   [this.namespace,tokenHash(token),this.policy.idleMs/1000,this.policy.maxMs/1000,this.policy.touchMs/1000],
+   `WITH session AS (SELECT namespace,token_hash,account_id,last_used_at FROM plot_private.account_sessions WHERE namespace=$1 AND token_hash=$2
+     AND last_used_at > now()-make_interval(secs=>$3) AND counted_from > now()-make_interval(secs=>$4)),
+    touched AS (UPDATE plot_private.account_sessions s SET last_used_at=now() FROM session
+     WHERE s.namespace=session.namespace AND s.token_hash=session.token_hash AND session.last_used_at <= now()-make_interval(secs=>$5))
+   `);
  }
+ /** Ends every other session of this account; returns how many of them were still valid. */
+ async logoutOthers(token:string){const account=await this.me(token);
+  const {rows}=await this.database.query<{closed:number}>(`WITH gone AS (DELETE FROM plot_private.account_sessions
+   WHERE namespace=$1 AND account_id=$2 AND token_hash<>$3 RETURNING last_used_at,counted_from)
+   SELECT count(*)::int AS closed FROM gone WHERE last_used_at > now()-make_interval(secs=>$4) AND counted_from > now()-make_interval(secs=>$5)`,
+   [this.namespace,account.id,tokenHash(token),this.policy.idleMs/1000,this.policy.maxMs/1000]);
+  return rows[0]?.closed??0;}
  /** Ends this session only; the account stays signed in on other devices. */
  async logout(token:string){await this.database.query('DELETE FROM plot_private.account_sessions WHERE namespace=$1 AND token_hash=$2',[this.namespace,tokenHash(token)]);}
  private async putIdentity(accountId:string,provider:string,identity:Identity){
@@ -39,7 +54,13 @@ export class Accounts implements IdentityStore {
    WHERE plot_private.account_identities.account_id=excluded.account_id RETURNING subject`,[this.namespace,accountId,provider,identity.id,identity.login??null,identity.displayName??null,identity.email??null,identity.linkedAt??new Date().toISOString()]);
   if(!result.rowCount)throw new Error(`This ${provider} identity belongs to another account.`);
  }
- private login(provider:string,identity:Identity,preferredToken?:string,preferredId?:string){return this.database.transaction(async()=>{
+ /** Removes the expired sessions of the namespace; runs after each login.
+  * It uses the pool, not the caller's transaction, so a failure cannot abort that transaction, and skips locked rows so it never waits. */
+ private async sweep(){await this.database.pool.query(`DELETE FROM plot_private.account_sessions WHERE (namespace,token_hash) IN (
+  SELECT namespace,token_hash FROM plot_private.account_sessions WHERE namespace=$1
+  AND (last_used_at <= now()-make_interval(secs=>$2) OR counted_from <= now()-make_interval(secs=>$3)) FOR UPDATE SKIP LOCKED)`,
+  [this.namespace,this.policy.idleMs/1000,this.policy.maxMs/1000]);}
+ private async login(provider:string,identity:Identity,preferredToken?:string,preferredId?:string){const result=await this.database.transaction(async()=>{
   await this.database.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))',[`${this.namespace}:identity:${provider}:${identity.id}`]);
   const {rows}=await this.database.query('SELECT account_id FROM plot_private.account_identities WHERE namespace=$1 AND provider=$2 AND subject=$3',[this.namespace,provider,identity.id]);
   let id:string|undefined=rows[0]?.account_id;let created=false;
@@ -50,7 +71,9 @@ export class Accounts implements IdentityStore {
   await this.putIdentity(id,provider,identity);
   const token=randomBytes(32).toString('hex');await this.database.query('INSERT INTO plot_private.account_sessions(namespace,token_hash,account_id) VALUES($1,$2,$3)',[this.namespace,tokenHash(token),id]);
   return {token,account:await this.profile(id),created};
- });}
+ });
+  // Inside a caller's transaction its client is still checked out: waiting here for a second pooled client could stall concurrent logins.
+  const sweep=this.sweep().catch(()=>{});if(!this.database.inTransaction)await sweep;return result;}
  walletLogin(wallet:string,preferredToken?:string){return this.login('wallet',{id:wallet},preferredToken);}
  walletLoginForAccount(wallet:string,accountId?:string){return this.login('wallet',{id:wallet},undefined,accountId);}
  loginWithTwitch(identity:TwitchIdentity){if(!/^\d+$/.test(identity.id)||!/^[a-z0-9_]{1,40}$/.test(identity.login))throw new Error('Invalid Twitch identity');return this.login('twitch',identity);}

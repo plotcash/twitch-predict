@@ -28,6 +28,9 @@ for(const width of [360,320,700])test(`market placeholders keep the place of the
  await expect(loading).toBeVisible();
  await expect(page.getByText('No markets available.')).toHaveCount(0);
  await expect(loading.locator('i').first()).toHaveCSS('animation-timing-function','ease-in-out');
+ // The lazy panel's Suspense fallback shows the same placeholders first; measure the panel's own, once its wallet notice sits above the feed.
+ await expect(page.getByRole('status').filter({hasText:'To bet with this wallet'})).toBeVisible();
+ await expect(loading.locator('.phone-market').first()).toBeVisible();
  const placeholder=await loading.locator('.phone-market').first().boundingBox();
  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=document.documentElement.clientWidth)).toBe(true);
  await page.screenshot({path:`test-results/loading-${width}.png`});

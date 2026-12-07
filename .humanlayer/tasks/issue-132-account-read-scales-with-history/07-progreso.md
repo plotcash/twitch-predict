@@ -7,4 +7,6 @@
 
 | 2 Diseño | ok: 03-design-discussion, sin preguntas abiertas |
 
-Próximo: specs (architect modo specs).
+| 2b Specs | ok: 04, 05, 06 (9 tareas; grupo A acoplado T-1,2,4,5,6,8,9; T-3 y T-7 independientes) |
+
+Próximo: implementación.

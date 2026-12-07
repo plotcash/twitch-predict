@@ -23,7 +23,10 @@
     "test:live:login": "tsx scripts/plot-live-login.ts",
     "cdp:relay": "tsx scripts/cdp-relay.ts",
     "try-pr": "bash scripts/try-pr.sh",
-    "perf": "tsx scripts/perf.ts"
+    "perf": "tsx scripts/perf.ts",
+    "assets:fonts": "tsx scripts/optimize-fonts.ts",
+    "assets:images": "tsx scripts/optimize-images.ts",
+    "assets": "npm run assets:fonts && npm run assets:images"
   },
   "keywords": [],
   "author": "",
@@ -75,6 +78,8 @@
     "eslint": "^10.13.0",
     "globals": "^17.13.0",
     "railway": "^3.16.0",
+    "sharp": "0.35.0",
+    "subset-font": "2.10.0",
     "tailwindcss": "^4.3.3",
     "tsx": "^4.23.15",
     "typescript": "^6.0.3",

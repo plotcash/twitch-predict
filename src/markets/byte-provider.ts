@@ -271,19 +271,24 @@ export function createByteUsdcProvider(d:{database:Database;key:string;runtime:B
     lifecycle,
     marketView,
     marketViews,
-    async account(wallet,markets){
+    async account(wallet,only){
       const [placed,balance]=await Promise.all([bets(wallet),usdcBalanceUnits(connection,wallet)]);
       const confirming=placed.some(entry=>entry.status==='submitted');
       if(!placed.length)return {wallet,balance:balance.toString(),readStatus:'finalized' as const,positions:[]};
       const byMarket=new Map<string,Bet[]>();
       for(const entry of placed)byMarket.set(entry.bet.market,[...byMarket.get(entry.bet.market)??[],entry]);
+      // Only markets that overlap the time these bets were placed; the exact check below stays the same.
+      const times=placed.map(entry=>entry.at);
       const {rows}=await database.query<{broadcaster:string;prediction:string;provider_market_id:string;created_at:Date|null;closes_at:Date}>(
-        'SELECT broadcaster,prediction,provider_market_id,created_at,closes_at FROM plot_private.plot_twitch_markets WHERE namespace=$1 AND provider_id=$2 AND provider_market_id IS NOT NULL',
-        [database.namespace,BYTE_PROVIDER_ID]);
+        `SELECT broadcaster,prediction,provider_market_id,created_at,closes_at FROM plot_private.plot_twitch_markets
+         WHERE namespace=$1 AND provider_id=$2 AND provider_market_id IS NOT NULL AND closes_at>=$3 AND (created_at IS NULL OR created_at<=$4)`,
+        [database.namespace,BYTE_PROVIDER_ID,new Date(Math.min(...times)-CLOCK_SKEW_MS),new Date(Math.max(...times)+CLOCK_SKEW_MS)]);
       // A bet is prepared while its market is open: only the markets open when one of these bets was prepared can hold them.
       const open=(row:typeof rows[number])=>placed.some(entry=>(!row.created_at||new Date(row.created_at).getTime()<=entry.at+CLOCK_SKEW_MS)&&new Date(row.closes_at).getTime()>=entry.at-CLOCK_SKEW_MS);
       const candidates=new Map(rows.filter(open).map(row=>[JSON.stringify([row.broadcaster,row.prediction]),row.provider_market_id]));
-      const targets=markets.flatMap(m=>{const pm=candidates.get(JSON.stringify([m.broadcaster,m.prediction]));return pm?[{...m,pm}]:[];});
+      // Without a list, every candidate; with one, the candidates on it, in its order.
+      const targets=only?only.flatMap(m=>{const pm=candidates.get(JSON.stringify([m.broadcaster,m.prediction]));return pm?[{broadcaster:m.broadcaster,prediction:m.prediction,pm}]:[];})
+        :rows.filter(open).map(row=>({broadcaster:row.broadcaster,prediction:row.prediction,pm:row.provider_market_id}));
       // Each market is read on its own: one Byte does not answer for hides nothing else.
       const read=await Promise.allSettled(targets.map(async m=>{
         const account=await chainOf(m.pm);

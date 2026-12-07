@@ -34,11 +34,8 @@ export function providerRouter(providers:MarketProviders,database:Database,accou
    if(!user.wallet)throw new ProviderError('Wallet not verified',403);
    const id=z.string().min(1).max(128).optional().parse(req.query.providerId);
    const target=id?providers.get(id):plot;
-   const {rows}=await database.query<{broadcaster:string;prediction:string}>(
-    'SELECT broadcaster,prediction FROM plot_private.plot_twitch_markets WHERE namespace=$1 AND provider_id=$2',
-    [database.namespace,target.config.id],
-   );
-   res.json(await target.account(user.wallet,rows));
+   // Each provider finds the wallet's own markets; the history of markets is not read here.
+   res.json(await target.account(user.wallet));
   }catch(error){
    res.status(error instanceof SessionError?401:error instanceof z.ZodError?400:503).json({error:'Account unavailable'});
   }

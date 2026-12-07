@@ -365,3 +365,38 @@ test('an ambiguous create after Byte answered logs its pm for the operator',sqlO
   assert.deepEqual(logged.map(line=>JSON.parse(line)),[{event:'byte_create_ambiguous',broadcaster:'b1',prediction:'unverified',pm}]);
   assert.ok(!logged.join('').includes(h.fixture.key));
 }));
+
+test('Byte account without a market list reads only the markets open when its bets were placed (200 markets, 2 bets)',sqlOptions,()=>withDatabase(async database=>{
+  const reads=new Map<string,number>();let transactions=0;
+  const h=await harness(database,{},{
+    wrapFetch:inner=>(async(input:string|URL|Request,init?:RequestInit)=>{
+      const pm=/^\/api\/partner\/markets\/([^/]+)$/.exec(new URL(String(input)).pathname)?.[1];
+      if(pm&&(init?.method??'GET')==='GET')reads.set(pm,(reads.get(pm)??0)+1);
+      return inner(input,init);
+    }) as typeof fetch,
+    wrapConnection:inner=>({...inner,getTransaction:async(...args:Parameters<typeof inner.getTransaction>)=>{transactions++;return inner.getTransaction(...args);}}),
+  });
+  // 198 markets that closed before this wallet ever bet, and the 2 it bet in.
+  for(let i=0;i<198;i++)await database.query(`INSERT INTO plot_private.plot_twitch_markets(namespace,broadcaster,prediction,wallet,outcomes,closes_at,timeout_at,provider_id,provider_market_id,created_at)
+    VALUES($1,'b1',$2,'streamer','["o1","o2"]',now()-interval '1 day',now()-interval '23 hours','byte-usdc-devnet',$3,now()-interval '2 days')`,[database.namespace,`past${i}`,`pm_past${i}`]);
+  const a=await h.market('a'),b=await h.market('b');
+  const bettor=Keypair.generate(),wallet=bettor.publicKey.toBase58();
+  await h.bet(bettor,a.chain.market,0,300_000n,0n);
+  await h.bet(bettor,b.chain.market,1,500_000n,1n);
+  const all=(await database.query<{broadcaster:string;prediction:string}>('SELECT broadcaster,prediction FROM plot_private.plot_twitch_markets WHERE namespace=$1',[database.namespace])).rows;
+  assert.equal(all.length,200);
+  const statements:{text:string;rows:number}[]=[],query=database.pool.query.bind(database.pool);
+  database.pool.query=(async(text:string,values?:unknown[])=>{const result=await query(text,values);statements.push({text,rows:result.rowCount??0});return result;}) as typeof database.pool.query;
+  h.later();reads.clear();
+  const found=await h.provider.account(wallet);
+  assert.equal(statements.filter(s=>s.text.includes('FROM plot_managed_intents')).length,1,'one query for the bets');
+  const marketQueries=statements.filter(s=>s.text.includes('provider_market_id,created_at,closes_at'));
+  assert.equal(marketQueries.length,1);
+  assert.ok(marketQueries[0].rows<=2,`the market query returned ${marketQueries[0].rows} rows`);
+  assert.ok([...reads.values()].reduce((sum,n)=>sum+n,0)<=2,'at most one Byte read per market with bets');
+  assert.ok([...reads.keys()].every(pm=>pm===a.id||pm===b.id));
+  assert.equal(transactions,0,'no getTransaction');
+  assert.deepEqual(found.positions.map(p=>[p.marketId,p.stake]).sort(),[['b1:a','300000'],['b1:b','500000']]);
+  h.later();
+  assert.deepEqual(found,await h.provider.account(wallet,all),'the same account as with the full history');
+}));

@@ -6,7 +6,9 @@ export class ByteError extends Error {
 }
 
 export type ByteMarket={id:string;title:string;options:string[];currency:string;status:'open'|'resolved'|'invalid';openMs:number;closeMs:number;
-  chain:{market:string;settled:boolean};pools:bigint[];total:bigint;winner:number|null;incentives:ByteIncentives|null};
+  chain:{market:string;settled:boolean};pools:bigint[];total:bigint;winner:number|null;incentives:ByteIncentives|null;
+  /** Where Byte pays the bounties of a winning option; null when the market takes none. Fixed at creation. */
+  incentiveWallet:string|null};
 export type ByteConfig={programId:string;cluster:'devnet';usdc:{mint:string;decimals:number;tokenProgram:string};maxBet:bigint;maxPool:bigint;escrow:string|null};
 /** Bounty per option in base units; backers per option when Byte's list can be read. */
 export type ByteIncentives={totals:bigint[];backers:number[]|null};
@@ -22,6 +24,7 @@ const UNVERIFIABLE='Byte returned an unverifiable response. Check the market bef
 // Never relay upstream bodies: they may contain credentials, HTML or internal details.
 const messages:Record<number,string>={
   400:'Byte rejected the request data.',
+  422:'Byte rejected the request data.',
   401:'The Byte API key is not valid.',
   403:'Byte has not enabled this partner key, or predictions are disabled.',
   404:'The market does not exist or does not belong to this partner.',
@@ -38,7 +41,7 @@ const marketSchema=z.object({
   status:z.enum(['open','resolved','invalid']),openMs:z.number().int().nonnegative(),closeMs:z.number().int().nonnegative(),
   chain:z.object({market:address,settled:z.boolean()}),pools:z.array(amount).min(2).max(6),total:amount,
   // weightNow is ignored: Byte sends it as a decimal (0.98) and its own client bets with minWeight 0.
-  winner:z.number().int().min(0).max(5).nullable(),
+  winner:z.number().int().min(0).max(5).nullable(),incentiveWallet:address.nullable().optional().transform(value=>value??null),
 }).refine(market=>market.pools.length===market.options.length&&(market.winner===null||market.winner<market.options.length));
 const configSchema=z.object({sol:z.object({
   programId:z.string(),cluster:z.string(),usdcMaxBet:amount,usdcMaxPool:amount,escrow:address.optional(),
@@ -83,9 +86,13 @@ export class BytePartnerClient {
     return config;
   }
 
-  async create(body:{title:string;options:[string,string];windowSecs:number;currency:'usdc'},o:{idempotencyKey:string}):Promise<ByteMarket>{
-    const {title,options,windowSecs,currency}=body;
-    return this.parseMarket(await this.request('/api/partner/markets',{body:{title,options,windowSecs,currency},headers:{'idempotency-key':o.idempotencyKey}}));
+  /**
+   * Byte replays the market for the same key and body, even for concurrent requests, and answers 422 for the same key with
+   * another body. Without `incentiveWallet` the market takes no bounties.
+   */
+  async create(body:{title:string;options:[string,string];windowSecs:number;currency:'usdc';incentiveWallet?:string},o:{idempotencyKey:string}):Promise<ByteMarket>{
+    const {title,options,windowSecs,currency,incentiveWallet}=body;
+    return this.parseMarket(await this.request('/api/partner/markets',{body:{title,options,windowSecs,currency,...(incentiveWallet?{incentiveWallet}:{})},headers:{'idempotency-key':o.idempotencyKey}}));
   }
 
   async market(id:string):Promise<ByteMarket>{
@@ -118,7 +125,15 @@ export class BytePartnerClient {
   async addIncentive(pm:string,body:{option:number;tx:string},o:{idempotencyKey:string}):Promise<void>{
     this.markets.delete(pm);
     // Any 2xx means Byte recorded it, whatever the body; a timeout or rate limit proves nothing, so the worker retries.
-    await this.request(`/api/partner/markets/${encodeURIComponent(pm)}/incentives`,{body:{option:body.option,tx:body.tx},headers:{'idempotency-key':o.idempotencyKey},noBody:true,retryable:[408,429]});
+    try{await this.request(`/api/partner/markets/${encodeURIComponent(pm)}/incentives`,{body:{option:body.option,tx:body.tx},headers:{'idempotency-key':o.idempotencyKey},noBody:true,retryable:[408,429]});}
+    catch(error){
+      // Byte answers 409 for a deposit it already took ("that deposit was already used"), e.g. after a lost response.
+      // It counts as recorded only if the market lists that signature on that option.
+      if(!(error instanceof ByteError&&error.status===409))throw error;
+      const listed=z.object({market:z.object({incentives:z.array(z.object({option:z.number(),tx:z.string()}))})}).safeParse(await this.request(`/api/partner/markets/${encodeURIComponent(pm)}`));
+      if(!listed.success)throw new ByteError('ambiguous',null,UNVERIFIABLE);
+      if(!listed.data.market.incentives.some(entry=>entry.tx===body.tx&&entry.option===body.option))throw error;
+    }
   }
 
   async chainSync(id:string,wallet:string):Promise<void>{

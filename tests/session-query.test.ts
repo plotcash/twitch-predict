@@ -1,6 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {cloudApp} from '../src/cloud/app.js';
+import {tokenHash} from '../src/cloud/accounts.js';
 import type {Database} from '../src/cloud/database.js';
 import {withDatabase,sqlOptions,testDatabaseUrl} from './fixtures/database.js';
 import {withServer} from './fixtures/http.js';
@@ -52,4 +53,21 @@ test('session errors keep their status and messages',sqlOptions,()=>withDatabase
  });
  const byToken=await accounts.me(token);assert.deepEqual(await accounts.profile(account.id),byToken);assert.equal(byToken.twitch?.login,'errors_streamer');
  await assert.rejects(accounts.profile('00000000-0000-0000-0000-000000000000'),{message:'Invalid session. Sign in again.'});
+}));
+
+test('renewing a session writes at most once per interval and keeps the query budget',sqlOptions,()=>withDatabase(async(db,accounts)=>{
+ const {token}=await accounts.walletLogin('renew-budget-wallet'),headers={authorization:`Bearer ${token}`};
+ const row=async()=>(await db.query<{xmin:string;last_used_at:Date}>('SELECT xmin::text,last_used_at FROM plot_private.account_sessions WHERE namespace=$1 AND token_hash=$2',[db.namespace,tokenHash(token)])).rows[0]!;
+ await db.query("UPDATE plot_private.account_sessions SET last_used_at=now()-interval '2 hours' WHERE namespace=$1 AND token_hash=$2",[db.namespace,tokenHash(token)]);
+ const counter=countQueries(db);
+ await withServer(cloudApp(db,config,fixtureProvider()),async base=>{
+  counter.queries=0;const renewed=await fetch(`${base}/api/account/me`,{headers});
+  assert.equal(renewed.status,200);assert.ok(counter.queries<=1,`renewing /api/account/me made ${counter.queries} queries`);
+  const after=await row();assert.ok(Date.now()-after.last_used_at.getTime()<60_000);
+  for(const path of ['/api/account/me','/api/account/me','/api/account/me','/api/plot/v1/account']){
+   counter.queries=0;const response=await fetch(`${base}${path}`,{headers});const budget=path==='/api/account/me'?1:2;
+   assert.equal(response.status,200);assert.ok(counter.queries<=budget,`${path} made ${counter.queries} queries`);
+  }
+  const unchanged=await row();assert.equal(unchanged.xmin,after.xmin);assert.equal(unchanged.last_used_at.getTime(),after.last_used_at.getTime());
+ });
 }));

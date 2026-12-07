@@ -68,6 +68,9 @@ const record=(value:unknown):value is Record<string,unknown>=>!!value&&typeof va
 const httpStatus=(error:unknown)=>{const found=error instanceof Error&&/\((\d{3})\)\.?$/.exec(error.message);return found?Number(found[1]):null;};
 /** The server's `code` carried by a transport error, if any. */
 const errorCode=(error:unknown)=>{const code=error instanceof Error?(error as {code?:unknown}).code:undefined;return typeof code==='string'?code:null;};
+/** A lane whose read failed is tried again after this long, unless the feed has its markets. */
+const LANE_RETRY_MS=60_000;
+const marketFinal=(market:PlotReadMarket|undefined)=>market?.chainStatus==='resolved'||market?.chainStatus==='canceled';
 const marketOpen=(market:PlotReadMarket)=>market.chainStatus==='open'&&market.twitchStatus==='open'&&!marketPastClose(market);
 
 /** Browser PLOT session, and prediction coordinator. */
@@ -79,8 +82,12 @@ export class PlotClientController {
  private readOnly=false;
  private marketsCache:PlotReadMarket[]=[];
  private marketsLoaded=false;
+ /** Markets of this wallet's positions that the feed no longer lists, so "My bets" can show how they ended. */
+ private extraMarkets=new Map<string,PlotReadMarket>();
  private accountCache:PlotAccount|null=null;
  private laneAccounts:Record<string,PlotAccount|null>={};
+ /** Per lane of this wallet, whether its last read had positions or when it failed; a lane missing here has not been read yet. */
+ private laneReads:{wallet:string;lanes:Map<string,{positions:boolean}|{failedAt:number}>}|null=null;
  private intentCache:IntentState|null=null;
  /** Lane of the shown operation; null is the default lane. */
  private intentLane:string|null=null;
@@ -109,7 +116,7 @@ export class PlotClientController {
    readOnly:this.readOnly,
    account:this.accountCache,
    accounts:{...this.provider?{[this.provider.id]:this.accountCache}:{},...this.laneAccounts},
-   markets:this.marketsCache,
+   markets:this.extraMarkets.size?[...this.marketsCache,...[...this.extraMarkets.values()].filter(m=>!this.marketsCache.some(f=>f.id===m.id))]:this.marketsCache,
    marketsLoaded:this.marketsLoaded,
    intent:this.intentCache,
   };
@@ -124,12 +131,24 @@ export class PlotClientController {
  /** Each read applies on its own, so a slow account read never holds the markets back. */
  private readMarkets():Promise<void> {
   const read={at:Date.now(),done:Promise.resolve()};
-  read.done=new PlotHttpReadClient(this.options.base,(url,init)=>this.fetcher(url,init)).markets().then(markets=>{
+  read.done=this.readClient().markets().then(markets=>{
    if(!this.marketsRead||read.at>=this.marketsRead.at)this.marketsCache=markets;
    this.marketsLoaded=true;
   },error=>{if(this.marketsRead===read)this.marketsRead=null;throw error;});
   this.marketsRead=read;
   return read.done;
+ }
+
+ private readClient(){return new PlotHttpReadClient(this.options.base,(url,init)=>this.fetcher(url,init));}
+
+ /** Asks for the positions' markets missing from the feed, except those already final. A failure is retried on the next refresh. */
+ private async readExtraMarkets(wallet:string,marketIds:string[]):Promise<void> {
+  const missing=[...new Set(marketIds)].filter(id=>!id.includes(',')&&!this.marketsCache.some(m=>m.id===id)&&!marketFinal(this.extraMarkets.get(id)));
+  const batches=[];
+  for(let i=0;i<missing.length;i+=100)batches.push(this.readClient().markets(missing.slice(i,i+100)).catch(():PlotReadMarket[]=>[]));
+  const found=(await Promise.all(batches)).flat();
+  if(this.active?.wallet!==wallet)return;
+  for(const market of found)this.extraMarkets.set(market.id,market);
  }
 
  private transactionSigner(adapter:PlotUnifiedWallet){
@@ -160,6 +179,7 @@ export class PlotClientController {
   const intent=await this.currentIntent(session,null);
   // A later login, such as the wallet becoming ready, replaces this one.
   if(login!==this.lastLogin)return this.snapshot();
+  if(this.active?.wallet!==wallet)this.extraMarkets.clear();
   this.readOnly=config.execution==='solana'&&!client&&!signer;
   this.intentLane=intent.lane;
   this.intentCache=intent.state;
@@ -210,19 +230,29 @@ export class PlotClientController {
   const current=this.active,read=++this.lastRead;
   const markets=this.marketsRead&&Date.now()-this.marketsRead.at<marketsMaxAge?this.marketsRead.done:this.readMarkets();
   if(onMarkets)void markets.then(()=>onMarkets(this.snapshot()),()=>{});
-  // Another lane is read only when it has markets; if it fails, the default lane still works.
-  const lanes=Promise.all([...current.lanes].map(([id,lane])=>markets.then(async()=>this.marketsCache.some(m=>m.providerId===id)?[[id,await lane.account.read().catch(()=>null)] as const]:[])));
+  // A lane is read first to find older bets, then while it has positions or the feed has its markets, and a failed one again after a while.
+  // If it fails, the default lane still works.
+  const seen=this.laneReads?.wallet===current.wallet?this.laneReads.lanes:new Map<string,{positions:boolean}|{failedAt:number}>();
+  const lanes=Promise.all([...current.lanes].map(async([id,lane])=>{
+   const last=seen.get(id),due=!last||('positions' in last?last.positions:Date.now()-last.failedAt>=LANE_RETRY_MS);
+   if(!due&&!await markets.then(()=>this.marketsCache.some(m=>m.providerId===id)))return [];
+   return [[id,await lane.account.read().catch(()=>null)] as const];
+  })).then(found=>found.flat());
   const [account,,intent,laneAccounts]=await Promise.all([
    current.account.read(),
    markets,
    this.currentIntent(current,this.intentLane),
    lanes,
   ]);
+  await this.readExtraMarkets(current.wallet,[account,...laneAccounts.map(([,lane])=>lane)].flatMap(a=>a?.positions.map(p=>p.marketId)??[]));
   // A read that started earlier may finish later; it must not undo a newer one.
   if(this.active?.wallet!==current.wallet||read<this.appliedRead)return this.snapshot();
   this.appliedRead=read;
   this.accountCache=account;
-  this.laneAccounts={...this.laneAccounts,...Object.fromEntries(laneAccounts.flat())};
+  this.laneAccounts={...this.laneAccounts,...Object.fromEntries(laneAccounts)};
+  // A lane that had positions keeps being read on every refresh after a failure, so a blip never hides its bets for long.
+  for(const [id,lane] of laneAccounts){const last=seen.get(id);seen.set(id,lane?{positions:lane.positions.length>0}:last&&'positions' in last&&last.positions?last:{failedAt:Date.now()});}
+  this.laneReads={wallet:current.wallet,lanes:seen};
   // The wallet may have become ready meanwhile; its own operations are the ones that count.
   if(this.active===current){this.intentLane=intent.lane;this.intentCache=intent.state;}
   return this.snapshot();

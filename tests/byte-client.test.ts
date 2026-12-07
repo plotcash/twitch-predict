@@ -92,11 +92,13 @@ for(const [name,instruction] of [['another mint',(()=>{const ix=placeBet();ix.ac
  });
 }
 
-test('PLOT markets keep the default managed intents path and skip the Byte account',async()=>{
+test('PLOT markets keep the default managed intents path and still read the Byte account while it has positions',async()=>{
  const {calls,client,controller}=setup({markets:[plotMarket]});
  await controller.loginWithSession({wallet,token,client});
  await controller.refresh();
- assert.ok(!calls.some(c=>c.path.includes('providerId=')));
+ const snapshot=await controller.refresh();
+ assert.equal(calls.filter(c=>c.path===`/api/plot/v1/account?providerId=${BYTE_PROVIDER_ID}`).length,2);
+ assert.deepEqual(snapshot.accounts[BYTE_PROVIDER_ID],byteAccount);
  await assert.rejects(()=>controller.preparePrediction({marketId:plotMarket.id,optionId:'a',amount:'10'}));
  assert.deepEqual(posts(calls),['/api/plot/v1/managed-intents']);
 });

@@ -15,6 +15,7 @@ import {createByteUsdcProvider} from '../src/markets/byte-provider.js';
 import {DEVNET_GENESIS} from '../src/markets/byte/program.js';
 import {createMarketProviders} from '../src/markets/factory.js';
 import {MarketProviders} from '../src/markets/registry.js';
+import {marketViewRefresher} from '../src/markets/views.js';
 import {byteFixture} from './fixtures/byte-transport.js';
 import {sqlOptions,testDatabaseUrl,withDatabase} from './fixtures/database.js';
 import {fixtureProvider} from './fixtures/provider.js';
@@ -116,6 +117,9 @@ test('Byte down: PLOT markets still work, Byte actions answer 503 and the worker
   await new Promise<void>(resolve=>server.once('listening',resolve));
   const base=`http://127.0.0.1:${(server.address() as AddressInfo).port}/api/plot/v1`;
   try{
+    // The feed shows the view the worker stored: Byte down writes nothing, PLOT writes its view.
+    await marketViewRefresher(docs,providers)();
+    fetched=0;
     const list=await fetch(base+'/markets');
     assert.equal(list.status,200);
     const markets=(await list.json()).markets as {predictionId:string;providerId:string;chainStatus:string|null;options:{stake:string|null}[];venue:unknown}[];

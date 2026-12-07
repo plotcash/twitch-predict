@@ -27,6 +27,8 @@ Crossmint reemplaza a Pollar para el acceso con Google o email, la wallet gestio
    - Si la aprobación falla (código vencido o cancelado, error del firmante), se consulta `transaction(id)`. Si está en `awaiting-approval`, `cancelled` o `failed`, no se envió: `NotSubmittedError`, y la compra vuelve a "Retry payment" o "Cancel unsigned purchase". Cualquier otro estado queda pendiente de conciliación, para no pagar dos veces.
    - Al recargar la pantalla, una compra ambigua se consulta sola en Crossmint. Si sigue sin confirmarse, el botón "Check purchase" vuelve a preguntar.
 
+7. **Fin de la sesión de Plot.** Cuando la sesión de Plot termina (vencida o cerrada desde otro dispositivo), la web también cierra la sesión de Crossmint del navegador (`managed.logout()`, best-effort y una sola vez).
+
 La pantalla de puntos tiene una sola caja: se elige el paquete y después el medio de pago ("USDC · Google or email" o "SOL · Phantom"). Hay una sola acción principal.
 
 ## Dónde está el código
@@ -55,6 +57,8 @@ La pantalla de puntos tiene una sola caja: se elige el paquete y después el med
 - Las autoridades de devnet se leen desde `PLOT_DEVNET_KEY_DIR` (por defecto `~/.config/solana/plot-devnet`) sólo en memoria.
 - Las keys de Crossmint vienen de `.env`.
 - El servidor carga `app.html` al arrancar: después de cada build hay que reiniciarlo.
+
+Para ver pozos y estado de red en el feed corré también `npx tsx src/cloud/worker.ts`: el API ya no lee la red.
 
 El servidor offchain (`npm run dev`) no tiene PLOT on-chain, así que ahí no se puede comprar.
 

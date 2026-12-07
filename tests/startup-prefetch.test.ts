@@ -67,7 +67,7 @@ test('si el request temprano rechaza, se usa la red', async()=>{
   assert.deepEqual(calls,['/api/plot/v1/config']);
 });
 
-test('una lectura temprana lenta rechaza con el motivo del abort del llamador', async()=>{
+test('una lectura temprana lenta rechaza con el motivo del abort del llamador', {timeout:2000}, async()=>{
   const {calls,fetcher}=setup([read('/api/account/me','tok',new Promise<Response>(()=>{}))]);
   const controller=new AbortController();
   const reason=new DOMException('The operation timed out.','TimeoutError');
@@ -77,7 +77,7 @@ test('una lectura temprana lenta rechaza con el motivo del abort del llamador', 
   assert.deepEqual(calls,[]);
 });
 
-test('el abort llega por el signal de un Request y por AbortSignal.timeout', async()=>{
+test('el abort llega por el signal de un Request y por AbortSignal.timeout', {timeout:2000}, async()=>{
   const {fetcher}=setup([read('/a',null,new Promise<Response>(()=>{})),read('/b',null,new Promise<Response>(()=>{}))]);
   const controller=new AbortController();
   const viaRequest=fetcher(new Request(`${origin}/a`,{signal:controller.signal}));

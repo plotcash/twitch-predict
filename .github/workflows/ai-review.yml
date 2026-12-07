@@ -56,8 +56,12 @@ jobs:
           MODEL: ${{ vars.AGY_REVIEW_MODEL }}
         run: |
           export PATH="$HOME/.local/bin:$HOME/.npm-global/bin:$PATH"
-          agy --print "$(cat .github/review/prompt.md)" --mode plan --sandbox --effort high \
-            --disable-slash-commands --print-timeout 20m ${MODEL:+--model "$MODEL"} < /dev/null > .review/out.md
+          # Headless agy cannot ask for the "command" permission and denies it, so it reads with its file tools.
+          prompt="$(cat .github/review/prompt.md)
+          Read files with your file tools only; do not run shell commands."
+          # The prompt goes attached to --print: a separate argument would be taken for the next flag.
+          agy --mode plan --sandbox --effort high --print-timeout 20m ${MODEL:+--model "$MODEL"} \
+            --print="$prompt" < /dev/null > .review/out.md
       - name: Post the review
         env:
           GH_TOKEN: ${{ github.token }}

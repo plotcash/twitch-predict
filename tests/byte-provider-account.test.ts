@@ -381,3 +381,123 @@ test('create_failed logs the exact line, never the key nor Byte\'s text',sqlOpti
   assert.doesNotMatch(logged.join(''),/byte-test-only/);
   assert.doesNotMatch(logged.join(''),/changed state|conflict/);
 }));
+
+test('Byte account without a market list reads only the markets open when its bets were placed (200 markets, 2 bets)',sqlOptions,()=>withDatabase(async database=>{
+  const reads=new Map<string,number>();let transactions=0;
+  const h=await harness(database,{},{
+    wrapFetch:inner=>(async(input:string|URL|Request,init?:RequestInit)=>{
+      const pm=/^\/api\/partner\/markets\/([^/]+)$/.exec(new URL(String(input)).pathname)?.[1];
+      if(pm&&(init?.method??'GET')==='GET')reads.set(pm,(reads.get(pm)??0)+1);
+      return inner(input,init);
+    }) as typeof fetch,
+    wrapConnection:inner=>({...inner,getTransaction:async(...args:Parameters<typeof inner.getTransaction>)=>{transactions++;return inner.getTransaction(...args);}}),
+  });
+  // 198 markets that closed before this wallet ever bet, and the 2 it bet in.
+  for(let i=0;i<198;i++)await database.query(`INSERT INTO plot_private.plot_twitch_markets(namespace,broadcaster,prediction,wallet,outcomes,closes_at,timeout_at,provider_id,provider_market_id,created_at)
+    VALUES($1,'b1',$2,'streamer','["o1","o2"]',now()-interval '1 day',now()-interval '23 hours','byte-usdc-devnet',$3,now()-interval '2 days')`,[database.namespace,`past${i}`,`pm_past${i}`]);
+  const a=await h.market('a'),b=await h.market('b');
+  const bettor=Keypair.generate(),wallet=bettor.publicKey.toBase58();
+  await h.bet(bettor,a.chain.market,0,300_000n,0n);
+  await h.bet(bettor,b.chain.market,1,500_000n,1n);
+  const all=(await database.query<{broadcaster:string;prediction:string}>('SELECT broadcaster,prediction FROM plot_private.plot_twitch_markets WHERE namespace=$1',[database.namespace])).rows;
+  assert.equal(all.length,200);
+  const statements:{text:string;rows:number}[]=[],query=database.pool.query.bind(database.pool);
+  database.pool.query=(async(text:string,values?:unknown[])=>{const result=await query(text,values);statements.push({text,rows:result.rowCount??0});return result;}) as typeof database.pool.query;
+  h.later();reads.clear();
+  const found=await h.provider.account(wallet);
+  assert.equal(statements.filter(s=>s.text.includes('FROM plot_managed_intents')).length,1,'one query for the bets');
+  const marketQueries=statements.filter(s=>s.text.includes('provider_market_id,created_at,closes_at'));
+  assert.equal(marketQueries.length,1);
+  assert.ok(marketQueries[0].rows<=2,`the market query returned ${marketQueries[0].rows} rows`);
+  assert.ok([...reads.values()].reduce((sum,n)=>sum+n,0)<=2,'at most one Byte read per market with bets');
+  assert.ok([...reads.keys()].every(pm=>pm===a.id||pm===b.id));
+  assert.equal(transactions,0,'no getTransaction');
+  assert.deepEqual(found.positions.map(p=>[p.marketId,p.stake]).sort(),[['b1:a','300000'],['b1:b','500000']]);
+  h.later();
+  // Neither query orders its rows: compare the positions by market.
+  const byMarket=(account:typeof found)=>({...account,positions:[...account.positions].sort((x,y)=>x.marketId.localeCompare(y.marketId))});
+  assert.deepEqual(byMarket(found),byMarket(await h.provider.account(wallet,all)),'the same account as with the full history');
+}));
+
+test('Byte account reconciles at most the 3 newest submitted bets and waits at most 1.5 s',sqlOptions,()=>withDatabase(async database=>{
+  let gate:Promise<void>|null=null,open=()=>{};
+  const h=await harness(database,{},{wrapConnection:inner=>({...inner,getTransaction:async(...args:Parameters<typeof inner.getTransaction>)=>{if(gate)await gate;return inner.getTransaction(...args);}})});
+  const m=await h.market('pending');
+  const bettor=Keypair.generate(),wallet=bettor.publicKey.toBase58(),ids:string[]=[];
+  // Five bets whose transactions finalized; nobody reconciled them. ids[0] is the oldest.
+  for(let i=0;i<5;i++){
+    const id=await h.bet(bettor,m.chain.market,0,100_000n,BigInt(i),'submitted',true);
+    await database.pool.query("UPDATE plot_managed_intents SET created_at=now()-($2*interval '1 minute') WHERE id=$1",[id,5-i]);
+    ids.push(id);
+  }
+  const statuses=async()=>(await database.pool.query<{id:string;status:string}>('SELECT id,status FROM plot_managed_intents WHERE id=ANY($1::uuid[])',[ids])).rows.reduce((all,row)=>({...all,[row.id]:row.status}),{} as Record<string,string>);
+  h.later();
+  const first=await h.provider.account(wallet);
+  assert.equal(first.readStatus,'confirming','the two older bets are still submitted');
+  assert.equal(first.positions[0].stake,'500000','submitted bets still count');
+  assert.deepEqual(await statuses(),{[ids[0]]:'submitted',[ids[1]]:'submitted',[ids[2]]:'confirmed',[ids[3]]:'confirmed',[ids[4]]:'confirmed'});
+
+  // An RPC that does not answer in time: the read answers without it, and a late answer does not change that response.
+  gate=new Promise<void>(resolve=>{open=resolve;});
+  h.later();
+  const started=Date.now(),slow=await h.provider.account(wallet),elapsed=Date.now()-started;
+  assert.ok(elapsed<2_000,`the account read took ${elapsed} ms`);
+  assert.equal(slow.readStatus,'confirming');
+  const answered=JSON.stringify(slow);
+  open();
+  for(let i=0;i<50&&Object.values(await statuses()).some(status=>status!=='confirmed');i++)await new Promise(resolve=>setTimeout(resolve,20));
+  assert.deepEqual(Object.values(await statuses()),['confirmed','confirmed','confirmed','confirmed','confirmed'],'the late reconciliations still confirm the bets');
+  assert.equal(JSON.stringify(slow),answered);
+}));
+
+test('a reconciliation still running is reused by the next account read and by the worker',sqlOptions,()=>withDatabase(async database=>{
+  let open=()=>{},asked=0,signature:string|null=null;
+  const gate=new Promise<void>(resolve=>{open=resolve;});
+  const h=await harness(database,{},{wrapConnection:inner=>({...inner,getTransaction:async(...args:Parameters<typeof inner.getTransaction>)=>{
+    if(args[0]===signature){asked++;await gate;}
+    return inner.getTransaction(...args);
+  }})});
+  const m=await h.market('slow');
+  const bettor=Keypair.generate(),wallet=bettor.publicKey.toBase58();
+  const id=await h.bet(bettor,m.chain.market,0,100_000n,0n,'submitted',true);
+  // In the future so that the worker's first batch holds it even with intents other test files leave in the shared table.
+  signature=(await database.pool.query<{signature:string}>("UPDATE plot_managed_intents SET created_at=now()+interval '2 hours' WHERE id=$1 RETURNING signature",[id])).rows[0].signature;
+  h.later();
+  // The RPC does not answer within either read's wait.
+  assert.equal((await h.provider.account(wallet)).readStatus,'confirming');
+  h.later();
+  assert.equal((await h.provider.account(wallet)).readStatus,'confirming');
+  let reached=()=>{},checks=0;
+  const batch=new Promise<void>(resolve=>{reached=resolve;});
+  const worker=h.provider.reconcileSubmitted!(async()=>{if(checks++===0){reached();return true;}return false;});
+  await batch;await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(asked,1,'one reconciliation of the intent while it is running');
+  open();
+  await worker;
+  const {rows}=await database.pool.query<{status:string}>('SELECT status FROM plot_managed_intents WHERE id=$1',[id]);
+  assert.equal(rows[0].status,'confirmed');
+  assert.equal(asked,1);
+}));
+
+test('reconcileSubmitted confirms bets nobody reconciled, keeps unfinalized ones and stops when the lease is lost',sqlOptions,()=>withDatabase(async database=>{
+  const h=await harness(database);
+  const m=await h.market('abandoned');
+  const bettor=Keypair.generate(),ids:string[]=[];
+  // Newest first: three finalized, two that never finalized, then two older finalized ones.
+  // In the future so that intents other test files leave in the shared table are older than these.
+  const finalized=[true,true,true,false,false,true,true];
+  for(const [i,landed] of finalized.entries()){
+    const id=landed?await h.bet(bettor,m.chain.market,0,100_000n,BigInt(i),'submitted',true)
+      :await h.intent(bettor.publicKey.toBase58(),buildPlaceBetToken({market:m.chain.market,bettor:bettor.publicKey.toBase58(),option:0,amount:100_000n,nonce:BigInt(i),minWeight:0n}),'submitted',`never-finalized-${randomUUID()}`);
+    await database.pool.query("UPDATE plot_managed_intents SET created_at=now()+interval '1 hour'-($2*interval '1 minute') WHERE id=$1",[id,i]);
+    ids.push(id);
+  }
+  const statuses=async()=>{const {rows}=await database.pool.query<{id:string;status:string}>('SELECT id,status FROM plot_managed_intents WHERE id=ANY($1::uuid[])',[ids]);return ids.map(id=>rows.find(row=>row.id===id)!.status);};
+  // The lease is lost after the first batch of five.
+  let checks=0;
+  await h.provider.reconcileSubmitted!(async()=>checks++===0);
+  assert.equal(checks,2);
+  assert.deepEqual(await statuses(),['confirmed','confirmed','confirmed','submitted','submitted','submitted','submitted']);
+  await h.provider.reconcileSubmitted!(async()=>true);
+  assert.deepEqual(await statuses(),['confirmed','confirmed','confirmed','submitted','submitted','confirmed','confirmed'],'what never finalized is retried next cycle');
+}));

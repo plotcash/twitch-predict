@@ -16,7 +16,7 @@ import {PostgresMockPaymentProvider} from './payment.js';
 import {SolPaymentProvider} from './sol-payment.js';
 import {UsdcPaymentProvider,USDC_DEVNET} from './usdc-payment.js';
 import {PaymentReconciler} from './reconcile.js';
-import {twitchMarketHash,twitchOutcomeHash} from './identity.js';
+import {authorizePlotMarket,plotMarketQueries} from './market-queries.js';
 import {SolanaPlotAdapter,verifiedTestConnection,testRpcTransport} from './solana.js';
 import {verifyTestProgramBinary} from './program-verification.js';
 import {PLOT_PACKAGES} from '../../plot/packages.js';
@@ -27,12 +27,9 @@ const discriminator=(name:string)=>createHash('sha256').update(`global:${name}`)
 export async function createPlotRuntime(documents:Database,options:RuntimeOptions){
  const {connection,genesis,program,mint,sponsor,idl,sponsorPool,policy,chain}=options;
  const accounts=new Accounts(documents);
- const allMarkets=async()=>{const {rows}=await documents.pool.query('SELECT broadcaster,prediction,outcomes FROM plot_private.plot_twitch_markets WHERE namespace=$1',[documents.namespace]);return rows as {broadcaster:string;prediction:string;outcomes:string[]}[];};
  const ownsWallet=(userId:string,wallet:PublicKey)=>accounts.ownsWallet(userId,wallet.toBase58());
- const authorizeMarket=async(_userId:string,identity:Buffer)=>{
-  const market=(await allMarkets()).find(m=>twitchMarketHash(m.broadcaster,m.prediction)===identity.toString('hex'));if(!market)return false;
-  try{await chain.marketView(market.broadcaster,market.prediction);return true;}catch{return false;}
- };
+ // One indexed row by on-chain identity, then the market is checked on chain.
+ const authorizeMarket=authorizePlotMarket(plotMarketQueries(documents.pool,documents.namespace),(broadcaster,prediction)=>chain.marketView(broadcaster,prediction));
  const build=createPlotSponsorBuilder({connection,expectedGenesis:genesis,idl,program,mint,sponsor:sponsor.publicKey,ownsWallet,authorizeMarket});
  const buildManaged=createPlotSponsorBuilder({connection,expectedGenesis:genesis,idl,program,mint,sponsor:sponsor.publicKey,managed:true,ownsWallet,authorizeMarket});
  const service=new PlotSponsor(sponsorPool,sponsor,policy,{build,...sponsorRpc(connection)});await service.initialize();
@@ -79,8 +76,8 @@ export async function createPlotRuntimeFromEnv(documents:Database,env:NodeJS.Pro
  const sponsorPool=new Pool({connectionString:sponsorUrl,max:5,application_name:'plot-sponsor-test'});sponsorPool.on('error',()=>console.error('Sponsor database interrupted'));
  try{
   const transport=await testRpcTransport({url:rpc,network,expectedLocalGenesis:localGenesis,payment,resolver});
-  const binding=async(broadcaster:string,prediction:string)=>{const {rows}=await documents.pool.query('SELECT outcomes FROM plot_private.plot_twitch_markets WHERE namespace=$1 AND broadcaster=$2 AND prediction=$3',[documents.namespace,broadcaster,prediction]);if(!rows.length)throw new Error('Unknown market');return {identity:twitchMarketHash(broadcaster,prediction),optionHashes:Object.fromEntries((rows[0].outcomes as string[]).map(id=>[id,twitchOutcomeHash(broadcaster,prediction,id)]))};};
-  const chain=new SolanaPlotAdapter(transport,{program,mint,paymentAuthority:payment.publicKey,resolver:resolver.publicKey,binding});
+  const queries=plotMarketQueries(documents.pool,documents.namespace);
+  const chain=new SolanaPlotAdapter(transport,{program,mint,paymentAuthority:payment.publicKey,resolver:resolver.publicKey,binding:queries.binding});
   const policy:SponsorPolicy={programId:program,maxFee:limit(env,'PLOT_SPONSOR_MAX_FEE'),maxRent:limit(env,'PLOT_SPONSOR_MAX_RENT'),maxPerUser:limit(env,'PLOT_SPONSOR_MAX_PER_USER'),maxGlobal:limit(env,'PLOT_SPONSOR_MAX_GLOBAL'),maxNewAccounts:count(env,'PLOT_SPONSOR_MAX_NEW_ACCOUNTS'),maxAccountsPerUser:count(env,'PLOT_SPONSOR_MAX_ACCOUNTS_PER_USER'),maxAccountsGlobal:count(env,'PLOT_SPONSOR_MAX_ACCOUNTS_GLOBAL'),maxRequestsPerHour:count(env,'PLOT_SPONSOR_MAX_REQUESTS_PER_HOUR'),discriminators:{place_prediction:discriminator('place_prediction'),claim:discriminator('claim')}};
   const baseSol=network==='devnet'?count(env,'PLOT_SOL_PRICE_600_LAMPORTS'):0;
   const solConfig=network==='devnet'?{recipient:required(env,'PLOT_SOL_RECIPIENT'),prices:{'600':baseSol,'400':count(env,'PLOT_SOL_PRICE_400_LAMPORTS'),...Object.fromEntries(Object.values(PLOT_PACKAGES).map(p=>[p.plot,Math.ceil(baseSol*Number(p.plot)/600)]))}}:undefined;

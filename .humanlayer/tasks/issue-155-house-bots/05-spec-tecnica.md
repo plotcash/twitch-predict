@@ -26,13 +26,13 @@ Refinamiento sobre el DD: `Reporter` también guarda los pares `(bot, mercado)` 
 
 ## 2. Módulos e interfaces
 
-Todo vive en `src/house-bots/`. Solo importa `@solana/web3.js`, `tweetnacl`, `zod`, `node:*`, `src/markets/byte/program.ts` (`BYTE_PROVIDER_ID`, `BYTE_PROGRAM`, `BYTE_USDC_MINT`, `PLACE_BET_TOKEN`, `DEVNET_GENESIS`, el tipo `ManagedInstruction`) y `LOL_TWITCH_GAME_ID` de `src/twitch-stream.ts`. No importa nada de `src/cloud/`.
+Todo vive en `src/house-bots/`. Solo importa `@solana/web3.js`, `tweetnacl`, `zod`, `node:*`, `src/markets/byte/program.ts` (`BYTE_PROVIDER_ID`, `BYTE_PROGRAM`, `BYTE_USDC_MINT`, `PLACE_BET_TOKEN`, `DEVNET_GENESIS`), el tipo `ManagedInstruction` de `src/plot/managed-wallet.ts` (solo `import type`: `program.ts` no lo reexporta) y `LOL_TWITCH_GAME_ID` de `src/twitch-stream.ts`. No importa nada de `src/cloud/`.
 
 ### `src/house-bots/plan.ts` (puro, sin I/O)
 ```ts
 export type BotId='a'|'b';
 export type PlannedBet={bot:BotId;marketId:string;marketIdentity:string;title:string;closesAt:number;option:number;amount:bigint;idempotencyKey:string};
-export type PlanSkip={marketId:string;reason:'limit';detail:string};
+export type PlanSkip={marketId:string;title:string;reason:'limit';detail:string}; // title: lo pide house_bot_skip (§6)
 export type PlanSettings={amount:bigint|null;closeMarginMs:number};
 export function idempotencyKey(marketIdentity:string,wallet:string):string; // `house-bot:v1:${marketIdentity}:${wallet}`
 export function betFlip(marketIdentity:string):0|1;                        // sha256(Buffer.from(identity,'hex'))[0] & 1
@@ -104,7 +104,7 @@ export class Reporter{
   clear(prefix:string):void;                 // para cortes globales recuperados
   forget(activeMarketIds:ReadonlySet<string>):void; // poda keys y pares de mercados que ya no están
 }
-export function guard(session:PlotSession,rpc:BotRpc):Promise<{ok:true}|{ok:false;reason:'network'|'genesis'}|{ok:false;reason:'api_unavailable'|'rpc_unavailable';step:string}>;
+export function guard(session:PlotSession,rpc:BotRpc):Promise<{ok:true}|{ok:false;reason:'network';network:string}|{ok:false;reason:'genesis'}|{ok:false;reason:'api_unavailable'|'rpc_unavailable';step:string}>; // network: el campo network? de house_bots_refused
 export function tick(deps:HouseBotsDeps,reporter:Reporter):Promise<'ok'|'refuse'>;
 export function runHouseBots(deps:HouseBotsDeps,signal:AbortSignal):Promise<number>; // 0 por señal, 78 refuse
 ```
@@ -124,7 +124,7 @@ export type HouseBotsConfig={api:string;rpc:string;keypairs:Record<BotId,Keypair
 export function loadConfig(env:NodeJS.ProcessEnv,io?:{stat:typeof stat;readFile:typeof readFile}):Promise<{ok:true;config:HouseBotsConfig}|{ok:false;variable:string;reason:string}>;
 export function main(env?:NodeJS.ProcessEnv,io?:…,signal?:AbortSignal,overrides?:{fetch?:typeof fetch;rpc?:BotRpc;log?:(line:LogLine)=>void}):Promise<number>;
 ```
-- `loadConfig` (CA-1, CA-2) valida con zod. `reason` es una frase fija (`missing`, `not https`, `must be chmod 600`, `not a solana-keygen keypair`, `same wallet as HOUSE_BOTS_KEYPAIR_A_FILE`, `not an integer`) y nunca incluye contenido ni `error.message` del parseo.
+- `loadConfig` (CA-1, CA-2) valida con zod. `reason` es una frase fija (`missing`, `not https`, `must be chmod 600`, `not a solana-keygen keypair`, `same wallet as HOUSE_BOTS_KEYPAIR_A_FILE`, `not an integer`, y además `not found`, `not a URL`, `must not have a path` y `must be positive`) y nunca incluye contenido ni `error.message` del parseo.
 - `main`:
   - con config inválida, loguea `house_bots_config_error` y devuelve 78;
   - si no, crea `PlotSession` ×2 y `new Connection(rpc,'confirmed')`, loguea `house_bots_started` y llama `runHouseBots`;
@@ -152,7 +152,8 @@ Ver el diagrama de secuencia en `03-design-discussion-house-bots.md`, "Flujo". E
 | prepare | 422 `code` en `below_min`, `above_max` o `pool_full` | `limit` |
 | broadcast | 409 con `message` que empieza con `This bet expired` | `expired` |
 | broadcast | 422 `code:'preflight_rejected'` | `preflight_rejected` |
-| broadcast y submit | 409 sin `code` (el RPC del server falló o la operación está pendiente) | `api_unavailable` |
+| reconcile, broadcast y submit | 409 sin `code` (el RPC del server falló o la operación está pendiente) | `api_unavailable` |
+| intent | un `status` desconocido (ni `prepared`, `submitted`, `confirmed` ni `failed`) | `rejected` |
 | cualquiera | 5xx, timeout o red | `api_unavailable` |
 | cualquiera | 401 después del re-login, 403 y los demás 4xx | `rejected` |
 | RPC del bot | excepción en saldos, blockhash o confirmación | `rpc_unavailable` |

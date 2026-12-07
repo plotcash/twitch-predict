@@ -2,7 +2,7 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import type {Metafile} from 'esbuild';
-import {assertReleaseRefs,assetsMetaTag,hashedName,imagePreloadTag,injectHead,modulePreloadTag,rewriteCssUrls,rewriteHtmlRefs,staticClosure} from '../scripts/static-release.js';
+import {assertReleaseRefs,assetsMetaTag,hashedName,imagePreloadTag,injectHead,modulePreloadTag,rewriteCssUrls,initialClosure,rewriteHtmlRefs,staticClosure} from '../scripts/static-release.js';
 
 const bytes=new TextEncoder().encode('inter bytes');
 const hash=createHash('sha256').update(bytes).digest('hex').slice(0,12);
@@ -86,6 +86,28 @@ test('staticClosure follows only import-statement',()=>{
  assert.deepEqual(staticClosure(metafile,'public/landing.js'),[]);
 });
 
+const appMetafile={inputs:{},outputs:{
+ 'public/mobile-app.js':{bytes:1,inputs:{},exports:[],imports:[
+  {path:'public/chunks/shared-SSSSSSSS.js',kind:'import-statement'},
+  {path:'public/chunks/crossmint-CCCCCCCC.js',kind:'dynamic-import'},
+  {path:'public/chunks/mobile-main-MMMMMMMM.js',kind:'dynamic-import'},
+ ]},
+ 'public/chunks/shared-SSSSSSSS.js':{bytes:1,inputs:{},exports:[],imports:[]},
+ 'public/chunks/crossmint-CCCCCCCC.js':{bytes:1,inputs:{},exports:[],entryPoint:'src/ui/crossmint-runtime.tsx',imports:[{path:'public/chunks/only-crossmint-XXXXXXXX.js',kind:'import-statement'}]},
+ 'public/chunks/mobile-main-MMMMMMMM.js':{bytes:1,inputs:{},exports:[],entryPoint:'src/ui/mobile-main.tsx',imports:[
+  {path:'public/chunks/react-RRRRRRRR.js',kind:'import-statement'},
+  {path:'public/chunks/shared-SSSSSSSS.js',kind:'import-statement'},
+  {path:'public/chunks/later-LLLLLLLL.js',kind:'dynamic-import'},
+ ]},
+ 'public/chunks/react-RRRRRRRR.js':{bytes:1,inputs:{},exports:[],imports:[]},
+}} as unknown as Metafile;
+
+test('initialClosure adds the unconditional startup chunk and its static closure, and nothing lazy',()=>{
+ assert.deepEqual(initialClosure(appMetafile,'public/mobile-app.js','src/ui/mobile-main.tsx'),['/chunks/shared-SSSSSSSS.js','/chunks/mobile-main-MMMMMMMM.js','/chunks/react-RRRRRRRR.js']);
+ assert.throws(()=>initialClosure(appMetafile,'public/mobile-app.js','src/ui/gone.tsx'),/does not import src\/ui\/gone\.tsx/);
+ assert.throws(()=>initialClosure(metafile,'public/landing.js','src/ui/mobile-main.tsx'),/does not import/);
+});
+
 test('injectHead puts one tag per line before </head> and needs a head',()=>{
  const tags=[modulePreloadTag('/chunks/a-AAAAAAAA.js'),assetsMetaTag({'/a.webp':"/a.'1.webp"})];
  assert.equal(injectHead('<html><head><title>x</title></head><body></body></html>',tags),`<html><head><title>x</title>\n${tags.join('\n')}\n</head><body></body></html>`);
@@ -125,7 +147,7 @@ test('assetUrl returns the plain path without the meta',async()=>{
 });
 
 test('assetUrl reads the published name from the meta',async()=>{
- const names=Object.fromEntries(['/brand/plot-logo.webp','/brand/plot-wordmark-525.webp','/brand/plot-wordmark-1050.webp','/brand/plot-wordmark-1575.webp'].map((path,index)=>[path,path.replace('.webp',`.${String(index+1).repeat(12)}.webp`)]));
+ const names=Object.fromEntries(['/brand/plot-logo.webp','/brand/plot-wordmark-525.webp','/brand/plot-wordmark-1050.webp','/brand/plot-wordmark-1575.webp','/brand/mascot-watching.webp'].map((path,index)=>[path,path.replace('.webp',`.${String(index+1).repeat(12)}.webp`)]));
  const brand=await brandWith(JSON.stringify(names),'meta');
  assert.equal(brand.assetUrl('/brand/plot-logo.webp'),'/brand/plot-logo.111111111111.webp');
  assert.equal(brand.assetUrl('/brand/unlisted.webp'),'/brand/unlisted.webp');

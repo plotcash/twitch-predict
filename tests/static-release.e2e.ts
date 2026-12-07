@@ -21,18 +21,34 @@ const entryScript=(html:string)=>attributes(html,'script','src').map(({value})=>
 /** Files a module imports with static `import … from` / `export … from` / `import "x"`. `import("x")` is not a static import. */
 const staticImports=(source:string,from:string)=>[...source.matchAll(/\b(?:import|export)\s*(?:[^"'();]*?\bfrom\s*)?["'](\.[^"']+)["']/g)].map(([,specifier])=>new URL(specifier,`http://x${from}`).pathname);
 
-test('app modulepreloads equal the static closure of mobile-app.js',async({request})=>{
+/** The unconditional `import("./mobile-main…js")` of the entry: the app code itself, which the entry requests right away. */
+const startupChunk=(source:string,from:string)=>[...source.matchAll(/\bimport\(\s*["'](\.[^"']*\/mobile-main-[^"']+)["']\s*\)/g)].map(([,specifier])=>new URL(specifier,`http://x${from}`).pathname);
+
+test('app modulepreloads equal the initial closure of mobile-app.js',async({request})=>{
   const html=await text(request,'/app');
   const entry=entryScript(html);
   expect(entry).toMatch(/^\/mobile-app\.[0-9a-f]{12}\.js$/);
-  const closure=new Set<string>(),queue=[entry];
+  const entrySource=await text(request,entry);
+  // The entry is tiny and starts the app with import(): that chunk and its static imports are the initial JS.
+  const startup=startupChunk(entrySource,entry);
+  expect(startup).toHaveLength(1);
+  const closure=new Set<string>(startup),queue=[...startup,entry];
   for(let path=queue.shift();path;path=queue.shift())for(const dependency of staticImports(await text(request,path),path))if(!closure.has(dependency)){closure.add(dependency);queue.push(dependency);}
   const preloads=modulePreloads(html);
-  expect(closure.size).toBeGreaterThan(0);
+  expect(closure.size).toBeGreaterThan(1);
   expect(new Set(preloads).size).toBe(preloads.length);
   expect([...preloads].sort()).toEqual([...closure].sort());
-  // Crossmint arrives through import(): its chunks are not declared.
+  // Crossmint and the market panel arrive through conditional import(): their chunks are not declared.
+  expect(preloads.some(path=>/crossmint|plot-market-panel/.test(path))).toBe(false);
   expect(preloads.every(path=>hashed.test(path))).toBe(true);
+});
+
+test('app without a session downloads the mascot once, under its hashed name',async({page})=>{
+  const mascots:string[]=[];
+  page.on('response',response=>{const {pathname}=new URL(response.url());if(/\/mascot-watching[^/]*\.webp$/.test(pathname))mascots.push(pathname);});
+  await page.goto('/app',{waitUntil:'networkidle'});
+  expect(mascots).toHaveLength(1);
+  expect(mascots[0]).toMatch(hashed);
 });
 
 test('landing has no modulepreload',async({request})=>{

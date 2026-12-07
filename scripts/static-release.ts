@@ -63,6 +63,15 @@ export function staticClosure(metafile:Metafile,entryOut:string){
  return order;
 }
 
+/** What `entryOut` downloads before it can start: its static closure plus the chunk it imports with an unconditional `import()` of `startupInput` (an esbuild input such as 'src/ui/mobile-main.tsx') and that chunk's own static closure. Other dynamic imports are left out. Throws when the entry no longer imports `startupInput`, so a refactor cannot silently drop the preloads. */
+export function initialClosure(metafile:Metafile,entryOut:string,startupInput:string){
+ const startup=(metafile.outputs[entryOut]?.imports??[]).find(item=>item.kind==='dynamic-import'&&!item.external&&metafile.outputs[item.path]?.entryPoint===startupInput);
+ if(!startup)throw new Error(`${entryOut} does not import ${startupInput} dynamically`);
+ const order=staticClosure(metafile,entryOut),chunk=startup.path.replace(/^public(?=\/)/,'');
+ for(const path of [chunk,...staticClosure(metafile,startup.path)])if(!order.includes(path))order.push(path);
+ return order;
+}
+
 /** Puts the tags, one per line, right before </head>. */
 export function injectHead(html:string,tags:string[]){
  const end=html.search(/<\/head>/i);

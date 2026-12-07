@@ -3,14 +3,16 @@ import { cp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import {cpSync,existsSync,readdirSync,readFileSync,statSync} from 'node:fs';
 import {execFileSync} from 'node:child_process';
 import {brandAssetPaths,wordmarkImage} from '../src/brand.js';
-import {ALREADY_HASHED,PUBLISHED_EXTENSIONS,assertReleaseRefs,assetsMetaTag,hashedName,imagePreloadTag,injectHead,modulePreloadTag,rewriteCssUrls,rewriteHtmlRefs,staticClosure} from './static-release.js';
+import {ALREADY_HASHED,PUBLISHED_EXTENSIONS,assertReleaseRefs,assetsMetaTag,hashedName,imagePreloadTag,initialClosure,injectHead,modulePreloadTag,rewriteCssUrls,rewriteHtmlRefs,staticClosure} from './static-release.js';
 // Lazy screens (the Crossmint SDK) land in public/chunks; it is rebuilt from scratch each time.
 await rm('public/chunks',{recursive:true,force:true});
 // Chunks each entry needs before it starts (static imports only), for the modulepreload tags of the pages that load it.
 const closures=new Map<string,string[]>();
-async function bundle(name:string,entry:string,options:Parameters<typeof build>[0]){
+// /app's entry is tiny and imports the app (mobile-main) with an unconditional import(): that chunk is the initial JS, so the page declares it too.
+const APP_STARTUP_INPUT='src/ui/mobile-main.tsx';
+async function bundle(name:string,entry:string,options:Parameters<typeof build>[0],startupInput?:string){
  const {metafile}=await build({entryPoints:{[name]:entry},outdir:'public',splitting:true,metafile:true,...options});
- closures.set(`/${name}.js`,staticClosure(metafile!,`public/${name}.js`));
+ closures.set(`/${name}.js`,startupInput?initialClosure(metafile!,`public/${name}.js`,startupInput):staticClosure(metafile!,`public/${name}.js`));
 }
 // Crossmint's SDK imports Node's crypto on Node-only paths; browsers get a WebCrypto shim.
 await build({entryPoints:{'lol-operator':'src/ui/lol-operator.tsx'},outdir:'public',platform:'browser',format:'esm',bundle:true,minify:true,define:{'process.env.NODE_ENV':'"production"'}});
@@ -18,7 +20,7 @@ await bundle('landing','src/ui/landing.tsx',{chunkNames:'chunks/[name]-[hash]',p
 await bundle('brand-ui','src/ui/static-brand.ts',{chunkNames:'chunks/[name]-[hash]',platform:'browser',alias:{crypto:'./src/ui/shims/node-crypto.ts'},format:'esm',bundle:true,minify:true});
 await bundle('streamer-ui','src/ui/streamer-app.tsx',{chunkNames:'chunks/[name]-[hash]',platform:'browser',alias:{crypto:'./src/ui/shims/node-crypto.ts'},format:'esm',bundle:true,minify:true,define:{'process.env.NODE_ENV':'"production"'}});
 await bundle('shared-market-preview','src/ui/shared-market-entry.tsx',{chunkNames:'chunks/[name]-[hash]',platform:'browser',alias:{crypto:'./src/ui/shims/node-crypto.ts'},format:'esm',bundle:true,minify:true,define:{'process.env.NODE_ENV':'"production"'}});
-await bundle('mobile-app','src/ui/mobile-entry.tsx',{chunkNames:'chunks/[name]-[hash]',platform:'browser',alias:{crypto:'./src/ui/shims/node-crypto.ts'},format:'esm',bundle:true,minify:true,define:{'process.env.NODE_ENV':'"production"'}});
+await bundle('mobile-app','src/ui/mobile-entry.tsx',{chunkNames:'chunks/[name]-[hash]',platform:'browser',alias:{crypto:'./src/ui/shims/node-crypto.ts'},format:'esm',bundle:true,minify:true,define:{'process.env.NODE_ENV':'"production"'}},APP_STARTUP_INPUT);
 await bundle('navbar-options','src/ui/navbar-options.tsx',{chunkNames:'chunks/[name]-[hash]',platform:'browser',alias:{crypto:'./src/ui/shims/node-crypto.ts'},format:'esm',bundle:true,minify:true,define:{'process.env.NODE_ENV':'"production"'}});
 await bundle('catalog','src/ui/catalog.tsx',{chunkNames:'chunks/[name]-[hash]',platform:'browser',alias:{crypto:'./src/ui/shims/node-crypto.ts'},format:'esm',bundle:true,minify:true,define:{'process.env.NODE_ENV':'"production"'}});
 await bundle('resolution','src/ui/resolution.tsx',{chunkNames:'chunks/[name]-[hash]',platform:'browser',alias:{crypto:'./src/ui/shims/node-crypto.ts'},format:'esm',bundle:true,minify:true,define:{'process.env.NODE_ENV':'"production"'}});

@@ -13,7 +13,12 @@ if(token&&feed)reads.push(read('/api/plot/v1/markets',null));
 const startup:PlotStartup={reads,crossmintSession};
 globalThis.plotStartup=startup;
 // Hint for the login's LCP element (the mascot); signed-in viewers land on the feed instead.
-if(!token)new Image().src='/brand/mascot-watching.webp';
+// The stylesheet asks for the published (hashed) name, so the hint must too: the page declares it in <meta name="plot-assets"> (read inline, brand.ts would pull code in).
+if(!token){
+  const mascot='/brand/mascot-watching.webp';
+  const published=(()=>{try{return JSON.parse(document.querySelector<HTMLMetaElement>('meta[name="plot-assets"]')?.content||'{}') as Record<string,string>;}catch{return {} as Record<string,string>;}})();
+  new Image().src=published[mascot]??mascot;
+}
 // Restoring a Crossmint session needs the SDK, but only when the server enables it: no valid `ck_` key, no chunk.
 // `clone()` leaves the response whole for the app, which reads it once through startupFetch.
 if(crossmintSession)void managed.response.then(response=>response.ok?response.clone().json() as Promise<{clientApiKey?:unknown}|null>:null).then(config=>typeof config?.clientApiKey==='string'&&config.clientApiKey.startsWith('ck_')?import('./crossmint-runtime.js'):undefined).catch(()=>{});

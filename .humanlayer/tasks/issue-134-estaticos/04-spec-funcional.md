@@ -55,12 +55,12 @@ Dado `assets/fonts/` y `assets/brand/` con los originales, cuando se corre `npm 
 ### Módulos (ticket, criterio 4)
 
 **CA-10 · `/app` declara su JS inicial desde el HTML.**
-Dado el HTML de `/app` del release, cuando se lee el `<head>`, entonces tiene un `<link rel="modulepreload">` por cada chunk de la clausura estática de `mobile-app.js` (imports estáticos, recursivos) y ninguno más; el navegador pide esos chunks en la misma tanda que `mobile-app.js`. El HTML de `/` no tiene `modulepreload` (la landing no tiene chunks estáticos). Los chunks de `import('./crossmint-runtime.js')` no se precargan: Crossmint se sigue bajando cuando la app lo pide. Lo mismo vale para todo HTML del release con un `<script type="module">` de una entrada con chunks.
+Dado el HTML de `/app` del release, cuando se lee el `<head>`, entonces tiene un `<link rel="modulepreload">` por cada chunk del JS inicial de `mobile-app.js` y ninguno más; el navegador pide esos chunks en la misma tanda que `mobile-app.js`. El JS inicial es la clausura estática de la entrada más el chunk `mobile-main` (que la entrada, diminuta desde el issue #133, importa con un `import()` incondicional y que contiene la app) y la clausura estática de ese chunk. El HTML de `/` no tiene `modulepreload` (la landing no tiene chunks estáticos). Los chunks de `import('./crossmint-runtime.js')` y `import('./plot-market-panel.js')` (condicionales) no se precargan: Crossmint se sigue bajando cuando la app lo pide. Lo mismo vale para todo HTML del release con un `<script type="module">` de una entrada con chunks.
 
 ### Caché de archivos versionados (ticket, criterio 5)
 
 **CA-11 · Todo lo que el HTML referencia lleva hash en el nombre y responde `IMMUTABLE`.**
-Dado el release, cuando se piden los CSS, JS de entrada, imágenes, fuentes y chunks que referencian el HTML de `/` y `/app` (y los `url()` de sus CSS), entonces cada URL tiene hash en el nombre, responde 200 y `Cache-Control: IMMUTABLE`. Ningún HTML del release contiene `?v=`. El JS (logo, wordmark) pide las mismas URLs con hash que declara el HTML.
+Dado el release, cuando se piden los CSS, JS de entrada, imágenes, fuentes y chunks que referencian el HTML de `/` y `/app` (y los `url()` de sus CSS), entonces cada URL tiene hash en el nombre, responde 200 y `Cache-Control: IMMUTABLE`. Ningún HTML del release contiene `?v=`. El JS (logo, wordmark, mascota) pide las mismas URLs con hash que declara el HTML.
 
 **CA-12 · Un nombre con hash que no existe no se guarda.**
 Dado un pedido a `/fonts/inter.000000000000.woff2` (o un chunk inexistente), cuando el servidor responde 404, entonces la respuesta no lleva `IMMUTABLE` (en Express conserva `no-store`; en Caddy, sin `Cache-Control` de un año).

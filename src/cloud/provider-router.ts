@@ -8,9 +8,10 @@ import type {IncentiveAction,MarketProvider,ProviderAction,ProviderInput} from '
 import {ProviderError} from '../markets/provider.js';
 import type {Accounts} from './accounts.js';
 import {cacheConfig} from './config-cache.js';
+import {marketStreamHub,type MarketStreamHub} from './market-stream.js';
 import type {Database} from './database.js';
 import {TwitchProjection} from './plot/twitch.js';
-export function providerRouter(providers:MarketProviders,database:Database,accounts:Accounts){
+export function providerRouter(providers:MarketProviders,database:Database,accounts:Accounts,o:{marketStreams?:MarketStreamHub}={}){
  const provider=providers.current;
  // The default account and lane stay PLOT so its markets keep working; `current` tells the app which provider sets its balance and purchase.
  const plot=providers.plot??provider;
@@ -41,6 +42,20 @@ export function providerRouter(providers:MarketProviders,database:Database,accou
   }
  });
  router.get('/markets',async(req,res)=>{try{const [key,scope]=marketScope(req.query);res.json({markets:await cachedMarkets(key,scope)});}catch(error){res.status(error instanceof z.ZodError?400:503).json({error:'Markets unavailable'});}});
+ // The same body as GET /markets, pushed when it changes. Public like it; 429 past the global limit, and the app falls back to polling.
+ // Only the feed: every distinct scope would be one more database read per second, and the apps filter the feed themselves.
+ const streams=o.marketStreams??marketStreamHub();
+ router.get('/markets/stream',(req,res)=>{
+  let key:string,scope:MarketScope;
+  try{[key,scope]=marketScope(req.query);if(scope.kind!=='feed')throw new Error('Only the feed streams');}catch{res.status(400).json({error:'Markets unavailable'});return;}
+  const close=streams.open(key,()=>cachedMarkets(key,scope),{write:chunk=>{res.write(chunk);},end:()=>{res.end();},buffered:()=>res.writableLength,destroy:()=>{res.destroy();}});
+  if(!close){res.status(429).set('Retry-After','30').json({error:'Too many streams'});return;}
+  // no-transform and X-Accel-Buffering keep proxies from compressing or holding the events; the hub writes only after this flush.
+  res.status(200).set({'Content-Type':'text/event-stream','Cache-Control':'no-cache, no-transform','X-Accel-Buffering':'no'});
+  res.flushHeaders();
+  // The response, not the request, closes when the client leaves.
+  res.on('close',close);
+ });
  router.post('/markets',async(req,res)=>{try{const user=await actor(req);if(!user.isStreamer)throw new Error('Streamer permission required');const body=z.object({broadcaster:z.string(),prediction:z.string(),outcomes:z.array(z.string()),closesAt:z.string(),timeoutAt:z.string(),title:z.string().optional(),labels:z.record(z.string(),z.string()).optional()}).strict().parse(req.body);await projection.register(user,body);res.status(201).json({status:'registered'});}catch{res.status(403).json({error:'Market not registered'});}});
  const marketParams=z.object({broadcaster:z.string().min(1).max(128),prediction:z.string().min(1).max(128)});
  const providerId=z.string().regex(/^[a-z0-9-]{1,64}$/);

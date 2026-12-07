@@ -12,5 +12,5 @@ export const perfBudget={
     appSession:{requests:41,bytes:{script:kb(681),stylesheet:kb(145),font:kb(43),image:kb(18)}},
   } satisfies Record<Scenario,LoadBudget>,
   /** Requests a /api/** de /app con sesión en [0, 30 s) de reloj virtual (carga + polling). */
-  appSessionApiFirst30s:15,
+  appSessionApiFirst30s:13,
 } as const;

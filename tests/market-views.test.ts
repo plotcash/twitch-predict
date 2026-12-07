@@ -25,7 +25,8 @@ const rows=async(database:Database)=>Object.fromEntries((await database.query<{p
 
 test('a final view is not read again, not even by a new instance',sqlOptions,()=>withDatabase(async database=>{
   const a=source('a'),providers=new MarketProviders(a.provider);
-  await market(database,'done');await market(database,'live');
+  // Only a settled market is read in finalized, the only read that can make its view final.
+  await market(database,'done',{settled:true});await market(database,'live');
   a.answer(async refs=>refs.map(ref=>({status:'view',view:view(ref.prediction==='done'?'canceled':'open','5')})));
   const refresh=marketViewRefresher(database,providers);
   await refresh();
@@ -119,7 +120,7 @@ test('a settled market that is not final is read again only after 60 s',sqlOptio
   assert.deepEqual(a.calls,[['live']]);
   await database.query(`UPDATE plot_private.plot_market_views SET observed_at=now()-interval '61 seconds' WHERE namespace=$1 AND prediction='settled'`,[database.namespace]);
   a.calls.length=0;await refresh();
-  assert.deepEqual(a.calls.map(call=>[...call].sort()),[['live','settled']]);
+  assert.deepEqual([...a.calls].sort(),[['live'],['settled']],'confirmed and finalized markets are read apart');
 }));
 
 test('a retired provider is skipped; a lost lease writes nothing; one batch per provider',sqlOptions,()=>withDatabase(async database=>{
@@ -144,4 +145,45 @@ test('a provider is logged once when it goes down and once when it recovers',sql
   assert.deepEqual(errors.mock.calls.map(call=>call.arguments),[['market-view-worker: a unavailable']]);
   a.all({status:'view',view:view('open','1')});await refresh();await refresh();
   assert.deepEqual(infos.mock.calls.map(call=>call.arguments),[['market-view-worker: a recovered']]);
+}));
+
+test('a provider is not logged down and up every cycle when only one of its commitments fails',sqlOptions,t=>withDatabase(async database=>{
+  const errors=t.mock.method(console,'error',()=>{}),infos=t.mock.method(console,'info',()=>{});
+  let bothDown=false;
+  // The confirmed read answers; the finalized one does not, so its market keeps no view and is read every cycle.
+  const provider=fixtureProvider({config:{...fixtureProvider().config,id:'a'},marketViews:async(refs,o)=>refs.map(()=>o?.commitment==='finalized'||bothDown?{status:'unavailable'}:{status:'view',view:view('open','5')})});
+  const refresh=marketViewRefresher(database,new MarketProviders(provider),{timeoutMs:50});
+  await market(database,'live');await market(database,'settled',{settled:true});
+  await refresh();await refresh();await refresh();
+  assert.deepEqual(errors.mock.calls.map(call=>call.arguments),[],'one commitment answered, so the provider is up');
+  assert.deepEqual(infos.mock.calls.map(call=>call.arguments),[]);
+  // Both commitments failing is one outage, logged once.
+  bothDown=true;
+  await refresh();await refresh();
+  assert.deepEqual(errors.mock.calls.map(call=>call.arguments),[['market-view-worker: a unavailable']]);
+}));
+
+test('a market not yet settled is read in confirmed and never made final; a settled one is read in finalized',sqlOptions,()=>withDatabase(async database=>{
+  const calls:[string|undefined,string[]][]=[];
+  let hang=false;
+  const provider=fixtureProvider({config:{...fixtureProvider().config,id:'a'},marketViews:async(refs,o)=>{
+    calls.push([o?.commitment,refs.map(ref=>ref.prediction)]);
+    if(hang&&o?.commitment==='confirmed')return new Promise<MarketViewRead[]>(()=>{}); // a confirmed read that never answers
+    return refs.map(()=>({status:'view',view:view('resolved','5')}));
+  }});
+  const refresh=marketViewRefresher(database,new MarketProviders(provider),{timeoutMs:50});
+  await market(database,'live');await market(database,'settled',{settled:true});
+  await refresh();
+  assert.deepEqual(calls.sort(),[['confirmed',['live']],['finalized',['settled']]]);
+  const after=await rows(database);
+  assert.deepEqual([after.live.view,after.live.final],[view('resolved','5'),false],'a confirmed read is never final, not even resolved');
+  assert.deepEqual([after.settled.view,after.settled.final],[view('resolved','5'),true]);
+  // The confirmed and the finalized reads of one provider are in flight on their own: a hung one does not hold the other.
+  hang=true;await market(database,'later',{settled:true});
+  calls.length=0;await refresh();
+  assert.deepEqual(calls.sort(),[['confirmed',['live']],['finalized',['later']]]);
+  assert.equal((await rows(database)).later.final,true,'the finalized read is written while the confirmed one hangs');
+  await market(database,'last',{settled:true});
+  calls.length=0;await refresh();
+  assert.deepEqual(calls,[['finalized',['last']]],'the hung confirmed read is not stacked');
 }));

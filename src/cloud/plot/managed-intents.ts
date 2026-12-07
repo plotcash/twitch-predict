@@ -34,6 +34,7 @@ export async function initializeManagedIntents(pool:Pool):Promise<void>{
     await client.query(readFileSync('migrations/022-plot-byte-incentives.sql','utf8'));
     await client.query(readFileSync('migrations/023-plot-byte-incentive-candidates.sql','utf8'));
     await client.query(readFileSync('migrations/026-plot-managed-intents-wallet.sql','utf8'));
+    await client.query(readFileSync('migrations/028-plot-managed-intents-blockhash.sql','utf8'));
     await client.query('COMMIT');
   }catch(error){await client.query('ROLLBACK').catch(()=>{});throw error;}
   finally{client.release();}
@@ -114,15 +115,19 @@ export class ManagedIntents {
       const used=await client.query('SELECT id FROM plot_managed_intents WHERE signature=$1 AND id<>$2',[signature,id]);
       if(used.rowCount)throw new Error('Signature already used');
       // Crossmint returns once the transaction executed, usually a second before it finalizes. A confirmed,
-      // verified transaction is recorded as `submitted`; only a finalized one counts as `confirmed`.
-      let tx=await this.connection.getTransaction(signature,{commitment:'finalized',maxSupportedTransactionVersion:0}),status:ManagedSubmission['status']='confirmed';
-      if(!tx){tx=await this.connection.getTransaction(signature,{commitment:'confirmed',maxSupportedTransactionVersion:0});status='submitted';}
+      // verified transaction is recorded as `submitted`; only a finalized one counts as `confirmed`. Both reads run at once,
+      // and a failed confirmed read does not matter once the finalized one found the transaction.
+      const [final,seen]=await Promise.allSettled((['finalized','confirmed'] as const).map(commitment=>this.connection.getTransaction(signature,{commitment,maxSupportedTransactionVersion:0})));
+      let tx=final.status==='fulfilled'?final.value:null;
+      const status:ManagedSubmission['status']=tx?'confirmed':'submitted';
+      if(!tx){if(seen.status==='rejected')throw seen.reason;tx=seen.value;}
       verifyManagedIntent(tx,{
         programId:row.program_id,data:row.instruction,wallet:row.wallet,
         accounts:(row.accounts as {pubkey:string;isSigner:boolean}[]).map(account=>({pubkey:account.pubkey,isSigner:account.isSigner})),
         createdAt:new Date(row.created_at).getTime(),expiresAt:new Date(row.expires_at).getTime(),
       });
-      await client.query('UPDATE plot_managed_intents SET status=$1,signature=$2 WHERE id=$3',[status,signature,id]);
+      // The blockhash lets reconcile tell when a confirmed transaction can no longer land.
+      await client.query('UPDATE plot_managed_intents SET status=$1,signature=$2,recent_blockhash=$3 WHERE id=$4',[status,signature,tx!.transaction.message.recentBlockhash??null,id]);
       return {signature,status};
     });
   }
@@ -143,13 +148,17 @@ export class ManagedIntents {
     return {status:await this.fundRent(request.userId,wallet,request.marketIdentity,built.rentLamports)?'funded':'not_needed'};
   }
   async getIntent(userId:string,id:string):Promise<{id:string;status:string;signature:string|null;expiresAt:string}>{
-    const found=await this.pool.query('SELECT id,status,signature,expires_at FROM plot_managed_intents WHERE id=$1 AND user_id=$2',[id,userId]);
+    return (await this.load(userId,id)).row;
+  }
+  /** The intent as getIntent answers it, plus the blockhash reconcile needs (null for rows recorded before it was stored). */
+  private async load(userId:string,id:string):Promise<{row:{id:string;status:string;signature:string|null;expiresAt:string};blockhash:string|null}>{
+    const found=await this.pool.query('SELECT id,status,signature,expires_at,recent_blockhash FROM plot_managed_intents WHERE id=$1 AND user_id=$2',[id,userId]);
     if(!found.rowCount)throw new Error('Intent not found');
-    const {expires_at:expires,...row}=found.rows[0];
-    return {...row,expiresAt:new Date(expires).toISOString()};
+    const {expires_at:expires,recent_blockhash:blockhash,...row}=found.rows[0];
+    return {row:{...row,expiresAt:new Date(expires).toISOString()},blockhash:blockhash??null};
   }
   async reconcile(userId:string,id:string):Promise<{id:string;status:string;signature:string|null;expiresAt:string}>{
-    const row=await this.getIntent(userId,id);
+    const {row,blockhash}=await this.load(userId,id);
     if(row.status==='prepared'&&!row.signature&&this.recover){
       const found=await this.pool.query('SELECT * FROM plot_managed_intents WHERE id=$1 AND user_id=$2',[id,userId]);
       const stored=found.rows[0];
@@ -161,10 +170,23 @@ export class ManagedIntents {
     if(row.status==='confirmed'||row.status==='failed'||!row.signature)return row;
     // A `submitted` intent becomes `confirmed` only once its transaction finalizes.
     const tx=await this.connection.getTransaction(row.signature,{commitment:'finalized',maxSupportedTransactionVersion:0});
-    if(!tx)return row;
+    if(!tx){
+      // Verified at confirmed but dropped with its fork: once its blockhash expired and the network never saw it, it
+      // can no longer land. Rows recorded before the blockhash was stored keep waiting.
+      if(blockhash&&await this.expiredAbsent(row.signature,blockhash)){
+        await this.pool.query("UPDATE plot_managed_intents SET status='failed' WHERE id=$1 AND status='submitted'",[id]);
+        return this.getIntent(userId,id);
+      }
+      return row;
+    }
     const status=tx.meta?.err?'failed':'confirmed';
     await this.pool.query('UPDATE plot_managed_intents SET status=$1 WHERE id=$2',[status,id]);
     return {...row,status};
+  }
+  /** Same rule as sol-broadcast: the blockhash expired in finalized and the signature is not in the network's history. */
+  private async expiredAbsent(signature:string,blockhash:string):Promise<boolean>{
+    if((await this.connection.isBlockhashValid(blockhash,{commitment:'finalized'})).value!==false)return false;
+    return (await this.connection.getSignatureStatuses([signature],{searchTransactionHistory:true})).value[0]===null;
   }
   private intent(row:{id:string;instruction:string;accounts:{pubkey:string;isSigner:boolean;isWritable:boolean}[];status:string;expires_at:Date;program_id:string}):ManagedIntent{
     return {id:row.id,instruction:{programId:row.program_id,accounts:row.accounts,data:row.instruction},expiresAt:new Date(row.expires_at).toISOString(),status:row.status};

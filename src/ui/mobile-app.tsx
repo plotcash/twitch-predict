@@ -1,4 +1,5 @@
 import {parsePlotAccount,type PlotAccount} from '../plot/plot-account-client.js';
+import {onUnauthorized} from '../plot/unauthorized.js';
 import {formatAssetAmount,plotAsset} from '../markets/amount.js';
 import type {Asset} from '../markets/provider.js';
 import {useMarketProvider} from './use-market-provider.js';
@@ -49,7 +50,10 @@ function useSnapshot(){
   catch(e){if(mounted.current)setError(e instanceof Error?e.message:'We could not refresh.');}
   finally{busy.current=false;if(mounted.current){setLoading(false);if(queued.current){queued.current=false;void refresh();}}}
  },[]);
- useEffect(()=>{mounted.current=true;const stop=poll(refresh,()=>10000);return()=>{mounted.current=false;stop();};},[refresh]);
+ // The server checks the token on every request, so this pace only bounds how soon the UI shows an ended session.
+ useEffect(()=>{mounted.current=true;const stop=poll(refresh,()=>60_000);return()=>{mounted.current=false;stop();};},[refresh]);
+ // Any 401 from /api/plot/v1/** re-reads the session now; busy/queued fold a burst of them into one extra read.
+ useEffect(()=>onUnauthorized(()=>void refresh()),[refresh]);
  return {snapshot,loading,error,refresh,ended};
 }
 function Profile({snapshot,onRefresh,chainAccount,asset}:{snapshot:AppSnapshot;onRefresh:()=>Promise<void>|void;chainAccount:PlotAccount|null;asset:Asset}){

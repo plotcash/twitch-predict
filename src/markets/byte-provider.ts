@@ -269,7 +269,8 @@ export function createByteUsdcProvider(d:{database:Database;key:string;runtime:B
     pendingViews.set(key,read);
     return read;
   };
-  const marketViews=async(refs:MarketReference[],o:{timeoutMs?:number}={})=>{
+  // `commitment` is ignored: Byte already reads in confirmed and its pools come from the Byte API.
+  const marketViews=async(refs:MarketReference[],o:{timeoutMs?:number;commitment?:'confirmed'|'finalized'}={})=>{
     const out:MarketViewRead[]=refs.map(()=>({status:'unavailable'}));
     const order=refs.map((_,i)=>i).sort((a,b)=>Number(unanswered.has(viewKey(refs[a])))-Number(unanswered.has(viewKey(refs[b]))));
     let next=0,expired=false,timer:ReturnType<typeof setTimeout>|undefined;

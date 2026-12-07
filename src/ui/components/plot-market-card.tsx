@@ -16,6 +16,7 @@ export function PlotMarketCard({
  asset=plotAsset,
  chosenOutcome,
  chosenStake,
+ chosenPending=false,
  onChoose,
  enabled=true,
  onAddIncentive,
@@ -25,6 +26,8 @@ export function PlotMarketCard({
  asset?:Asset;
  chosenOutcome?:string;
  chosenStake?:string;
+ /** The chosen stake includes a bet verified on-chain that has not finalized yet. */
+ chosenPending?:boolean;
  onChoose:(id:string)=>void;
  enabled?:boolean;
  /** Opens the bounty sheet for the backable option. Without it there is no Add button. Bounties come from `market.incentives`. */
@@ -72,11 +75,13 @@ export function PlotMarketCard({
    {market.options.map((option,index)=>{
     const label=option.label??option.id;
     const isChosen=chosenOutcome===option.id;
+    const staked=isChosen&&!!chosenStake&&BigInt(chosenStake)>0n,pendingLine=staked&&chosenPending;
     return <Button
      type="button"
      key={option.id}
      className={`phone-outcome${isChosen?' phone-outcome-chosen':''}`}
      data-chosen={isChosen?'true':undefined}
+     data-pending={pendingLine?'true':undefined}
      tone={index===0?'positive':'negative'}
      materialWhenDisabled={isChosen}
      aria-pressed={isChosen}
@@ -90,9 +95,11 @@ export function PlotMarketCard({
      <span className="phone-outcome-name">
       {label}
       {market.winnerId===option.id&&market.chainStatus==='resolved'&&<Check size={14} aria-hidden="true" style={{display:'inline',marginInlineStart:6}}/>}
-      {isChosen&&chosenStake&&BigInt(chosenStake)>0n&&<small className="phone-outcome-stake">you bet {formatAssetAmount(chosenStake,asset)} {asset.symbol}</small>}
+      {staked&&<small className="phone-outcome-stake">you bet {formatAssetAmount(chosenStake,asset)} {asset.symbol}</small>}
      </span>
      <span className="phone-percentage">{sharePercent(stakes[index])}</span>
+     {/* Its own row across the whole button, under the name and the share, so the word never breaks. */}
+     {pendingLine&&<small className="phone-outcome-pending">Confirming</small>}
     </Button>;
    })}
   </div>

@@ -1,14 +1,15 @@
 import type {ProviderConfig,Execution} from './provider.js';
 import type {PlotAuthenticatedTransport} from '../plot/plot-account-client.js';
 import type {PlotStorage} from '../plot/storage.js';
-import type {IntentState,PlotRequest} from '../plot/plot-intent-client.js';
+import type {IntentState,PlotRequest,ShownBet} from '../plot/plot-intent-client.js';
 /** External execution uses persisted request keys and provider reconciliation; it never signs chain bytes. */
 export class ServiceIntentClient {
  constructor(private transport:PlotAuthenticatedTransport,private store:PlotStorage,private scope:string,private config:ProviderConfig){}
  private get key(){return `market.action.v1.${this.config.id}.${this.scope}`;}
  async state():Promise<IntentState|null>{const raw=await this.store.getItem(this.key);return raw?JSON.parse(raw):null;}
  private save(state:IntentState){return this.store.setItem(this.key,JSON.stringify(state));}
- async start(key:string,request:PlotRequest){const previous=await this.state();if(previous&&!['confirmed','failed','expired_absent'].includes(previous.stage))throw new Error('An operation is pending');await this.save({key,request,stage:'preparing'});return this.resumePreparation();}
+ /** `shown` is ignored: the provider executes the bet and reports it once it is final. */
+ async start(key:string,request:PlotRequest,_shown?:ShownBet){const previous=await this.state();if(previous&&!['confirmed','failed','expired_absent'].includes(previous.stage))throw new Error('An operation is pending');await this.save({key,request,stage:'preparing'});return this.resumePreparation();}
  private async apply(raw:unknown,state:IntentState){
   const result=raw as Execution;if(!result||typeof result.id!=='string'||!['prepared','pending','confirmed','failed'].includes(result.status)||!['server','handoff'].includes(result.mode))throw new Error('Invalid provider execution');
   state.id=result.id;state.stage=result.status==='pending'?'submitted':result.status;await this.save(state);

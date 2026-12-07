@@ -1,5 +1,4 @@
 import {useEffect,useState,type ReactNode} from 'react';
-import {formatAssetAmount} from '../markets/amount.js';
 import type {Asset} from '../markets/provider.js';
 import {Button} from './components/button.js';
 import {PhoneGlass as Glass} from './components/phone-glass.js';
@@ -71,7 +70,6 @@ export function UsdcPurchasePanel({asset,wallet,managed,checkout}:{asset:Asset;w
  return <section className="phone-funding funding-page" aria-label={`Your ${asset.symbol}`}>
   <h2 className="funding-title">Your {asset.symbol}</h2>
   <div className="funding-layout"><Glass className="funding-panel">
-   <p className="funding-balance" aria-live="polite">Balance <strong>{balance===null?'—':formatAssetAmount(balance,asset)} {asset.symbol}</strong></p>
    <h2>Buy {asset.symbol}</h2>
    <fieldset className="funding-packages" disabled={busy||!!pending||!usable}>
     <legend>Choose an amount</legend>
@@ -82,7 +80,6 @@ export function UsdcPurchasePanel({asset,wallet,managed,checkout}:{asset:Asset;w
      </label>
     )}</div>
    </fieldset>
-   <p className="funding-muted">Crossmint charges your card in USD (fees included) and sends the {asset.symbol} to your Plot wallet on Solana Devnet.</p>
    {!usable&&<p className="funding-muted">Buying {asset.symbol} by card needs a Google or email sign-in.</p>}
    {pending
     ?<><p role="status">Waiting for your {pending.order.amountUsdc} {asset.symbol}…</p><Button type="button" variant="secondary" onClick={()=>setSheetOpen(true)}>Open card payment</Button></>
@@ -91,7 +88,6 @@ export function UsdcPurchasePanel({asset,wallet,managed,checkout}:{asset:Asset;w
    {error&&<p role="alert">{error}</p>}
   </Glass></div>
   {pending&&sheetOpen&&<Sheet label="Pay by card" title={`Pay ${pending.order.amountUsd} USD by card`} className="onramp-sheet" onClose={()=>setSheetOpen(false)}>
-   <p className="funding-muted">Crossmint charges your card (fees included) and sends {pending.order.amountUsdc} {asset.symbol} to your Plot wallet on Solana Devnet.</p>
    <div className="onramp-frame">{checkout(pending.order)}</div>
    <p role="status" className="funding-muted">Waiting for your {asset.symbol}…</p>
   </Sheet>}

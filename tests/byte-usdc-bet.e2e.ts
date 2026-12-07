@@ -178,7 +178,7 @@ for(const size of sizes){
   await sheet.getByRole('button',{name:'Add 2 USDC by card'}).click();
   const pay=page.getByRole('dialog',{name:'Pay by card'});
   await expect(pay.getByTestId('checkout')).toHaveText('Checkout order-1');
-  await expect(pay.getByText('You need 2 more USDC for this bet. Crossmint charges your card (fees included) and sends the USDC to your Plot wallet on Solana Devnet.')).toBeVisible();
+  await expect(pay.getByText('You need 2 more USDC for this bet.')).toBeVisible();
   await expect(pay.getByRole('status')).toHaveText('Waiting for your USDC…');
   await expect(pay.getByRole('heading',{name:'Pay 2.15 USD by card'})).toBeVisible();
   expect(state.onramps).toBe(1);expect(await signed(page)).toBe(0);

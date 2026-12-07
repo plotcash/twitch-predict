@@ -199,7 +199,12 @@ html,body{margin:0;min-width:0;background:#080808;color:#f2f2f2}*{box-sizing:bor
   position:relative;
 }
 .phone-app .phone-outcome[data-chosen="true"] .phone-outcome-name{display:grid;gap:2px}
-.phone-outcome-stake{font-weight:500;font-size:11px;letter-spacing:.01em;opacity:.85;text-transform:none}
+.phone-outcome-stake,.phone-outcome-pending{display:block;font-weight:500;font-size:11px;letter-spacing:.01em;opacity:.85;text-transform:none}
+.phone-outcome-stake{overflow-wrap:anywhere}
+/* A bet verified on-chain but not finalized adds "Confirming" in words, never colour alone, on a row of its own across the
+ * whole button (under the name and the share) so it never breaks inside the word. Other buttons keep their layout. */
+.phone-outcome[data-pending="true"] .plot-button-content{display:grid;grid-template-columns:minmax(0,1fr) auto;column-gap:10px;row-gap:2px}
+.phone-outcome-pending{grid-column:1/-1;white-space:nowrap;text-align:start}
 @media (prefers-reduced-motion:reduce){.phone-app .phone-outcome[data-chosen="true"]:not(:disabled){transform:none}}
 @media (max-width:22rem){
   .phone-app .phone-outcome[data-chosen="true"]:not(:disabled){transform:scale(1.015)}

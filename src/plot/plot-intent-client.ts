@@ -4,7 +4,9 @@ export type PlotOperation = 'place_prediction' | 'claim' | 'add_incentive';
 export type PlotRequest = { wallet: string; operation: PlotOperation; parameters: { marketIdentity: string; option?: number; amount?: string; sequence?: string } };
 export type IntentStatus = 'prepared' | 'submitted' | 'confirmed' | 'failed' | 'expired_absent';
 export type Prepared = { id: string; transaction: string; lastValidBlockHeight: number; status: IntentStatus };
-export type IntentState = { key: string; request: PlotRequest; id?: string; signature?: string; /** Wallet provider's transaction id (managed wallets). */ providerRef?: string; stage: 'preparing' | 'prepared' | 'submitting' | 'submitted' | 'confirmed' | 'failed' | 'expired_absent' };
+/** What the card showed when the bet was prepared, so a verified bet can show before it finalizes. Only the managed client keeps it. */
+export type ShownBet = { marketId: string; optionId: string; stakeBefore: string; poolBefore: string };
+export type IntentState = { key: string; request: PlotRequest; id?: string; signature?: string; /** Wallet provider's transaction id (managed wallets). */ providerRef?: string; stage: 'preparing' | 'prepared' | 'submitting' | 'submitted' | 'confirmed' | 'failed' | 'expired_absent'; /** Absent in operations saved by earlier versions. */ shown?: ShownBet };
 export interface PlotIntentApi { prepare(key: string, request: PlotRequest): Promise<Prepared>; /** Resolves with the server's status when it reports one. */ submit(id: string, transaction: string): Promise<IntentStatus | void>; reconcile(id: string): Promise<IntentStatus> }
 export interface PlotTransactionSigner { sign(transaction: string, expectedWallet: string, request: PlotRequest): Promise<string> }
 /** An operation signed right after it was prepared does not need to be prepared again. */
@@ -51,7 +53,8 @@ export class PlotIntentController {
   private async load(): Promise<IntentState | null> { const raw = await this.store.getItem(this.storageKey); return raw ? JSON.parse(raw) as IntentState : null; }
   private save(state: IntentState) { return this.store.setItem(this.storageKey, JSON.stringify(state)); }
   state() { return this.run(() => this.load()); }
-  start(key: string, request: PlotRequest) {
+  /** `shown` is ignored: a Phantom `submitted` is not verified by our server, so it shows nothing until it finalizes. */
+  start(key: string, request: PlotRequest, _shown?: ShownBet) {
     const snapshot = JSON.parse(JSON.stringify(request)) as PlotRequest;
     return this.run(async () => {
     validateRequest(snapshot); if (!key || key.length > 128) throw new Error('Invalid intent key.');

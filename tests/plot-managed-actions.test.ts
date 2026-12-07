@@ -157,6 +157,22 @@ for(const [status,stage] of [['confirmed','confirmed'],['submitted','submitted']
   assert.deepEqual(log,['prefetch','prepare','sign','signed:submitting','submit']);assert.equal(state.stage,stage);
  });
 
+test('what the card showed is kept through every stage and after a reload',async()=>{
+ const {ManagedIntentClient}=await import('../src/plot/managed-wallet.js');const values=new Map<string,string>();
+ const store={getItem:async(k:string)=>values.get(k)??null,setItem:async(k:string,v:string)=>{values.set(k,v);},deleteItem:async(k:string)=>{values.delete(k);}};
+ const api={request:async(path:string)=>path.endsWith('/submit')?{status:'submitted'}:path.endsWith('/reconcile')?{status:'submitted'}:{id:'intent',instruction:{programId:program,accounts:[],data:'AQ=='},expiresAt:new Date(Date.now()+60000).toISOString()}};
+ const shown={marketId:'channel:rain',optionId:'yes',stakeBefore:'0',poolBefore:'300'};
+ const stages:string[]=[];
+ const intent=new ManagedIntentClient({...store,setItem:async(k:string,v:string)=>{const saved=JSON.parse(v);stages.push(saved.stage);assert.deepEqual(saved.shown,shown);await store.setItem(k,v);}},api as never,'test',wallet,managed({solana:{callProgram:async()=>({hash:'signature'})}}),()=>{});
+ assert.deepEqual((await intent.start('key',{wallet,operation:'place_prediction',parameters:{marketIdentity:'a'.repeat(64),option:0,amount:'100',sequence:'0'}},shown)).state.shown,shown);
+ assert.equal((await intent.signAndSubmit()).stage,'submitted');
+ assert.deepEqual([...new Set(stages)],['preparing','prepared','submitting','submitted']);
+ const reopened=new ManagedIntentClient(store,api as never,'test',wallet,managed({solana:{callProgram:async()=>({hash:'signature'})}}),()=>{});
+ assert.deepEqual((await reopened.state())?.shown,shown);
+ const reconciled=await reopened.reconcile();
+ assert.equal(reconciled.stage,'submitted');assert.deepEqual(reconciled.shown,shown);
+});
+
 test('an instruction close to expiring is prepared again before signing',async()=>{
  const {ManagedIntentClient}=await import('../src/plot/managed-wallet.js');const values=new Map<string,string>();let prepares=0;
  const store={getItem:async(k:string)=>values.get(k)??null,setItem:async(k:string,v:string)=>{values.set(k,v);},deleteItem:async(k:string)=>{values.delete(k);}};

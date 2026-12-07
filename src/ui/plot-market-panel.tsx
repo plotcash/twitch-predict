@@ -310,7 +310,7 @@ export function PlotMarketExperience({wallet,canBet,managed,onAccount,initialQue
    {shownGames.map(g=><Fragment key={g.id}>{segmented&&!game&&<h2 className="phone-game-title">{g.name}</h2>}{g.markets.map(m=>{
     const position=accountOf(m)?.positions.find(p=>p.marketId===m.id),marketAsset=assetOf(m);
     const enabled=canBet&&!snapshot.readOnly&&!busy&&!pending&&controller.predictionAvailable(m.id);
-    return <PlotMarketCard key={m.id} market={m} asset={marketAsset} enabled={enabled} chosenOutcome={position?.optionId} chosenStake={position?.stake} onChoose={optionId=>{setSelection({marketId:m.id,optionId});track('bet_sheet_opened',marketFact(m.id));controller.warmPrediction(m.id);}} onAddIncentive={enabled&&controller.incentiveAvailable(m.id)?outcomeId=>openBounty(m,outcomeId):undefined}>
+    return <PlotMarketCard key={m.id} market={m} asset={marketAsset} enabled={enabled} chosenOutcome={position?.optionId} chosenStake={position?.stake} chosenPending={!!position?.pending} onChoose={optionId=>{setSelection({marketId:m.id,optionId});track('bet_sheet_opened',marketFact(m.id));controller.warmPrediction(m.id);}} onAddIncentive={enabled&&controller.incentiveAvailable(m.id)?outcomeId=>openBounty(m,outcomeId):undefined}>
      {pendingBet?.marketIdentity===m.marketIdentity&&<BusyNote>{progress} your bet: {formatAssetAmount(pendingBet.amount??'0',marketAsset)} {marketAsset.symbol} on {m.options.find(o=>o.optionIndex===pendingBet.option)?.label??'your option'}…</BusyNote>}
      {adding?.marketId===m.id&&<BusyNote>Adding your bounty: {adding.amount} on {adding.label}…</BusyNote>}
      {!adding&&bountyNote?.marketId===m.id&&<p className="phone-feedback phone-bounty-note" role="status">{bountyNote.text}</p>}

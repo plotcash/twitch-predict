@@ -1,6 +1,6 @@
 # Reviews de agentes en el CI
 
-`.github/workflows/ai-review.yml` corre dos reviews en cada PR que no es draft: una con Codex y otra con Antigravity (`agy`). Cada una deja un comentario en la PR y lo actualiza en cada push. Son orientativas: no son checks requeridos y no corren en la merge queue. El prompt está en `.github/review/prompt.md`.
+`.github/workflows/ai-review.yml` corre dos reviews en cada PR que no es draft: una con Codex y otra con Antigravity (`agy`). Cada una deja un comentario en la PR y lo actualiza en cada push. Son orientativas: no son checks requeridos y no corren en la merge queue. El prompt y el control de credenciales están dentro del workflow, porque los agentes de issue-factory pueden pushear cualquier ruta salvo `.github/workflows/`.
 
 ## Dónde corren
 
@@ -20,4 +20,4 @@ El repo es público. Por eso el job no corre en PRs desde forks y el repo pide a
 
 ## Credenciales en la respuesta
 
-Los sandboxes de las dos CLIs impiden escribir, pero no impiden leer `/home/reviewer`, donde están las sesiones y las credenciales del runner. Una inyección de prompt en una PR podría pedirle a un agente que cite alguna. Por eso, antes de publicar, `.github/review/check-secrets.py` busca en la respuesta cualquier token de esos archivos, o un fragmento largo de uno. Si encuentra uno, no publica la review y el job falla.
+Los sandboxes de las dos CLIs impiden escribir, pero no impiden leer `/home/reviewer`, donde están las sesiones y las credenciales del runner. Una inyección de prompt en una PR podría pedirle a un agente que cite alguna. Por eso, antes de mostrar la salida de un agente en el log o de publicarla, el workflow busca en la respuesta cualquier token de esos archivos, o cualquier fragmento de 16 caracteres de uno. Si encuentra uno, no publica la review y el job falla.

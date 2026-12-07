@@ -40,7 +40,8 @@ Que el viewer vea su apuesta y el pozo nuevo apenas la red confirma la transacci
 - No agregamos un worker de reconcile para PLOT gestionado: el cliente sigue reconciliando su operación pendiente, como hoy.
 - No hacemos push de la cuenta ni de la sesión, ni WebSocket.
 - No tocamos el poller de la cuenta del header (5/10 s), el manager del streamer ni los poll de compras.
-- Phantom: depende de la DQ2.
+- Phantom (wallet inyectada / deep link): sigue como hoy, esperando `finalized` para mostrar la apuesta. No se toca `sponsor.ts` (DQ2 → A).
+- No descontamos ni marcamos el saldo del header antes de `finalized` (DQ1 → A). Tampoco marcamos el pozo como `Confirming`.
 
 ## Proposed End State Architecture
 
@@ -52,7 +53,7 @@ Hay dos límites: servidor→cliente para el feed y operación→card para la ap
 
 | | Forma A · overlay del cliente desde la operación (elegida) | Forma B · cuenta del servidor en `confirmed` |
 |---|---|---|
-| Tipos | `IntentState` gana `shown?: {stakeBefore: string; poolBefore: string}` (opcional; un estado persistido viejo sin el campo se comporta como hoy). Función pura `withPendingBet(markets, account, intent) → {markets, account}` que agrega `pending: true` a la posición sintética o sumada. | `PlotAccount.readStatus` pasa a `'confirming'` en PLOT, cada posición gana `commitment`, y la cuenta se lee en dos lotes: el token en `finalized`, mercados y posiciones en `confirmed`. |
+| Tipos | `IntentState` gana `shown?: {marketId: string; optionId: string; stakeBefore: string; poolBefore: string}` (opcional; un estado persistido viejo sin el campo se comporta como hoy). Función pura `withPendingBet(markets, account, intent) → {markets, account}` que agrega `pending: true` a la posición sintética o sumada. | `PlotAccount.readStatus` pasa a `'confirming'` en PLOT, cada posición gana `commitment`, y la cuenta se lee en dos lotes: el token en `finalized`, mercados y posiciones en `confirmed`. |
 | Dueño del estado | Uno: el `IntentState` persistido (ya existe, sobrevive al reload). El servidor ya verificó la transacción en `confirmed` (`stage: 'submitted'` en gestionadas). | Dos: la lectura on-chain y el intent dicen cosas distintas sobre la misma apuesta durante ~13 s. |
 | Quien llama sabe | La card recibe `position.pending` y muestra `Confirming`. No sabe de commitments. | La card, `accountFinalized`, `preparePrediction` y la resolución tienen que distinguir commitment por campo. Hoy `accountFinalized` bloquea apuestas si `readStatus !== 'finalized'`. |
 | Costo | Cero requests extra. Se ve apenas vuelve `submit`. | Dos lecturas RPC por cada lectura de cuenta, más el ciclo de poll/refresh: no llega a 2 s sin push. |
@@ -121,17 +122,17 @@ sequenceDiagram
 - `src/cloud/provider-router.ts`: ruta `/markets/stream` y hub por clave:
   - Tick de 1 s solo mientras hay suscriptores; el hub escribe la caché de 1 s que también usa `GET`.
   - Evento inicial inmediato y heartbeat cada 25 s (Cloudflare corta a los 100 s sin tráfico).
-  - Tope de conexiones por IP y global; al pasarlo, 429. Pública, como `GET /markets`.
+  - Tope global de conexiones; al pasarlo, 429. Pública, como `GET /markets`.
 - `src/plot/client-controller.ts`:
   - `applyMarkets(markets)`: el stream alimenta `marketsCache` sin pedir nada.
   - El loop de 10 s lee solo la cuenta, reusando los mercados del stream.
   - `preparePrediction` guarda `shown`.
   - El snapshot expone mercados y cuenta ya pasados por `withPendingBet`.
-- `src/plot/managed-wallet.ts` / `plot-intent-client.ts`: `start` acepta `shown`. Solo el cliente gestionado marca que `submitted` significa "verificada en `confirmed`" (ver DQ2).
+- `src/plot/managed-wallet.ts` / `plot-intent-client.ts`: `start` acepta `shown`. Solo el cliente gestionado guarda `shown`, porque solo ahí `submitted` significa "verificada en `confirmed`" (DQ2 → A); el de Phantom lo ignora.
 - `src/ui/plot-market-panel.tsx`: feed por `subscribeMarkets`; cuenta con `poll` de 10 s; el `BusyNote` actual se mantiene.
 - `src/ui/components/plot-market-card.tsx` y `plot-resolution-card.tsx`: con `position.pending`, `you bet 50 PLOT` + línea `Confirming`; en My bets, `Bet 50 PLOT` + `Status: Confirming your bet`. El texto se copia del vocabulario que ya existe (`Confirming`). Nada de color solo.
 - `src/ui/streamer-app.tsx`: `subscribeMarkets` en lugar de `setInterval`.
-- `src/ui/mobile-app.tsx`: `useSnapshot` cada 60 s; además `refresh` ante un 401 del controller/transport.
+- `src/ui/mobile-app.tsx`: `useSnapshot` cada 60 s; además `refresh` ante un 401 de `plotTransport` (aviso por un módulo chico `src/plot/unauthorized.ts`).
 - `tests/perf.e2e.ts`: `trackInFlight` ignora `resourceType() === 'eventsource'`; baja `appSessionApiFirst30s` al valor medido.
 - `scripts/measure-finality.ts` (solo lectura, lo corre el dueño): mide en devnet el delta `confirmed → finalized` de firmas del programa.
 - `docs/account-sessions.md` y `docs/performance.md`: cota de detección de sesión y presupuesto nuevo.
@@ -159,7 +160,7 @@ Hecho el cálculo, solo con polling no se cumple CA-5: para ≤ 3 s en el peor c
 8. **Pestaña oculta: el stream se cierra y al volver se reabre (el evento inicial trae el estado actual).** Motivo: mantiene la semántica de `poll.ts` (CA-5).
 9. **Verificado con prototipo de Playwright (`scratchpad/sse-proto/proto.mjs`):** una conexión `EventSource` cuenta como 1 `request`, nunca emite `requestfinished`, no impide `networkidle`, funciona con `page.clock` pausado, y `page.route` puede abortarla o servirla. Consecuencia: `trackInFlight` de `perf.e2e.ts` tiene que ignorar `eventsource`, o `flight.quiet()` no termina nunca. Los harness con `page.route` abortan el stream para ejercitar el fallback.
 10. **El hub escribe la caché de 1 s y hace tick cada 1 s solo con suscriptores.** Motivo: la latencia queda en worker (≤ ~1,5 s) + tick (≤ 1 s), dentro de 3 s; la carga de la base pasa a ser una consulta por clave y segundo, no por viewer.
-11. **Topes de conexiones SSE por IP y global, con 429 y fallback.** Motivo: seguridad deducida del patrón de `request-limits.ts`. El stream expone los mismos datos públicos que `GET /markets`; no hay datos nuevos ni auth.
+11. **Tope global de conexiones SSE, con 429 y fallback.** Motivo: seguridad deducida del patrón de `request-limits.ts`, que también limita por buckets globales. No hay tope por IP: `app.set('trust proxy',false)` (`app.ts:39`) hace que `req.ip` sea siempre el de Caddy, así que un tope por IP sería un tope global con otro nombre. El stream expone los mismos datos públicos que `GET /markets`; no hay datos nuevos ni auth.
 12. **`submit` paraleliza `getTransaction(finalized)` y `getTransaction(confirmed)` con `Promise.all`.** Usa `finalized` si existe y, si no, `confirmed`; misma verificación y mismos estados (CA-4). Se descartó `getSignatureStatuses` + una sola `getTransaction` porque cambia qué transacción se verifica.
 13. **Una `submitted` que no finaliza pasa a `failed` solo con blockhash inválido en `finalized` y firma ausente; para eso se guarda `recent_blockhash` (migración aditiva y nullable).** Evidencia: el mismo criterio ya existe en `sol-broadcast.ts` (`expiredAbsent`: `isBlockhashValid(...,'finalized')` y `getSignatureStatuses(...).value[0]===null`) y en `sponsor.ts:reconcile` (altura `finalized` > `lastValidBlockHeight`). Se usa el estado `failed`, que ya existe: el código anterior lo entiende. Las filas viejas sin blockhash quedan como hoy.
 14. **El aviso de "no se cobró" reusa el texto existente** ("Your last bet was not placed and your balance was not charged. You can try again.", `plot-market-panel.tsx:148-151`). El overlay se quita y vuelve el estado real.
@@ -174,28 +175,26 @@ Hecho el cálculo, solo con polling no se cumple CA-5: para ≤ 3 s en el peor c
 
 ## Design Questions
 
-### DQ1 · Qué se ve como "Confirming" antes de `finalized`
-
-Contexto: la apuesta propia ya verificada en `confirmed` se puede mostrar en ~0,5 s, y el pozo del feed pasa a `confirmed` para todos. CA-2 pide que lo previo a `finalized` se distinga con texto. Toca cómo se muestra dinero.
-
-- **A · Solo la apuesta propia se marca; el pozo no; el saldo del header no cambia hasta `finalized`.** La card dice `you bet 50 PLOT` + `Confirming` (y My bets, `Status: Confirming your bet`). El pozo incluye la apuesta sin marca: es público, se lee en `confirmed` para todos y nunca es definitivo mientras el mercado está abierto. Trade-off: durante ~13 s el saldo del header todavía no descuenta la apuesta (pasa lo mismo hoy) y puede parecer que no se cobró, aunque la card diga `Confirming`.
-- **B · A + saldo del header descontado y marcado** (`950 PLOT · 50 confirming`; para validar sigue valiendo el `finalized`). Trade-off: suma estado al header (otro poller en `mobile-app.tsx`) y ancho a 320 px. Pone dinero previo a `finalized` en un segundo lugar, aunque mostrar menos es lo conservador.
-- **C · A + marcar el pozo como `Confirming` cuando incluye apuestas no finalizadas.** Trade-off: la vista tiene que informar su commitment, lo que cambia la forma del feed (fuera de alcance). Además, en mercados activos el pozo estaría marcado casi siempre, y la marca dejaría de decir algo.
-
-**Recommendation: A.** Cumple CA-2 en lo único que es del viewer (su apuesta), sin tocar el feed ni el header. B se puede hacer después si el saldo sin descontar confunde.
-
-### DQ2 · ¿El reflejo inmediato también para Phantom?
-
-Contexto: en gestionadas, `submitted` significa "verificada en `confirmed`" por el servidor. En Phantom (`sponsor.ts`), `submitted` significa "enviada": el servidor la difunde y no la verifica en `confirmed`. Mostrar la apuesta ahí sería mostrar dinero que la red todavía no confirmó.
-
-- **A · Solo wallets gestionadas en este issue; Phantom sigue como hoy** (correcto, pero espera a `finalized`). Trade-off: CA-1 se cumple en el flujo principal de móvil (`AGENTS.md`: sin wallet inyectada; Phantom por deep link) y no en Phantom.
-- **B · También Phantom: el `reconcile` del sponsor consulta `getSignatureStatuses` y, con `confirmed` sin error, la respuesta lleva un marcador no persistido que habilita el overlay.** Trade-off: toca un segundo camino con dinero (`sponsor.ts`, `deps.outcome`) y su contrato con el cliente, con más tests y más superficie. La latencia queda atada al poll de reconcile (primer chequeo a 1 s, luego cada 2 s), al límite de los 2 s.
-
-**Recommendation: A.** Es la solución más chica y segura para el flujo que usa móvil. Phantom puede ir a un issue aparte si hace falta.
+(ninguna abierta)
 
 ## Resolved Design Questions
 
-(vacío)
+### DQ1 · Qué se ve como "Confirming" antes de `finalized` → **A** (`ram4-dev`, 2026-12-07)
+
+Opciones que se plantearon:
+- **A · Solo la apuesta propia se marca; el pozo no; el saldo del header no cambia hasta `finalized`.**
+- B · A + saldo del header descontado y marcado (`950 PLOT · 50 confirming`).
+- C · A + marcar el pozo como `Confirming` cuando incluye apuestas no finalizadas.
+
+Respuesta: **A**. La card dice `you bet 50 PLOT` + `Confirming` y My bets dice `Bet 50 PLOT` + `Status: Confirming your bet`. El pozo incluye la apuesta sin marca (es público, se lee en `confirmed` para todos y nunca es definitivo con el mercado abierto). El saldo del header sigue mostrando la lectura `finalized` y no descuenta nada hasta que la cuenta finalizada lo refleje, como hoy. Consecuencia: `withPendingBet` nunca cambia `balance` ni `readStatus`; solo toca `positions` y los `stake` de las opciones del mercado. B queda como posible issue aparte si el saldo sin descontar confunde.
+
+### DQ2 · ¿El reflejo inmediato también para Phantom? → **A** (`ram4-dev`, 2026-12-07)
+
+Opciones que se plantearon:
+- **A · Solo wallets gestionadas; Phantom sigue como hoy** (espera a `finalized`).
+- B · También Phantom, con `getSignatureStatuses` en el `reconcile` del sponsor y un marcador no persistido.
+
+Respuesta: **A**. Solo `ManagedIntentClient` guarda `shown` en el `IntentState`; `PlotIntentController` (Phantom) lo ignora, así que una apuesta de Phantom en `submitted` no tiene overlay y se ve igual que hoy. `sponsor.ts` y su contrato no se tocan. Phantom queda fuera de alcance; si hace falta, va en un issue aparte.
 
 ## Patterns to follow
 

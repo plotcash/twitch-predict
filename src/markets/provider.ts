@@ -4,7 +4,8 @@ import type {PlotAccount} from '../plot/plot-account-client.js';
 import type {ReconciledPlotMarketChain} from '../cloud/plot/twitch.js';
 export type MarketActor=Pick<AccountProfile,'id'|'wallet'|'twitch'|'isStreamer'>;
 export type Asset={id:string;symbol:string;decimals:number};
-export type ProviderConfig={id:string;network:string;asset:Asset;execution:'solana'|'server'|'handoff';program?:string;mint?:string;handoffOrigins?:string[]};
+/** `current`: the provider new markets use, which sets the app's balance, purchase and labels. Absent: this one. */
+export type ProviderConfig={id:string;network:string;asset:Asset;execution:'solana'|'server'|'handoff';program?:string;mint?:string;handoffOrigins?:string[];current?:{id:string;asset:Asset}};
 export type PurchaseOffer={id:string;amount:string;methods:{id:string;label:string;price:string}[]};
 export type PurchaseCatalog={offers:PurchaseOffer[]};
 export type ProviderAction='purchase.start'|'purchase.get'|'order.create'|'order.prepare'|'order.confirm'|'order.reconcile'|'order.recover'|'order.pending'|'order.mock-confirm'|'payment.broadcast'|'payment.expired-absent'|'intent.prepare'|'intent.warm'|'intent.submit'|'intent.get'|'intent.reconcile'|'intent.recover'|'intent.broadcast'|'action.prepare'|'action.submit'|'action.get';
@@ -51,6 +52,8 @@ export interface MarketProvider {
  fundingTarget?(actor:MarketActor,market:MarketReference,intentId:string):Promise<{mint:string;requiredUnits:bigint}>;
  topUpUsdc?(wallet:string,receiptEmail:string,requiredUnits:bigint):Promise<OnrampOrder>;
  onramp(wallet:string,input:{package:string;receiptEmail:string}):Promise<unknown>;
+ /** A card purchase of exactly `units` of devnet USDC to the wallet, whatever it already holds. */
+ buyUsdc?(wallet:string,receiptEmail:string,units:bigint):Promise<OnrampOrder>;
  /** Absent: the provider takes no bounties (PLOT, or Byte without PLOT_BYTE_INCENTIVES). */
  incentives?:IncentiveCapability;
  close():Promise<void>;

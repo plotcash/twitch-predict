@@ -78,7 +78,7 @@ function WalletNotice({kind,managed}:{kind:'phantom'|'managed';managed:ManagedSe
 let lastGame:{id:string;name:string}|null=null;
 
 export function PlotMarketExperience({wallet,canBet,managed,onAccount,initialQuery='',onQuery}:{wallet:string;canBet:boolean;managed:ManagedSession;onAccount?:(account:PlotAccount|null)=>void;/** Channel the viewer arrived for. */initialQuery?:string;onQuery?:(query:string)=>void}){
- const {config}=useMarketProvider();
+ const {config,current}=useMarketProvider();
  const asset=config?.asset??plotAsset;
  const loginMethod=localStorage.getItem('plotLoginMethod');
  // A Google/email session never falls back to Phantom, and a Phantom one never uses another wallet.
@@ -179,7 +179,9 @@ export function PlotMarketExperience({wallet,canBet,managed,onAccount,initialQue
   stop=poll(check,()=>checks<15?2000:10000);
   return()=>{active=false;stop();};
  },[controller,snapshot.wallet,snapshot.readOnly,bountyCheck]);
- useEffect(()=>{onAccount?.(snapshot.account);},[onAccount,snapshot.account]);
+ // The header shows the account of the provider new markets use.
+ const headerAccount=!current||!config||current.id===config.id?snapshot.account:snapshot.accounts[current.id]??null;
+ useEffect(()=>{onAccount?.(headerAccount);},[onAccount,headerAccount]);
  // While the card USDC is on its way: a market that closes ends the wait; a balance that covers the bet offers to confirm.
  useEffect(()=>{
   if(topUp?.stage!=='waiting')return;

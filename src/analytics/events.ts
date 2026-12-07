@@ -8,8 +8,9 @@ const channel=z.string().regex(/^[a-z0-9_]{1,40}$/);
 const marketId=z.string().regex(/^[\w:-]{1,260}$/);
 const plotAmount=z.number().nonnegative().finite();
 const loginMethod=z.enum(['phantom','crossmint','google','twitch']);
-const purchaseMethod=z.enum(['usdc','sol']);
-const purchasePackage=z.enum(['plot-1000','plot-3000','plot-5000']);
+// card: USDC bought by card on its own (Byte); usdc and sol pay for PLOT packages.
+const purchaseMethod=z.enum(['usdc','sol','card']);
+const purchasePackage=z.enum(['plot-1000','plot-3000','plot-5000','usdc-5','usdc-10','usdc-20','usdc-50']);
 
 /** What the viewer tried to do. Sent by the browser, so nothing here proves that money or points moved. */
 export const intentSchemas={

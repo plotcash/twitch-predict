@@ -1,21 +1,7 @@
-/**
- * The market list is public, so a signed-in viewer can request it while the app shell, the
- * Crossmint config and its SDK are still loading. The panel's first read consumes this response.
- */
-const MARKETS_PATH='/api/plot/v1/markets';
-let pending:Promise<Response>|null=null;
+import {startupFetch} from './startup-prefetch.js';
 
-export function prefetchPlotMarkets(){
-  pending??=fetch(MARKETS_PATH,{headers:{accept:'application/json'}});
-}
+/** The entry already launches the markets read (see mobile-entry.tsx); kept so callers need no change. */
+export function prefetchPlotMarkets(){}
 
-/** Serves the first unfiltered market read from the prefetch; every other request uses the network. */
-export const prefetchingFetch:typeof fetch=(input,init)=>{
-  const raw=typeof input==='string'?input:input instanceof URL?input.href:input.url;
-  const url=new URL(raw,location.origin);
-  if(pending&&url.origin===location.origin&&url.pathname===MARKETS_PATH&&!url.search){
-    const prefetched=pending;pending=null;
-    return prefetched.catch(()=>fetch(input,init));
-  }
-  return fetch(input,init);
-};
+/** Serves the first unfiltered market read from the entry's request; every other request uses the network. */
+export const prefetchingFetch:typeof fetch=startupFetch;

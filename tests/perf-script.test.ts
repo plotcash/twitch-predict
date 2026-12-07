@@ -9,7 +9,7 @@ function fakeDeps(overrides:{page?:(url:URL,profile:(typeof profiles)[number])=>
   const deps:PerfDeps={
     async measurePage(url,profile){
       calls.page.push({url:url.href,profile});
-      return overrides.page?.(url,profile)??{profile,ttfbMs:12.4,fcpMs:300.5,lcpMs:410.2,cls:0.0123,requests:9,transferBytes:2048};
+      return overrides.page?.(url,profile)??{profile,ttfbMs:12.4,fcpMs:300.5,lcpMs:410.2,firstApiMs:123.4,cls:0.0123,requests:9,transferBytes:2048};
     },
     async measureApi(origin,path,samples){
       calls.api.push({origin,path,samples});
@@ -81,17 +81,30 @@ test('main imprime la tabla Página con una fila por perfil y las columnas pedid
   assert.ok(calls.page.every(call=>call.url==='https://plot.cash/app'));
   const text=calls.out.join('\n');
   const table=text.slice(text.indexOf('Página'),text.indexOf('API'));
-  for(const header of ['TTFB (ms)','FCP (ms)','LCP (ms)','CLS','requests','transferido (KB)'])assert.ok(table.includes(header),header);
+  for(const header of ['TTFB (ms)','FCP (ms)','LCP (ms)','1er /api (ms)','CLS','requests','transferido (KB)'])assert.ok(table.includes(header),header);
   const rows=table.split('\n').filter(line=>line.startsWith('sin límite')||line.startsWith('4G lenta'));
   assert.equal(rows.length,2);
-  assert.deepEqual(rows[0].trim().split(/\s{2,}/),['sin límite','12','301','410','0.012','9','2.0']);
+  assert.deepEqual(rows[0].trim().split(/\s{2,}/),['sin límite','12','301','410','123','0.012','9','2.0']);
 });
 
 test('una métrica ausente sale como — y no como 0',async()=>{
   const {deps,calls}=fakeDeps({page:(_url,profile)=>({profile,requests:5,transferBytes:1024,fcpMs:100})});
   assert.equal(await main(['https://plot.cash'],deps),0);
   const row=calls.out.join('\n').split('\n').find(line=>line.startsWith('sin límite'))!;
-  assert.deepEqual(row.trim().split(/\s{2,}/),['sin límite','—','100','—','—','5','1.0']);
+  assert.deepEqual(row.trim().split(/\s{2,}/),['sin límite','—','100','—','—','—','5','1.0']);
+});
+
+test('la tabla Página incluye "1er /api (ms)" y — si falta',async()=>{
+  const {deps,calls}=fakeDeps({page:(_url,profile)=>profile==='sin límite'?{profile,lcpMs:410.2,firstApiMs:88.6,requests:1,transferBytes:1024}:{profile,lcpMs:900,requests:1,transferBytes:1024}});
+  assert.equal(await main(['https://plot.cash/app'],deps),0);
+  const text=calls.out.join('\n');
+  const lines=text.slice(text.indexOf('Página'),text.indexOf('API')).split('\n');
+  const headers=lines[1].trim().split(/\s{2,}/);
+  assert.equal(headers.indexOf('1er /api (ms)'),headers.indexOf('LCP (ms)')+1);
+  const column=headers.indexOf('1er /api (ms)');
+  const cells=(prefix:string)=>lines.find(line=>line.startsWith(prefix))!.trim().split(/\s{2,}/);
+  assert.equal(cells('sin límite')[column],'89');
+  assert.equal(cells('4G lenta')[column],'—');
 });
 
 test('main imprime la tabla API con los 4 endpoints sobre el origen de la URL y 8 muestras',async()=>{

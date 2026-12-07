@@ -1,34 +1,38 @@
-import {PlotFundingPanel} from './plot-funding-panel.js';
-import {PlotMarketPanel} from './plot-market-panel.js';
 import {parsePlotAccount,type PlotAccount} from '../plot/plot-account-client.js';
 import {formatAssetAmount,plotAsset} from '../markets/amount.js';
 import type {Asset} from '../markets/provider.js';
 import {useMarketProvider} from './use-market-provider.js';
 import {hasPointsIdentity} from '../points-identity.js';
 import {AuthGate,connectProvider} from './components/auth-gate.js';
-import {StreamerChannelConfig} from './components/streamer-config.js';
 import {mobileBrowser} from './lib/phantom-browser.js';
 import {startPhantomMobile,finishPhantomMobile} from './lib/phantom-mobile.js';
+import {usePhantomInstalled} from './lib/phantom-sign-in.js';
 import {PlotLogo} from './components/plot.js';
-import {useCallback,useEffect,useRef,useState} from 'react';
+import {lazy,Suspense,useCallback,useEffect,useRef,useState} from 'react';
 import {ArrowUpRight,UserRound,Layers3,Wallet} from 'lucide-react';
 import {TwitchIcon,GoogleIcon,PhantomIcon} from './brand-icons.js';
 import {LiquidGlass} from './vendor/opaline/liquid-glass.js';
-import {ErrorState,LoadingState} from './components/list-state.js';
+import {ErrorState,LoadingState,MarketSkeletons} from './components/list-state.js';
 import {PhoneGlass as Glass} from './components/phone-glass.js';
 import {useActiveIndicator} from './vendor/opaline/use-active-indicator.js';
 import {apiRequest,sessionToken} from './lib/session.js';
 import {poll} from './lib/poll.js';
 import {forgetVisit,track,trackFailure} from './lib/analytics.js';
 import {createAccountClient,number} from './account-client.js';
+import {startupFetch} from './lib/startup-prefetch.js';
 import {enhancePointerGlow} from '@/components/ui/spotlight-card';
 import {isAppTheme,type AppAccount,type AppTheme} from './mobile-app-data.js';
-import {PlotStreamerManager} from './plot-streamer-manager.js';
 import {ManagedWalletProvider,useManagedWallet} from './managed-wallet-provider.js';
 import {SESSION_ENDED_NOTICE,endProviderSession,sessionEnded} from './lib/session-end.js';
 import {closedMessage} from './lib/other-devices.js';
 
-const client=createAccountClient('',{get:async()=>localStorage.getItem('pointsToken'),set:async value=>localStorage.setItem('pointsToken',value),clear:async()=>localStorage.removeItem('pointsToken')});
+// Panels load on demand so the first paint does not pay for web3.js, the market engine or the streamer tools.
+// The market panel is its own chunk (the entry preloads it); the rest share the mobile-panels chunk.
+const PlotMarketPanel=lazy(()=>import('./plot-market-panel.js').then(m=>({default:m.PlotMarketPanel})));
+const PlotFundingPanel=lazy(()=>import('./mobile-panels.js').then(m=>({default:m.PlotFundingPanel})));
+const PlotStreamerManager=lazy(()=>import('./mobile-panels.js').then(m=>({default:m.PlotStreamerManager})));
+const StreamerChannelConfig=lazy(()=>import('./mobile-panels.js').then(m=>({default:m.StreamerChannelConfig})));
+const client=createAccountClient('',{get:async()=>localStorage.getItem('pointsToken'),set:async value=>localStorage.setItem('pointsToken',value),clear:async()=>localStorage.removeItem('pointsToken')},startupFetch);
 type AppSnapshot={account?:AppAccount};
 const normalize=(value:string)=>value.trim().replace(/^@/,'').toLowerCase();
 // Set by "Log out": a refresh in flight then gets a 401 that is not an ended session.
@@ -52,9 +56,7 @@ function Profile({snapshot,onRefresh,chainAccount,asset}:{snapshot:AppSnapshot;o
  const account=snapshot.account;
  // Provider-aware: Google renders disabled without server configuration instead of a broken button.
  const [googleConfigured,setGoogleConfigured]=useState<boolean|null>(null);
- const phantomAvailable=()=>!!(window as unknown as {phantom?:{solana?:{isPhantom?:boolean}}}).phantom?.solana?.isPhantom;
- const [phantomInstalled,setPhantomInstalled]=useState(phantomAvailable);
- useEffect(()=>{const timer=setInterval(()=>setPhantomInstalled(phantomAvailable()),500);return()=>clearInterval(timer);},[]);
+ const phantomInstalled=usePhantomInstalled();
  const openPhantomMobile=mobileBrowser()&&!phantomInstalled;
  // Streamer ownership is the only thing that opens the channel configuration block.
  // Linking Twitch happens in the accounts rows; this block only manages a channel that exists.
@@ -99,7 +101,7 @@ function Profile({snapshot,onRefresh,chainAccount,asset}:{snapshot:AppSnapshot;o
  // Native profile display for every provider combination; a wallet never gates the identity name.
  const identityName=account?.twitch?.displayName??account?.google?.displayName??(account?.wallet?`${account.wallet.slice(0,4)}…${account.wallet.slice(-4)}`:'Your account');
  // The wallet row only offers to link one: its address means nothing to a viewer, and managed wallets are not Phantom.
- return <div className="phone-profile"><div className="phone-profile-identity"><div className="phone-avatar-large"><UserRound size={28}/></div><strong>{identityName}</strong>{!account?.twitch&&<a href="/app?connect=twitch#profile" className="phone-connect">Connect Twitch<ArrowUpRight size={16}/></a>}</div><div className="phone-profile-stats">{([['Plays',chainAccount?number(chainAccount.positions.length):'—'],['Claimed',chainAccount?`${formatAssetAmount(chainAccount.positions.filter(p=>p.claimed&&p.payout!==null).reduce((sum,p)=>sum+BigInt(p.payout!),0n).toString(),asset)} ${asset.symbol}`:'—']]).map(([label,value])=><Glass key={label}><span>{label}</span><strong>{value}</strong></Glass>)}</div><section className="phone-connected" aria-label="Connected accounts"><h2 className="phone-sr-only">Connected accounts</h2>{([["Twitch",account?.twitch?`@${account.twitch.login}`:'Not connected','/app?connect=twitch#profile',<TwitchIcon size={20}/>],...(account?.wallet?[]:[["Phantom",'Not connected','/app?connect=phantom#profile',<PhantomIcon size={20}/>]]),["Google",account?.google?account.google.email??account.google.displayName:'Not connected',undefined,<GoogleIcon size={20}/>]] as [string,string,string|undefined,React.ReactNode][]).map(([label,status,href,icon])=>{const isGoogle=label==='Google';const unavailable=isGoogle&&googleConfigured===false;const link=isGoogle?(googleConfigured?'/app?connect=google#profile':undefined):href;const connected=status!=='Not connected';return <div key={label} className="phone-connected-row" data-connected={connected?'true':'false'}><span className="phone-connected-icon" aria-hidden="true">{icon}</span><span className="phone-connected-label">{label}</span><small className="phone-connected-status">{unavailable?'Not available':status}</small>{!connected&&link&&!unavailable&&(label==='Phantom'&&openPhantomMobile?<button type="button" className="phone-connected-action" onClick={()=>startPhantomMobile(account?.id??null)}>Connect</button>:<button type="button" className="phone-connected-action" disabled={!!linking} onClick={()=>void linkProvider(label==='Twitch'?'twitch':label==='Phantom'?'phantom':'google')}>{linking===(label==='Twitch'?'twitch':label==='Phantom'?'phantom':'google')?'Connecting…':'Connect'}</button>)}{connected&&label==='Twitch'&&<button type="button" className="phone-connected-action phone-connected-disconnect" disabled={disconnecting} onClick={()=>void disconnectTwitch()}>{disconnecting?'Disconnecting…':'Disconnect'}</button>}{unavailable&&<small className="phone-connected-action" aria-disabled="true">Coming soon</small>}</div>;})}</section>{account&&streamerChannel&&<StreamerChannelConfig login={streamerChannel}/>}{!streamerChannel&&account?.hasChannelMarketHistory&&account.twitch&&<PlotStreamerManager broadcaster={account.twitch.id} channel={account.twitch.login} readOnly/>}<section className="phone-sessions" aria-label="Other devices"><button type="button" className="phone-logout" disabled={closing} onClick={()=>void closeOthers()}>{closing?'Signing out…':'Sign out other devices'}</button>{closedText&&<p role="status" className="phone-sessions-status">{closedText}</p>}</section>{disconnectError&&<ErrorState>{disconnectError}</ErrorState>}<button type="button" className="phone-logout" disabled={leaving} onClick={()=>void logOut()}>{leaving?'Logging out…':'Log out'}</button></div>;
+ return <div className="phone-profile"><div className="phone-profile-identity"><div className="phone-avatar-large"><UserRound size={28}/></div><strong>{identityName}</strong>{!account?.twitch&&<a href="/app?connect=twitch#profile" className="phone-connect">Connect Twitch<ArrowUpRight size={16}/></a>}</div><div className="phone-profile-stats">{([['Plays',chainAccount?number(chainAccount.positions.length):'—'],['Claimed',chainAccount?`${formatAssetAmount(chainAccount.positions.filter(p=>p.claimed&&p.payout!==null).reduce((sum,p)=>sum+BigInt(p.payout!),0n).toString(),asset)} ${asset.symbol}`:'—']]).map(([label,value])=><Glass key={label}><span>{label}</span><strong>{value}</strong></Glass>)}</div><section className="phone-connected" aria-label="Connected accounts"><h2 className="phone-sr-only">Connected accounts</h2>{([["Twitch",account?.twitch?`@${account.twitch.login}`:'Not connected','/app?connect=twitch#profile',<TwitchIcon size={20}/>],...(account?.wallet?[]:[["Phantom",'Not connected','/app?connect=phantom#profile',<PhantomIcon size={20}/>]]),["Google",account?.google?account.google.email??account.google.displayName:'Not connected',undefined,<GoogleIcon size={20}/>]] as [string,string,string|undefined,React.ReactNode][]).map(([label,status,href,icon])=>{const isGoogle=label==='Google';const unavailable=isGoogle&&googleConfigured===false;const link=isGoogle?(googleConfigured?'/app?connect=google#profile':undefined):href;const connected=status!=='Not connected';return <div key={label} className="phone-connected-row" data-connected={connected?'true':'false'}><span className="phone-connected-icon" aria-hidden="true">{icon}</span><span className="phone-connected-label">{label}</span><small className="phone-connected-status">{unavailable?'Not available':status}</small>{!connected&&link&&!unavailable&&(label==='Phantom'&&openPhantomMobile?<button type="button" className="phone-connected-action" onClick={()=>startPhantomMobile(account?.id??null)}>Connect</button>:<button type="button" className="phone-connected-action" disabled={!!linking} onClick={()=>void linkProvider(label==='Twitch'?'twitch':label==='Phantom'?'phantom':'google')}>{linking===(label==='Twitch'?'twitch':label==='Phantom'?'phantom':'google')?'Connecting…':'Connect'}</button>)}{connected&&label==='Twitch'&&<button type="button" className="phone-connected-action phone-connected-disconnect" disabled={disconnecting} onClick={()=>void disconnectTwitch()}>{disconnecting?'Disconnecting…':'Disconnect'}</button>}{unavailable&&<small className="phone-connected-action" aria-disabled="true">Coming soon</small>}</div>;})}</section>{account&&streamerChannel&&<Suspense fallback={<LoadingState/>}><StreamerChannelConfig login={streamerChannel}/></Suspense>}{!streamerChannel&&account?.hasChannelMarketHistory&&account.twitch&&<Suspense fallback={<LoadingState/>}><PlotStreamerManager broadcaster={account.twitch.id} channel={account.twitch.login} readOnly/></Suspense>}<section className="phone-sessions" aria-label="Other devices"><button type="button" className="phone-logout" disabled={closing} onClick={()=>void closeOthers()}>{closing?'Signing out…':'Sign out other devices'}</button>{closedText&&<p role="status" className="phone-sessions-status">{closedText}</p>}</section>{disconnectError&&<ErrorState>{disconnectError}</ErrorState>}<button type="button" className="phone-logout" disabled={leaving} onClick={()=>void logOut()}>{leaving?'Logging out…':'Log out'}</button></div>;
 }
 
 type Page='bets'|'profile'|'wallet';
@@ -178,10 +180,10 @@ export function PhoneApp({theme='ember'}:{theme?:AppTheme}){
   // A failed first read is not a signed-out session.
   if(error&&!snapshot.account)return <ErrorState onRetry={()=>void refresh()}>{error}</ErrorState>;
   if(!signedIn)return <AuthGate notice={ended?SESSION_ENDED_NOTICE:undefined} onSignedIn={async()=>{await refresh();setPage('bets');history.replaceState(null,'',`${location.pathname}${initialChannel?`?channel=${encodeURIComponent(initialChannel)}`:''}#markets`);}}/>;
-  if(page==='wallet')return <PlotFundingPanel wallet={snapshot.account?.wallet??null}/>;
+  if(page==='wallet')return <Suspense fallback={<LoadingState/>}><PlotFundingPanel wallet={snapshot.account?.wallet??null}/></Suspense>;
   if(page==='profile')return <Profile snapshot={snapshot} onRefresh={refresh} chainAccount={chainAccount} asset={asset}/>;
-  if(isStreamer&&snapshot.account?.twitch)return <PlotStreamerManager broadcaster={snapshot.account.twitch.id} channel={snapshot.account.twitch.login}/>;
-  if(snapshot.account?.wallet)return <PlotMarketPanel wallet={snapshot.account.wallet} canBet={!isStreamer} onAccount={setChainAccount} initialQuery={marketQuery.current} onQuery={value=>{marketQuery.current=value;}}/>;
+  if(isStreamer&&snapshot.account?.twitch)return <Suspense fallback={<MarketSkeletons/>}><PlotStreamerManager broadcaster={snapshot.account.twitch.id} channel={snapshot.account.twitch.login}/></Suspense>;
+  if(snapshot.account?.wallet)return <Suspense fallback={<MarketSkeletons/>}><PlotMarketPanel wallet={snapshot.account.wallet} canBet={!isStreamer} onAccount={setChainAccount} initialQuery={marketQuery.current} onQuery={value=>{marketQuery.current=value;}}/></Suspense>;
   return <p role="status">Sign in to see your markets.</p>;
  };
  return <div ref={app} className={`phone-app theme-${theme}`} data-signed-in={signedIn?'true':'false'}>

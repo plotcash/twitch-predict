@@ -7,10 +7,12 @@ import {ByteError,type ByteMarket,type BytePartnerClient} from './partner-client
 import type {BytePayout} from './payout.js';
 import {BYTE_PROGRAM,BYTE_PROVIDER_ID,BYTE_TOKEN_PROGRAM,associatedTokenAddress} from './program.js';
 
-export type ByteAlert='create_ambiguous'|'create_mismatch'|'resolve_conflict';
+export type ByteAlert='create_ambiguous'|'create_mismatch'|'resolve_conflict'|'create_failed';
+/** Why a create failed without ambiguity: a closed set the operator can act on, never Byte's text. */
+export type ByteCreateFailure='rejected'|'invalid'|'window'|'config'|'unavailable';
 export type ByteLifecycleDeps={database:Database;partner:BytePartnerClient;
   connection:Pick<Connection,'getAccountInfo'|'getMinimumBalanceForRentExemption'|'getLatestBlockhash'|'sendRawTransaction'|'confirmTransaction'|'getSignaturesForAddress'|'getTransaction'>;
-  alert:(event:ByteAlert,m:{broadcaster:string;prediction:string;detail?:string})=>void;now?:()=>number;
+  alert:(event:ByteAlert,m:{broadcaster:string;prediction:string;detail?:string;reason?:ByteCreateFailure;status?:number})=>void;now?:()=>number;
   payout?:BytePayout};
 export type ByteBinding={pm:string;market:ByteMarket;outcomes:string[]};
 
@@ -45,6 +47,16 @@ export function bytePhase(market:ByteMarket,nowMs:number):'open'|'locked'|'resol
   return nowMs<market.closeMs?'open':'locked';
 }
 
+/** Classifies a failed create for the operator's log. Never reads `message`: it may carry Byte's text. */
+export function createFailure(error:unknown,stage:'precheck'|'config'|'send'):{reason:ByteCreateFailure;status?:number}{
+  const status=error instanceof ProviderError||error instanceof ByteError?error.status:null;
+  const code=typeof status==='number'&&Number.isInteger(status)?{status}:{};
+  if(stage==='config')return {reason:'config',...code};
+  if(error instanceof ProviderError)return {reason:status===422?'window':'invalid',...code};
+  if(error instanceof ByteError&&(error.kind==='rejected'||error.kind==='mismatch'))return {reason:'rejected',...code};
+  return {reason:'unavailable'};
+}
+
 /**
  * Byte runs the market on its own program: Plot creates it, records the result and voids it. `plot_chain_commands.signature`
  * for `create` holds `pm_…` (linked), `ambiguous:<requestId>` (response lost) or `rejected:<pm_…>` (created but not matching).
@@ -69,30 +81,38 @@ export function byteLifecycle(d:ByteLifecycleDeps):ReconciledPlotMarketChain&{bi
     async exists(broadcaster,prediction){return !!(await row(broadcaster,prediction))?.provider_market_id;},
     async create(input){
       const {broadcaster,prediction}=input,who={broadcaster,prediction};
-      const market=await row(broadcaster,prediction);
-      if(!market)throw new ProviderError('Market not found',404);
-      const labels=market.outcomes.map(id=>market.outcome_labels?.[id]);
-      if(!market.title||labels.length!==2||labels.some(label=>!label))throw new ProviderError('Byte needs the market title and option labels',409);
-      const options=labels as [string,string];
-      const windowSecs=input.close-Math.floor(now()/1000);
-      if(windowSecs<MIN_WINDOW_SECS||windowSecs>MAX_WINDOW_SECS)throw new ProviderError('Market window out of range for Byte',422);
       const requestId=createHash('sha256').update(JSON.stringify([database.namespace,broadcaster,prediction])).digest('hex').slice(0,32);
-      // Bounties go to the streamer's own wallet. An operator market has no streamer wallet (it holds Plot's), so it takes none.
-      // Byte answers 400 "invalid incentiveWallet" for an off-curve address, and Crossmint (Swig) wallets are off curve: such a
-      // market is created without bounties instead of never being created.
-      const incentiveWallet=market.backed_outcome!==null&&!market.operator_managed&&takesIncentives(market.wallet)?market.wallet:undefined;
-      const body={title:market.title,options,windowSecs,currency:'usdc' as const,...(incentiveWallet?{incentiveWallet}:{})};
-      // A read without side effects: if the config does not match, fail before creating anything.
-      await partner.config();
-      let created:ByteMarket;
+      let created:ByteMarket,options:[string,string],incentiveWallet:string|undefined,stage:'precheck'|'config'|'send'='precheck';
       try{
-        // Byte replays the same key and body, so a lost response is sent again once, right away, with the same body.
-        try{created=await partner.create(body,{idempotencyKey:requestId});}
-        catch(error){if(error instanceof ByteError&&error.kind==='ambiguous')created=await partner.create(body,{idempotencyKey:requestId});else throw error;}
+        const market=await row(broadcaster,prediction);
+        if(!market)throw new ProviderError('Market not found',404);
+        const labels=market.outcomes.map(id=>market.outcome_labels?.[id]);
+        if(!market.title||labels.length!==2||labels.some(label=>!label))throw new ProviderError('Byte needs the market title and option labels',409);
+        options=labels as [string,string];
+        const windowSecs=input.close-Math.floor(now()/1000);
+        if(windowSecs<MIN_WINDOW_SECS||windowSecs>MAX_WINDOW_SECS)throw new ProviderError('Market window out of range for Byte',422);
+        // Bounties go to the streamer's own wallet. An operator market has no streamer wallet (it holds Plot's), so it takes none.
+        // Byte answers 400 "invalid incentiveWallet" for an off-curve address, and Crossmint (Swig) wallets are off curve: such a
+        // market is created without bounties instead of never being created.
+        incentiveWallet=market.backed_outcome!==null&&!market.operator_managed&&takesIncentives(market.wallet)?market.wallet:undefined;
+        const body={title:market.title,options,windowSecs,currency:'usdc' as const,...(incentiveWallet?{incentiveWallet}:{})};
+        // A read without side effects: if the config does not match, fail before creating anything.
+        stage='config';
+        await partner.config();
+        stage='send';
+        try{
+          // Byte replays the same key and body, so a lost response is sent again once, right away, with the same body.
+          try{created=await partner.create(body,{idempotencyKey:requestId});}
+          catch(error){if(error instanceof ByteError&&error.kind==='ambiguous')created=await partner.create(body,{idempotencyKey:requestId});else throw error;}
+        }catch(error){
+          // Still unconfirmed: the reconciler never resends (the window, and so the body, changed); the operator resolves it.
+          if(error instanceof ByteError&&error.kind==='ambiguous'){d.alert('create_ambiguous',who);return `ambiguous:${requestId}`;}
+          throw error; // A rejection leaves the signature empty, so the reconciler retries after 120 s.
+        }
       }catch(error){
-        // Still unconfirmed: the reconciler never resends (the window, and so the body, changed); the operator resolves it.
-        if(error instanceof ByteError&&error.kind==='ambiguous'){d.alert('create_ambiguous',who);return `ambiguous:${requestId}`;}
-        throw error; // A rejection leaves the signature empty, so the reconciler retries after 120 s.
+        // One line per failed attempt, so the operator sees a market that never got created before its close.
+        d.alert('create_failed',{...who,...createFailure(error,stage)});
+        throw error;
       }
       const rejected=()=>{d.alert('create_mismatch',{...who,detail:created.id});return `rejected:${created.id}`;};
       // Byte already created it: from here no error may leave the signature empty, or the reconciler would POST again.

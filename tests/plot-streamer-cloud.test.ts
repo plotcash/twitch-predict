@@ -38,6 +38,8 @@ test('streamer creates and resolves only their own PLOT market in PostgreSQL',sq
   await docs.pool.query("UPDATE plot_private.plot_twitch_markets SET created_at=NULL WHERE namespace=$1 AND prediction='legacy'",[docs.namespace]);
   // A market created before the two-option rule is still listed with all its options.
   await docs.pool.query(`UPDATE plot_private.plot_twitch_markets SET outcomes='["0","1","2"]'::jsonb WHERE namespace=$1 AND prediction='legacy'`,[docs.namespace]);
+  // The feed lists only markets with a stored view.
+  await docs.pool.query(`INSERT INTO plot_private.plot_market_views(namespace,broadcaster,prediction,view) SELECT namespace,broadcaster,prediction,'{}'::jsonb FROM plot_private.plot_twitch_markets WHERE namespace=$1`,[docs.namespace]);
   const list=await fetch(base+'/api/plot/v1/markets');
   assert.equal(list.status,200);const listed=(await list.json()).markets as {predictionId:string;options:unknown[];broadcasterLogin:string|null;broadcasterName:string|null;gameId:string|null;gameName:string|null}[];
   assert.deepEqual(listed.map(m=>m.predictionId),[newMarket.id,market.id,'legacy']);

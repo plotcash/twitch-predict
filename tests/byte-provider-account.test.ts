@@ -310,7 +310,7 @@ test('a fresh process that cannot read the market of a bet keeps the account con
 test('readMarkets lists a market of an unregistered provider without chain data',sqlOptions,()=>withDatabase(async database=>{
   await database.query(`INSERT INTO plot_private.plot_twitch_markets(namespace,broadcaster,prediction,wallet,outcomes,closes_at,timeout_at,provider_id)
     VALUES($1,'b1','ghost','streamer','["0","1"]',now()+interval '1 hour',now()+interval '2 hours','retired-provider')`,[database.namespace]);
-  const [market]=await readMarkets(database,new MarketProviders(fixtureProvider()));
+  const [market]=await readMarkets(database,new MarketProviders(fixtureProvider()),{kind:'ids',ids:[{broadcaster:'b1',prediction:'ghost'}]});
   assert.equal(market.providerId,'retired-provider');
   assert.equal(market.asset,null);
   assert.equal(market.chainStatus,null);
@@ -324,7 +324,7 @@ test('readMarkets lists a Byte market without chain data when Byte is down',sqlO
   const h=await harness(database,{},{fetch:down});
   await database.query(`INSERT INTO plot_private.plot_twitch_markets(namespace,broadcaster,prediction,wallet,outcomes,closes_at,timeout_at,provider_id,provider_market_id)
     VALUES($1,'b1','down','streamer','["0","1"]',now()+interval '1 hour',now()+interval '2 hours','byte-usdc-devnet','pm_down')`,[database.namespace]);
-  const [market]=await readMarkets(database,new MarketProviders(fixtureProvider({config:{...fixtureProvider().config,id:'solana-devnet'}}),[h.provider]));
+  const [market]=await readMarkets(database,new MarketProviders(fixtureProvider({config:{...fixtureProvider().config,id:'solana-devnet'}}),[h.provider]),{kind:'ids',ids:[{broadcaster:'b1',prediction:'down'}]});
   assert.equal(market.providerId,'byte-usdc-devnet');
   assert.equal(market.chainStatus,null);
   assert.equal(market.venue,null);
@@ -364,6 +364,22 @@ test('an ambiguous create after Byte answered logs its pm for the operator',sqlO
   assert.match(pm,/^pm_/);
   assert.deepEqual(logged.map(line=>JSON.parse(line)),[{event:'byte_create_ambiguous',broadcaster:'b1',prediction:'unverified',pm}]);
   assert.ok(!logged.join('').includes(h.fixture.key));
+}));
+
+test('create_failed logs the exact line, never the key nor Byte\'s text',sqlOptions,()=>withDatabase(async database=>{
+  const h=await harness(database,{failNext:{create:409}});
+  const logged:string[]=[],original=console.error;
+  console.error=(...args:unknown[])=>{logged.push(args.map(String).join(' '));};
+  try{
+    const close=new Date(h.clock.now+600_000);
+    await database.query(`INSERT INTO plot_private.plot_twitch_markets(namespace,broadcaster,prediction,wallet,outcomes,closes_at,timeout_at,title,outcome_labels,provider_id)
+      VALUES($1,'b1','refused','streamer-wallet','["o1","o2"]',$2,$3,'Who wins?','{"o1":"Win","o2":"Lose"}'::jsonb,'byte-usdc-devnet')`,[database.namespace,close,new Date(close.getTime()+3_600_000)]);
+    await assert.rejects(h.provider.lifecycle.create!({broadcaster:'b1',prediction:'refused',outcomes:['o1','o2'],close:Math.floor(close.getTime()/1000),timeout:0,wallet:'streamer-wallet'}),
+      (error:Error)=>/changed state/.test(error.message));
+  }finally{console.error=original;}
+  assert.deepEqual(logged,['{"event":"byte_create_failed","broadcaster":"b1","prediction":"refused","reason":"rejected","status":409}']);
+  assert.doesNotMatch(logged.join(''),/byte-test-only/);
+  assert.doesNotMatch(logged.join(''),/changed state|conflict/);
 }));
 
 test('Byte account without a market list reads only the markets open when its bets were placed (200 markets, 2 bets)',sqlOptions,()=>withDatabase(async database=>{

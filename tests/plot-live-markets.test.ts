@@ -103,7 +103,7 @@ test('balanceError reports the USDC difference',()=>{
 });
 
 test('topUpUnits reads the USDC a card top-up delivers from the Pay by card sheet',()=>{
-  assert.equal(topUpUnits('You need 1.5 more USDC for this bet. Crossmint charges your card (fees included) and sends the USDC to your Plot wallet on Solana Devnet.'),1_500_000n);
+  assert.equal(topUpUnits('You need 1.5 more USDC for this bet.'),1_500_000n);
   assert.equal(topUpUnits('You need 0.000001 more USDC for this bet.'),1n);
   assert.equal(topUpUnits('You need 1,000 more USDC for this bet.'),1_000_000_000n);
   assert.throws(()=>topUpUnits('Waiting for your USDC…'),/top-up amount/);

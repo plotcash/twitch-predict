@@ -66,6 +66,15 @@ export function createByteUsdcProvider(d:{database:Database;key:string;runtime:B
   const accounts=new Accounts(database);
   const managed=new ManagedIntents(sponsorPool,buildBytePlaceBet({database,sponsorPool,partner,connection,now:d.now}),connection,new PublicKey(BYTE_PROGRAM),
     undefined,runtime.rentFunding,runtime.managedRecovery,rentScope);
+  // A reconciliation outlives the read that waited for it: a later read or the worker reuses the one still running for that intent.
+  const reconciling=new Map<string,ReturnType<ManagedIntents['reconcile']>>();
+  const reconcile=(userId:string,id:string)=>{
+    const running=reconciling.get(id);
+    if(running)return running;
+    const work=managed.reconcile(userId,id).finally(()=>reconciling.delete(id));
+    reconciling.set(id,work);
+    return work;
+  };
 
   const bets=async(wallet:string):Promise<Bet[]>=>{
     const {rows}=await sponsorPool.query<{id:string;user_id:string;status:string;signature:string|null;program_id:string;instruction:string;accounts:StoredAccount[];created_at:Date}>(
@@ -77,7 +86,7 @@ export function createByteUsdcProvider(d:{database:Database;key:string;runtime:B
     if(pending.length){
       const settled=new Map<string,string>();let timer:ReturnType<typeof setTimeout>|undefined;
       await Promise.race([
-        Promise.all(pending.map(async row=>{settled.set(row.id,(await managed.reconcile(row.user_id,row.id).catch(()=>row)).status);})),
+        Promise.all(pending.map(async row=>{settled.set(row.id,(await reconcile(row.user_id,row.id).catch(()=>row)).status);})),
         new Promise<void>(resolve=>{timer=setTimeout(resolve,RECONCILE_READ_MS);}),
       ]);
       clearTimeout(timer);
@@ -320,7 +329,7 @@ export function createByteUsdcProvider(d:{database:Database;key:string;runtime:B
         "SELECT id,user_id FROM plot_managed_intents WHERE program_id=$1 AND operation='place_prediction' AND status='submitted' AND signature IS NOT NULL ORDER BY created_at DESC LIMIT 100",[BYTE_PROGRAM]);
       for(let i=0;i<rows.length;i+=5){
         if(!await canRun())return;
-        await Promise.all(rows.slice(i,i+5).map(row=>managed.reconcile(row.user_id,row.id).catch(()=>null)));
+        await Promise.all(rows.slice(i,i+5).map(row=>reconcile(row.user_id,row.id).catch(()=>null)));
       }
     },
     async invoke(action,actor,input){

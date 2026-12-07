@@ -398,7 +398,9 @@ test('Byte account without a market list reads only the markets open when its be
   assert.equal(transactions,0,'no getTransaction');
   assert.deepEqual(found.positions.map(p=>[p.marketId,p.stake]).sort(),[['b1:a','300000'],['b1:b','500000']]);
   h.later();
-  assert.deepEqual(found,await h.provider.account(wallet,all),'the same account as with the full history');
+  // Neither query orders its rows: compare the positions by market.
+  const byMarket=(account:typeof found)=>({...account,positions:[...account.positions].sort((x,y)=>x.marketId.localeCompare(y.marketId))});
+  assert.deepEqual(byMarket(found),byMarket(await h.provider.account(wallet,all)),'the same account as with the full history');
 }));
 
 test('Byte account reconciles at most the 3 newest submitted bets and waits at most 1.5 s',sqlOptions,()=>withDatabase(async database=>{
@@ -430,6 +432,35 @@ test('Byte account reconciles at most the 3 newest submitted bets and waits at m
   for(let i=0;i<50&&Object.values(await statuses()).some(status=>status!=='confirmed');i++)await new Promise(resolve=>setTimeout(resolve,20));
   assert.deepEqual(Object.values(await statuses()),['confirmed','confirmed','confirmed','confirmed','confirmed'],'the late reconciliations still confirm the bets');
   assert.equal(JSON.stringify(slow),answered);
+}));
+
+test('a reconciliation still running is reused by the next account read and by the worker',sqlOptions,()=>withDatabase(async database=>{
+  let open=()=>{},asked=0,signature:string|null=null;
+  const gate=new Promise<void>(resolve=>{open=resolve;});
+  const h=await harness(database,{},{wrapConnection:inner=>({...inner,getTransaction:async(...args:Parameters<typeof inner.getTransaction>)=>{
+    if(args[0]===signature){asked++;await gate;}
+    return inner.getTransaction(...args);
+  }})});
+  const m=await h.market('slow');
+  const bettor=Keypair.generate(),wallet=bettor.publicKey.toBase58();
+  const id=await h.bet(bettor,m.chain.market,0,100_000n,0n,'submitted',true);
+  // In the future so that the worker's first batch holds it even with intents other test files leave in the shared table.
+  signature=(await database.pool.query<{signature:string}>("UPDATE plot_managed_intents SET created_at=now()+interval '2 hours' WHERE id=$1 RETURNING signature",[id])).rows[0].signature;
+  h.later();
+  // The RPC does not answer within either read's wait.
+  assert.equal((await h.provider.account(wallet)).readStatus,'confirming');
+  h.later();
+  assert.equal((await h.provider.account(wallet)).readStatus,'confirming');
+  let reached=()=>{},checks=0;
+  const batch=new Promise<void>(resolve=>{reached=resolve;});
+  const worker=h.provider.reconcileSubmitted!(async()=>{if(checks++===0){reached();return true;}return false;});
+  await batch;await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(asked,1,'one reconciliation of the intent while it is running');
+  open();
+  await worker;
+  const {rows}=await database.pool.query<{status:string}>('SELECT status FROM plot_managed_intents WHERE id=$1',[id]);
+  assert.equal(rows[0].status,'confirmed');
+  assert.equal(asked,1);
 }));
 
 test('reconcileSubmitted confirms bets nobody reconciled, keeps unfinalized ones and stops when the lease is lost',sqlOptions,()=>withDatabase(async database=>{

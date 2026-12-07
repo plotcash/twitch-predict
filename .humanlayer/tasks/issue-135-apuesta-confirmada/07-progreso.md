@@ -11,7 +11,7 @@ Tamaño: completo (complexity:high). Modelos: research sonnet, diseño opus, imp
 | 4 Review | hecho: 1 bloqueante (claves del stream → solo `feed`) + 7 menores arreglados; 2.º review: poll en vuelo y `query`; 3.º review: sin bloqueantes |
 | 5 Tests | hecho: typecheck/lint/build OK; unit 749 (747 pass, 2 skip); E2E 223 pass, 1 skip (Crossmint) tras merge de main |
 | 6 Loop | deadlock de init por 028 → `DO` con chequeo de columna; test del stream ajustado a #136 |
-| 7 PR | en curso |
+| 7 PR | hecho: #158, encolada con auto-merge |
 
 ## T1 · Línea de base (CA-1)
 
@@ -30,4 +30,4 @@ Tamaño: completo (complexity:high). Modelos: research sonnet, diseño opus, imp
 
 Fuera de alcance: 023 (`ADD COLUMN IF NOT EXISTS`) y los `CREATE INDEX IF NOT EXISTS` de 007/026 siguen tomando locks en cada arranque (preexistente).
 
-Próximo: abrir PR y encolar.
+Próximo: mirar la PR hasta el merge.

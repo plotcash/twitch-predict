@@ -10,7 +10,7 @@ test('landing uses current balloon artwork and previews a prediction locally',as
   await expect(page.locator('.plot-balloon-wordmark')).toHaveAttribute('data-renderer','balloon');
   await expect(page.locator('.plot-latex-field')).toHaveCount(0);
   await expect(page.locator('body')).toHaveCSS('background-color','rgb(0, 0, 0)');
-  await expect(page.locator('.landing-header img')).toHaveAttribute('src','/brand/plot-logo.webp');
+  await expect(page.locator('.landing-header img')).toHaveAttribute('src',/^\/brand\/plot-logo\.[0-9a-f]{12}\.webp$/);
   const fade=()=>page.locator('.landing').evaluate(el=>{const style=getComputedStyle(el,'::before');return {animation:style.animationName,pointer:style.pointerEvents,background:style.backgroundImage};});
   expect(await fade()).toMatchObject({animation:'none',pointer:'none'});
   expect((await fade()).background).toContain('radial-gradient');
@@ -87,4 +87,20 @@ test('root is the landing, app has its own route and existing section links keep
   await page.goto('/#history');await expect(page).toHaveURL(/\/app#history$/);await expect(page.getByRole('heading',{level:1})).toHaveText('My bets');
   await page.goto('/?channel=eggsterr');await expect(page).toHaveURL(/\/app\?channel=eggsterr$/);
   await page.goto('/#waitlist');await expect(page).toHaveURL(/\/#waitlist$/);await expect(page.getByRole('form',{name:'Waitlist'})).toBeVisible();
+});
+
+test('the wordmark is a webp srcset with size, dimensions and high priority, preloaded from the head',async({page})=>{
+  await page.goto('/');
+  const image=page.locator('.landing-scene .plot-balloon-wordmark img');
+  const candidates=(await image.getAttribute('srcset'))!.split(',').map(candidate=>candidate.trim().split(/\s+/));
+  expect(candidates.map(([,width])=>width)).toEqual(['525w','1050w','1575w']);
+  for(const [url,width] of candidates)expect(url).toMatch(new RegExp(`^/brand/plot-wordmark-${width.slice(0,-1)}\\.[0-9a-f]{12}\\.webp$`));
+  await expect(image).toHaveAttribute('sizes','(min-width: 432px) 640px, calc(160vw - 51px)');
+  await expect(image).toHaveAttribute('width','1575');await expect(image).toHaveAttribute('height','886');
+  await expect(image).toHaveAttribute('fetchpriority','high');
+  const preload=page.locator('head link[rel="preload"][as="image"]');
+  await expect(preload).toHaveCount(1);
+  await expect(preload).toHaveAttribute('imagesrcset',(await image.getAttribute('srcset'))!);
+  await expect(preload).toHaveAttribute('imagesizes',(await image.getAttribute('sizes'))!);
+  await expect(preload).toHaveAttribute('fetchpriority','high');
 });

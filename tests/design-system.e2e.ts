@@ -24,7 +24,7 @@ test('catalog families fit narrow viewports and load local fonts and mascot',asy
   for(const family of ['Botones y campos','Mercados','Estados','Identidad']){
    await page.getByRole('button',{name:family,exact:true}).click();expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
   }
-  expect(await page.evaluate(()=>getComputedStyle(document.querySelector('.plot-mascot')!).backgroundImage)).toContain('mascot-watching.webp');
+  expect(await page.evaluate(()=>getComputedStyle(document.querySelector('.plot-mascot')!).backgroundImage)).toMatch(/mascot-watching\.[0-9a-f]{12}\.webp/);
   await page.screenshot({path:`test-results/plot-identity-${width}.png`,fullPage:true});
  }
 });
@@ -60,8 +60,8 @@ test('all button variants share a capsule at rest and only soften while hovered'
 test('black showcase shares the high resolution wordmark across every family without stickers or small annotations',async({browser})=>{
  const context=await browser.newContext({viewport:{width:728,height:1000},deviceScaleFactor:2});
  try{const page=await context.newPage();await page.addInitScript(recordReducedMotion);await page.goto('/components.html');const wordmark=page.locator('.plot-balloon-wordmark');await expect(wordmark).toHaveAttribute('data-renderer','balloon');
-  const resolution=await wordmark.evaluate(el=>{const canvas=el.querySelector('canvas')!,image=el.querySelector('img')!;return {pixels:canvas.width,css:canvas.clientWidth,source:image.naturalWidth};});
-  expect(resolution.pixels).toBeGreaterThanOrEqual(resolution.css*2);expect(resolution.source).toBeGreaterThanOrEqual(1792);
+  const resolution=await wordmark.evaluate(el=>{const canvas=el.querySelector('canvas')!,image=el.querySelector('img')!;return {pixels:canvas.width,css:canvas.clientWidth,source:Number(image.currentSrc.match(/plot-wordmark-(\d+)/)?.[1])};});
+  expect(resolution.pixels).toBeGreaterThanOrEqual(resolution.css*2);expect(resolution.source).toBeGreaterThanOrEqual(resolution.pixels);
   for(const family of ['Botones y campos','Mercados','Estados','Identidad','Selección de Dia']){
    await page.getByRole('button',{name:family,exact:true}).click();await expect(wordmark).toBeVisible();expect(await page.locator('body').evaluate(el=>getComputedStyle(el).backgroundColor)).toBe('rgb(8, 8, 8)');await expect(page.getByText('Mirá esta.',{exact:true})).toHaveCount(0);await expect(page.locator('.dia-market-note,.dia-references')).toHaveCount(0);
   }
@@ -107,12 +107,12 @@ test('opposite outcomes use green and red animated rims and matching pool segmen
 
 test('the wordmark stays still when reduced motion starts while its image is loading',async({page})=>{
  let release=()=>{};const held=new Promise<void>(resolve=>{release=resolve;});
- await page.route('**/brand/plot-wordmark.jpg',async route=>{await held;await route.continue();});
+ await page.route('**/brand/plot-wordmark-*.webp',async route=>{await held;await route.continue();});
  await page.goto('/components.html',{waitUntil:'domcontentloaded'});
  const wordmark=page.locator('.plot-balloon-wordmark');await expect(wordmark).toBeAttached();
  await page.evaluate(()=>new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(done))));
  await page.emulateMedia({reducedMotion:'reduce'});
- const loaded=page.waitForResponse('**/brand/plot-wordmark.jpg');release();await (await loaded).finished();
+ const loaded=page.waitForResponse('**/brand/plot-wordmark-*.webp');release();await (await loaded).finished();
  await page.waitForFunction(()=>document.querySelector<HTMLImageElement>('.plot-balloon-wordmark img')?.complete);
  // Long enough for the renderer's own copy of the image to load and wrongly start.
  await page.waitForTimeout(500);

@@ -12,7 +12,6 @@ import {decimalAmount} from '../amount.js';
 import {ProviderError,type IncentiveCapability,type IncentiveQuote,type IncentiveRegistration,type MarketActor} from '../provider.js';
 import {recoverIntentOwner} from '../solana-provider.js';
 import {BYTE_ESCROW,buildByteIncentiveTransfer} from './incentive.js';
-import {takesIncentives} from './lifecycle.js';
 import {ByteError,type ByteIncentiveQuote,type ByteMarket,type BytePartnerClient} from './partner-client.js';
 import {BYTE_PROVIDER_ID,BYTE_TOKEN_PROGRAM,BYTE_USDC_DECIMALS,associatedTokenAddress} from './program.js';
 
@@ -255,8 +254,8 @@ export function byteIncentives(d:Deps&{accounts:Accounts;analytics?:Analytics;re
   };
 
   return {
-    // Same rule as the market's creation: an operator market or an off-curve (Crossmint) wallet gets no incentiveWallet.
-    accepts:market=>!market.operatorManaged&&takesIncentives(market.wallet),
+    // Same rule as the market's creation: an operator market gets no incentiveWallet.
+    accepts:market=>!market.operatorManaged,
     async quote(_actor,market,outcomeId):Promise<IncentiveQuote>{
       const shut={outcomeId,open:false,minUnits:'0',maxUnits:'0',deadline:new Date(now()).toISOString()};
       const {rows:[row]}=await database.query<MarketRow>(`${OPEN_MARKETS} AND broadcaster=$3 AND prediction=$4`,[database.namespace,BYTE_PROVIDER_ID,market.broadcaster,market.prediction]);

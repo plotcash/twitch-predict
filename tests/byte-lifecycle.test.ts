@@ -130,12 +130,12 @@ test('bounties of a streamer market with a backed option go to the streamer wall
   assert.deepEqual(h.fixture.state.markets.map(m=>m.incentiveWallet),[STREAMER,null,null],'operator markets hold Plot\'s wallet, so they take no bounties');
 }));
 
-test('a streamer with an off-curve (Crossmint) wallet gets the market without bounties',sqlOptions,()=>withDatabase(async database=>{
+test('bounties of a streamer with an off-curve (Crossmint) wallet go to that wallet',sqlOptions,()=>withDatabase(async database=>{
   const h=await harness(database);
   await h.insert('swig',{backed:'o1',wallet:SWIG_STREAMER});
   assert.equal(await h.cycle('swig'),'submitted');
   assert.equal(h.fixture.state.markets.length,1);
-  assert.equal(h.fixture.state.markets[0].incentiveWallet,null,'Byte rejects an off-curve incentiveWallet');
+  assert.equal(h.fixture.state.markets[0].incentiveWallet,SWIG_STREAMER);
   assert.equal((await h.row('swig')).provider_market_id,h.fixture.state.markets[0].id);
   assert.deepEqual(h.alerts,[]);
 }));

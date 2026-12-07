@@ -1,0 +1,68 @@
+/** One open stream: the route writes each chunk to its response. */
+export type MarketStreamClient = { write(chunk: string): void };
+export type MarketStreamHub = {
+  /** null if the global limit is reached; otherwise the function that closes the subscription (safe to call twice). */
+  open(key: string, read: () => Promise<unknown[]>, client: MarketStreamClient): (() => void) | null;
+  /** Open subscriptions across all keys. */
+  size(): number;
+};
+/** Global, not per IP: with `trust proxy` off every request comes from the proxy's address. */
+export const MAX_MARKET_STREAMS = 2000;
+
+type Feed = { clients: Set<MarketStreamClient>; waiting: Set<MarketStreamClient>; last: string | null; reading: boolean; read: () => Promise<unknown[]>; timer: ReturnType<typeof setInterval> };
+const event = (body: string) => `event: markets\ndata: ${body}\n\n`;
+const unref = (timer: ReturnType<typeof setInterval>) => { (timer as { unref?: () => void }).unref?.(); return timer; };
+/** A write to a connection that is going away fails; its own close ends the subscription. */
+const send = (client: MarketStreamClient, chunk: string) => { try { client.write(chunk); } catch { /* closed by its 'close' handler */ } };
+
+/**
+ * Pushes the market feed to open streams. Each query key is read once per tick, only while it has clients, and the body
+ * (`{markets}`, as `GET /markets` sends it) goes out only when it changed. Nothing is written synchronously from `open`,
+ * so the caller can send its headers first.
+ */
+export function marketStreamHub(o: { tickMs?: number; heartbeatMs?: number; max?: number } = {}): MarketStreamHub {
+  const tickMs = o.tickMs ?? 1000, heartbeatMs = o.heartbeatMs ?? 25_000, max = o.max ?? MAX_MARKET_STREAMS;
+  const feeds = new Map<string, Feed>();
+  let count = 0, heartbeat: ReturnType<typeof setInterval> | null = null;
+  const refresh = async (key: string, feed: Feed) => {
+    if (feed.reading) return;
+    feed.reading = true;
+    try {
+      const body = JSON.stringify({ markets: await feed.read() });
+      // The key may have closed meanwhile, or the feed not changed.
+      if (feeds.get(key) !== feed || body === feed.last) return;
+      feed.last = body; feed.waiting.clear();
+      for (const client of feed.clients) send(client, event(body));
+    } catch { /* keeps the last body; the next tick tries again */ }
+    finally { feed.reading = false; }
+  };
+  return {
+    size: () => count,
+    open(key, read, client) {
+      if (count >= max) return null;
+      let feed = feeds.get(key);
+      if (!feed) {
+        const created: Feed = { clients: new Set(), waiting: new Set(), last: null, reading: false, read, timer: unref(setInterval(() => void refresh(key, created), tickMs)) };
+        feeds.set(key, feed = created);
+      }
+      const current = feed;
+      current.clients.add(client); count++;
+      // Proxies (Cloudflare closes after 100 s) and the browser must see traffic on a quiet feed.
+      heartbeat ??= unref(setInterval(() => { for (const each of feeds.values()) for (const open of each.clients) send(open, ': ping\n\n'); }, heartbeatMs));
+      if (current.last === null) void refresh(key, current);
+      else {
+        // The last body goes out right after the caller's headers, unless a newer one reached this client first.
+        current.waiting.add(client);
+        queueMicrotask(() => { if (current.waiting.delete(client) && current.clients.has(client) && current.last !== null) send(client, event(current.last)); });
+      }
+      let closed = false;
+      return () => {
+        if (closed) return;
+        closed = true; count--;
+        current.clients.delete(client); current.waiting.delete(client);
+        if (!current.clients.size) { clearInterval(current.timer); if (feeds.get(key) === current) feeds.delete(key); }
+        if (!count && heartbeat) { clearInterval(heartbeat); heartbeat = null; }
+      };
+    },
+  };
+}

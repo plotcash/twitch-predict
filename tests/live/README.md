@@ -32,6 +32,7 @@ The chosen mailbox is the Gmail account of the `counter` account, read over IMAP
 - The app password comes from the Google account's security settings (it needs 2-Step Verification) and goes only in this file. Gmail serves IMAP by default; if a code lands in Spam, a filter for Crossmint's sender with "Never send it to Spam" keeps it in `INBOX`.
 - Each alias must be the email its Plot account signs in with: the streamer's account is the one linked to the Twitch channel. The local part before `+` is the Gmail user; the alias after it names the role (`counter` can use the one it was created with).
 - `inbox` also takes `secure` (default `true`) and `mailbox` (default `INBOX`). Any other IMAP mailbox works the same way.
+- Without `inbox`, the file only names the emails: each role still signs in by itself, and waits up to 10 minutes for the code that whoever reads the mailbox (a person, or an agent with the mailbox open) writes to `PLOT_LIVE_OTP_FILE`. A file older than the request is ignored.
 - A role with no email still works with a session that is already valid; if it is signed out, the suite fails naming the missing `emails.<role>`.
 
 ### Browsers

@@ -54,6 +54,8 @@ PLOT_STREAMER_CDP=http://127.0.0.1:9401 PLOT_VIEWER_CDP=http://127.0.0.1:9402 PL
 
 For other browsers, use `RELAY_BROWSERS="App name=port=path to DevToolsActivePort,..."`.
 
+A `PLOT_*_CDP` value may also be the browser's `ws://` endpoint, for a browser that serves no `/json/version` (Aside writes the port and path in `~/Library/Application Support/Aside/DevToolsActivePort`): `PLOT_STREAMER_CDP="ws://127.0.0.1:$(sed -n 1p "$f")$(sed -n 2p "$f")"` with `f` that file.
+
 **Dedicated profiles.** Without `PLOT_*_CDP`, each role uses its own Playwright profile in `~/.plot-live/` (change it with `PLOT_LIVE_PROFILES`; `PLOT_LIVE_HEADED=1` to watch; `PLOT_LIVE_CHANNEL=chrome` to use the installed Chrome instead of Playwright's Chromium), created and signed in by the suite. `npm run test:live:login` opens those profiles to sign in by hand, only for a role the accounts file does not name.
 
 **Expired session or new device.** A role whose session expired, or an empty profile, signs in again when the suite opens it. On a new device Crossmint asks for an emailed code ("Confirm it's you") before the first transaction: the suite taps "Send code" and types the code from the role's mailbox. Without an email for that role, it reads the code from the file named by `PLOT_LIVE_OTP_FILE` (outside the repository).

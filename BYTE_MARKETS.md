@@ -29,6 +29,7 @@ Habilitación, rollback y checklist de evidencia: [docs/deployment/byte-usdc.md]
 - Todo mercado nuevo (manual, predicción de Twitch registrada o LoL) se crea con `POST /api/partner/markets`: título, 2 etiquetas en orden, `windowSecs` entre 60 y 604800 y `currency:"usdc"`. El `pm_…` queda en `provider_market_id`.
 - Antes de asociarlo se verifica moneda USDC, mismas opciones y que la cuenta del mercado sea del programa de Byte con cuenta de tokens USDC. Si no coincide, no se asocia, se alerta y no se reintenta.
 - Un 4xx se reintenta a los 120 s mientras el mercado siga abierto.
+- **Cupo de Byte:** Byte responde 429 cuando la key de partner ya creó 50 mercados en las últimas 24 h. Es un límite inferido el 2026-12-08: coincide con los 16 rechazos y éxitos de ese día. Cuentan todos los mercados creados (manuales, LoL, scripts de evidencia), aunque ya estén cerrados; los intentos fallidos no cuentan. Un mercado rechazado solo entra si en sus reintentos sale del cupo un mercado de 24 h antes. Cada tanda LoL usa 4.
 - Sin `pm_…` el mercado se lista sin botones de apuesta.
 
 ## Creación ambigua y CLI de operador
@@ -39,8 +40,11 @@ Un mercado vencido sin crear (sin `pm_…`: pendiente, `ambiguous:`, `rejected:`
 
 Ese cierre no depende del ciclo que reconcilia el resto de los mercados: el worker `never-created-worker` revisa cada 5 s los mercados vencidos sin `pm_…` y los cancela por su cuenta, así que una lectura lenta o colgada de otro mercado no los deja `open`. Un mercado al que se le vincula un `pm_…` justo antes de cancelarlo no se cancela. El listado por canal pone primero los mercados que aún aceptan apuestas, para que los vencidos pendientes no tapen los 100 que devuelve.
 
+- `byte_create_ambiguous` lleva `status` cuando Byte respondió con un código (5xx); sin `status` fue un timeout o un corte.
 - Cada create que falla sin ambigüedad escribe en stderr `{"event":"byte_create_failed","broadcaster","prediction","reason","status"}`, con `reason` en `rejected|invalid|window|config|unavailable` y `status` solo si hay código HTTP. Nunca lleva la key ni el texto de Byte.
-- `GET /api/health` suma `unlinkedMarkets`: mercados creados hace entre 5 min y 24 h sin datos del provider. Si es mayor que 0 y no baja, revisá esos logs y el lease de `twitch-worker`.
+- El último intento fallido queda en `plot_chain_commands.failure` (`{reason,status}`) hasta que un reintento lo reemplaza.
+- El panel `/operador/lol` muestra **Vinculación con Byte**: los mercados Byte de las últimas 24 h sin `pm_…`, con un alerta, el canal, el motivo del último intento y si todavía se reintenta, quedó `ambiguous:`, no coincide o se canceló. Se actualiza cada 30 s.
+- `GET /api/health` suma `unlinkedMarkets`: mercados creados hace entre 5 min y 24 h sin datos del provider. Si es mayor que 0 y no baja, revisá el panel, esos logs y el lease de `twitch-worker`.
 
 El operador revisa los mercados del partner en Byte y resuelve con:
 

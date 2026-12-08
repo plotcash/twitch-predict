@@ -8,6 +8,7 @@ import {TwitchStream,LOL_TWITCH_GAME_ID} from '../twitch-stream.js';
 import {TwitchLiveFrames} from '../twitch-live-frame.js';
 import {ChampionVision} from '../lol/champion-vision.js';
 import type {Database} from './database.js';
+import {unlinkedByteMarkets} from '../markets/byte/unlinked.js';
 import type {Analytics} from './analytics.js';
 
 const COOKIE='plot_lol_operator';
@@ -93,6 +94,7 @@ export function lolOperatorRouter(database:Database,password:string,sources:LolC
   if(abort.signal.aborted)return;
   res.json({status:'found',...name,discovery,...(!discovery?{warning:'No pudimos completar la comprobación en OP.GG.'}:{})});
  }));
+ router.get('/byte-links',json(async(_req,res)=>res.json({markets:await unlinkedByteMarkets(database)})));
  router.post('/discover/:channel',json(async(req,res)=>res.json(await operator.discover(channelInput.parse(req.params.channel),req.body))));
  router.post('/verify/:channel',json(async(req,res)=>res.json(await operator.verify(channelInput.parse(req.params.channel),req.body))));
  router.post('/create/:channel',json(async(req,res)=>{

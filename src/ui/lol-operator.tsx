@@ -16,7 +16,26 @@ type Verification={
  matchedAccount?:RiotAccount;
  ambiguous:boolean;
 };
+type UnlinkedMarket={channel:string;title:string|null;closesAt:string;state:'retrying'|'ambiguous'|'mismatch'|'canceled';
+ failure:{reason:'rejected'|'invalid'|'window'|'config'|'unavailable';status?:number}|null};
 const FRAME_INTERVAL_MS=5000;
+const LINKS_INTERVAL_MS=30_000;
+const failureText:Record<NonNullable<UnlinkedMarket['failure']>['reason'],string>={
+ rejected:'Byte rechazó la creación',
+ invalid:'Faltan datos del mercado',
+ window:'La ventana quedó fuera de rango',
+ config:'La configuración de Byte no responde o no coincide',
+ unavailable:'Byte o la base no respondieron',
+};
+function linkText(market:UnlinkedMarket){
+ const failure=market.failure?.status===429?'Byte rechazó: se llenó el cupo de mercados por día del partner (429)'
+  :market.failure?`${failureText[market.failure.reason]}${market.failure.status?` (${market.failure.status})`:''}`:undefined;
+ if(market.state==='ambiguous')return `Byte no confirmó la creación${market.failure?.status?` (${market.failure.status})`:''}. Resolvelo con scripts/byte-ambiguous.ts.`;
+ if(market.state==='mismatch')return 'Byte creó un mercado que no coincide. No se vincula.';
+ if(market.state==='canceled')return `Cerró sin vincularse y se canceló.${failure?` Último intento: ${failure}.`:''}`;
+ return `${failure??'Todavía no se creó en Byte'}. Se reintenta cada 2 min hasta el cierre.`;
+}
+const clock=(iso:string)=>new Date(iso).toLocaleTimeString('es-AR',{hour:'2-digit',minute:'2-digit',hourCycle:'h23'});
 const emptySettings:Settings={accounts:[],autoOpen:false,durationSeconds:60};
 const statusText:Record<string,string>={
  pending_chain:'Mercados enviados a creación.',
@@ -74,6 +93,7 @@ function Operator(){
  const [message,setMessage]=useState(''),[error,setError]=useState(''),[busy,setBusy]=useState(false);
  const [password,setPassword]=useState('');
  const [verification,setVerification]=useState<Verification>();
+ const [links,setLinks]=useState<UnlinkedMarket[]>();
  const loadChannels=async()=>setChannels((await request<{channels:Channel[]}>('/channels')).channels);
  function report(failure:unknown){
   if((failure as {status?:number}).status===401)setChannels(null);
@@ -87,6 +107,15 @@ function Operator(){
   void loadChannels().catch(failure=>{if(failure.status!==401)report(failure);});
   return ()=>searchAbort.current?.abort();
  },[]);
+ const loggedIn=channels!==null;
+ useEffect(()=>{
+  if(!loggedIn)return;
+  const load=()=>void request<{markets:UnlinkedMarket[]}>('/byte-links').then(data=>setLinks(data.markets),failure=>{if(failure.status===401)setChannels(null);});
+  load();
+  const timer=setInterval(load,LINKS_INTERVAL_MS);
+  return ()=>clearInterval(timer);
+ },[loggedIn]);
+ const pending=links?.filter(market=>market.state!=='canceled').length??0;
  const submitLogin=(event:FormEvent)=>{
   event.preventDefault();
   const value=password;setPassword('');
@@ -196,6 +225,16 @@ function Operator(){
    <input id="lol-password" type="password" autoComplete="current-password" value={password} onChange={event=>setPassword(event.target.value)} required/>
    <button className="lol-button lol-primary" disabled={busy||!password}>Entrar</button>
   </form>:<div className="lol-list">
+   {links&&<section className="lol-card" aria-labelledby="lol-links-title">
+    <h2 id="lol-links-title">Vinculación con Byte</h2>
+    {!links.length?<p className="lol-detail">Todos los mercados de las últimas 24 h quedaron vinculados a Byte.</p>:<>
+     <p role="alert" className="lol-warning"><strong>Atención: {links.length===1?'1 mercado sin vincular':`${links.length} mercados sin vincular`} a Byte en las últimas 24 h.</strong> {pending?`${pending} todavía ${pending===1?'puede vincularse':'pueden vincularse'} antes del cierre.`:'Ninguno sigue abierto.'}</p>
+     <ul className="lol-links">{links.map((market,index)=><li key={index}>
+      <span>@{market.channel} · {market.title??'Mercado sin título'}</span>
+      <small>{linkText(market)} Cierre {clock(market.closesAt)}.</small>
+     </li>)}</ul>
+    </>}
+   </section>}
    <label className="lol-card">Canal de Twitch<select value={channel} disabled={busy} onChange={event=>selectChannel(event.target.value)}>
     <option value="">Elegí un streamer</option>{channels.map(item=><option key={item.login} value={item.login}>{item.displayName} · @{item.login}</option>)}
    </select>{!channels.length&&<p className="lol-detail">Todavía no hay streamers habilitados para crear mercados.</p>}</label>

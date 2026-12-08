@@ -549,15 +549,13 @@ html,body{margin:0;min-width:0;background:#080808;color:#f2f2f2}*{box-sizing:bor
 .resolution-channel{display:inline-flex;align-items:center;gap:8px}.resolution-channel .streamer-avatar{width:30px;height:30px;border-radius:10px;font-size:13px}
 .resolution-title-row{display:flex;align-items:center;gap:14px;margin:17px 0 20px}:is(.plot-resolution,.phone-position-receipt) .resolution-title-row h3{margin:0;min-width:0;overflow-wrap:anywhere}.phone-position-receipt>.resolution-title-row{margin:0}
 .phone-market-top .streamer-avatar{width:36px;height:36px;border-radius:12px;font-size:15px}.phone-market-top .phone-channel{gap:10px;font-size:13px}
-/* Bounty chip: gold liquid metal, as wide as the option it backs, hanging on its top edge.
-   30 px drawn; ::before extends the touch area to 44 px. In narrow slots the arrow, then the icon, give way to the amount. */
+/* Bounty chip hanging on the top edge of its option. 30 px drawn; ::before (inside the 2px border) grows it upward
+   to 44 px, so the option keeps its own 44 px below. A chip that cannot add lets taps through. */
 .phone-outcome-slot{position:relative;display:grid;min-width:0}
 .phone-outcome-slot[data-boosted]{container-type:inline-size}
 .phone-outcomes:has(.phone-outcome-slot[data-boosted]){padding-top:16px}
-.phone-app .phone-outcome-slot[data-boosted]>.phone-outcome{padding-top:20px;min-height:calc(44px + 15px)}
+.phone-app .phone-outcome-slot[data-boosted]>.phone-outcome{padding-top:20px;min-height:59px}
 .phone-app .plot-button.phone-boost-chip{position:absolute;z-index:3;top:-15px;left:0;right:0;height:30px;min-height:0;padding:0 10px;border-radius:999px;font:700 11.5px/1 Inter,system-ui,sans-serif;opacity:1;box-shadow:0 4px 14px rgb(var(--incentive-rgb) / .35);white-space:nowrap}
-/* ::before sits in the padding box, inside the 2px border. It grows upward only, to 44 px, so it never covers the
-   option below; a chip that cannot add lets taps through to the option. */
 .phone-boost-chip::before{content:'';position:absolute;inset:-16px -10px -2px}
 .phone-boost-chip:disabled{pointer-events:none}
 /* The phone button rule forces white text with !important. */

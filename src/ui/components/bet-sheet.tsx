@@ -58,7 +58,7 @@ export function BetSheet({market,optionId,asset,balance,stake,busy,blocked,onClo
  const closes=new Date(market.closesAt).toLocaleString('en-US',{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'});
  return <Sheet label="Confirm bet" title="Your bet" tone={tone} locked={busy} onClose={onClose}><form onSubmit={event=>{event.preventDefault();if(disabled||busy)return;if(topUp&&!boosting)onTopUp!(value.toString());else onConfirm(value.toString(),boosting?boostValue.toString():undefined);}}>
   <p>{market.title&&<>{market.title} · </>}<strong className="phone-bet-choice">{label}</strong></p>
-  <AmountField asset={asset} label={`${asset.symbol} to bet`} value={amount} balance={balance} onChange={setAmount} {...venue&&{quick:venueQuick(venue,asset),cap:BigInt(venue.maxBet),topUp:!!onTopUp}}/>
+  <AmountField asset={asset} label={`${asset.symbol} to bet`} value={amount} balance={balance} onChange={setAmount} {...venue&&{quick:venueQuick(venue,asset),cap:BigInt(venue.maxBet),topUp:!!onTopUp&&!boost}}/>
   {venue&&<div className="phone-bet-estimate phone-bet-venue" aria-live="polite">
    {value>0n&&!limit&&<div><span>Your bet</span><b>{format(value)}{stake>0n&&<small> · position {format(stake+value)}</small>}</b></div>}
    <div><span>Limits</span><b>Min {formatAssetAmount(venue.minBet,asset)} · max {formatAssetAmount(venue.maxBet,asset)} {asset.symbol} per bet</b></div>

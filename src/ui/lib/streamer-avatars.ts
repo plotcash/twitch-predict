@@ -3,15 +3,19 @@ import {useEffect,useState} from 'react';
 /** Twitch profile pictures for market cards. Cards that render together share one request; a login is asked once per page. */
 const known=new Map<string,string|null>();
 const waiting=new Map<string,((url:string|null)=>void)[]>();
+/** Logins already asked for: a card that mounts meanwhile waits for that answer instead of asking again. */
+const asking=new Set<string>();
 let queued=false;
 
 function flush(){
  queued=false;
- const logins=[...waiting.keys()].filter(login=>!known.has(login)).slice(0,50);
+ const logins=[...waiting.keys()].filter(login=>!known.has(login)&&!asking.has(login)).slice(0,50);
  if(!logins.length)return;
+ for(const login of logins)asking.add(login);
  // A failed request shows initials now and is asked again by the next card that mounts.
  const settle=(avatars:Record<string,string|null>,ok:boolean)=>{
   for(const login of logins){
+   asking.delete(login);
    const own=Object.hasOwn(avatars,login)?avatars[login]:null,url=typeof own==='string'?own:null;if(ok)known.set(login,url);
    for(const done of waiting.get(login)??[])done(url);
    waiting.delete(login);

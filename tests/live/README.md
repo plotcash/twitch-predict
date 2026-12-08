@@ -54,7 +54,7 @@ PLOT_STREAMER_CDP=http://127.0.0.1:9401 PLOT_VIEWER_CDP=http://127.0.0.1:9402 PL
 
 For other browsers, use `RELAY_BROWSERS="App name=port=path to DevToolsActivePort,..."`.
 
-A `PLOT_*_CDP` value may also be the browser's `ws://` endpoint, for a browser that serves no `/json/version` (Aside writes the port and path in `~/Library/Application Support/Aside/DevToolsActivePort`): `PLOT_STREAMER_CDP="ws://127.0.0.1:$(sed -n 1p "$f")$(sed -n 2p "$f")"` with `f` that file.
+A `PLOT_*_CDP` value may also be the browser's `ws://` endpoint, for a browser that serves no `/json/version` (Aside writes the port and path in `~/Library/Application Support/Aside/DevToolsActivePort`): `PLOT_STREAMER_CDP="ws://127.0.0.1:$(sed -n 1p "$f")$(sed -n 2p "$f")"` with `f` that file. Aside asks "Allow remote debugging?" for each new connection, and the connection waits (up to 5 minutes) until someone allows it.
 
 **Dedicated profiles.** Without `PLOT_*_CDP`, each role uses its own Playwright profile in `~/.plot-live/` (change it with `PLOT_LIVE_PROFILES`; `PLOT_LIVE_HEADED=1` to watch; `PLOT_LIVE_CHANNEL=chrome` to use the installed Chrome instead of Playwright's Chromium), created and signed in by the suite. `npm run test:live:login` opens those profiles to sign in by hand, only for a role the accounts file does not name.
 
@@ -110,7 +110,7 @@ Checked when the spec loads (also with `--list`): an invalid value fails naming 
 - **Viewer:** a Plot account that signs in with email (the card purchase needs it), named in `emails.viewer`.
 - **Counterparty:** a second Plot viewer account (not the viewer's) that signs in with email, named in `emails.counter`. It needs no SOL: Plot sponsors the fees.
 
-Neither needs USDC beforehand: the suite buys what is missing.
+Neither needs USDC beforehand: the suite buys what is missing, once each account has passed Crossmint's identity check. Crossmint staging asks a new account to verify itself with Persona ("One quick check", with biometric consent) before its first card payment, and the suite does not answer that step: a new account's first purchase ends after 10 minutes with `filled: nothing` and the checkout listing only `Argentina` and `Next`. Pass the check once by hand per account, or fund the managed wallets beforehand with devnet USDC from Circle's faucet (`https://faucet.circle.com`, Solana Devnet, 20 USDC per request and one request every 2 hours): with enough USDC the suite buys nothing.
 
 ### Devnet funds per full run (A + B, defaults)
 

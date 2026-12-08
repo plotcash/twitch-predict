@@ -20,15 +20,18 @@ The suite runs unattended: each role signs in by itself through Plot's `Continue
 
 `~/.plot-live/accounts.json` (another path with `PLOT_LIVE_ACCOUNTS`) names the email each role signs in with and the IMAP mailbox where Crossmint's codes for those emails arrive. It holds a mailbox password, so it lives outside the repository and must be `chmod 600`: the suite refuses it otherwise, and never prints its values or the codes.
 
+The chosen mailbox is the Gmail account of the `counter` account, read over IMAP with an app password. Each role signs in with a `+` alias of that address, so every code lands in the same inbox:
+
 ```json
 {
-  "inbox": {"host": "imap.example.com", "port": 993, "user": "plot-live@example.com", "password": "app password"},
-  "emails": {"streamer": "plot-live+streamer@example.com", "viewer": "plot-live+viewer@example.com", "counter": "plot-live+counter@example.com"}
+  "inbox": {"host": "imap.gmail.com", "port": 993, "user": "<gmail user>@gmail.com", "password": "<app password>"},
+  "emails": {"streamer": "<gmail user>+streamer@gmail.com", "viewer": "<gmail user>+viewer@gmail.com", "counter": "<gmail user>+counter@gmail.com"}
 }
 ```
 
-- One mailbox serves every role when the emails are aliases of it (`+streamer`, `+viewer`, `+counter`). Each email must be the one its Plot account signs in with: the streamer's account is the one linked to the Twitch channel.
-- `inbox` also takes `secure` (default `true`) and `mailbox` (default `INBOX`). For Gmail, `imap.gmail.com` with an app password.
+- The app password comes from the Google account's security settings (it needs 2-Step Verification) and goes only in this file. Gmail serves IMAP by default; if a code lands in Spam, a filter for Crossmint's sender with "Never send it to Spam" keeps it in `INBOX`.
+- Each alias must be the email its Plot account signs in with: the streamer's account is the one linked to the Twitch channel. The local part before `+` is the Gmail user; the alias after it names the role (`counter` can use the one it was created with).
+- `inbox` also takes `secure` (default `true`) and `mailbox` (default `INBOX`). Any other IMAP mailbox works the same way.
 - A role with no email still works with a session that is already valid; if it is signed out, the suite fails naming the missing `emails.<role>`.
 
 ### Browsers

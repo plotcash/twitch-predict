@@ -2,6 +2,7 @@ import {expect,test,type Page} from '@playwright/test';
 import {build} from 'esbuild';
 import {Keypair} from '@solana/web3.js';
 import {mkdir} from 'node:fs/promises';
+import {readFileSync} from 'node:fs';
 import {createServer} from 'node:http';
 import type {AddressInfo} from 'node:net';
 import {cloudApp} from '../src/cloud/app.js';
@@ -276,6 +277,44 @@ test('expired Byte markets without pm_ end canceled and no longer hide the chann
    expect(after).toHaveLength(100);
    expect(after.filter(item=>item.predictionId.startsWith('plot-byte-stale-')).every(item=>item.twitchStatus==='canceled')).toBe(true);
    expect(after.find(item=>item.predictionId==='plot-open')).toMatchObject({twitchStatus:'open'});
+  }finally{await new Promise(resolve=>server.close(resolve));}
+ });
+});
+
+test('markets the release before #136 settled but left open end canceled, through the migration and through the sweep',async()=>{
+ test.skip(!testDatabaseUrl,'Requires disposable PostgreSQL');
+ await withDatabase(async(database)=>{
+  const seed=(prediction:string,providerId:string,providerMarketId:string|null)=>database.query(
+   `INSERT INTO plot_private.plot_twitch_markets(namespace,broadcaster,prediction,wallet,outcomes,closes_at,timeout_at,title,outcome_labels,provider_id,provider_market_id,phase,chain_settled_at,payouts_settled_at,created_at)
+    VALUES($1,'123',$2,'streamer-wallet','["yes","no"]'::jsonb,now()-interval '30 hours',now()-interval '29 hours',$2,'{"yes":"Yes","no":"No"}'::jsonb,$3,$4,'open',now()-interval '30 hours'+interval '65 seconds',now()-interval '30 hours'+interval '65 seconds',now()-interval '31 hours')`,[database.namespace,prediction,providerId,providerMarketId]);
+  const finalView=(prediction:string)=>database.query('INSERT INTO plot_private.plot_market_views(namespace,broadcaster,prediction,view,final) VALUES($1,$2,$3,NULL,true)',[database.namespace,'123',prediction]);
+  // Left as the previous release wrote them: settled and paid, phase still open.
+  await seed('legacy-byte','byte-usdc-devnet',null);
+  await seed('legacy-solana','solana-devnet',null);await finalView('legacy-solana');
+  await seed('legacy-linked','byte-usdc-devnet','void');
+  const byte=fixtureProvider({config:{id:'byte-usdc-devnet',network:'devnet',asset:{id:'usdc',symbol:'USDC',decimals:6},execution:'server'}});
+  const providers=new MarketProviders(fixtureProvider({config:plotConfig,marketIdentity:twitchMarketHash}),[byte]);
+  const server=createServer();
+  await new Promise<void>(resolve=>server.listen(0,'127.0.0.1',resolve));
+  const base=`http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  server.on('request',cloudApp(database,{AUTH_ORIGIN:base,DATABASE_URL:testDatabaseUrl,PLOT_E2E_LOCAL_ORIGIN:'true',PLOT_TEST_NETWORK:'localnet'},providers));
+  const status=async(id:string)=>{
+   const markets=(await (await fetch(`${base}/api/plot/v1/markets?ids=${encodeURIComponent(`123:${id}`)}&t=${Math.random()}`)).json()).markets as {twitchStatus:string}[];
+   return markets[0]?.twitchStatus??'unlisted';
+  };
+  const phases=async()=>Object.fromEntries((await database.query<{prediction:string;phase:string}>('SELECT prediction,phase FROM plot_private.plot_twitch_markets WHERE namespace=$1',[database.namespace])).rows.map(r=>[r.prediction,r.phase]));
+  try{
+   expect(await phases()).toEqual({'legacy-byte':'open','legacy-solana':'open','legacy-linked':'open'});
+   // The migration takes the one with a final empty view; the sweep, with the provider answering that nothing exists, takes the other.
+   await database.query(readFileSync('migrations/030-settled-open-markets.sql','utf8'));
+   expect(await phases()).toEqual({'legacy-byte':'open','legacy-solana':'canceled','legacy-linked':'open'});
+   const neverCreated=()=>({exists:async()=>false,create:async()=>{throw new Error('create must not be sent');},read:async()=>{throw new Error('read must not be asked');},lock:async()=>{},resolve:async()=>{},cancel:async()=>{}});
+   await sweepNeverCreatedMarkets(database.pool,database.namespace,neverCreated);
+   expect(await phases()).toEqual({'legacy-byte':'canceled','legacy-solana':'canceled','legacy-linked':'open'});
+   const {rows}=await database.query<{settled:boolean}>("SELECT chain_settled_at=closes_at+interval '65 seconds' AS settled FROM plot_private.plot_twitch_markets WHERE namespace=$1 AND prediction='legacy-byte'",[database.namespace]);
+   expect(rows[0].settled).toBe(true);
+   expect(await status('legacy-byte')).toBe('canceled');
+   expect(await status('legacy-solana')).toBe('canceled');
   }finally{await new Promise(resolve=>server.close(resolve));}
  });
 });

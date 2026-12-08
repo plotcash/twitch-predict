@@ -18,7 +18,7 @@ export async function typeCode(page:Page,code:string,field:Locator|null){
 /** Taps Crossmint's "Re-send code" once its countdown ends; true when tapped. */
 export async function resendCode(page:Page):Promise<boolean>{
  const resend=await visibleIn(page,'button:has-text("Re-send code")');
- if(!resend||!await resend.isEnabled())return false;
+ if(!resend||!await resend.isEnabled({timeout:2_000}).catch(()=>false))return false;
  return resend.click({timeout:5_000}).then(()=>true,()=>false);
 }
 

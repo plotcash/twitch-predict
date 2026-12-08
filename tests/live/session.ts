@@ -53,7 +53,7 @@ export async function answerCodePrompt(page:Page){
  if(fromFile)rmSync(otpFile!);else if(mailbox){mailbox.used.add(code);mailbox.entered=true;}
  const submit=await visibleIn(page,'button[type="submit"]:has-text("Submit")');
  // Crossmint may submit on the last digit and drop the button: a click that cannot land is fine.
- if(submit&&await submit.isEnabled())await submit.click({timeout:5_000}).catch(()=>{});
+ if(submit&&await submit.isEnabled({timeout:2_000}).catch(()=>false))await submit.click({timeout:5_000}).catch(()=>{});
  console.log('[live] entered the emailed code');return 'entered';
 }
 

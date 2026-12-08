@@ -1,6 +1,6 @@
 import {existsSync,readFileSync,statSync} from 'node:fs';
 import {homedir} from 'node:os';
-import {join,relative,resolve,isAbsolute} from 'node:path';
+import {join,relative,resolve,isAbsolute,sep} from 'node:path';
 import {z} from 'zod';
 import type {LiveRole} from './profiles.js';
 
@@ -19,7 +19,7 @@ export const accountsPath=(env:Record<string,string|undefined>=process.env)=>env
 export function loadAccounts(path:string,repo:string=process.cwd()):LiveAccounts|null{
  if(!existsSync(path))return null;
  const inside=relative(resolve(repo),resolve(path));
- if(!inside.startsWith('..')&&!isAbsolute(inside))throw new Error(`${path} is inside the repository: keep the live accounts file outside it (PLOT_LIVE_ACCOUNTS)`);
+ if(inside!=='..'&&!inside.startsWith(`..${sep}`)&&!isAbsolute(inside))throw new Error(`${path} is inside the repository: keep the live accounts file outside it (PLOT_LIVE_ACCOUNTS)`);
  if(process.platform!=='win32'&&(statSync(path).mode&0o077))throw new Error(`${path} is readable by other users: run chmod 600 on it`);
  let raw:unknown;
  try{raw=JSON.parse(readFileSync(path,'utf8'));}catch{throw new Error(`${path} is not valid JSON`);}

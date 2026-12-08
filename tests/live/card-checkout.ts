@@ -53,7 +53,10 @@ async function cardPayButton(frames:Frame[]):Promise<Locator|null>{
  return (candidates.find(c=>AMOUNT.test(c.label))??candidates[0])?.button??null;
 }
 
-async function typeInto(field:Locator,value:string){await field.click();await field.pressSequentially(value,{delay:40});}
+/** Bounded, so a checkout that re-renders under the click never outlasts the deadline: false lets the loop retry. */
+async function typeInto(field:Locator,value:string):Promise<boolean>{
+ return field.click({timeout:10_000}).then(()=>field.pressSequentially(value,{delay:40,timeout:10_000})).then(()=>true,()=>false);
+}
 
 /**
  * Fills the test card in whichever checkout frame shows each field, taps pay once, and waits for `done` (on Plot's page).
@@ -69,8 +72,7 @@ export async function payByTestCard(page:Page,o:{done:Locator;email:string;ms:nu
     if(filled.has(field.name))continue;
     const input=await visibleIn(page,field.selector,frames);
     if(input&&await input.isEditable().catch(()=>false)){
-     if((await input.inputValue().catch(()=>'')).trim()==='')await typeInto(input,field.value(o));
-     filled.add(field.name);
+     if((await input.inputValue().catch(()=>'')).trim()!==''||await typeInto(input,field.value(o)))filled.add(field.name);
     }
    }
    if(!filled.has('number')){
@@ -81,7 +83,7 @@ export async function payByTestCard(page:Page,o:{done:Locator;email:string;ms:nu
    }
    if(CARD_FIELDS.every(f=>!f.required||filled.has(f.name))){
     const pay=await cardPayButton(frames);
-    if(pay){await pay.click();paid=true;console.log(`[live] ${o.who}: paid the Crossmint staging checkout with the test card`);}
+    if(pay&&await pay.click({timeout:10_000}).then(()=>true,()=>false)){paid=true;console.log(`[live] ${o.who}: paid the Crossmint staging checkout with the test card`);}
    }
   }
   await page.waitForTimeout(1000);

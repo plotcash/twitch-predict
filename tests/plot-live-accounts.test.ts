@@ -27,6 +27,7 @@ test('a valid file gives each role its email and the IMAP defaults',()=>{
 });
 
 test('a file inside the repository or readable by others is refused',()=>{
+ assert.throws(()=>loadAccounts(write('..repo.json',valid),dir),{message:`${join(dir,'..repo.json')} is inside the repository: keep the live accounts file outside it (PLOT_LIVE_ACCOUNTS)`});
  assert.throws(()=>loadAccounts(write('repo.json',valid),dir),{message:`${join(dir,'repo.json')} is inside the repository: keep the live accounts file outside it (PLOT_LIVE_ACCOUNTS)`});
  if(process.platform!=='win32')assert.throws(()=>loadAccounts(write('open.json',valid,0o644)),{message:`${join(dir,'open.json')} is readable by other users: run chmod 600 on it`});
 });

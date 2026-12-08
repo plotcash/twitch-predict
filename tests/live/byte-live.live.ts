@@ -39,7 +39,7 @@ test.afterEach(async()=>{
  mkdirSync(dir,{recursive:true});
  const name=info.title.split(':')[0]!.replace(/\W+/g,'-');
  for(const [who,page] of [['streamer',streamer],['viewer',viewer],['counterparty',counterPage]] as const){
-  if(!page||page.isClosed()||await visibleIn(page,'#emailInput, input[type="email"]')||await textIn(page,/Check your email|Confirm it's you|sent to/i))continue;
+  if(!page||page.isClosed()||await visibleIn(page,'#emailInput, input[type="email"], input[autocomplete="email"]')||await textIn(page,/Check your email|Confirm it's you|sent to/i))continue;
   await page.screenshot({path:join(dir,`${name}-${info.status}-${who}.png`)}).catch(()=>{});
  }
 });
@@ -88,6 +88,9 @@ async function ensureUsdc({page,role,who}:Bettor,need:bigint){
    console.log(`[live] the ${who} has ${usdc(BigInt(units))} and needs ${usdc(need)}: buying ${pick} USDC by card`);
    await panel.getByRole('radio',{name:`${pick} USDC`}).check();
    await panel.getByRole('button',{name:`Buy ${pick} USDC by card`}).click();
+   const sheet=page.getByRole('dialog',{name:'Pay by card'}),alert=panel.getByRole('alert');
+   await expect(sheet.or(alert).first()).toBeVisible({timeout:30_000});
+   if(await alert.isVisible())throw new Error(`the ${who} USDC purchase failed: ${(await alert.innerText()).trim()}`);
    await payByTestCard(page,{done:panel.getByText(/^Your .+ USDC arrived\.$/),email:emailOf(accounts,role)??'',ms:10*60_000,screenshot:test.info().outputPath(`checkout-${who}.png`),who});
   }
   await page.goto(`${base}/app`);

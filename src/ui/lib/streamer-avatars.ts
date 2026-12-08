@@ -12,7 +12,7 @@ function flush(){
  // A failed request shows initials now and is asked again by the next card that mounts.
  const settle=(avatars:Record<string,string|null>,ok:boolean)=>{
   for(const login of logins){
-   const url=avatars[login]??null;if(ok)known.set(login,url);
+   const own=Object.hasOwn(avatars,login)?avatars[login]:null,url=typeof own==='string'?own:null;if(ok)known.set(login,url);
    for(const done of waiting.get(login)??[])done(url);
    waiting.delete(login);
   }

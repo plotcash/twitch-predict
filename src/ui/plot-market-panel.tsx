@@ -107,7 +107,8 @@ export function PlotMarketExperience({wallet,canBet,managed,onAccount,initialQue
  /** The last signed bounty was shown as registering, so how it ends is shown too. Bumping `bountyCheck` follows it again. */
  const followingBounty=useRef(false);
  const [bountyCheck,setBountyCheck]=useState(0);
- const working=useRef(false),loaded=useRef(false);
+ const working=useRef(false),loaded=useRef(false),mounted=useRef(true);
+ useEffect(()=>{mounted.current=true;return()=>{mounted.current=false;};},[]);
  const setQuery=(value:string)=>{setQueryState(value);onQuery?.(value);};
  // Reads start right away; the same session gains its signer once the wallet is ready.
  const canSign=!!managedClient||!!signer;
@@ -273,12 +274,15 @@ export function PlotMarketExperience({wallet,canBet,managed,onAccount,initialQue
  const bountyAfterBet=async(market:PlotReadMarket,outcomeId:string,units:bigint)=>{
   let intent=controller.snapshot().intent;
   for(let tries=0;intentPending(intent);tries++){
+   // Leaving the markets screen gives the bounty up: it is never sent where the viewer cannot follow it.
+   if(!mounted.current)return;
    if(tries>=BET_LAND_TRIES){setError('Your bet is still confirming, so the bounty was not sent and nothing was charged for it. Add it from the bounty chip once the bet lands.');return;}
    await new Promise(resolve=>setTimeout(resolve,BET_LAND_POLL_MS));
    const next=await controller.reconcileIntent().catch(()=>null);
    if(next)setSnapshot(next);
    intent=controller.snapshot().intent;
   }
+  if(!mounted.current)return;
   if(controller.snapshot().intent?.stage!=='confirmed'){setError('Your bet did not go through, so the bounty was not sent. Nothing was charged.');return;}
   // The bet already went through: a bounty that fails says so on its own, never as a failed bet.
   await sendBounty(market,outcomeId,units).catch((e:unknown)=>{setError(`Your bet went through, but the bounty was not added. ${e instanceof Error?e.message:'Nothing was charged.'}`);});

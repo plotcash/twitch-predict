@@ -106,6 +106,8 @@ export function PlotMarketCard({
     </Button>;
     if(!bounty)return <span key={option.id} className="phone-outcome-slot">{button}</span>;
     const amount=BigInt(bounty.incentive.amount),backers=bounty.incentive.backers,bountyUnits=`${formatAssetAmount(amount,asset)} ${asset.symbol}`;
+    // Nothing to show on a closed market without bounties: "available" would be false.
+    if(amount===0n&&!ready)return <span key={option.id} className="phone-outcome-slot">{button}</span>;
     const add=bounty.backed&&ready&&enabled&&market.incentives?.canAdd&&onAddIncentive?()=>onAddIncentive(option.id):undefined;
     // The amount is always written out: on the chip, and the whole rule in its description.
     const rule=amount>0n?`${label} bounty: ${bountyUnits}${backers?` from ${backers} ${backers===1?'backer':'backers'}`:''} · paid out by ${paidBy} if ${label} wins · refunded otherwise`

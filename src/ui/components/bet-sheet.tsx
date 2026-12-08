@@ -1,4 +1,4 @@
-import {useState} from 'react';
+import {useEffect,useState} from 'react';
 import type {PlotReadMarket,PlotVenue} from '../../plot/plot-read-client.js';
 import {plotEstimate} from '../../plot/plot-estimate.js';
 import {formatAssetAmount,parseAssetAmount} from '../../markets/amount.js';
@@ -48,6 +48,8 @@ export function BetSheet({market,optionId,asset,balance,stake,busy,blocked,onClo
  const one=10n**BigInt(asset.decimals),topUp=!!onTopUp&&overBalance&&!limit,missing=topUp&&balance!==null?(value-balance>one?value-balance:one):0n;
  // The optional bounty: quick amounts inside Byte's window; bet and bounty together must fit the balance.
  const quote=bounty?.quote??null,boostQuick=quote?[1n,5n,10n,25n].map(n=>n*one).filter(units=>units>=BigInt(quote.minUnits)&&units<=BigInt(quote.maxUnits)).slice(0,3):[];
+ // A switch turned on before Byte's window arrived picks its default amount once it does.
+ useEffect(()=>{if(boost&&boostUnits===null&&boostQuick.length)setBoostUnits(boostQuick[Math.min(1,boostQuick.length-1)]);},[boost,boostUnits,boostQuick.join()]);
  const boosting=!!bounty&&boost,boostValue=boosting?boostUnits??0n:0n,total=value+boostValue;
  const boostAlert=boosting?(bounty.quoteError??(quote?.open===false?'Bounties are closed for this market.':quote&&boostValue>0n?incentiveAlert(boostValue,quote,null,asset):null)):null;
  const overTotal=boosting&&balance!==null&&value>0n&&!overBalance&&total>balance;

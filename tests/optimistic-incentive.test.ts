@@ -40,6 +40,8 @@ test('open bounty is a chip on the option it backs, neutral, in USDC',()=>{
 test('zero on the backed option says Be the first only when canAdd',()=>{
  assert.match(text(card({},{incentives:incentives(['0','0'])})),/Bounty availableYes bounty available · be the first · paid out by Byte if Yes wins · refunded otherwise/);
  assert.doesNotMatch(card({},{incentives:incentives(['0','0'],{canAdd:false})}),/phone-boost-chip/);
+ // A closed market without bounties has nothing available.
+ assert.doesNotMatch(card({},{incentives:incentives(['0','0']),twitchStatus:'locked',chainStatus:'locked'}),/phone-boost-chip/);
  assert.deepEqual(shownIncentives({...market,incentives:incentives(['0','0'])}).map(({label,backed})=>[label,backed]),[['Yes',true]]);
  assert.deepEqual(shownIncentives({...market,incentives:incentives(['0','0'],{canAdd:false})}),[]);
 });

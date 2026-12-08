@@ -306,7 +306,7 @@ test('markets the release before #136 settled but left open end canceled, throug
   try{
    expect(await phases()).toEqual({'legacy-byte':'open','legacy-solana':'open','legacy-linked':'open'});
    // The migration takes the one with a final empty view; the sweep, with the provider answering that nothing exists, takes the other.
-   await database.query(readFileSync('migrations/029-settled-open-markets.sql','utf8'));
+   await database.query(readFileSync('migrations/030-settled-open-markets.sql','utf8'));
    expect(await phases()).toEqual({'legacy-byte':'open','legacy-solana':'canceled','legacy-linked':'open'});
    const neverCreated=()=>({exists:async()=>false,create:async()=>{throw new Error('create must not be sent');},read:async()=>{throw new Error('read must not be asked');},lock:async()=>{},resolve:async()=>{},cancel:async()=>{}});
    await sweepNeverCreatedMarkets(database.pool,database.namespace,neverCreated);

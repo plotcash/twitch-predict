@@ -211,7 +211,7 @@ test('a market canceled on-chain ends settled and canceled in one write',sqlOpti
   assert.deepEqual(settled,['on-chain-canceled:canceled']);
 }));
 
-test('migration 029 cancels settled-but-open markets with an empty final view, and only those, idempotently',sqlOptions,()=>withDatabase(async database=>{
+test('migration 030 cancels settled-but-open markets with an empty final view, and only those, idempotently',sqlOptions,()=>withDatabase(async database=>{
   await legacy(database,'byte-legacy');
   await legacy(database,'solana-legacy',{providerId:'solana-devnet',phase:'locked'});
   await legacy(database,'solana-real',{providerId:'solana-devnet',view:view('resolved')});
@@ -219,7 +219,7 @@ test('migration 029 cancels settled-but-open markets with an empty final view, a
   await legacy(database,'unsettled',{settled:false});
   await insert(database,'no-view');
   await database.query("UPDATE plot_private.plot_twitch_markets SET chain_settled_at=now() WHERE namespace=$1 AND prediction='no-view'",[database.namespace]);
-  const migration=readFileSync('migrations/029-settled-open-markets.sql','utf8');
+  const migration=readFileSync('migrations/030-settled-open-markets.sql','utf8');
   await database.query(migration);
   await database.query(migration);
   assert.equal((await row(database,'byte-legacy')).phase,'canceled');

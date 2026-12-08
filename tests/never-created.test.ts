@@ -1,7 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import type {Database} from '../src/cloud/database.js';
-import {payFinishedMarkets,reconcileTwitchMarket,reconcileTwitchMarkets,type MarketSettled,type ReconciledPlotMarketChain} from '../src/cloud/plot/twitch.js';
+import {payFinishedMarkets,reconcileTwitchMarket,reconcileTwitchMarkets,sweepNeverCreatedMarkets,type MarketSettled,type ReconciledPlotMarketChain} from '../src/cloud/plot/twitch.js';
 import {ProviderError,type MarketView} from '../src/markets/provider.js';
 import {readMarkets} from '../src/markets/read.js';
 import {MarketProviders} from '../src/markets/registry.js';
@@ -103,4 +103,57 @@ test('broadcaster and ids scopes show the real status',sqlOptions,()=>withDataba
   const after={'plot-fresh':['open',null,null],'plot-expired':['canceled',null,null]};
   assert.deepEqual(shape(await readMarkets(database,providers,{kind:'broadcaster',id:'123'})),after);
   assert.deepEqual(shape(await readMarkets(database,providers,ids)),after);
+}));
+
+test('the sweep ends every never-created market past close+60 s while another market hangs the reconcile cycle',sqlOptions,()=>withDatabase(async database=>{
+  const {settled,onSettled}=collect();
+  for(let i=0;i<52;i++)await insert(database,`stale-${i}`,{closesIn:-(HOUR+i*60_000)});
+  await insert(database,'within-margin',{closesIn:-30_000});
+  await insert(database,'linked',{providerMarketId:'pm_x',closesIn:-5*HOUR});
+  await insert(database,'plot-hanging',{providerId:'solana-devnet',closesIn:-6*HOUR});
+  await insert(database,'plot-unregistered',{providerId:'retired',closesIn:-HOUR});
+  const hanging:ReconciledPlotMarketChain={...neverCreated(),exists:()=>new Promise<boolean>(()=>{})};
+  const chain=(id:string)=>id==='solana-devnet'?hanging:id==='byte-usdc-devnet'?neverCreated():unregistered();
+  // The oldest market never answers: the reconcile cycle would wait on it forever, the sweep gives up on it after its timeout.
+  await assert.rejects(()=>sweepNeverCreatedMarkets(database.pool,database.namespace,chain,Date.now(),undefined,onSettled,50),/timed out/);
+  for(let i=0;i<52;i++){
+    const stale=await row(database,`stale-${i}`);
+    assert.equal(stale.phase,'canceled');
+    assert.ok(stale.chain_settled_at&&stale.payouts_settled_at);
+  }
+  assert.equal((await row(database,'plot-unregistered')).phase,'canceled');
+  for(const prediction of ['within-margin','linked','plot-hanging']){
+    const unchanged=await row(database,prediction);
+    assert.equal(unchanged.phase,'open');
+    assert.equal(unchanged.chain_settled_at,null);
+  }
+  assert.equal(settled.length,53);
+  // A second sweep tells nobody again.
+  await assert.rejects(()=>sweepNeverCreatedMarkets(database.pool,database.namespace,chain,Date.now(),undefined,onSettled,50),/timed out/);
+  assert.equal(settled.length,53);
+}));
+
+test('a market linked to its provider just before the sweep keeps living',sqlOptions,()=>withDatabase(async database=>{
+  const {settled,onSettled}=collect();
+  await insert(database,'racing');
+  const linking:ReconciledPlotMarketChain={...neverCreated(),exists:async()=>{
+    await database.query("UPDATE plot_private.plot_twitch_markets SET provider_market_id='pm_late' WHERE namespace=$1 AND prediction='racing'",[database.namespace]);
+    return false;
+  }};
+  await sweepNeverCreatedMarkets(database.pool,database.namespace,()=>linking,Date.now(),undefined,onSettled);
+  const racing=await row(database,'racing');
+  assert.equal(racing.phase,'open');
+  assert.equal(racing.chain_settled_at,null);
+  assert.deepEqual(settled,[]);
+}));
+
+test('the channel list keeps the markets open for bets when 100 or more expired ones are still unsettled',sqlOptions,()=>withDatabase(async database=>{
+  const providers=new MarketProviders(fixtureProvider({config:{id:'byte-usdc-devnet',network:'devnet',asset:{id:'usdc',symbol:'USDC',decimals:6},execution:'server'}}));
+  for(let i=0;i<105;i++)await insert(database,`plot-stale-${i}`,{closesIn:-HOUR});
+  await insert(database,'plot-fresh',{closesIn:10*60_000});
+  await database.query("UPDATE plot_private.plot_twitch_markets SET created_at=now()-interval '1 day' WHERE namespace=$1 AND prediction<>'plot-fresh'",[database.namespace]);
+  await database.query("UPDATE plot_private.plot_twitch_markets SET created_at=now()-interval '2 days' WHERE namespace=$1 AND prediction='plot-fresh'",[database.namespace]);
+  const markets=await readMarkets(database,providers,{kind:'broadcaster',id:'123'});
+  assert.equal(markets.length,100);
+  assert.ok(markets.some(m=>m.predictionId==='plot-fresh'));
 }));

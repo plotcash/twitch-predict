@@ -10,13 +10,13 @@ export async function readMarkets(database:Database,providers:MarketProviders,sc
  const [filter,values]=scope.kind==='feed'?["AND views.view IS NOT NULL AND (market.chain_settled_at IS NULL OR market.closes_at>now()-interval '2 hours')",[]]:
   scope.kind==='broadcaster'?["AND market.broadcaster=$2 AND market.prediction LIKE 'plot-%'",[scope.id]]:
   ['AND (market.broadcaster,market.prediction) IN (SELECT * FROM unnest($2::text[],$3::text[]))',[scope.ids.map(id=>id.broadcaster),scope.ids.map(id=>id.prediction)]];
- // The 100 kept put live markets first (a live market never drops out of the feed); the list keeps the usual order.
+ // The 100 kept put markets still open for bets first, then the other live ones (a live market never drops out of the feed); the list keeps the usual order.
  const {rows}=await database.query(`SELECT * FROM (SELECT market.*,game.name AS game_name,COALESCE(market.broadcaster_login,label.login) AS channel_login,CASE WHEN market.source='lol' THEN lol.evidence END AS lol_evidence,views.view AS chain_view FROM plot_private.plot_twitch_markets market
  LEFT JOIN plot_private.games game ON game.id=market.game_id
  LEFT JOIN plot_private.lol_market_resolution lol USING(namespace,broadcaster,prediction)
  LEFT JOIN plot_private.plot_market_views views ON views.namespace=market.namespace AND views.broadcaster=market.broadcaster AND views.prediction=market.prediction
  LEFT JOIN LATERAL(SELECT identity.login FROM plot_private.account_identities identity JOIN plot_private.identity_roles role ON role.namespace=identity.namespace AND role.account_id=identity.account_id AND role.is_streamer WHERE identity.namespace=market.namespace AND identity.provider='twitch' AND identity.subject=market.broadcaster LIMIT 1) label ON true
- WHERE market.namespace=$1 ${filter} ORDER BY market.chain_settled_at IS NULL DESC,market.created_at DESC NULLS LAST,market.closes_at DESC,market.broadcaster,market.prediction LIMIT 100) market
+ WHERE market.namespace=$1 ${filter} ORDER BY (market.chain_settled_at IS NULL AND market.closes_at>now()) DESC,market.chain_settled_at IS NULL DESC,market.created_at DESC NULLS LAST,market.closes_at DESC,market.broadcaster,market.prediction LIMIT 100) market
  ORDER BY market.created_at DESC NULLS LAST,market.closes_at DESC,market.broadcaster,market.prediction`,[database.namespace,...values]);
  return rows.map(row=>{
   let provider:MarketProvider|null,chain:MarketView|null=null;

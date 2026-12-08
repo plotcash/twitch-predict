@@ -1,12 +1,12 @@
 import {test,expect,chromium,type Browser,type BrowserContext,type Locator,type Page,type Request} from '@playwright/test';
 import {closeShims,shimCdp} from './cdp-shim.js';
 import {execFileSync} from 'node:child_process';
-import {existsSync,readFileSync,rmSync} from 'node:fs';
+import {existsSync,readFileSync,rmSync,statSync} from 'node:fs';
 import {profileDir,type LiveRole} from './profiles.js';
 import {BET_FAILURE,assertPlaced,betOutcome,crossmintFailure} from './bet-step.js';
 import {parseMarkets,type LiveMarket} from './markets.js';
 import {accountsPath,emailOf,loadAccounts} from './accounts.js';
-import {findCode,readMails,waitForCode} from './inbox.js';
+import {CLOCK_SKEW_MS,findCode,readMails,waitForCode} from './inbox.js';
 import {INVALID_CODE,OTP_FIELD,ensureSignedIn,resendCode,typeCode} from './sign-in.js';
 import {textIn,visibleIn} from './frames.js';
 
@@ -43,7 +43,7 @@ export async function answerCodePrompt(page:Page){
  if(mailbox?.entered&&field&&await field.inputValue().catch(()=>'x')===''&&!await textIn(page,INVALID_CODE)){mailbox.entered=false;mailbox.sentAt=Date.now()-60_000;}
  let code:string|null=null,fromFile=false;
  if(otpFile&&existsSync(otpFile)){const value=readFileSync(otpFile,'utf8').trim();if(/^\d{4,8}$/.test(value)){code=value;fromFile=true;}}
- if(!code&&accounts&&mailbox?.sentAt&&!mailbox.entered&&Date.now()-mailbox.readAt>=5000){
+ if(!code&&accounts?.inbox&&mailbox?.sentAt&&!mailbox.entered&&Date.now()-mailbox.readAt>=5000){
   mailbox.readAt=Date.now();
   const mails=await readMails(accounts.inbox,mailbox.email,mailbox.sentAt).catch((error:Error)=>{console.log(`[live] ${error.message}; retrying`);return [];});
   code=findCode(mails,{to:mailbox.email,since:mailbox.sentAt,used:mailbox.used});
@@ -55,6 +55,21 @@ export async function answerCodePrompt(page:Page){
  // Crossmint may submit on the last digit and drop the button: a click that cannot land is fine.
  if(submit&&await submit.isEnabled({timeout:2_000}).catch(()=>false))await submit.click({timeout:5_000}).catch(()=>{});
  console.log('[live] entered the emailed code');return 'entered';
+}
+
+/** The sign-in code someone reading the mailbox (a person, or an agent) writes to PLOT_LIVE_OTP_FILE after `since`; the file is removed once read. */
+export async function codeFromFile(role:LiveRole,since:number,ms:number):Promise<string>{
+ if(!otpFile)throw new Error(`${role}: the accounts file has no inbox and PLOT_LIVE_OTP_FILE is not set, so nothing reads the emailed code`);
+ console.log(`[live] ${role}: waiting for the emailed sign-in code in PLOT_LIVE_OTP_FILE`);
+ const deadline=Date.now()+ms;
+ while(Date.now()<deadline){
+  if(existsSync(otpFile)&&statSync(otpFile).mtimeMs>=since-CLOCK_SKEW_MS){
+   const value=readFileSync(otpFile,'utf8').trim();
+   if(/^\d{4,8}$/.test(value)){rmSync(otpFile);return value;}
+  }
+  await new Promise(resolve=>setTimeout(resolve,1000));
+ }
+ throw new Error(`${role}: no code in PLOT_LIVE_OTP_FILE after ${Math.round(ms/1000)} s`);
 }
 
 /** Whether a role can sign in on its own: the accounts file names its email. */
@@ -80,9 +95,12 @@ export async function plotPage(role:LiveRole,cdp:string|undefined){
  await page.setViewportSize({width:390,height:844});
  await page.goto(`${base}/app`);
  const email=emailOf(accounts,role);
- if(email)mailboxes.set(page,{email,used:new Set(),sentAt:0,readAt:0,entered:false});
+ const inbox=accounts?.inbox;
+ if(email&&inbox)mailboxes.set(page,{email,used:new Set(),sentAt:0,readAt:0,entered:false});
  const used=mailboxes.get(page)?.used??new Set<string>();
- await ensureSignedIn(page,{role,signedIn:signedIn(page,role),email:email??missingEmail(role),code:since=>waitForCode(accounts!.inbox,{to:email!,since,ms:180_000,used})});
+ // A code someone reads by hand takes longer than one read over IMAP.
+ await ensureSignedIn(page,{role,signedIn:signedIn(page,role),email:email??missingEmail(role),ms:inbox?300_000:900_000,
+  code:since=>inbox?waitForCode(inbox,{to:email!,since,ms:180_000,used}):codeFromFile(role,since,600_000)});
  return page;
 }
 

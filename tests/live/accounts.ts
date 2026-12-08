@@ -6,12 +6,13 @@ import type {LiveRole} from './profiles.js';
 
 // The emails the live suite signs in with and the IMAP mailbox where Crossmint's codes for them arrive.
 // It lives outside the repository (PLOT_LIVE_ACCOUNTS, default ~/.plot-live/accounts.json) and is never printed.
+// Without `inbox`, the codes come from PLOT_LIVE_OTP_FILE, written by whoever reads the mailbox.
 const schema=z.object({
- inbox:z.object({host:z.string().min(1),port:z.number().int().positive().default(993),secure:z.boolean().default(true),user:z.string().min(1),password:z.string().min(1),mailbox:z.string().min(1).default('INBOX')}).strict(),
+ inbox:z.object({host:z.string().min(1),port:z.number().int().positive().default(993),secure:z.boolean().default(true),user:z.string().min(1),password:z.string().min(1),mailbox:z.string().min(1).default('INBOX')}).strict().optional(),
  emails:z.object({streamer:z.email().optional(),viewer:z.email().optional(),counter:z.email().optional()}).strict(),
 }).strict();
 export type LiveAccounts=z.infer<typeof schema>;
-export type Inbox=LiveAccounts['inbox'];
+export type Inbox=NonNullable<LiveAccounts['inbox']>;
 
 export const accountsPath=(env:Record<string,string|undefined>=process.env)=>env.PLOT_LIVE_ACCOUNTS||join(env.PLOT_LIVE_PROFILES??join(homedir(),'.plot-live'),'accounts.json');
 

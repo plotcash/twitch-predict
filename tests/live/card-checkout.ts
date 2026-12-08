@@ -55,7 +55,10 @@ async function cardPayButton(frames:Frame[]):Promise<Locator|null>{
 
 /** Bounded, so a checkout that re-renders under the click never outlasts the deadline: false lets the loop retry. */
 async function typeInto(field:Locator,value:string):Promise<boolean>{
- return field.click({timeout:10_000}).then(()=>field.pressSequentially(value,{delay:40,timeout:10_000})).then(()=>true,()=>false);
+ const typed=await field.click({timeout:10_000}).then(()=>field.pressSequentially(value,{delay:40,timeout:10_000})).then(()=>true,()=>false);
+ // A half-typed value would pass for a filled field on the next pass.
+ if(!typed)await field.fill('',{timeout:5_000}).catch(()=>{});
+ return typed;
 }
 
 /**
@@ -78,7 +81,7 @@ export async function payByTestCard(page:Page,o:{done:Locator;email:string;ms:nu
    if(!filled.has('number')){
     for(const f of frames){
      const choice=f.getByRole('button',{name:CARD_CHOICE}).or(f.getByRole('tab',{name:CARD_CHOICE})).or(f.getByRole('radio',{name:CARD_CHOICE})).first();
-     if(await choice.isVisible().catch(()=>false)){await choice.click().catch(()=>{});break;}
+     if(await choice.isVisible().catch(()=>false)){await choice.click({timeout:5_000}).catch(()=>{});break;}
     }
    }
    if(CARD_FIELDS.every(f=>!f.required||filled.has(f.name))){

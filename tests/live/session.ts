@@ -39,6 +39,8 @@ export async function answerCodePrompt(page:Page){
  // Crossmint may send the code on its own and show only the field: count from a minute before the field showed up.
  const field=await visibleIn(page,`${OTP_FIELD}, input[type="tel"]`);
  if(mailbox&&!mailbox.sentAt&&field)mailbox.sentAt=Date.now()-60_000;
+ // An empty field after a code went in, with no rejection, is a later prompt: read the mailbox again.
+ if(mailbox?.entered&&field&&await field.inputValue().catch(()=>'x')===''&&!await textIn(page,INVALID_CODE)){mailbox.entered=false;mailbox.sentAt=Date.now()-60_000;}
  let code:string|null=null,fromFile=false;
  if(otpFile&&existsSync(otpFile)){const value=readFileSync(otpFile,'utf8').trim();if(/^\d{4,8}$/.test(value)){code=value;fromFile=true;}}
  if(!code&&accounts&&mailbox?.sentAt&&!mailbox.entered&&Date.now()-mailbox.readAt>=5000){

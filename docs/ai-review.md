@@ -13,7 +13,7 @@ En la queue, `Gemini / review` no vuelve a revisar: pasa si la PR encolada tiene
 
 ## Dónde corren
 
-En el runner self-hosted `oracle-agents-review` (label `ai-review`), que es un servicio systemd en `oracle-agents` con el usuario `reviewer`. Ese usuario no tiene sudo ni acceso a `/home/agents`. Las dos CLIs usan las sesiones de cuenta iniciadas ahí, no API keys:
+En el runner self-hosted `oracle-agents-review` (label `ai-review`), que es un servicio systemd en `oracle-agents` con el usuario `reviewer`, en `~/actions-runner`. Ese usuario no tiene sudo ni acceso a `/home/agents`. El mismo usuario corre otro runner, de `ram4-dev/r4code`, en `~/actions-runner-r4code`. Las dos CLIs usan las sesiones de cuenta iniciadas ahí, no API keys:
 
 - Codex: `~/.npm-global/bin/codex`, con la sesión de ChatGPT en `~/.codex/auth.json`.
 - Gemini: `~/.local/bin/agy` (CLI de Antigravity), con la sesión de Google en `~/.gemini/antigravity-cli/`.
@@ -27,6 +27,12 @@ El repo es público. Por eso el job no corre en PRs desde forks y el repo pide a
 - Estado del runner: `sudo systemctl status actions.runner.plotcash-twitch-predict.oracle-agents-review`.
 - Modelos: Codex usa el de su CLI y Gemini usa `gemini-4-neon-high`; el título de cada comentario dice cuál se usó. Para cambiarlos, usá las variables del repo `CODEX_REVIEW_MODEL` y `GEMINI_REVIEW_MODEL`. `sudo -u reviewer -i agy models` lista los de Gemini.
 
+## Aislamiento de agy
+
+`agy` carga las personalizaciones de su workspace (el directorio actual, el repo git que lo contiene y cada `--add-dir`). Por eso el workflow lo corre desde un directorio vacío fuera del checkout, sin `--add-dir`, y el agente lee la PR por ruta absoluta. No muevas el directorio de trabajo de `agy` dentro del checkout. Codex no carga la configuración de un proyecto que no marcaste como confiable; no uses `--trust` en el workflow.
+
+En modo headless, `agy` rechaza cualquier permiso que no esté permitido en `--settings` y termina con código 0 sin salida. El workflow solo le permite leer el checkout (`read_file` sobre su ruta), niega escribir, correr comandos, leer URLs y MCP, y falla si la respuesta llega vacía.
+
 ## Credenciales en la respuesta
 
-Codex corre en su sandbox de solo lectura y agy no puede escribir archivos ni correr comandos, pero ninguno de los dos tiene prohibido leer `/home/reviewer`, donde están las sesiones y las credenciales del runner. Una inyección de prompt en una PR podría pedirle a un agente que cite alguna. Por eso, antes de mostrar la salida de un agente en el log o de publicarla, el workflow busca en la respuesta cualquier token de esos archivos, o cualquier fragmento de 16 caracteres de uno. Si encuentra uno, no publica la review y el job falla.
+Codex corre en su sandbox de solo lectura y agy no puede escribir archivos ni correr comandos, pero ninguno de los dos tiene prohibido leer `/home/reviewer`, donde están las sesiones y las credenciales de los runners. Una inyección de prompt en una PR podría pedirle a un agente que cite alguna. Por eso, antes de mostrar la salida de un agente en el log o de publicarla, el workflow busca en la respuesta cualquier token de esos archivos (los de cada `~/actions-runner*`), o cualquier fragmento de 16 caracteres de uno, también después de quitar espacios y puntuación. Las URLs de esos archivos, como el endpoint OAuth público del runner, no cuentan. Si encuentra uno, no publica la review y el job falla. Un token codificado (por ejemplo en base64) pasaría el control: reduce la fuga, no es un límite de seguridad.

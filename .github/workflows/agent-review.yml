@@ -69,8 +69,9 @@ jobs:
           wc -l .review/pr.diff
           cat > .review/prompt.md <<'PROMPT_EOF'
           You are reviewing a pull request to PLOT (plot.cash), a prediction-market app for Twitch streams.
-          The repository is checked out at the PR head. The diff against the base branch is in `.review/pr.diff`
-          and the PR title and body are in `.review/pr.md`. Read both, then open whatever files you need for context.
+          The repository is checked out at the PR head; its absolute path is at the end of this prompt. The diff
+          against the base branch is in `.review/pr.diff` and the PR title and body are in `.review/pr.md`, both under
+          that path. Read both, then open whatever files you need for context, always by absolute path.
 
           Rules for the review:
 
@@ -91,21 +92,31 @@ jobs:
           A numbered list, most severe first. Each item: **severity** (`alta`, `media` or `baja`), `path:line`, the
           problem and the scenario. Write `Ninguno.` when there are none.
           PROMPT_EOF
+          printf '\nRepository path: %s\n' "$GITHUB_WORKSPACE" >> .review/prompt.md
           # Exits 1 when a file quotes a credential stored on the runner. The agents can read the runner user's home
           # and a prompt injection could get one to quote it; nothing they write is shown before this check passes.
           cat > .review/check-secrets.py <<'CHECK_EOF'
           import pathlib, re, sys
           home = pathlib.Path.home()
-          # The runner's .credentials files hold its client id and RSA key; .runner only holds ids and URLs.
+          # The .credentials files of every runner in this home hold its client id and RSA key; .runner only holds ids
+          # and URLs.
           sources = [home / ".codex/auth.json", home / ".gemini/antigravity-cli/antigravity-oauth-token",
-                     *(home / "actions-runner").glob(".credentials*")]
+                     *home.glob("actions-runner*/.credentials*")]
           text = pathlib.Path(sys.argv[1]).read_text(errors="replace")
-          # Tokens have digits; URLs and paths that a review may cite usually do not.
-          secrets = {t for p in sources if p.is_file()
-                     for t in re.findall(r"[A-Za-z0-9_\-./+=]{24,}", p.read_text(errors="replace")) if re.search(r"\d", t)}
-          # Any 16-character run of a token counts, in case the agent cut or wrapped it.
-          windows = {s[i:i + 16] for s in secrets for i in range(len(s) - 15)}
-          text_windows = {text[i:i + 16] for i in range(len(text) - 15)}
+          # Tokens have digits; paths that a review may cite usually do not. URLs are dropped first: the runner's
+          # public OAuth endpoint has digits and a review may cite it.
+          def tokens(p):
+              text = re.sub(r"[A-Za-z][A-Za-z0-9+.\-]*://[^\s\"']*", "", p.read_text(errors="replace"))
+              return {t for t in re.findall(r"[A-Za-z0-9_\-./+=]{24,}", text) if re.search(r"\d", t)}
+          secrets = {t for p in sources if p.is_file() for t in tokens(p)}
+          # Any 16-character run of a token counts, in case the agent cut or wrapped it, also with only letters and
+          # digits kept on both sides, in case it split one with spaces or punctuation. Encodings still pass: this
+          # narrows the leak, it is not a boundary.
+          def runs(*texts):
+              return {t[i:i + 16] for t in texts for i in range(len(t) - 15)}
+          alnum = lambda t: re.sub(r"[^A-Za-z0-9]", "", t)
+          windows = runs(*secrets, *map(alnum, secrets))
+          text_windows = runs(text, alnum(text))
           sys.exit(1 if windows & text_windows else 0)
           CHECK_EOF
       - name: Review with Codex
@@ -125,14 +136,22 @@ jobs:
         run: |
           export PATH="$HOME/.local/bin:$HOME/.npm-global/bin:$PATH"
           echo "$MODEL" > .review/model.txt
-          # Read only: no file writes or edits (write_file covers edit_file too) and no commands, so it reads with its
-          # file tools. Plan mode is not used: it answers with an implementation plan instead of the review.
+          # agy loads the customizations of its workspace (cwd, the git repo around it, and any --add-dir), so it runs
+          # from an empty directory outside the checkout and reads the PR by absolute path. Read only: it may read the
+          # checkout and nothing else; no writes or edits (write_file covers edit_file), commands, URLs or MCP. Headless
+          # mode denies anything not allowed here and then exits 0 with no output. Plan mode is not used: it answers
+          # with an implementation plan instead of the review.
+          cwd="$RUNNER_TEMP/agy-cwd"
+          rm -rf "$cwd" && mkdir -p "$cwd"
+          settings=$(jq -cn --arg repo "$GITHUB_WORKSPACE" '{permissions: {allow: ["read_file(\($repo))"],
+            deny: ["write_file(*)", "command(*)", "read_url(*)", "mcp(*)"]}}')
           prompt="$(cat .review/prompt.md)
           Read files with your file tools only; do not run shell commands."
           # The prompt goes attached to --print: a separate argument would be taken for the next flag.
-          agy --sandbox --model "$MODEL" --print-timeout 20m \
-            --settings '{"permissions":{"deny":["write_file(*)","command(*)"]}}' \
-            --print="$prompt" < /dev/null > .review/out.md 2> .review/agent.log
+          (cd "$cwd" && agy --sandbox --model "$MODEL" --print-timeout 20m \
+            --settings "$settings" \
+            --print="$prompt" < /dev/null) > .review/out.md 2> .review/agent.log
+          [ -s .review/out.md ] || { echo "::error::agy returned no output."; exit 1; }
       - name: Show the agent log
         if: failure() && github.event_name == 'pull_request'
         run: |

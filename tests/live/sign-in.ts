@@ -23,6 +23,8 @@ export async function resendCode(page:Page):Promise<boolean>{
 }
 
 export const INVALID_CODE=/Invalid code/i;
+/** Crossmint's modal offers only "Continue with Google" for these, never an emailed code. */
+export const GOOGLE_ONLY=(email:string)=>email.toLowerCase().includes('@gmail.com')&&!email.includes('+');
 
 export type SignIn={role:LiveRole;/** Visible only when the role is signed in (Streamer console, or the Sections nav). */signedIn:Locator;
  /** The role's email, or why there is none. */email:string|{missing:string};/** Waits for the newest unused code sent since `since`. */code:(since:number)=>Promise<string>;ms?:number};
@@ -33,6 +35,7 @@ export async function ensureSignedIn(page:Page,o:SignIn):Promise<'already'|'sign
  await expect(o.signedIn.or(signIn).first()).toBeVisible({timeout:90_000});
  if(await o.signedIn.first().isVisible())return 'already';
  if(typeof o.email!=='string')throw new Error(`${o.role} is signed out: ${o.email.missing}`);
+ if(GOOGLE_ONLY(o.email))throw new Error(`${o.role} is signed out, and Crossmint signs a plain @gmail.com address in only with Google: give it a + alias or an already signed-in browser (PLOT_${o.role.toUpperCase()}_CDP)`);
  console.log(`[live] ${o.role}: signed out, signing in with the account email`);
  const login=signIn.getByRole('button',{name:'Continue with Google or email'});
  const deadline=Date.now()+(o.ms??300_000);

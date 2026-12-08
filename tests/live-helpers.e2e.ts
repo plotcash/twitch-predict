@@ -56,6 +56,13 @@ test('a signed-out role signs in with its email and the emailed code, retrying a
  await page.screenshot({path:test.info().outputPath('signed-in-360.png')});
 });
 
+test('a plain Gmail address fails at once: Crossmint only offers Google for it',async({page})=>{
+ await open(page,signInPage);
+ await expect(ensureSignedIn(page,{role:'streamer',signedIn:page.getByRole('region',{name:'Streamer console'}),email:'live@gmail.com',code:async()=>'000000'}))
+  .rejects.toThrow('streamer is signed out, and Crossmint signs a plain @gmail.com address in only with Google: give it a + alias or an already signed-in browser (PLOT_STREAMER_CDP)');
+ expect(await page.evaluate(()=>(window as unknown as {sentTo:string[]}).sentTo)).toEqual([]);
+});
+
 test('a valid session is left alone, and a role without an email fails saying what to set',async({page})=>{
  await open(page,signInPage.replace('id="signin"','id="signin" hidden').replace('id="nav" hidden','id="nav"'));
  expect(await ensureSignedIn(page,{role:'viewer',signedIn:page.getByRole('navigation',{name:'Sections'}),email:{missing:'x'},code:async()=>{throw new Error('no code expected');}})).toBe('already');

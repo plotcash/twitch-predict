@@ -1,4 +1,5 @@
 import {test} from 'node:test';
+import {readFileSync} from 'node:fs';
 import assert from 'node:assert/strict';
 import type {Database} from '../src/cloud/database.js';
 import {payFinishedMarkets,reconcileTwitchMarket,reconcileTwitchMarkets,sweepNeverCreatedMarkets,type MarketSettled,type ReconciledPlotMarketChain} from '../src/cloud/plot/twitch.js';
@@ -156,4 +157,74 @@ test('the channel list keeps the markets open for bets when 100 or more expired 
   const markets=await readMarkets(database,providers,{kind:'broadcaster',id:'123'});
   assert.equal(markets.length,100);
   assert.ok(markets.some(m=>m.predictionId==='plot-fresh'));
+}));
+
+/** What the release before #136 left behind: settled and paid as never created, still open, with a stored view that is final and empty. */
+const legacy=async(database:Database,prediction:string,o:Seed&{view?:MarketView|null;settled?:boolean}={})=>{
+  await insert(database,prediction,o);
+  if(o.settled!==false)await database.query("UPDATE plot_private.plot_twitch_markets SET chain_settled_at=closes_at+interval '65 seconds',payouts_settled_at=closes_at+interval '65 seconds' WHERE namespace=$1 AND prediction=$2",[database.namespace,prediction]);
+  await database.query('INSERT INTO plot_private.plot_market_views(namespace,broadcaster,prediction,view,final) VALUES($1,$2,$3,$4,true)',[database.namespace,'123',prediction,o.view===undefined?null:o.view?JSON.stringify(o.view):null]);
+};
+
+test('the sweep ends a settled-but-open market as canceled without rewriting its settled timestamps or telling anyone',sqlOptions,()=>withDatabase(async database=>{
+  const {settled,onSettled}=collect();
+  await legacy(database,'legacy-open');
+  await legacy(database,'legacy-locked',{phase:'locked'});
+  await legacy(database,'legacy-solana',{providerId:'solana-devnet'});
+  // A settled market with a real view exists on the provider (Solana never stores provider_market_id): it is not touched.
+  await legacy(database,'solana-real',{providerId:'solana-devnet',view:view('open')});
+  await legacy(database,'linked',{providerMarketId:'void'});
+  await legacy(database,'recent',{closesIn:-30_000});
+  const before=await row(database,'legacy-open');
+  assert.equal(before.phase,'open');
+  await sweepNeverCreatedMarkets(database.pool,database.namespace,()=>neverCreated(),Date.now(),undefined,onSettled);
+  for(const prediction of ['legacy-open','legacy-locked','legacy-solana']){
+    const fixed=await row(database,prediction);
+    assert.equal(fixed.phase,'canceled');
+    assert.ok(fixed.chain_settled_at&&fixed.payouts_settled_at);
+  }
+  const after=await row(database,'legacy-open');
+  assert.equal(String(after.chain_settled_at),String(before.chain_settled_at));
+  assert.equal(String(after.payouts_settled_at),String(before.payouts_settled_at));
+  for(const prediction of ['solana-real','linked','recent'])assert.equal((await row(database,prediction)).phase,'open');
+  assert.deepEqual(settled,[]);
+}));
+
+test('the sweep leaves a settled-but-open market alone while the provider still has it',sqlOptions,()=>withDatabase(async database=>{
+  const {settled,onSettled}=collect();
+  await legacy(database,'exists');
+  const present:ReconciledPlotMarketChain={...neverCreated(),exists:async()=>true};
+  await sweepNeverCreatedMarkets(database.pool,database.namespace,()=>present,Date.now(),undefined,onSettled);
+  assert.equal((await row(database,'exists')).phase,'open');
+  assert.deepEqual(settled,[]);
+}));
+
+test('a market canceled on-chain ends settled and canceled in one write',sqlOptions,()=>withDatabase(async database=>{
+  const {settled,onSettled}=collect();
+  await insert(database,'on-chain-canceled',{providerMarketId:'pm_c',closesIn:-HOUR});
+  const {rows}=await database.query('SELECT * FROM plot_private.plot_twitch_markets WHERE namespace=$1 AND prediction=$2',[database.namespace,'on-chain-canceled']);
+  const chain:ReconciledPlotMarketChain={...neverCreated(),exists:async()=>true,read:async()=>({phase:'canceled'})};
+  assert.equal(await reconcileTwitchMarket(database.pool,database.namespace,chain,rows[0] as Parameters<typeof reconcileTwitchMarket>[3],Date.now(),onSettled),'settled');
+  const ended=await row(database,'on-chain-canceled');
+  assert.equal(ended.phase,'canceled');
+  assert.ok(ended.chain_settled_at);
+  assert.deepEqual(settled,['on-chain-canceled:canceled']);
+}));
+
+test('migration 029 cancels settled-but-open markets with an empty final view, and only those, idempotently',sqlOptions,()=>withDatabase(async database=>{
+  await legacy(database,'byte-legacy');
+  await legacy(database,'solana-legacy',{providerId:'solana-devnet',phase:'locked'});
+  await legacy(database,'solana-real',{providerId:'solana-devnet',view:view('resolved')});
+  await legacy(database,'linked',{providerMarketId:'void'});
+  await legacy(database,'unsettled',{settled:false});
+  await insert(database,'no-view');
+  await database.query("UPDATE plot_private.plot_twitch_markets SET chain_settled_at=now() WHERE namespace=$1 AND prediction='no-view'",[database.namespace]);
+  const migration=readFileSync('migrations/029-settled-open-markets.sql','utf8');
+  await database.query(migration);
+  await database.query(migration);
+  assert.equal((await row(database,'byte-legacy')).phase,'canceled');
+  assert.equal((await row(database,'solana-legacy')).phase,'canceled');
+  for(const prediction of ['solana-real','linked','unsettled','no-view'])assert.equal((await row(database,prediction)).phase,'open');
+  const kept=await row(database,'byte-legacy');
+  assert.ok(kept.chain_settled_at&&kept.payouts_settled_at);
 }));

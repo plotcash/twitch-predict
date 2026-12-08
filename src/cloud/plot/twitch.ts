@@ -53,7 +53,7 @@ export interface ReconciledPlotMarketChain extends PlotMarketChain { read(broadc
 // A send fetches its blockhash right before signing, and `sent_at` is stamped once the send call returns or fails, so
 // the blockhash is older than `sent_at`. A finalized blockhash is valid for well under this window after that.
 export const STALE_COMMAND_SECONDS=120;
-type MarketRow={provider_id:string;provider_market_id?:string|null;broadcaster_login?:string|null;broadcaster:string;prediction:string;outcomes:string[];wallet:string;phase:string;winner:string|null;closes_at:Date;timeout_at:Date};
+type MarketRow={provider_id:string;provider_market_id?:string|null;broadcaster_login?:string|null;broadcaster:string;prediction:string;outcomes:string[];wallet:string;phase:string;winner:string|null;closes_at:Date;timeout_at:Date;chain_settled_at?:Date|null};
 /** Told once per market, by the process that recorded the end of its chain life. Must not throw. */
 export type MarketSettled=(market:{broadcaster:string;prediction:string;broadcaster_login?:string|null},result:'resolved'|'canceled'|'never_created')=>void;
 type Command={signature:string|null;sent:string|null;age:number|null};
@@ -83,11 +83,15 @@ const NEVER_CREATED_GRACE_MS=60_000;
 /** The only write of a market's end of life, in one UPDATE. `onSettled` is told once, by the process that wrote it. */
 async function settleMarket(pool:Pool,namespace:string,m:MarketRow,result:Parameters<MarketSettled>[1],onSettled?:MarketSettled){
  // A market never created has no chain life and nobody to pay: it ends canceled and paid in the same write. One already resolved or canceled keeps its phase.
+ // It also takes a market a release before #136 settled but left open or locked; that one keeps its settled and paid timestamps and is not told again.
+ // One canceled on-chain ends canceled in the same write, so a crash between the two never leaves it settled but open.
  const sql=result==='never_created'
-  ?"UPDATE plot_private.plot_twitch_markets SET chain_settled_at=now(),payouts_settled_at=now(),phase=CASE WHEN phase IN ('open','locked') THEN 'canceled' ELSE phase END WHERE namespace=$1 AND broadcaster=$2 AND prediction=$3 AND chain_settled_at IS NULL AND provider_market_id IS NULL"
+  ?"UPDATE plot_private.plot_twitch_markets SET chain_settled_at=COALESCE(chain_settled_at,now()),payouts_settled_at=COALESCE(payouts_settled_at,now()),phase=CASE WHEN phase IN ('open','locked') THEN 'canceled' ELSE phase END WHERE namespace=$1 AND broadcaster=$2 AND prediction=$3 AND provider_market_id IS NULL AND (chain_settled_at IS NULL OR phase IN ('open','locked'))"
+  :result==='canceled'
+  ?"UPDATE plot_private.plot_twitch_markets SET chain_settled_at=now(),phase='canceled' WHERE namespace=$1 AND broadcaster=$2 AND prediction=$3 AND chain_settled_at IS NULL"
   :'UPDATE plot_private.plot_twitch_markets SET chain_settled_at=now() WHERE namespace=$1 AND broadcaster=$2 AND prediction=$3 AND chain_settled_at IS NULL';
  const {rowCount}=await pool.query(sql,[namespace,m.broadcaster,m.prediction]);
- if(rowCount)onSettled?.(m,result);
+ if(rowCount&&!m.chain_settled_at)onSettled?.(m,result);
 }
 /** Observes one market on-chain and submits at most its next operation. Shared by the API (right after a streamer acts) and the worker. */
 export async function reconcileTwitchMarket(pool:Pool,namespace:string,chain:ReconciledPlotMarketChain,m:MarketRow,now=Date.now(),onSettled?:MarketSettled):Promise<'settled'|'submitted'|'waiting'>{
@@ -133,7 +137,10 @@ export async function advanceTwitchMarket(pool:Pool,namespace:string,chain:Marke
 const NEVER_CREATED_SWEEP_TIMEOUT_MS=15_000;
 /** Settles the markets past their close that the provider never created. It only asks `exists`, so it never waits on the lifecycle of another market. */
 export async function sweepNeverCreatedMarkets(pool:Pool,namespace:string,chain:MarketLifecycle,now=Date.now(),canRun:()=>Promise<boolean>=async()=>true,onSettled?:MarketSettled,timeoutMs=NEVER_CREATED_SWEEP_TIMEOUT_MS){
- const {rows}=await pool.query<MarketRow>('SELECT * FROM plot_private.plot_twitch_markets WHERE namespace=$1 AND chain_settled_at IS NULL AND provider_market_id IS NULL AND closes_at<=$2 ORDER BY closes_at',[namespace,new Date(now-NEVER_CREATED_GRACE_MS)]);
+ // Also the ones a release before #136 settled without ending: settled but still open or locked, with no stored chain view to say they ever existed.
+ const {rows}=await pool.query<MarketRow>(`SELECT * FROM plot_private.plot_twitch_markets m WHERE namespace=$1 AND provider_market_id IS NULL AND closes_at<=$2
+  AND (chain_settled_at IS NULL OR (phase IN ('open','locked') AND NOT EXISTS (SELECT 1 FROM plot_private.plot_market_views v WHERE v.namespace=m.namespace AND v.broadcaster=m.broadcaster AND v.prediction=m.prediction AND v.view IS NOT NULL)))
+  ORDER BY closes_at`,[namespace,new Date(now-NEVER_CREATED_GRACE_MS)]);
  let failure:unknown;
  for(const m of rows){
   if(!await canRun())break;

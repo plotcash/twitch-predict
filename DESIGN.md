@@ -125,15 +125,19 @@ El tema se elige con `?theme=` (`appThemes` en `mobile-app-data.ts`). **Ember es
 
 Orden fijo, de arriba a abajo:
 
-1. **Cabecera** (`MarketHead`): avatar con inicial + `@canal` · código `#id` (si existe) · estado (`• Open`, `Closed`, `Betting open`, `Resolved`…).
-2. **Pregunta** (`h2`, enlace al detalle).
+1. **Cabecera** (`MarketHead`): avatar del streamer (`StreamerAvatar`: foto de Twitch de 36 px con borde de vidrio; si no carga, la inicial) + `@canal` · código `#id` (si existe) · estado (`• Open`, `Closed`, `Betting open`, `Resolved`…).
+2. **Pregunta** (`h2`, enlace al detalle). En los mercados automáticos de LoL la acompaña un `LolBadge` (ver abajo).
 3. **Meta** (`.phone-market-meta`): `3,200 pts at stake` · `18 people`.
 4. **Reparto** (`.phone-pool-split`): barra de 5 px, verde | rojo.
-5. *(opcional, en desarrollo)* **Incentivo optimista** (ver §6).
-6. **Opciones** (`.phone-outcomes`): los mercados nuevos tienen siempre 2 (los anteriores con más se siguen mostrando). Grilla de 2 columnas con botones liquid metal; nombre + porcentaje y, si apostaste, `you bet 250 pts`.
-7. `children` (acciones de gestión del streamer).
+5. **Opciones** (`.phone-outcomes`): los mercados nuevos tienen siempre 2 (los anteriores con más se siguen mostrando). Grilla de 2 columnas con botones liquid metal; nombre + porcentaje y, si apostaste, `you bet 250 pts`.
+   Si la opción tiene bounty, lleva encima el chip dorado (ver §6).
+6. `children` (acciones de gestión del streamer).
 
 La tarjeta entera es clickeable hacia el detalle; los botones internos frenan la propagación del click.
+
+**Avatar del streamer:** `useStreamerAvatar` junta en un solo pedido los logins de la pantalla y llama a `GET /api/twitch/avatars?logins=a,b`. El server cachea 6 h y solo acepta imágenes de `static-cdn.jtvnw.net`. La imagen carga con `loading="lazy"` y `referrerPolicy="no-referrer"`. En vivo, el borde lleva el anillo de estado.
+
+**Badge de LoL (`LolBadge`):** se detecta por el título de las plantillas automáticas (`lolMarketKind`). Es una baldosa de vidrio de 52 px con el icono del tipo (`/brand/lol/victory|kills|assists|defeat.webp`, de CommunityDragon) y un brillo por tipo. En mercados resueltos con campeón, el fondo es su retrato (`cdn.communitydragon.org`) y el icono queda en la esquina. Su `aria-label` dice tipo y campeón ("Victory · Kai'Sa").
 
 ### Sheet de acción (`Sheet`, `BetSheet`, `AmountField`)
 
@@ -180,11 +184,12 @@ Header de vidrio con wordmark y saldo (`9,750 pts`); pestañas "My bets / My pro
 
 En un mercado Byte USDC de 2 opciones, cada opción muestra el incentivo vigente que informa Byte, en USDC y sin meta. Una sola opción, la **respaldable**, tiene botón Add: la elige el streamer al crear el mercado y, en los automáticos, es la del logro positivo. Sin opción respaldable (mercados viejos, predicciones nativas de Twitch) se muestran los montos sin Add. El texto es neutral: no promete a quién paga Byte.
 
-- **Ubicación:** bloque `IncentiveBar`, debajo de la barra del pozo y antes de las opciones. Resuelto o anulado, `IncentiveResult` lo reemplaza, siempre aparte de "Your result".
-- **Contenido:** `☀ {opción} bounty` · `135 USDC` · "Paid out by Byte if {opción} wins · refunded otherwise" · botón **Add** (contorno de acento, 44 px) solo en la opción respaldable y con el aporte habilitado.
-- **Resultado:** "☀ {opción} bounty · 135 USDC paid out by Byte", "Not paid · {opción} lost · 135 USDC refunded to backers" o "135 USDC refunded to backers · market voided".
-- **Vista del streamer (`management`):** sin Add.
-- **Accesibilidad:** el botón Add nombra la opción respaldable en el `aria-label`; la barra lleva `role="img"` con el monto en USDC. Icono y palabra, no solo color.
+- **Ubicación:** chip dorado (`.phone-boost-chip`) colgado del borde superior de la opción que respalda, a todo su ancho. Es el mismo material liquid metal de los botones de opción, en tono `gold`. Resuelto o anulado, `IncentiveResult` lo reemplaza, siempre aparte de "Your result".
+- **Contenido:** `⚡ +135 USDC · 9` (monto y backers). En la opción respaldable sin aportes y con el aporte habilitado: `⚡ Bounty available`, con fondo rayado para no depender solo del color. En botones angostos se ocultan primero la flecha y después el rayo; el monto nunca se corta.
+- **Acción:** con el aporte habilitado, tocar el chip abre el sheet para agregar (`›` o `+`). Si no se puede agregar es solo informativo.
+- **Mercado cerrado:** el chip se apaga (menos saturación, sin halo ni animación) y sigue legible.
+- **Hoja de apuesta:** en la opción respaldable con el aporte habilitado, un bloque opcional "Also add a bounty to {opción}" (switch apagado por defecto) con montos rápidos dentro de la ventana de Byte. El bounty sale como su propia transacción después de la apuesta, y apuesta más bounty tienen que entrar en el saldo.
+- **Accesibilidad:** el chip se ve de 30 px pero su área táctil (`::before`) llega a 44 px. Con Add, su `aria-label` nombra la opción ("Add USDC bounty to Yes"). Su descripción (`aria-describedby`) dice la regla completa: "{opción} bounty: 135 USDC from 9 backers · paid out by Byte if {opción} wins · refunded otherwise".
 - **Sheet:** igual al de apuesta, en el color del incentivo y en USDC. Trae mínimo, máximo y plazo de Byte; aclara que no es una apuesta. Cerrado: "Bounties are closed for this market"; sin Byte: "Byte is unavailable. Nothing was charged."
 
 ---

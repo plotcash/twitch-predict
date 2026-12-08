@@ -134,6 +134,6 @@ test('DESIGN §6 has no IncentiveGoal or (optimistic)',()=>{
   const design=read('DESIGN.md');
   const start=design.indexOf('## 6.');
   const section=design.slice(start,design.indexOf('\n## 7.',start));
-  assert.ok(section.includes('IncentiveBar')&&section.includes('Paid out by Byte'));
+  assert.ok(section.includes('phone-boost-chip')&&section.includes('paid out by Byte'));
   assert.doesNotMatch(section,/IncentiveGoal|\(optimistic\)/);
 });

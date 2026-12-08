@@ -100,7 +100,7 @@ async function addBounty(market:LiveMarket,title:string):Promise<bigint|null>{
   if(!text.startsWith('Bounty added:'))throw new Error(text);
   const total=bountyOf(await viewerApp.until(()=>viewerApp.market(title),m=>bountyOf(m,yes.id)>before,120_000,'the Sí bounty total to grow in /api/plot/v1/markets'),yes.id);
   expect(total,'the Sí bounty total is the previous one plus the bounty').toBe(before+added);
-  await expect(card.locator('.phone-incentive-row',{hasText:'Sí bounty'})).toContainText(formatAssetAmount(total,USDC),{timeout:30_000});
+  await expect(card.locator('.phone-boost-chip')).toContainText(`+${formatAssetAmount(total,USDC)} USDC`,{timeout:30_000});
   return total;
  });
 }

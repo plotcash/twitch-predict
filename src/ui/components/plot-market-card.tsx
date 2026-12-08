@@ -1,14 +1,16 @@
-import {type ReactNode,useState} from 'react';
+import {type ReactNode,useId,useState} from 'react';
 import {marketPastClose} from '../../plot/plot-action-guards.js';
-import {Check} from 'lucide-react';
+import {Check,ChevronRight,Plus,Zap} from 'lucide-react';
 import {plotChannelLabel,type PlotReadMarket} from '../../plot/plot-read-client.js';
 import {formatAssetAmount,plotAsset} from '../../markets/amount.js';
 import type {Asset} from '../../markets/provider.js';
 import {Button} from './button.js';
 import {MatchEvidence} from './match-evidence.js';
 import {MarketHead} from './market-head.js';
+import {LolBadge} from './lol-badge.js';
+import {lolMarketKind} from '../lib/lol-market.js';
 import {PhoneGlass as Glass} from './phone-glass.js';
-import {IncentiveBar,IncentiveResult,shownIncentives} from './optimistic-incentive.js';
+import {IncentiveResult,shownIncentives} from './optimistic-incentive.js';
 
 /** PLOT values remain decimal strings so u64 balances are never rounded by JS. */
 export function PlotMarketCard({
@@ -42,7 +44,7 @@ export function PlotMarketCard({
  const activeIndex=market.options.findIndex(o=>o.id===active);
  const tone=activeIndex<0?'neutral':activeIndex===0?'positive':'negative';
  const status=market.chainStatus===null?'Confirming':ready?'Open':market.chainStatus==='resolved'?'Resolved':market.chainStatus==='canceled'?'Canceled':'Closed';
- const title=market.title??'Untitled market';
+ const title=market.title??'Untitled market',lolKind=lolMarketKind(market.title);
  const sharePercent=(stake:bigint|null)=>{
   if(total===null||total===0n||stake===null)return '—';
   return `${(stake*100n/total).toString()}%`;
@@ -55,9 +57,12 @@ export function PlotMarketCard({
  const winner=market.winnerId?market.options.find(o=>o.id===market.winnerId):undefined;
  const losers=market.winnerId?market.options.filter(o=>o.id!==market.winnerId).map(o=>o.label??o.id).join(', '):'';
  const settled=market.chainStatus==='resolved'||market.chainStatus==='canceled',paidBy=market.venue?.by??'Byte';
+ // While the market is live, a bounty is a gold chip hanging on top of the option it backs; tapping it opens the bounty sheet.
+ const bounties=settled?[]:shownIncentives(market),boost=(outcomeId:string)=>bounties.find(b=>b.incentive.outcomeId===outcomeId);
+ const describedBy=useId();
  return <Glass data-key={market.id} data-choice-tone={tone} data-chosen-outcome={chosenOutcome} className="phone-market phone-card-clickable phone-market-ember">
-  <MarketHead channel={plotChannelLabel(market)} channelName={market.broadcasterName} status={status} live={ready}/>
-  <h2>{title}</h2>
+  <MarketHead channel={plotChannelLabel(market)} channelName={market.broadcasterName} status={status} live={ready} login={market.broadcasterLogin}/>
+  {lolKind?<div className="phone-market-title-row"><LolBadge kind={lolKind} champion={market.match?.champion}/><h2>{title}</h2></div>:<h2>{title}</h2>}
   <div className="phone-market-meta">
    <span>{total===null?'Confirming':formatAssetAmount(total,asset)} <small>{asset.symbol} at stake</small></span>
    {market.venue?<span>Fees included by {market.venue.by}</span>:market.streamerBps!==null&&market.treasuryBps!==null&&<span>Fee {((market.streamerBps+market.treasuryBps)/100).toFixed(0)}%</span>}
@@ -65,9 +70,7 @@ export function PlotMarketCard({
   <div className="phone-pool-split" role="img" aria-label={total&&total>0n?`${asset.symbol} distribution: ${market.options.map((o,i)=>`${o.label??o.id} ${sharePercent(stakes[i])}`).join(', ')}`:`No bets: ${market.options.map(o=>o.label??o.id).join(' / ')}`} data-empty={total===null||total===0n?'true':undefined}>
    {market.options.map((option,index)=><span key={option.id} className={`phone-pool-share ${index===0?'phone-pool-first':'phone-pool-second'}`} style={{width:barWidth(stakes[index])}}/>)}
   </div>
-  {shownIncentives(market).map(({incentive,label,backed})=>settled
-   ?<IncentiveResult key={incentive.outcomeId} incentive={incentive} outcomeTitle={label} paidBy={paidBy} winnerId={market.winnerId} canceled={market.chainStatus==='canceled'} asset={asset}/>
-   :<IncentiveBar key={incentive.outcomeId} incentive={incentive} outcomeTitle={label} paidBy={paidBy} asset={asset} onAdd={backed&&ready&&enabled&&market.incentives?.canAdd&&onAddIncentive?()=>onAddIncentive(incentive.outcomeId):undefined}/>)}
+  {settled&&shownIncentives(market).map(({incentive,label})=><IncentiveResult key={incentive.outcomeId} incentive={incentive} outcomeTitle={label} paidBy={paidBy} winnerId={market.winnerId} canceled={market.chainStatus==='canceled'} asset={asset}/>)}
   {market.chainStatus==='canceled'&&<p className="phone-result phone-result-refund">Market canceled · Bets refunded</p>}
   {winner&&market.chainStatus!=='canceled'&&<p className="phone-result">Market result: winner {winner.label??winner.id}{losers?` · lost ${losers}`:''}</p>}
   {market.match&&<MatchEvidence match={market.match}/>}
@@ -76,9 +79,9 @@ export function PlotMarketCard({
     const label=option.label??option.id;
     const isChosen=chosenOutcome===option.id;
     const staked=isChosen&&!!chosenStake&&BigInt(chosenStake)>0n,pendingLine=staked&&chosenPending;
-    return <Button
+    const bounty=boost(option.id);
+    const button=<Button
      type="button"
-     key={option.id}
      className={`phone-outcome${isChosen?' phone-outcome-chosen':''}`}
      data-chosen={isChosen?'true':undefined}
      data-pending={pendingLine?'true':undefined}
@@ -101,6 +104,20 @@ export function PlotMarketCard({
      {/* Its own row across the whole button, under the name and the share, so the word never breaks. */}
      {pendingLine&&<small className="phone-outcome-pending">Confirming</small>}
     </Button>;
+    if(!bounty)return <span key={option.id} className="phone-outcome-slot">{button}</span>;
+    const amount=BigInt(bounty.incentive.amount),backers=bounty.incentive.backers,bountyUnits=`${formatAssetAmount(amount,asset)} ${asset.symbol}`;
+    const add=bounty.backed&&ready&&enabled&&market.incentives?.canAdd&&onAddIncentive?()=>onAddIncentive(option.id):undefined;
+    // The amount is always written out: on the chip, and the whole rule in its description.
+    const rule=amount>0n?`${label} bounty: ${bountyUnits}${backers?` from ${backers} ${backers===1?'backer':'backers'}`:''} · paid out by ${paidBy} if ${label} wins · refunded otherwise`
+     :`${label} bounty available · be the first · paid out by ${paidBy} if ${label} wins · refunded otherwise`;
+    return <span key={option.id} className="phone-outcome-slot" data-boosted="true">
+     <Button type="button" tone="gold" className="phone-boost-chip" data-available={amount===0n?'true':undefined} data-closed={ready?undefined:'true'} disabled={!add} materialWhenDisabled aria-label={add?`Add ${asset.symbol} bounty to ${label}`:undefined} aria-describedby={`${describedBy}-${option.id}`} onClick={event=>{event.stopPropagation();add?.();}}>
+      <Zap size={13} aria-hidden="true"/><span className="phone-boost-text">{amount>0n?`+${bountyUnits}${backers?` · ${backers}`:''}`:'Bounty available'}</span>
+      {add&&(amount>0n?<ChevronRight size={14} aria-hidden="true"/>:<Plus size={14} aria-hidden="true"/>)}
+      <span className="phone-sr-only" id={`${describedBy}-${option.id}`}>{rule}</span>
+     </Button>
+     {button}
+    </span>;
    })}
   </div>
   {children}

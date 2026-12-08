@@ -23,3 +23,27 @@ export class TwitchChannelSearch {
   this.cache.set(query,{expires:now+15000,results});return results;
  }
 }
+
+const AVATARS='query PlotAvatars($logins:[String!]){users(logins:$logins){login profileImageURL(width:70)}}';
+const AVATAR_TTL_MS=6*60*60_000;
+/** Profile pictures for market cards, from the same public GraphQL source. Unknown logins are cached as null. */
+export class TwitchAvatars {
+ private cache=new Map<string,{expires:number;url:string|null}>();
+ constructor(private readonly transport:typeof fetch=fetch){}
+ async lookup(logins:readonly string[]):Promise<Record<string,string|null>>{
+  const now=Date.now(),wanted=[...new Set(logins.map(login=>login.toLowerCase()))].filter(login=>/^[a-z0-9_]{1,40}$/.test(login)).slice(0,50);
+  const missing=wanted.filter(login=>!((this.cache.get(login)?.expires??0)>now));
+  if(missing.length){
+   const response=await this.transport('https://gql.twitch.tv/gql',{method:'POST',headers:{'Client-ID':TWITCH_CLIENT_ID,'Content-Type':'application/json'},body:JSON.stringify({query:AVATARS,variables:{logins:missing}}),signal:AbortSignal.timeout(8000)});
+   if(!response.ok)throw new Error('Twitch avatars unavailable');
+   const data=await response.json() as {data?:{users?:Array<{login?:unknown;profileImageURL?:unknown}|null>}};
+   if(!Array.isArray(data.data?.users))throw new Error('Twitch avatars unavailable');
+   const found=new Map(data.data.users.flatMap(user=>typeof user?.login==='string'&&typeof user.profileImageURL==='string'&&user.profileImageURL.startsWith('https://static-cdn.jtvnw.net/')?[[user.login.toLowerCase(),user.profileImageURL] as const]:[]));
+   for(const login of missing){
+    if(this.cache.size>=2000)this.cache.delete(this.cache.keys().next().value!);
+    this.cache.set(login,{expires:now+AVATAR_TTL_MS,url:found.get(login)??null});
+   }
+  }
+  return Object.fromEntries(wanted.map(login=>[login,this.cache.get(login)?.url??null]));
+ }
+}

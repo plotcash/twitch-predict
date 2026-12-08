@@ -92,7 +92,7 @@ async function fits(page:Page){
  const scope=page.locator('dialog[open]').or(page.locator('.phone-content')).first();
  for(const height of await scope.locator('button:visible,a.phone-connect:visible').evaluateAll(nodes=>nodes.map(node=>{
   // The touch area: a compact control (the bounty chip) extends it with an absolutely positioned ::before.
-  const hit=getComputedStyle(node,'::before'),grow=hit.content!=='none'&&hit.position==='absolute'?-(parseFloat(hit.top)||0)-(parseFloat(hit.bottom)||0):0;
+  const hit=getComputedStyle(node,'::before'),box=getComputedStyle(node),grow=hit.content!=='none'&&hit.position==='absolute'?-(parseFloat(hit.top)||0)-(parseFloat(hit.bottom)||0)-(parseFloat(box.borderTopWidth)||0)-(parseFloat(box.borderBottomWidth)||0):0;
   return node.getBoundingClientRect().height+Math.max(0,grow);
  })))expect(height).toBeGreaterThanOrEqual(44);
 }

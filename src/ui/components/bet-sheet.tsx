@@ -49,9 +49,9 @@ export function BetSheet({market,optionId,asset,balance,stake,busy,blocked,onClo
  // The optional bounty: quick amounts inside Byte's window; bet and bounty together must fit the balance.
  const quote=bounty?.quote??null,boostQuick=quote?[1n,5n,10n,25n].map(n=>n*one).filter(units=>units>=BigInt(quote.minUnits)&&units<=BigInt(quote.maxUnits)).slice(0,3):[];
  const boosting=!!bounty&&boost,boostValue=boosting?boostUnits??0n:0n,total=value+boostValue;
- const boostAlert=boosting?(bounty.quoteError??(quote&&boostValue>0n?incentiveAlert(boostValue,quote,null,asset):null)):null;
+ const boostAlert=boosting?(bounty.quoteError??(quote?.open===false?'Bounties are closed for this market.':quote&&boostValue>0n?incentiveAlert(boostValue,quote,null,asset):null)):null;
  const overTotal=boosting&&balance!==null&&value>0n&&!overBalance&&total>balance;
- const boostBlocked=boosting&&(!quote||boostValue<=0n||!!boostAlert||overTotal);
+ const boostBlocked=boosting&&(!quote||!quote.open||boostValue<=0n||!!boostAlert||overTotal);
  const disabled=blocked||balance===null||value<1n||(overBalance&&(!onTopUp||boosting))||!!limit||boostBlocked;
  const closes=new Date(market.closesAt).toLocaleString('en-US',{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'});
  return <Sheet label="Confirm bet" title="Your bet" tone={tone} locked={busy} onClose={onClose}><form onSubmit={event=>{event.preventDefault();if(disabled||busy)return;if(topUp&&!boosting)onTopUp!(value.toString());else onConfirm(value.toString(),boosting?boostValue.toString():undefined);}}>
@@ -90,7 +90,7 @@ export function BetSheet({market,optionId,asset,balance,stake,busy,blocked,onClo
    </>}
   </fieldset>}
   {limit&&<p role="alert">{limit}</p>}
-  {overBalance&&!onTopUp&&!limit&&<p role="alert">Exceeds your balance of {format(balance)}.</p>}
+  {overBalance&&(!onTopUp||boosting)&&!limit&&<p role="alert">Exceeds your balance of {format(balance)}.</p>}
   <Button type="submit" className="phone-confirm" tone={tone} loading={busy} disabled={disabled}>{topUp&&!boosting?<span>Add {format(missing)} by card</span>:<><span>{boosting?'Confirm bet + bounty':'Confirm bet'}</span>{value>0n&&!overBalance&&!limit&&<span>{format(boosting?total:value)}</span>}</>}</Button>
  </form></Sheet>;
 }

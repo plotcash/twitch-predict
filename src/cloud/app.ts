@@ -190,7 +190,7 @@ export function cloudApp(documents:Database,env:NodeJS.ProcessEnv=process.env,ma
  app.get('/api/twitch/avatars',async(req,res)=>{
    const logins=typeof req.query.logins==='string'?req.query.logins.split(','):[];
    if(!logins.length||logins.length>50||!logins.every(login=>/^[a-zA-Z0-9_]{1,40}$/.test(login))){res.status(400).json({error:'Invalid logins'});return;}
-   try{res.set('Cache-Control','public, max-age=3600').json({avatars:await avatars.lookup(logins)});}catch{res.status(503).json({error:'Avatars unavailable'});}
+   try{const found=await avatars.lookup(logins);res.set('Cache-Control','public, max-age=3600').json({avatars:found});}catch{res.status(503).json({error:'Avatars unavailable'});}
   });
  app.get('/api/twitch/config',(_req,res)=>{const body={configured:context(res).twitch.configured,origin:activeOrigin(),deployment:'supabase-unified'};cacheConfig(res,'private').json(body);});
  const botCookieName='twitch_bot';

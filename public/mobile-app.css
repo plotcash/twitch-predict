@@ -527,7 +527,7 @@ html,body{margin:0;min-width:0;background:#080808;color:#f2f2f2}*{box-sizing:bor
 .phone-manager .phone-skeletons{grid-template-columns:minmax(0,1fr)}
 .phone-skeleton i{display:block;border-radius:6px;background:rgb(255 255 255 / .16);animation:phone-pulse 900ms ease-in-out infinite alternate}
 .phone-skeleton+.phone-skeleton i{animation-delay:200ms}
-.phone-skeleton .phone-market-top{min-height:28px}
+.phone-skeleton .phone-market-top{min-height:36px}
 .phone-skeleton .phone-skeleton-channel{width:112px;height:16px}
 .phone-skeleton .phone-skeleton-title{width:75%;height:24px;margin-block:17px 22px}
 .phone-skeleton .phone-skeleton-meta{width:45%;height:22px;margin-block:0 29px}
@@ -556,7 +556,8 @@ html,body{margin:0;min-width:0;background:#080808;color:#f2f2f2}*{box-sizing:bor
 .phone-outcomes:has(.phone-outcome-slot[data-boosted]){padding-top:16px}
 .phone-app .phone-outcome-slot[data-boosted]>.phone-outcome{padding-top:20px}
 .phone-app .plot-button.phone-boost-chip{position:absolute;z-index:3;top:-15px;left:0;right:0;height:30px;min-height:0;padding:0 10px;border-radius:999px;font:700 11.5px/1 Inter,system-ui,sans-serif;opacity:1;box-shadow:0 4px 14px rgb(var(--incentive-rgb) / .35);white-space:nowrap}
-.phone-boost-chip::before{content:'';position:absolute;inset:-7px -8px -7px}
+/* ::before sits in the padding box, inside the 2px border: 30 px drawn + 2×(7+2) px reaches 44 px to touch. */
+.phone-boost-chip::before{content:'';position:absolute;inset:-9px -10px}
 /* The phone button rule forces white text with !important. */
 .phone-app .phone-boost-chip,.phone-app .phone-boost-chip :is(span,svg){color:var(--incentive-ink)!important}
 .phone-app .phone-boost-chip .plot-button-content{justify-content:flex-start;gap:5px;width:100%;font-size:inherit;font-weight:700}

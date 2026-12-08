@@ -258,7 +258,11 @@ export function PlotMarketExperience({wallet,canBet,managed,onAccount,initialQue
  const placeBet=(amount:string,bountyUnits?:string)=>{if(!selection||!selected||busy)return;track('bet_confirm_tapped',{...marketFact(selection.marketId),amount_plot:Number(amount)});
  const choice=selection,market=selected;
  setSelection(null);
- void run(async()=>{await submitBet(choice,market,amount);if(bountyUnits)await sendBounty(market,choice.optionId,BigInt(bountyUnits));},'bet');};
+ void run(async()=>{
+  await submitBet(choice,market,amount);
+  // The bet already went through: a bounty that fails says so on its own, never as a failed bet.
+  if(bountyUnits)await sendBounty(market,choice.optionId,BigInt(bountyUnits)).catch((e:unknown)=>{setError(`Your bet went through, but the bounty was not added. ${e instanceof Error?e.message:'Nothing was charged.'}`);});
+ },'bet');};
  /** Short on USDC: prepares the bet, asks for the card top-up of that bet, then waits for the USDC. */
  const startTopUp=(amount:string)=>{
   const choice=selection,market=selected,email=managed.email;

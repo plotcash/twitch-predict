@@ -4,7 +4,7 @@ import {cloudConfig} from './config.js';
 import {Database} from './database.js';
 import {CloudTwitchBot} from './twitch-bot.js';
 import {HelixPredictionSource,ensurePredictionSubscriptions} from './plot/twitch-adapter.js';
-import {TwitchProjection,payFinishedMarkets,reconcileTwitchMarkets} from './plot/twitch.js';
+import {TwitchProjection,payFinishedMarkets,reconcileTwitchMarkets,sweepNeverCreatedMarkets} from './plot/twitch.js';
 import {analyticsFromEnv,marketFact} from './analytics.js';
 import {createMarketProviders} from '../markets/factory.js';
 import {chatMarkets} from '../markets/read.js';
@@ -40,6 +40,8 @@ await Promise.all([
  ...(lol?[loop('lol-creation-worker',canRun=>lol.tick(canRun))]:[]),
  // Its own loop: paying a large market never delays closing or resolving another.
  loop('payout-worker',canRun=>payFinishedMarkets(database.pool,database.namespace,id=>providers.get(id).lifecycle,canRun,undefined,(market,attempts)=>analytics.fact('market_paid_out',{...marketFact(market),attempts},{operation:`${market.broadcaster}:${market.prediction}`}))),
+ // Its own loop: a market that was never created ends canceled at close+60 s even while the reconcile cycle is busy with a slow one.
+ loop('never-created-worker',canRun=>sweepNeverCreatedMarkets(database.pool,database.namespace,id=>providers.get(id).lifecycle,Date.now(),canRun,(market,result)=>analytics.fact('market_settled',{...marketFact(market),result},{operation:`${market.broadcaster}:${market.prediction}`})),5000),
  loop('lol-resolution-worker',canRun=>lolResolution.tick(canRun)),
  // The chain view the feed shows: the API never reads the chain, so this loop always runs.
  loop('market-view-worker',canRun=>refreshViews(canRun),1000),

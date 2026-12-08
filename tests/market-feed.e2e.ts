@@ -6,7 +6,7 @@ import {createServer} from 'node:http';
 import type {AddressInfo} from 'node:net';
 import {cloudApp} from '../src/cloud/app.js';
 import {twitchMarketHash} from '../src/cloud/plot/identity.js';
-import {reconcileTwitchMarkets} from '../src/cloud/plot/twitch.js';
+import {reconcileTwitchMarkets,sweepNeverCreatedMarkets} from '../src/cloud/plot/twitch.js';
 import {MarketProviders} from '../src/markets/registry.js';
 import {marketViewRefresher} from '../src/markets/views.js';
 import {ProviderError,type MarketView,type MarketViewRead} from '../src/markets/provider.js';
@@ -239,6 +239,43 @@ test('a market never created on its provider is not in the feed and the streamer
     await expired.screenshot({path:`${shots}/never-created-${width}.png`,animations:'disabled'});
    }
    expect(errors).toEqual([]);
+  }finally{await new Promise(resolve=>server.close(resolve));}
+ });
+});
+
+test('expired Byte markets without pm_ end canceled and no longer hide the channel markets that are still open',async()=>{
+ test.skip(!testDatabaseUrl,'Requires disposable PostgreSQL');
+ await withDatabase(async(database)=>{
+  // Plain SQL: 105 Byte markets that closed hours ago and never got a pm_, plus a PLOT market that is still open.
+  const seed=(prediction:string,providerId:string,closes:string,created:string)=>database.query(
+   `INSERT INTO plot_private.plot_twitch_markets(namespace,broadcaster,prediction,wallet,outcomes,closes_at,timeout_at,title,outcome_labels,provider_id,phase,created_at)
+    VALUES($1,'123',$2,'streamer-wallet','["yes","no"]'::jsonb,${closes},${closes}+interval '1 hour',$2,'{"yes":"Yes","no":"No"}'::jsonb,$3,'open',${created})`,[database.namespace,prediction,providerId]);
+  for(let i=0;i<105;i++)await seed(`plot-byte-stale-${i}`,'byte-usdc-devnet',"now()-interval '30 hours'","now()-interval '1 day'");
+  await seed('plot-open','solana-devnet',"now()+interval '1 hour'","now()-interval '2 days'");
+  const byte=fixtureProvider({config:{id:'byte-usdc-devnet',network:'devnet',asset:{id:'usdc',symbol:'USDC',decimals:6},execution:'server'}});
+  const providers=new MarketProviders(fixtureProvider({config:plotConfig,marketIdentity:twitchMarketHash}),[byte]);
+  const server=createServer();
+  await new Promise<void>(resolve=>server.listen(0,'127.0.0.1',resolve));
+  const base=`http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  server.on('request',cloudApp(database,{AUTH_ORIGIN:base,DATABASE_URL:testDatabaseUrl,PLOT_E2E_LOCAL_ORIGIN:'true',PLOT_TEST_NETWORK:'localnet'},providers));
+  type Item={predictionId:string;twitchStatus:string};
+  const list=async(query:string)=>(await (await fetch(`${base}/api/plot/v1/markets?${query}`)).json()).markets as Item[];
+  const own=()=>list('plotBroadcaster=123');
+  try{
+   // The open market stays in the 100 kept even while the expired ones are still unsettled.
+   const before=await own();
+   expect(before).toHaveLength(100);
+   expect(before.map(item=>item.predictionId)).toContain('plot-open');
+   // CA-1 and CA-2: one pass of the sweep, with Byte's lifecycle answering that no pm_ exists.
+   const neverCreated=()=>({exists:async()=>false,create:async()=>{throw new Error('create must not be sent');},read:async()=>{throw new Error('read must not be asked');},lock:async()=>{},resolve:async()=>{},cancel:async()=>{}});
+   await sweepNeverCreatedMarkets(database.pool,database.namespace,neverCreated);
+   const {rows}=await database.query<{open:string}>("SELECT count(*)::text AS open FROM plot_private.plot_twitch_markets WHERE namespace=$1 AND provider_id='byte-usdc-devnet' AND chain_settled_at IS NULL",[database.namespace]);
+   expect(rows[0].open).toBe('0');
+   const ids=['plot-open',...Array.from({length:99},(_,i)=>`plot-byte-stale-${i}`)].map(id=>`123:${id}`).join(',');
+   const after=await list(`ids=${encodeURIComponent(ids)}`);
+   expect(after).toHaveLength(100);
+   expect(after.filter(item=>item.predictionId.startsWith('plot-byte-stale-')).every(item=>item.twitchStatus==='canceled')).toBe(true);
+   expect(after.find(item=>item.predictionId==='plot-open')).toMatchObject({twitchStatus:'open'});
   }finally{await new Promise(resolve=>server.close(resolve));}
  });
 });

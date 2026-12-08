@@ -145,5 +145,5 @@ Like the PLOT flow, it spends devnet funds, so it never runs in `npm run test:e2
 
 ```sh
 dir=.humanlayer/tasks/live-byte-$(date +%F)
-mkdir -p "$dir" && PLOT_LIVE_EVIDENCE="$dir" live-browsers run -- npm run test:live -- byte-live 2>&1 | tee "$dir/run.log"; cp test-results/plot-live.json "$dir/"
+mkdir -p "$dir" && PLOT_LIVE_EVIDENCE="$dir" live-browsers run -- npm run test:live -- byte-live 2>&1 | tee "$dir/run.txt"; cp test-results/plot-live.json "$dir/"
 ```

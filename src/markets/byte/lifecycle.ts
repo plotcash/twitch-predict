@@ -79,8 +79,7 @@ export function byteLifecycle(d:ByteLifecycleDeps):ReconciledPlotMarketChain&{bi
     async exists(broadcaster,prediction){return !!(await row(broadcaster,prediction))?.provider_market_id;},
     async create(input){
       const {broadcaster,prediction}=input,who={broadcaster,prediction};
-      const requestId=createHash('sha256').update(JSON.stringify([database.namespace,broadcaster,prediction])).digest('hex').slice(0,32);
-      let created:ByteMarket,options:[string,string],incentiveWallet:string|undefined,stage:'precheck'|'config'|'send'='precheck';
+      let created:ByteMarket,requestId:string,options:[string,string],incentiveWallet:string|undefined,stage:'precheck'|'config'|'send'='precheck';
       try{
         const market=await row(broadcaster,prediction);
         if(!market)throw new ProviderError('Market not found',404);
@@ -93,6 +92,8 @@ export function byteLifecycle(d:ByteLifecycleDeps):ReconciledPlotMarketChain&{bi
         // wallet (it holds Plot's), so it takes none.
         incentiveWallet=market.backed_outcome!==null&&!market.operator_managed?market.wallet:undefined;
         const body={title:market.title,options,windowSecs,currency:'usdc' as const,...(incentiveWallet?{incentiveWallet}:{})};
+        // Byte refuses (422) a key it already saw with another body, and every retry sends another windowSecs: the key covers the body.
+        requestId=createHash('sha256').update(JSON.stringify([database.namespace,broadcaster,prediction,body])).digest('hex').slice(0,32);
         // A read without side effects: if the config does not match, fail before creating anything.
         stage='config';
         await partner.config();
@@ -107,8 +108,12 @@ export function byteLifecycle(d:ByteLifecycleDeps):ReconciledPlotMarketChain&{bi
           throw error; // A rejection leaves the signature empty, so the reconciler retries after 120 s.
         }
       }catch(error){
-        // One line per failed attempt, so the operator sees a market that never got created before its close.
-        d.alert('create_failed',{...who,...createFailure(error,stage)});
+        // One line per failed attempt, so the operator sees a market that never got created before its close. The last one
+        // stays on the command for the operator panel; the next claim replaces the row.
+        const failure=createFailure(error,stage);
+        d.alert('create_failed',{...who,...failure});
+        await database.query("UPDATE plot_private.plot_chain_commands SET failure=$4::jsonb WHERE namespace=$1 AND broadcaster=$2 AND prediction=$3 AND operation='create'",
+          [database.namespace,broadcaster,prediction,JSON.stringify(failure)]).catch(()=>{});
         throw error;
       }
       const rejected=()=>{d.alert('create_mismatch',{...who,detail:created.id});return `rejected:${created.id}`;};

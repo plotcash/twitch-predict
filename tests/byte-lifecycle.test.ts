@@ -227,6 +227,22 @@ test('a 4xx create is retried after 120 s',sqlOptions,()=>withDatabase(async dat
   assert.match((await h.row('conflict')).provider_market_id,/^pm_/);
 }));
 
+test('a create refused by the partner market limit links on a retry with the next window',sqlOptions,()=>withDatabase(async database=>{
+  const h=await harness(database,{marketLimit:1,keepsRefusedKeys:true});
+  const busy=await h.created('busy');
+  await h.insert('next');
+  await assert.rejects(h.cycle('next'),(error:Error&{status?:number})=>error.status===429);
+  assert.deepEqual(h.alerts,[{event:'create_failed',broadcaster:'b1',prediction:'next',reason:'rejected',status:429}]);
+  assert.deepEqual((await database.query("SELECT failure FROM plot_private.plot_chain_commands WHERE namespace=$1 AND broadcaster='b1' AND prediction='next' AND operation='create'",[database.namespace])).rows[0].failure,{reason:'rejected',status:429});
+  busy.status='invalid';
+  h.clock.now+=121_000;
+  await h.age('next');
+  assert.equal(await h.cycle('next'),'submitted');
+  assert.equal(h.posts(),3);
+  assert.match((await h.row('next')).provider_market_id,/^pm_/);
+  assert.equal(h.alerts.length,1,'the retry is not a new failure');
+}));
+
 test('a window out of range never reaches Byte',sqlOptions,()=>withDatabase(async database=>{
   const h=await harness(database);
   await h.insert('short',{closeIn:30_000});

@@ -8,8 +8,8 @@
 | --- | --- |
 | Login automático de viewer y counter (CA-4) | **Pasa.** Con perfiles vacíos, los dos entraron solos: el suite tocó el login por email, esperó el código y lo escribió (`[live] viewer: signed in`, `[live] counter: signed in`). El código se leyó de Gmail desde el navegador (Aside) y se escribió en `PLOT_LIVE_OTP_FILE`, que es el modo sin inbox. |
 | Streamer por CDP | **Pasa.** El suite usó la sesión de streamer (ramitapai, `isStreamer:true`, Twitch vinculado) de Aside a través de `PLOT_STREAMER_CDP=ws://…`, porque Aside no sirve `/json/version`. Creó dos mercados desde la consola. |
-| Compra de USDC con tarjeta (CA-4) | **No verificada: Crossmint pide KYC.** En una cuenta nueva, el checkout de staging muestra "One quick check" (Persona, con consentimiento biométrico) antes de pedir la tarjeta. El suite no responde ese paso y la compra venció a los 600 s (`run-2.log`, `run-2-checkout-viewer-persona.png`). docs/crossmint-integration.md ya registraba ese KYC. Las wallets se cargaron con el faucet de Circle (Solana Devnet). |
-| Mercado de Byte de punta a punta (CA-1) | **Bloqueado por Byte.** Byte no vinculó ninguno de los dos mercados en 90 s. El suite reintentó una vez y anotó `byte-link-failure` en los dos casos (`run-4.log`, `plot-live.json`). En ese momento `/api/health` marcaba `unlinkedMarkets: 45` (antes eran 25), que es la falla abierta en #164. |
+| Compra de USDC con tarjeta (CA-4) | **No verificada: Crossmint pide KYC.** En una cuenta nueva, el checkout de staging muestra "One quick check" (Persona, con consentimiento biométrico) antes de pedir la tarjeta. El suite no responde ese paso y la compra venció a los 600 s (`run-2.txt`, `run-2-checkout-viewer-persona.png`). docs/crossmint-integration.md ya registraba ese KYC. Las wallets se cargaron con el faucet de Circle (Solana Devnet). |
+| Mercado de Byte de punta a punta (CA-1) | **Bloqueado por Byte.** Byte no vinculó ninguno de los dos mercados en 90 s. El suite reintentó una vez y anotó `byte-link-failure` en los dos casos (`run-4.txt`, `plot-live.json`). En ese momento `/api/health` marcaba `unlinkedMarkets: 45` (antes eran 25), que es la falla abierta en #164. |
 
 ## Corridas
 
@@ -21,7 +21,7 @@
 
 ## Archivos
 
-- `run-2.log`, `run-4.log`: salida del suite, sin emails.
+- `run-2.txt`, `run-4.txt`: salida del suite, sin emails.
 - `plot-live.json`: reporte JSON de la run 4, con los pasos, las duraciones y las anotaciones `byte-link-failure`.
 - `run-2-checkout-viewer-persona.png`: el paso de KYC del checkout de Crossmint staging.
 - `byte-market-*.png`: capturas de cada ventana al terminar cada test de la run 4. El streamer muestra los dos mercados en "Creating the market on Solana…".

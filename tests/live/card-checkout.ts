@@ -1,5 +1,5 @@
 import type {Frame,Locator,Page} from '@playwright/test';
-import {visibleIn} from './frames.js';
+import {textIn,visibleIn} from './frames.js';
 
 // Pays a Crossmint staging card checkout (embedded in Plot's "Pay by card" sheet) with the test card, without a person.
 // Staging takes 4242 4242 4242 4242 with any future expiry and any CVC; nothing is charged.
@@ -24,6 +24,10 @@ export const CARD_FIELDS:Field[]=[
 ];
 const PAY=/^(pay|buy|purchase|complete|place order|confirm)\b/i,NOT_PAY=/apple ?pay|google ?pay|g ?pay|\bwith (card|crypto)\b|crypto/i,AMOUNT=/[$€£]|\d|usd/i;
 const CARD_CHOICE=/^(card|credit card|debit card|credit or debit card|pay with card)$/i;
+
+// Crossmint staging asks a new account to verify itself with Persona (biometric consent) before its first card payment.
+// That consent is the account owner's, so the suite never answers it.
+export const IDENTITY_CHECK=/^(one quick check|get verified in \d+ seconds)$/i;
 
 /** The checkout's frames: every iframe, never Plot's own page. */
 const checkoutFrames=(page:Page)=>page.frames().filter(f=>f!==page.mainFrame());
@@ -61,15 +65,25 @@ async function typeInto(field:Locator,value:string):Promise<boolean>{
  return typed;
 }
 
+/** The screenshot must not show the account email typed in the checkout. */
+async function screenshotWithoutEmail(page:Page,path:string){
+ for(const frame of checkoutFrames(page))await frame.locator(CARD_FIELDS.find(f=>f.name==='email')!.selector).evaluateAll(els=>els.forEach(e=>{(e as HTMLInputElement).value='';})).catch(()=>{});
+ await page.screenshot({path}).catch(()=>{});
+}
+
 /**
  * Fills the test card in whichever checkout frame shows each field, taps pay once, and waits for `done` (on Plot's page).
- * On timeout it saves `screenshot` and throws listing the fields it found (names and placeholders only).
+ * On timeout it saves `screenshot` and throws listing the fields it found (names and placeholders only); Crossmint's identity check fails at once.
  */
 export async function payByTestCard(page:Page,o:{done:Locator;email:string;ms:number;screenshot:string;who:string}):Promise<void>{
  const deadline=Date.now()+o.ms,filled=new Set<string>();let paid=false,paidAt=0;
  while(Date.now()<deadline){
   if(await o.done.first().isVisible().catch(()=>false))return;
   const frames:Frame[]=checkoutFrames(page);
+  if(await textIn(page,IDENTITY_CHECK,frames)){
+   await screenshotWithoutEmail(page,o.screenshot);
+   throw new Error(`the ${o.who} card checkout asks for Crossmint's identity check (Persona), which the suite never answers: fund this account with devnet USDC from https://faucet.circle.com (Solana Devnet) before the run, or pass the check once by hand. Screenshot: ${o.screenshot}`);
+  }
   // A pay tap with no USDC a minute later may have only run validation, or a field appeared late: look again.
   if(paid&&Date.now()-paidAt>60_000){paid=false;filled.clear();}
   if(!paid){
@@ -94,8 +108,6 @@ export async function payByTestCard(page:Page,o:{done:Locator;email:string;ms:nu
   await page.waitForTimeout(1000);
  }
  const found=await inventory(page);
- // The screenshot must not show the account email typed in the checkout.
- for(const frame of checkoutFrames(page))await frame.locator(CARD_FIELDS.find(f=>f.name==='email')!.selector).evaluateAll(els=>els.forEach(e=>{(e as HTMLInputElement).value='';})).catch(()=>{});
- await page.screenshot({path:o.screenshot}).catch(()=>{});
+ await screenshotWithoutEmail(page,o.screenshot);
  throw new Error(`the ${o.who} card checkout did not finish in ${Math.round(o.ms/1000)} s (${paid?'paid, the USDC never arrived':`filled: ${[...filled].join(', ')||'nothing'}`}). Checkout: ${found}. Screenshot: ${o.screenshot}`);
 }

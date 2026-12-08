@@ -11,8 +11,8 @@ export async function visibleIn(page:Page,selector:string,frames:Frame[]=page.fr
  return null;
 }
 
-/** True when `text` is visible in any frame of the page. */
-export async function textIn(page:Page,text:string|RegExp):Promise<boolean>{
- for(const frame of page.frames())if(await frame.getByText(text).first().isVisible().catch(()=>false))return true;
+/** True when `text` is visible in any of `frames` (all of the page's by default). */
+export async function textIn(page:Page,text:string|RegExp,frames:Frame[]=page.frames()):Promise<boolean>{
+ for(const frame of frames)if(await frame.getByText(text).first().isVisible().catch(()=>false))return true;
  return false;
 }

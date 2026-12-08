@@ -87,3 +87,14 @@ test('a checkout without card fields fails listing what it shows, with a screens
  const checkout=page.frameLocator('iframe[title="Crossmint checkout"]');
  await expect(checkout.locator('#email'),'the screenshot shows no email').toHaveValue('');
 });
+
+test('a checkout that asks for the identity check fails at once, pointing to the faucet',async({page})=>{
+ const identityCheck=`<h2>One quick check</h2><p>Get verified in 60 seconds</p><label>Country of Residence<button type='button'>Argentina</button></label><button type='submit'>Next</button><label>Email<input type='email' id='email' value='live+viewer@example.com'></label>`;
+ await open(page,`<section aria-label="Your USDC"><div role="dialog" aria-label="Pay by card"><iframe title="Crossmint checkout" style="width:100%;height:420px" srcdoc="${identityCheck}"></iframe></div></section>`);
+ const screenshot=test.info().outputPath('checkout-identity.png'),started=Date.now();
+ await expect(payByTestCard(page,{done:page.getByText('Your 5 USDC arrived.'),email:'live+viewer@example.com',ms:60_000,screenshot,who:'viewer'}))
+  .rejects.toThrow(/^the viewer card checkout asks for Crossmint's identity check \(Persona\), which the suite never answers: fund this account with devnet USDC from https:\/\/faucet\.circle\.com/);
+ expect(Date.now()-started).toBeLessThan(15_000);
+ expect(existsSync(screenshot)).toBe(true);
+ await expect(page.frameLocator('iframe[title="Crossmint checkout"]').locator('#email'),'the screenshot shows no email').toHaveValue('');
+});

@@ -147,7 +147,7 @@ test('assetUrl returns the plain path without the meta',async()=>{
 });
 
 test('assetUrl reads the published name from the meta',async()=>{
- const names=Object.fromEntries(['/brand/plot-logo.webp','/brand/plot-wordmark-525.webp','/brand/plot-wordmark-1050.webp','/brand/plot-wordmark-1575.webp','/brand/mascot-watching.webp'].map((path,index)=>[path,path.replace('.webp',`.${String(index+1).repeat(12)}.webp`)]));
+ const names=Object.fromEntries(['/brand/plot-logo.webp','/brand/plot-wordmark-525.webp','/brand/plot-wordmark-1050.webp','/brand/plot-wordmark-1575.webp','/brand/mascot-watching.webp','/brand/lol/victory.webp','/brand/lol/kills.webp','/brand/lol/assists.webp','/brand/lol/defeat.webp'].map((path,index)=>[path,path.replace('.webp',`.${String(index+1).repeat(12)}.webp`)]));
  const brand=await brandWith(JSON.stringify(names),'meta');
  assert.equal(brand.assetUrl('/brand/plot-logo.webp'),'/brand/plot-logo.111111111111.webp');
  assert.equal(brand.assetUrl('/brand/unlisted.webp'),'/brand/unlisted.webp');

@@ -90,7 +90,11 @@ const signed=(page:Page)=>page.evaluate(()=>(window as unknown as {byteTestInstr
 async function fits(page:Page){
  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=document.documentElement.clientWidth&&[...document.querySelectorAll('dialog[open]')].every(d=>d.scrollWidth<=d.clientWidth))).toBe(true);
  const scope=page.locator('dialog[open]').or(page.locator('.phone-content')).first();
- for(const height of await scope.locator('button:visible,a.phone-connect:visible').evaluateAll(nodes=>nodes.map(node=>node.getBoundingClientRect().height)))expect(height).toBeGreaterThanOrEqual(44);
+ for(const height of await scope.locator('button:visible,a.phone-connect:visible').evaluateAll(nodes=>nodes.map(node=>{
+  // The touch area: a compact control (the bounty chip) extends it with an absolutely positioned ::before.
+  const hit=getComputedStyle(node,'::before'),box=getComputedStyle(node),grow=hit.content!=='none'&&hit.position==='absolute'?-(parseFloat(hit.top)||0)-(parseFloat(hit.bottom)||0)-(parseFloat(box.borderTopWidth)||0)-(parseFloat(box.borderBottomWidth)||0):0;
+  return node.getBoundingClientRect().height+Math.max(0,grow);
+ })))expect(height).toBeGreaterThanOrEqual(44);
 }
 const shot=(page:Page,name:string)=>page.screenshot({path:test.info().outputPath(`${name}.png`)});
 const card=(page:Page,title:string)=>page.locator('.phone-market',{hasText:title});
@@ -110,12 +114,14 @@ for(const size of sizes){
   const state=newState({markets:[legacy,plotMarket()]});
   await open(page,state,size);
   const byte=card(page,'USDC market legacy?');
-  await expect(byte.getByText('Yes bounty')).toBeVisible();
-  await expect(byte.getByText('1.5',{exact:true})).toBeVisible();
-  await expect(byte.getByText('No bounty')).toHaveCount(0);
-  await expect(byte.getByText(/backers?/)).toHaveCount(0);
+  const chip=byte.locator('.phone-boost-chip');
+  await expect(chip).toHaveCount(1);
+  await expect(chip).toContainText('+1.5 USDC');
+  await expect(chip).toContainText('Yes bounty: 1.5 USDC');
+  await expect(byte).not.toContainText('No bounty');
+  await expect(byte).not.toContainText(/backers?/);
   await expect(page.getByRole('button',{name:/bounty to/})).toHaveCount(0);
-  await expect(card(page,'PLOT market?').locator('.phone-incentive')).toHaveCount(0);
+  await expect(card(page,'PLOT market?').locator('.phone-boost-chip')).toHaveCount(0);
   await fits(page);await shot(page,`bounty-no-add-legacy-and-plot-${at}`);
  });
 
@@ -123,14 +129,18 @@ for(const size of sizes){
   const state=newState();
   await open(page,state,size);
   const byte=card(page,'USDC market open?');
-  const block=byte.locator('.phone-incentive');
-  await expect(block).toHaveCount(1);
-  await expect(block.getByText('Yes bounty')).toBeVisible();
-  await expect(block).toContainText('3 USDC');
-  await expect(block.getByText('Paid out by Byte if Yes wins · refunded otherwise')).toBeVisible();
-  // The block sits under the pool bar and before the options.
-  expect(await byte.evaluate(node=>{const children=[...node.children];const index=(selector:string)=>children.findIndex(child=>child.matches(selector));return index('.phone-pool-split')<index('.phone-incentive')&&index('.phone-incentive')<index('.phone-outcomes');})).toBe(true);
-  expect((await addButton(page).boundingBox())!.height).toBeGreaterThanOrEqual(44);
+  const chip=byte.locator('.phone-boost-chip');
+  await expect(chip).toHaveCount(1);
+  await expect(chip).toBeVisible();
+  await expect(chip).toContainText('3 USDC');
+  await expect(chip).toContainText('paid out by Byte if Yes wins · refunded otherwise');
+  // The chip hangs on the backed option, inside the options row.
+  expect(await chip.evaluate(node=>!!node.closest('.phone-outcomes')&&node.parentElement!.querySelector('.phone-outcome')!.textContent!.startsWith('Yes'))).toBe(true);
+  // 30 px drawn, 44 px to touch: the touch area grows upward only, so the option below keeps 44 px of its own.
+  expect(await addButton(page).evaluate(node=>{
+   const r=node.getBoundingClientRect(),x=r.left+r.width/2,option=node.parentElement!.querySelector('.phone-outcome')!,o=option.getBoundingClientRect();
+   return [r.top-13,r.bottom-1].every(y=>node.contains(document.elementFromPoint(x,y)))&&option.contains(document.elementFromPoint(x,r.bottom+1))&&o.bottom-r.bottom>=44;
+  })).toBe(true);
   await fits(page);await shot(page,`bounty-card-${at}`);
 
   const sheet=await openSheet(page);
@@ -154,7 +164,7 @@ for(const size of sizes){
   expect(await signed(page)).toBe(1);
   expect(state.prepares).toBe(1);
   // The next read of the feed carries the bounty.
-  await expect(block).toContainText('5 USDC');
+  await expect(chip).toContainText('5 USDC');
   await fits(page);await shot(page,`bounty-added-${at}`);
  });
 
@@ -239,7 +249,7 @@ for(const size of sizes){
   const state=newState({markets:[byteMarket('open'),byteMarket('locked',{twitchStatus:'locked',chainStatus:'locked'}),plotMarket()]});
   await open(page,state,size);
   const locked=card(page,'USDC market locked?');
-  await expect(locked.getByText('Yes bounty')).toBeVisible();
+  await expect(locked.locator('.phone-boost-chip')).toContainText('Yes bounty: ');
   await expect(locked.getByRole('button',{name:/bounty to/})).toHaveCount(0);
   // The window closed on Byte: the sheet says so and cannot confirm.
   state.quote={...window_(),open:false};

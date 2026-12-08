@@ -226,7 +226,7 @@ html,body{margin:0;min-width:0;background:#080808;color:#f2f2f2}*{box-sizing:bor
 /* In My bets an open bet stands alone, so it carries its own market name and a full border. */
 .phone-bets>.phone-position-receipt{margin-top:0;padding-top:14px;border-top:1px solid rgb(255 255 255 / .07);border-radius:var(--panel-radius,20px)}
 .phone-position-receipt>.resolution-meta{font-size:12px;color:rgb(255 255 255 / .62)}
-.phone-position-receipt>h3{margin:0;font-size:16px;line-height:1.3;overflow-wrap:anywhere}
+.phone-position-receipt>h3,.phone-position-receipt>.resolution-title-row h3{margin:0;font-size:16px;line-height:1.3;overflow-wrap:anywhere}
 .phone-result-refund{color:#ffd08a!important}
 /* A closed market must not wash out the chosen option: keep the ring at full strength. */
 .phone-app .phone-market .phone-outcome[data-chosen="true"]:disabled,
@@ -498,18 +498,8 @@ html,body{margin:0;min-width:0;background:#080808;color:#f2f2f2}*{box-sizing:bor
 
 /* Optimistic incentive: USDC bounty under the pool bar. Renders only when the server sends it. */
 .phone-app,.phone-bet-sheet{--incentive-rgb:245 196 81;--incentive-ink:#ffd77a}
-.phone-incentive{display:grid;gap:6px;margin:-4px 0 16px;font-size:12.5px;color:#b6b1ad}
-.phone-incentive-row{display:flex;justify-content:space-between;align-items:center;gap:8px;min-width:0}
-.phone-incentive-row strong{color:var(--incentive-ink);font-weight:600}
 .phone-incentive-label{display:inline-flex;align-items:center;gap:4px;color:var(--incentive-ink);font-weight:600;overflow-wrap:anywhere}
 .phone-incentive-label svg{flex:none}
-.phone-incentive-note{flex:1;min-width:0;line-height:1.35}
-.phone-incentive-note b{display:inline-flex;align-items:center;gap:3px;color:var(--incentive-ink);font-weight:700}
-.phone-incentive-bar{height:6px;border-radius:999px;background:#ffffff12;overflow:hidden}
-.phone-incentive-bar span{display:block;height:100%;border-radius:999px;background:repeating-linear-gradient(-45deg,rgb(var(--incentive-rgb)) 0 5px,rgb(var(--incentive-rgb) / .65) 5px 10px)}
-.phone-app .phone-incentive-add{display:inline-flex;align-items:center;gap:6px;flex:none;min-height:44px;min-width:44px;padding:0 12px;border-radius:999px;border:1px solid rgb(var(--incentive-rgb) / .45);background:rgb(var(--incentive-rgb) / .08);color:var(--incentive-ink)!important;font:700 14px/1 Inter,system-ui,sans-serif;transform:none;box-shadow:none}
-.phone-app .phone-incentive-add:hover{background:rgb(var(--incentive-rgb) / .16)}
-.phone-app .phone-incentive-add .phone-incentive-coin,.phone-incentive-coin{display:inline-grid;place-items:center;width:16px;height:16px;border-radius:50%;background:#2775ca;color:#fff!important;font-size:10px;font-weight:800}
 .phone-incentive-sheet{--choice-rgb:var(--incentive-rgb);--choice-ink:var(--incentive-ink);border-color:rgb(var(--incentive-rgb) / .45)}
 .phone-incentive-sheet .phone-sheet-head h2{color:var(--incentive-ink)}
 .phone-incentive-summary{display:grid;gap:6px;margin:14px 0 6px;padding:12px 14px;border-radius:16px;background:#ffffff06;border:1px solid #ffffff10;font-size:13px}
@@ -518,8 +508,8 @@ html,body{margin:0;min-width:0;background:#080808;color:#f2f2f2}*{box-sizing:bor
 .phone-incentive-summary dd{margin:0;text-align:right;font-weight:600}
 .phone-incentive-ink{color:var(--incentive-ink)}
 .phone-incentive-result{margin-top:12px}
+.phone-incentive-summary dd,.phone-incentive-limits{font-family:'Space Grotesk',Inter,sans-serif;font-variant-numeric:tabular-nums}
 /* Amounts in tabular Space Grotesk; the sheet keeps its button above the bottom safe area. */
-.phone-incentive-row strong,.phone-incentive-summary dd,.phone-incentive-limits{font-family:'Space Grotesk',Inter,sans-serif;font-variant-numeric:tabular-nums}
 .phone-incentive-sheet{padding-bottom:max(16px,env(safe-area-inset-bottom))}
 .phone-bet-sheet form>p.phone-incentive-limits{margin-block:-12px 16px;font-size:13px}
 .phone-incentive-result div:first-child{flex-direction:column;gap:4px}.phone-incentive-result div:first-child dd{text-align:start}
@@ -537,7 +527,7 @@ html,body{margin:0;min-width:0;background:#080808;color:#f2f2f2}*{box-sizing:bor
 .phone-manager .phone-skeletons{grid-template-columns:minmax(0,1fr)}
 .phone-skeleton i{display:block;border-radius:6px;background:rgb(255 255 255 / .16);animation:phone-pulse 900ms ease-in-out infinite alternate}
 .phone-skeleton+.phone-skeleton i{animation-delay:200ms}
-.phone-skeleton .phone-market-top{min-height:28px}
+.phone-skeleton .phone-market-top{min-height:36px}
 .phone-skeleton .phone-skeleton-channel{width:112px;height:16px}
 .phone-skeleton .phone-skeleton-title{width:75%;height:24px;margin-block:17px 22px}
 .phone-skeleton .phone-skeleton-meta{width:45%;height:22px;margin-block:0 29px}
@@ -546,3 +536,56 @@ html,body{margin:0;min-width:0;background:#080808;color:#f2f2f2}*{box-sizing:bor
 @keyframes phone-pulse{from{opacity:.4}to{opacity:1}}
 :is(.phone-feed,.phone-bets,.phone-manager-markets)>:is(.phone-market:not(.phone-skeleton),.plot-resolution){animation:phone-arrive 280ms ease-in-out}
 @keyframes phone-arrive{from{opacity:.3;transform:translateY(8px)}}
+/* Streamer picture: the initial stays as fallback; the photo gets a glass rim and a top highlight. */
+.streamer-avatar{position:relative;overflow:hidden}.streamer-avatar[data-photo]{background:#ffffff0d;box-shadow:0 0 0 1px #ffffff26,0 4px 12px #0006}.streamer-avatar img{width:100%;height:100%;object-fit:cover;display:block}.streamer-avatar[data-photo]::after{content:'';position:absolute;inset:0;border-radius:inherit;background:linear-gradient(160deg,#ffffff38 0%,#ffffff00 42%);box-shadow:inset 0 1px #ffffff40;pointer-events:none}.streamer-avatar[data-photo][data-live]{box-shadow:0 0 0 1.5px rgb(var(--accent-rgb) / .75),0 0 12px rgb(var(--accent-rgb) / .35)}
+/* Automatic LoL markets: a glass tile with the client art of what the market bets on, and the champion once a game decided it. */
+.phone-market-title-row{display:flex;align-items:center;gap:14px;margin-block:16px 20px}.phone-market .phone-market-title-row h2{margin:0}
+.lol-badge{--lol-glow:200 170 110;position:relative;flex:none;display:grid;place-items:center;width:52px;height:52px;border-radius:16px;overflow:hidden;background:radial-gradient(120% 90% at 50% 110%,rgb(var(--lol-glow) / .32),transparent 70%),linear-gradient(160deg,#ffffff1f,#ffffff05 55%);border:1px solid rgb(var(--lol-glow) / .35);box-shadow:inset 0 1px #ffffff33,0 6px 18px #0007,0 0 18px rgb(var(--lol-glow) / .18)}
+.lol-badge::after{content:'';position:absolute;inset:0;border-radius:inherit;background:linear-gradient(155deg,#ffffff40 0%,#ffffff00 38%);pointer-events:none}
+.lol-badge[data-kind=kills]{--lol-glow:255 92 80}.lol-badge[data-kind=deaths]{--lol-glow:150 165 190}.lol-badge[data-kind=assists]{--lol-glow:80 210 190}
+.lol-badge-icon{width:36px;height:36px;object-fit:contain;filter:drop-shadow(0 2px 6px rgb(var(--lol-glow) / .55))}
+.lol-badge[data-champion] .lol-badge-champion{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;transform:scale(1.12)}
+.lol-badge[data-champion] .lol-badge-icon{position:absolute;right:2px;bottom:2px;width:22px;height:22px;padding:2px;border-radius:8px;background:#0b0a0acc;box-shadow:0 0 0 1px rgb(var(--lol-glow) / .5);z-index:1}
+.resolution-channel{display:inline-flex;align-items:center;gap:8px}.resolution-channel .streamer-avatar{width:30px;height:30px;border-radius:10px;font-size:13px}
+.resolution-title-row{display:flex;align-items:center;gap:14px;margin:17px 0 20px}:is(.plot-resolution,.phone-position-receipt) .resolution-title-row h3{margin:0;min-width:0;overflow-wrap:anywhere}.phone-position-receipt>.resolution-title-row{margin:0}
+.phone-market-top .streamer-avatar{width:36px;height:36px;border-radius:12px;font-size:15px}.phone-market-top .phone-channel{gap:10px;font-size:13px}
+/* Bounty chip hanging on the top edge of its option. 30 px drawn; ::before (inside the 2px border) grows it upward
+   to 44 px, so the option keeps its own 44 px below. A chip that cannot add lets taps through. */
+.phone-outcome-slot{position:relative;display:grid;min-width:0}
+.phone-outcome-slot[data-boosted]{container-type:inline-size}
+.phone-outcomes:has(.phone-outcome-slot[data-boosted]){padding-top:16px}
+.phone-app .phone-outcome-slot[data-boosted]>.phone-outcome{padding-top:20px;min-height:59px}
+.phone-app .plot-button.phone-boost-chip{position:absolute;z-index:3;top:-15px;left:0;right:0;height:30px;min-height:0;padding:0 10px;border-radius:999px;font:700 11.5px/1 Inter,system-ui,sans-serif;opacity:1;box-shadow:0 4px 14px rgb(var(--incentive-rgb) / .35);white-space:nowrap}
+.phone-boost-chip::before{content:'';position:absolute;inset:-16px -10px -2px}
+.phone-boost-chip:disabled{pointer-events:none}
+/* The phone button rule forces white text with !important. */
+.phone-app .phone-boost-chip,.phone-app .phone-boost-chip :is(span,svg){color:var(--incentive-ink)!important}
+.phone-app .phone-boost-chip .plot-button-content{justify-content:flex-start;gap:5px;width:100%;font-size:inherit;font-weight:700}
+.phone-boost-chip .phone-boost-text{overflow:hidden;text-overflow:ellipsis}
+.phone-boost-chip .plot-button-content>svg:last-of-type:not(:first-child){margin-inline-start:auto;opacity:.8}
+.phone-boost-chip:disabled{background:none}
+.phone-app .phone-boost-chip .liquid-metal-surface::after{inset:2px;background:#1a1408}
+.phone-boost-chip[data-available] .liquid-metal-surface::after{background:repeating-linear-gradient(-45deg,#1f180a 0 6px,#15110a 6px 12px)}
+@container (max-width:150px){.phone-boost-chip .plot-button-content>svg:last-of-type:not(:first-child){display:none}}
+@container (max-width:130px){.phone-boost-chip .plot-button-content>svg:first-child{display:none}}
+/* Closed market: the bounty stays readable but stops shining. */
+.phone-app .plot-button.phone-boost-chip[data-closed]{box-shadow:none;filter:saturate(.55) brightness(.75)}
+.phone-boost-chip[data-closed] .liquid-metal-surface{animation:none;opacity:.6}
+.phone-app .phone-boost-chip[data-closed],.phone-app .phone-boost-chip[data-closed] :is(span,svg){color:#d9b86a!important}
+/* Optional bounty in the bet sheet of the backed option: a gold box with a switch and quick amounts. */
+.phone-bet-bounty{margin:0 0 12px;padding:4px 14px;border-radius:16px;border:1px dashed rgb(var(--incentive-rgb) / .45);background:rgb(var(--incentive-rgb) / .05);min-width:0;text-align:start}
+.phone-bet-bounty[data-on]{border-style:solid;background:linear-gradient(160deg,rgb(var(--incentive-rgb) / .14),rgb(var(--incentive-rgb) / .03));padding-bottom:12px}
+.phone-bet-bounty-toggle{display:flex;align-items:center;gap:10px;min-height:52px;cursor:pointer;color:var(--incentive-ink);font-weight:600;font-size:14px}
+.phone-bet-bounty-toggle>svg{flex:none}
+.phone-bet-bounty-toggle>span{display:grid;gap:2px;min-width:0;text-align:start;color:var(--incentive-ink)}
+.phone-bet-sheet .phone-bet-bounty-toggle small{text-align:start;margin:0;font-weight:400;font-size:12px;color:#d9cdb4}
+.phone-bet-bounty-toggle input{order:3;margin-inline-start:auto;flex:none;appearance:none;width:44px;height:26px;border-radius:999px;background:#ffffff1f;position:relative;cursor:pointer;transition:background 160ms}
+.phone-bet-bounty-toggle input::after{content:'';position:absolute;top:3px;left:3px;width:20px;height:20px;border-radius:50%;background:#d8cfc8;transition:transform 160ms}
+.phone-bet-bounty-toggle input:checked{background:rgb(var(--incentive-rgb))}
+.phone-bet-bounty-toggle input:checked::after{transform:translateX(18px);background:#1d1405}
+.phone-bet-bounty-toggle input:focus-visible{outline:2px solid var(--incentive-ink);outline-offset:2px}
+.phone-bet-bounty-quick{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin-top:4px}
+.phone-app .phone-bet-bounty-quick button,.phone-bet-sheet .phone-bet-bounty-quick button{min-height:44px;border-radius:999px;border:1px solid rgb(var(--incentive-rgb) / .35);background:#ffffff08;color:var(--incentive-ink)!important;font-weight:600;font-size:13px}
+.phone-bet-bounty-quick button[aria-pressed=true]{background:rgb(var(--incentive-rgb) / .9);border-color:transparent;color:#1d1405!important}
+.phone-bet-bounty-note{margin:8px 0 0;font-size:12px;color:#b6b1ad}
+@media(prefers-reduced-motion:reduce){.phone-bet-bounty-toggle input,.phone-bet-bounty-toggle input::after{transition:none}}

@@ -5,7 +5,7 @@ import {SessionError} from '../identity.js';
 import {Accounts} from './accounts.js';
 import {contentSecurityPolicyForPath} from '../content-security-policy.js';
 import {Waitlist} from '../waitlist.js';
-import {TwitchChannelSearch} from '../twitch-search.js';
+import {TwitchAvatars,TwitchChannelSearch} from '../twitch-search.js';
 import {TwitchStream} from '../twitch-stream.js';
 import express from 'express';
 import {z} from 'zod';
@@ -43,7 +43,7 @@ export function cloudApp(documents:Database,env:NodeJS.ProcessEnv=process.env,ma
  const providers=markets instanceof MarketProviders?markets:markets?new MarketProviders(markets):undefined;
  const plot=providers?.current;
  const walletProvider=providers?.plot??plot;
- const config=cloudConfig(env),app=express(),channelSearch=new TwitchChannelSearch(),stream=options.stream??new TwitchStream(),accounts=new Accounts(documents);app.disable('x-powered-by');app.set('trust proxy',false);
+ const config=cloudConfig(env),app=express(),channelSearch=new TwitchChannelSearch(),avatars=new TwitchAvatars(),stream=options.stream??new TwitchStream(),accounts=new Accounts(documents);app.disable('x-powered-by');app.set('trust proxy',false);
  // Built once per app: the verifier caches Crossmint's JWKS across requests.
  const crossmint=crossmintConfig(env),crossmintVerifier=crossmint?createCrossmintSessionVerifier(crossmint):undefined;
  const allowedOrigins=new Set(config.origins);
@@ -185,6 +185,12 @@ export function cloudApp(documents:Database,env:NodeJS.ProcessEnv=process.env,ma
    const query=typeof req.query.q==='string'?req.query.q:'';
    if(!/^[a-zA-Z0-9_]{2,40}$/.test(query)){res.status(400).json({error:'Enter at least two characters of the Twitch username.'});return;}
    try{res.json({channels:await channelSearch.search(query)});}catch{res.status(503).json({error:'We could not reach Twitch. Try again.'});}
+  });
+ // Profile pictures for market cards: ?logins=a,b (up to 50). Public, cached by the browser for an hour.
+ app.get('/api/twitch/avatars',async(req,res)=>{
+   const logins=typeof req.query.logins==='string'?req.query.logins.split(','):[];
+   if(!logins.length||logins.length>50||!logins.every(login=>/^[a-zA-Z0-9_]{1,40}$/.test(login))){res.status(400).json({error:'Invalid logins'});return;}
+   try{const found=await avatars.lookup(logins);res.set('Cache-Control','public, max-age=3600').json({avatars:found});}catch{res.status(503).json({error:'Avatars unavailable'});}
   });
  app.get('/api/twitch/config',(_req,res)=>{const body={configured:context(res).twitch.configured,origin:activeOrigin(),deployment:'supabase-unified'};cacheConfig(res,'private').json(body);});
  const botCookieName='twitch_bot';

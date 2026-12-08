@@ -6,6 +6,9 @@ import {accountFinalized} from '../../plot/plot-action-guards.js';
 import {formatAssetAmount,plotAsset} from '../../markets/amount.js';
 import type {Asset} from '../../markets/provider.js';
 import {MatchEvidence} from './match-evidence.js';
+import {StreamerAvatar} from './market-head.js';
+import {LolBadge} from './lol-badge.js';
+import {lolMarketKind} from '../lib/lol-market.js';
 import {IncentiveResult} from './optimistic-incentive.js';
 
 /** Settled or active personal receipt for u64 PLOT positions without Number precision loss. */
@@ -51,10 +54,13 @@ export function PlotResolutionCard({
  const payoutPending=!!paidBy&&confirmed&&resolved&&hit&&payout===null;
  const unknown=paidBy?'Pending':'Confirming';
 
+ const channel=<span className="resolution-channel"><StreamerAvatar channel={plotChannelLabel(market)} login={market.broadcasterLogin}/>@{plotChannelLabel(market)}</span>;
+ const lolKind=lolMarketKind(market.title);
+ const heading=lolKind?<div className="resolution-title-row"><LolBadge kind={lolKind} champion={market.match?.champion}/><h3>{title}</h3></div>:<h3>{title}</h3>;
  if(!ended){
   return <div className="phone-position-receipt" role="group" aria-label={`Your bet on ${title}`}>
-   <div className="resolution-meta"><span>@{plotChannelLabel(market)}</span></div>
-   <h3>{title}</h3>
+   <div className="resolution-meta">{channel}</div>
+   {heading}
    <dl className="phone-receipt">
     <div><dt>Your choice</dt><dd>{chosenLabel}</dd></div>
     <div><dt>Bet</dt><dd>{format(position.stake)} {asset.symbol}</dd></div>
@@ -83,10 +89,10 @@ export function PlotResolutionCard({
  return <article className="plot-resolution count" data-state={state} aria-label={`Resolution of ${title}`}>
   <div className="resolution-content">
    <div className="resolution-meta">
-    <span>@{plotChannelLabel(market)}</span>
+    {channel}
     <span><ShieldCheck size={13} aria-hidden="true"/>{canceled?'Canceled · Refund':network==='devnet'?'Resolved on Devnet':'Resolved'}</span>
    </div>
-   <h3>{title}</h3>
+   {heading}
    <div className="resolution-outcomes" aria-label="Market result">
     {market.options.map(option=>{
      const label=option.label??option.id;

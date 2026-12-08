@@ -7,7 +7,8 @@ import type {PlotIncentives,PlotReadMarket} from '../src/plot/plot-read-client.j
 import type {IncentiveQuote} from '../src/markets/provider.js';
 import {PlotMarketCard} from '../src/ui/components/plot-market-card.js';
 import {PlotResolutionCard} from '../src/ui/components/plot-resolution-card.js';
-import {IncentiveResult,IncentiveSheet,incentiveAlert,incentiveProgress,shownIncentives,usdcAsset,type MarketIncentive} from '../src/ui/components/optimistic-incentive.js';
+import {BetSheet} from '../src/ui/components/bet-sheet.js';
+import {IncentiveResult,IncentiveSheet,incentiveAlert,shownIncentives,usdcAsset,type MarketIncentive} from '../src/ui/components/optimistic-incentive.js';
 
 const venue={by:'Byte',account:'ATVmyWd5wa2CqZx3sJ5hYdCm5Cq3iE5mPvvpz2B3xUmx',minBet:'100000',maxBet:'25000000',maxPool:'500000000'};
 const incentives=(options:[string,string],extra:Partial<PlotIncentives>={}):PlotIncentives=>({canAdd:true,backedOutcomeId:'yes',
@@ -19,24 +20,28 @@ const text=(html:string)=>html.replace(/<[^>]+>/g,'').replace(/&#x27;/g,"'");
 const addButtons=(html:string)=>html.match(/aria-label="Add USDC bounty to [^"]+"/g)??[];
 
 test('the market card shows nothing about a bounty unless the server sends one',()=>{
- assert.doesNotMatch(card({},{incentives:undefined}),/phone-incentive/);
- assert.doesNotMatch(card({},{incentives:null}),/phone-incentive/);
+ assert.doesNotMatch(card({},{incentives:undefined}),/phone-boost-chip|bounty/i);
+ assert.doesNotMatch(card({},{incentives:null}),/phone-boost-chip|bounty/i);
 });
 
-test('open bounty copy is neutral, in USDC, before the options',()=>{
+test('open bounty is a chip on the option it backs, neutral, in USDC',()=>{
  const html=card(),plain=text(html);
- assert.match(plain,/Yes bounty135 USDC/);
- assert.match(plain,/Paid out by Byte if Yes wins · refunded otherwise/);
- assert.doesNotMatch(text(html.slice(html.indexOf('phone-incentive'),html.indexOf('phone-outcomes'))),/@ramitapai|goes to|For @|optimistic/i);
- assert.match(html,/lucide-sun/);
- assert.ok(html.indexOf('phone-pool-split')<html.indexOf('phone-incentive')&&html.indexOf('phone-incentive')<html.indexOf('phone-outcomes'));
+ assert.match(plain,/\+135 USDC · 9Yes bounty: 135 USDC from 9 backers · paid out by Byte if Yes wins · refunded otherwiseYes64%/);
+ const chip=html.slice(html.indexOf('phone-boost-chip'),html.indexOf('phone-outcome-name'));
+ assert.doesNotMatch(text(chip),/@ramitapai|goes to|For @|optimistic/i);
+ assert.match(chip,/lucide-zap/);
+ // The chip sits in the slot of the backed option, after the pool.
+ assert.ok(html.indexOf('phone-pool-split')<html.indexOf('phone-outcomes')&&html.indexOf('phone-outcomes')<html.indexOf('phone-boost-chip'));
+ assert.match(html,/aria-describedby="[^"]+"/);
  // A venue other than Byte is named as the payer.
- assert.match(text(card({},{venue:{...venue,by:'Other'}})),/Paid out by Other if Yes wins/);
+ assert.match(text(card({},{venue:{...venue,by:'Other'}})),/paid out by Other if Yes wins/);
 });
 
 test('zero on the backed option says Be the first only when canAdd',()=>{
- assert.match(text(card({},{incentives:incentives(['0','0'])})),/Yes bounty0 USDCBe the first · paid out by Byte if Yes wins · refunded otherwise/);
- assert.doesNotMatch(card({},{incentives:incentives(['0','0'],{canAdd:false})}),/phone-incentive/);
+ assert.match(text(card({},{incentives:incentives(['0','0'])})),/Bounty availableYes bounty available · be the first · paid out by Byte if Yes wins · refunded otherwise/);
+ assert.doesNotMatch(card({},{incentives:incentives(['0','0'],{canAdd:false})}),/phone-boost-chip/);
+ // A closed market without bounties has nothing available.
+ assert.doesNotMatch(card({},{incentives:incentives(['0','0']),twitchStatus:'locked',chainStatus:'locked'}),/phone-boost-chip/);
  assert.deepEqual(shownIncentives({...market,incentives:incentives(['0','0'])}).map(({label,backed})=>[label,backed]),[['Yes',true]]);
  assert.deepEqual(shownIncentives({...market,incentives:incentives(['0','0'],{canAdd:false})}),[]);
 });
@@ -44,7 +49,7 @@ test('zero on the backed option says Be the first only when canAdd',()=>{
 test('no backed option: amounts above 0 without Add',()=>{
  const unbacked=incentives(['0','40000000'],{canAdd:false,backedOutcomeId:null});
  const html=card({onAddIncentive:()=>{}},{incentives:unbacked});
- assert.match(text(html),/No bounty40 USDCPaid out by Byte if No wins/);
+ assert.match(text(html),/\+40 USDCNo bounty: 40 USDC · paid out by Byte if No wins/);
  assert.doesNotMatch(text(html),/Yes bounty/);
  assert.deepEqual(addButtons(html),[]);
 });
@@ -63,15 +68,9 @@ test('Add only on the backed option when canAdd, open and enabled',()=>{
   [{onAddIncentive:()=>{}},{closesAt:'2000-01-01T00:00:00Z'}],
  ] as [Record<string,unknown>,Partial<PlotReadMarket>][]){
   const html=card(props,{incentives:both,...over});
-  assert.match(text(html),/Yes bounty135 USDC/,JSON.stringify(over));
+  assert.match(text(html),/Yes bounty: 135 USDC/,JSON.stringify(over));
   assert.deepEqual(addButtons(html),[],JSON.stringify([props,over]));
  }
-});
-
-test('goal progress is computed in bigint and capped at 100 %',()=>{
- assert.equal(incentiveProgress(incentive),67.5);
- assert.equal(incentiveProgress({...incentive,amount:'230000000'}),100);
- assert.equal(incentiveProgress({...incentive,goal:undefined}),null);
 });
 
 test('settled bounty: paid out by Byte, not paid and refunded, voided',()=>{
@@ -91,7 +90,8 @@ test('market card shows IncentiveResult when settled',()=>{
  const settled=incentives(['135000000','0']);
  const resolved=card({onAddIncentive:()=>{}},{incentives:settled,chainStatus:'resolved',twitchStatus:'resolved',winnerId:'no'});
  assert.match(text(resolved),/Not paid · Yes lost · 135 USDC refunded to backers/);
- assert.doesNotMatch(text(resolved),/Paid out by Byte if|No bounty/);
+ assert.doesNotMatch(text(resolved),/paid out by Byte if|No bounty/i);
+ assert.doesNotMatch(resolved,/phone-boost-chip/);
  assert.deepEqual(addButtons(resolved),[]);
  assert.match(text(card({},{incentives:settled,chainStatus:'canceled',twitchStatus:'canceled'})),/135 USDC refunded to backers · market voided/);
 });
@@ -151,4 +151,16 @@ test('sheet alerts below the minimum, above the maximum or the balance',()=>{
  assert.equal(incentiveAlert(6_000_000n,q,6_000_000n,usdcAsset),null);
  assert.equal(incentiveAlert(20_000_000n,q,50_000_000n,usdcAsset),null);
  assert.equal(incentiveAlert(0n,q,50_000_000n,usdcAsset),null);
+});
+
+test('bet sheet offers an optional bounty only when given one, off by default',()=>{
+ const sheet=(bounty?:{quote:IncentiveQuote|null;quoteError:string|null;paidBy:string})=>renderToStaticMarkup(createElement(BetSheet,{market,optionId:'yes',asset:usdcAsset,balance:50_000_000n,stake:0n,busy:false,blocked:false,onClose:()=>{},onConfirm:()=>{},...bounty?{bounty}:{}}));
+ const quote:IncentiveQuote={outcomeId:'yes',open:true,minUnits:'1000000',maxUnits:'100000000',deadline:'2099-01-01T00:00:00Z'};
+ const html=sheet({quote,quoteError:null,paidBy:'Byte'});
+ assert.match(text(html),/Also add a bounty to YesOptional · paid out by Byte if Yes wins · refunded otherwise/);
+ assert.match(html,/role="switch"/);
+ assert.doesNotMatch(html,/checked=""/);
+ assert.match(text(html),/Confirm bet/);
+ assert.doesNotMatch(text(html),/Confirm bet \+ bounty/);
+ assert.doesNotMatch(sheet(),/phone-bet-bounty/);
 });

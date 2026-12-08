@@ -61,7 +61,11 @@ async function bet(page:Page,card:ReturnType<Page['locator']>){
 async function fits(page:Page){
  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=document.documentElement.clientWidth&&[...document.querySelectorAll('dialog[open]')].every(d=>d.scrollWidth<=d.clientWidth))).toBe(true);
  const scope=page.locator('dialog[open]').or(page.locator('.phone-content')).first();
- for(const height of await scope.locator('button:visible,a.phone-connect:visible').evaluateAll(nodes=>nodes.map(node=>node.getBoundingClientRect().height)))expect(height).toBeGreaterThanOrEqual(44);
+ for(const height of await scope.locator('button:visible,a.phone-connect:visible').evaluateAll(nodes=>nodes.map(node=>{
+  // The touch area: a compact control (the bounty chip) extends it with an absolutely positioned ::before.
+  const hit=getComputedStyle(node,'::before'),box=getComputedStyle(node),grow=hit.content!=='none'&&hit.position==='absolute'?-(parseFloat(hit.top)||0)-(parseFloat(hit.bottom)||0)-(parseFloat(box.borderTopWidth)||0)-(parseFloat(box.borderBottomWidth)||0):0;
+  return node.getBoundingClientRect().height+Math.max(0,grow);
+ })))expect(height).toBeGreaterThanOrEqual(44);
 }
 
 for(const size of [{width:360,height:800},{width:320,height:740}])

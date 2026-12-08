@@ -36,6 +36,8 @@ function bountyText(registration:IncentiveRegistration,amount:string,label:strin
 }
 const CLOSED_DURING_TOP_UP='This market closed before your USDC arrived. The USDC stays in your wallet.';
 const TOP_UP_POLL_MS=4000,TOP_UP_WAIT_MS=30*60_000;
+/** How long a bet still confirming is followed before its optional bounty is given up. */
+const BET_LAND_POLL_MS=1500,BET_LAND_TRIES=20;
 /** Asks for the card top-up of a prepared bet. The server computes what is missing and returns one order per bet. */
 async function requestBetTopUp(market:PlotReadMarket,intentId:string,receiptEmail:string):Promise<OnrampOrder|'enough_usdc'>{
  const response=await fetch(`/api/plot/v1/markets/${encodeURIComponent(market.broadcasterId)}/${encodeURIComponent(market.predictionId)}/actions/${encodeURIComponent(intentId)}/onramp`,{method:'POST',headers:{'Content-Type':'application/json',Authorization:`Bearer ${sessionToken()}`},body:JSON.stringify({receiptEmail}),signal:AbortSignal.timeout(20_000)});
@@ -105,7 +107,8 @@ export function PlotMarketExperience({wallet,canBet,managed,onAccount,initialQue
  /** The last signed bounty was shown as registering, so how it ends is shown too. Bumping `bountyCheck` follows it again. */
  const followingBounty=useRef(false);
  const [bountyCheck,setBountyCheck]=useState(0);
- const working=useRef(false),loaded=useRef(false);
+ const working=useRef(false),loaded=useRef(false),mounted=useRef(true);
+ useEffect(()=>{mounted.current=true;return()=>{mounted.current=false;};},[]);
  const setQuery=(value:string)=>{setQueryState(value);onQuery?.(value);};
  // Reads start right away; the same session gains its signer once the wallet is ready.
  const canSign=!!managedClient||!!signer;
@@ -228,6 +231,17 @@ export function PlotMarketExperience({wallet,canBet,managed,onAccount,initialQue
   }finally{working.current=false;setBusy(false);}
  };
  const selected=selection?snapshot.markets.find(m=>m.id===selection.marketId):undefined;
+ // The bet sheet on the option a market's bounty backs also offers a bounty: Byte's window is asked for when it opens.
+ const [betBounty,setBetBounty]=useState<{key:string;quote:IncentiveQuote|null;quoteError:string|null}|null>(null);
+ const betKey=selection?`${selection.marketId}:${selection.optionId}`:null;
+ const offersBounty=!!selection&&!!selected&&selected.incentives?.backedOutcomeId===selection.optionId&&controller.incentiveAvailable(selected.id);
+ useEffect(()=>{
+  if(!betKey||!selection||!offersBounty){setBetBounty(null);return;}
+  let live=true;const key=betKey;setBetBounty({key,quote:null,quoteError:null});
+  void controller.incentiveQuote(selection.marketId,selection.optionId).then(quote=>({quote,quoteError:null}),(e:unknown)=>({quote:null,quoteError:e instanceof Error?e.message:'Byte is unavailable. Nothing was charged.'}))
+   .then(found=>{if(live)setBetBounty({key,...found});});
+  return()=>{live=false;};
+ },[betKey,offersBounty]);
  const marketFact=(marketId:string)=>{const channel=snapshot.markets.find(m=>m.id===marketId)?.broadcasterLogin;return {market_id:marketId,...(channel?{channel}:{})};};
  /** The account of the lane that holds a market's bets: the default one, or its provider's (Byte). */
  const accountOf=(market:PlotReadMarket)=>market.providerId&&market.providerId!==config?.id?snapshot.accounts[market.providerId]??null:snapshot.account;
@@ -243,10 +257,36 @@ export function PlotMarketExperience({wallet,canBet,managed,onAccount,initialQue
    setSnapshot(await controller.signAndSubmitIntent(signed=>{setSnapshot(signed);setPlacing(null);}));
   }finally{setPlacing(null);}
  };
- const placeBet=(amount:string)=>{if(!selection||!selected||busy)return;track('bet_confirm_tapped',{...marketFact(selection.marketId),amount_plot:Number(amount)});
+ /** With `bountyUnits`, the bounty follows the bet as its own transaction, once the bet went through. */
+ const placeBet=(amount:string,bountyUnits?:string)=>{if(!selection||!selected||busy)return;track('bet_confirm_tapped',{...marketFact(selection.marketId),amount_plot:Number(amount)});
  const choice=selection,market=selected;
  setSelection(null);
- void run(()=>submitBet(choice,market,amount),'bet');};
+ void run(async()=>{
+  try{await submitBet(choice,market,amount);}
+  catch(e){
+   // Signed but not confirmed yet (a lost response, or Phantom's broadcast ahead of the chain): followed below.
+   const intent=controller.snapshot().intent;
+   if(!bountyUnits||!intentPending(intent)||!intent.signature)throw e;
+  }
+  if(bountyUnits)await bountyAfterBet(market,choice.optionId,BigInt(bountyUnits));
+ },'bet');};
+ /** The bounty goes only on a bet that landed; one still confirming is followed for a while first. */
+ const bountyAfterBet=async(market:PlotReadMarket,outcomeId:string,units:bigint)=>{
+  let intent=controller.snapshot().intent;
+  for(let tries=0;intentPending(intent);tries++){
+   // Leaving the markets screen gives the bounty up: it is never sent where the viewer cannot follow it.
+   if(!mounted.current)return;
+   if(tries>=BET_LAND_TRIES){setError('Your bet is still confirming, so the bounty was not sent and nothing was charged for it. Add it from the bounty chip once the bet lands.');return;}
+   await new Promise(resolve=>setTimeout(resolve,BET_LAND_POLL_MS));
+   const next=await controller.reconcileIntent().catch(()=>null);
+   if(next)setSnapshot(next);
+   intent=controller.snapshot().intent;
+  }
+  if(!mounted.current)return;
+  if(controller.snapshot().intent?.stage!=='confirmed'){setError('Your bet did not go through, so the bounty was not sent. Nothing was charged.');return;}
+  // The bet already went through: a bounty that fails says so on its own, never as a failed bet.
+  await sendBounty(market,outcomeId,units).catch((e:unknown)=>{setError(`Your bet went through, but the bounty was not added. ${e instanceof Error?e.message:'Nothing was charged.'}`);});
+ };
  /** Short on USDC: prepares the bet, asks for the card top-up of that bet, then waits for the USDC. */
  const startTopUp=(amount:string)=>{
   const choice=selection,market=selected,email=managed.email;
@@ -276,22 +316,23 @@ export function PlotMarketExperience({wallet,canBet,managed,onAccount,initialQue
    .then(found=>setBounty(current=>current?.marketId===market.id&&current.outcomeId===outcomeId?{...current,...found}:current));
  };
  // Like a bet, the wallet may ask for a code in its own dialog: the sheet closes first and the card says what is going on.
+ const sendBounty=async(market:PlotReadMarket,outcomeId:string,units:bigint)=>{
+  const label=market.options.find(o=>o.id===outcomeId)?.label??outcomeId,amount=`${formatAssetAmount(units,assetOf(market))} ${assetOf(market).symbol}`;
+  setAdding({marketId:market.id,amount,label});
+  try{
+   const {registration}=await controller.addIncentive({marketId:market.id,outcomeId,amount:units.toString()});
+   setSnapshot(controller.snapshot());
+   if(registration==='failed')throw new Error(BOUNTY_FAILED);
+   setBountyNote({marketId:market.id,text:bountyText(registration,amount,label)});
+   // Still registering: followed until Byte records it or it ends.
+   if(registration==='prepared'||registration==='pending'){followingBounty.current=true;setBountyCheck(n=>n+1);}
+  }finally{setAdding(null);}
+ };
  const addBounty=(units:bigint)=>{
   const choice=bounty,market=choice&&snapshot.markets.find(m=>m.id===choice.marketId);
   if(!choice||!market||busy)return;
-  const label=market.options.find(o=>o.id===choice.outcomeId)?.label??choice.outcomeId,amount=`${formatAssetAmount(units,assetOf(market))} ${assetOf(market).symbol}`;
   setBounty(null);
-  void run(async()=>{
-   setAdding({marketId:market.id,amount,label});
-   try{
-    const {registration}=await controller.addIncentive({marketId:market.id,outcomeId:choice.outcomeId,amount:units.toString()});
-    setSnapshot(controller.snapshot());
-    if(registration==='failed')throw new Error(BOUNTY_FAILED);
-    setBountyNote({marketId:market.id,text:bountyText(registration,amount,label)});
-    // Still registering: followed until Byte records it or it ends.
-    if(registration==='prepared'||registration==='pending'){followingBounty.current=true;setBountyCheck(n=>n+1);}
-   }finally{setAdding(null);}
-  });
+  void run(()=>sendBounty(market,choice.outcomeId,units));
  };
  const pendingBet=placing??(pending&&snapshot.intent?.request.operation==='place_prediction'?snapshot.intent.request.parameters:null);
  const progress=placing?'Placing':'Confirming';
@@ -343,7 +384,7 @@ export function PlotMarketExperience({wallet,canBet,managed,onAccount,initialQue
    const account=accountOf(selected);
    // Only a managed wallet with a receipt email tops up by card; Phantom pays from what it has.
    const canTopUp=!!selected.venue&&!!managedClient&&!!managed.email&&!!managed.checkout;
-   return <BetSheet key={`${selection.marketId}:${selection.optionId}`} market={selected} optionId={selection.optionId} asset={assetOf(selected)} balance={accountFinalized(account)?BigInt(account.balance):null} stake={BigInt(account?.positions.find(p=>p.marketId===selection.marketId&&p.optionId===selection.optionId)?.stake??'0')} busy={busy} blocked={pending} onClose={()=>setSelection(null)} onConfirm={placeBet} onTopUp={canTopUp?startTopUp:undefined}/>;
+   return <BetSheet key={`${selection.marketId}:${selection.optionId}`} market={selected} optionId={selection.optionId} asset={assetOf(selected)} balance={accountFinalized(account)?BigInt(account.balance):null} stake={BigInt(account?.positions.find(p=>p.marketId===selection.marketId&&p.optionId===selection.optionId)?.stake??'0')} busy={busy} blocked={pending} onClose={()=>setSelection(null)} onConfirm={placeBet} onTopUp={canTopUp?startTopUp:undefined} bounty={offersBounty&&betBounty?.key===betKey?{quote:betBounty.quote,quoteError:betBounty.quoteError,paidBy:selected.venue?.by??'Byte'}:undefined}/>;
   })()}
   {bounty&&(()=>{
    const market=snapshot.markets.find(m=>m.id===bounty.marketId),incentive=market?.incentives?.options.find(o=>o.outcomeId===bounty.outcomeId);

@@ -10,13 +10,13 @@ function useReducedMotion(){
  useEffect(()=>{const media=matchMedia('(prefers-reduced-motion: reduce)');const change=()=>setReduced(media.matches);media.addEventListener('change',change);return()=>media.removeEventListener('change',change);},[]);return reduced;
 }
 const sizing={u_originX:.5,u_originY:.5,u_worldWidth:0,u_worldHeight:0,u_fit:2,u_scale:1,u_rotation:0,u_offsetX:0,u_offsetY:0};
-export type MetalTone='neutral'|'positive'|'negative';
+export type MetalTone='neutral'|'positive'|'negative'|'gold';
 export function LiquidMetalSurface({active,tone='neutral'}:{active:boolean;tone?:MetalTone}){
  const node=useRef<HTMLSpanElement>(null);const reduced=useReducedMotion();
  useEffect(()=>{
   if(!active||reduced||!node.current)return;
   let mount:ShaderMount|undefined;
-  const tint=tone==='positive'?[.12,.8,.42,.8]:tone==='negative'?[1,.18,.25,.8]:[.8,.8,.8,.08];
+  const tint=tone==='positive'?[.12,.8,.42,.8]:tone==='negative'?[1,.18,.25,.8]:tone==='gold'?[1,.74,.2,.8]:[.8,.8,.8,.08];
   try{mount=new ShaderMount(node.current,liquidMetalFragmentShader,{...sizing,u_colorBack:[.025,.025,.025,1],u_colorTint:tint,u_repetition:4,u_softness:.5,u_shiftRed:.3,u_shiftBlue:.3,u_distortion:.12,u_contour:0,u_angle:45,u_scale:8,u_shape:0,u_isImage:false},undefined,.6,0,1,60000);}
   catch{node.current.dataset.fallback='true';}
   return()=>mount?.dispose();

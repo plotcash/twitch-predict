@@ -31,6 +31,8 @@
 .plot-button[data-tone=negative],.liquid-metal-frame[data-tone=negative]{border-color:#ff646f}
 .plot-button[data-tone=positive] .liquid-metal-surface,.liquid-metal-surface[data-tone=positive]{background:linear-gradient(110deg,#20543c,#a1f4c8 18%,#23865b 40%,#59e9a3 60%,#194a33 80%,#a1f4c8);background-size:240% 100%;animation:outcome-rim 3s linear infinite}
 .plot-button[data-tone=negative] .liquid-metal-surface,.liquid-metal-surface[data-tone=negative]{background:linear-gradient(110deg,#6d2028,#ffc0c4 18%,#bc3444 40%,#ff7483 60%,#651c26 80%,#ffc0c4);background-size:240% 100%;animation:outcome-rim 3s linear infinite}
+.plot-button[data-tone=gold],.liquid-metal-frame[data-tone=gold]{border-color:#f5c451}
+.plot-button[data-tone=gold] .liquid-metal-surface,.liquid-metal-surface[data-tone=gold]{background:linear-gradient(110deg,#6b4a12,#ffe7a6 18%,#b8861f 40%,#ffd36b 60%,#5c3f0f 80%,#ffe7a6);background-size:240% 100%;animation:outcome-rim 3s linear infinite}
 .pool-split .share-primary{background:#42c98a}.pool-split .share-secondary{background:#ff646f}
 @keyframes outcome-rim{from{background-position:0% 50%}to{background-position:240% 50%}}
 @media(prefers-reduced-motion:reduce){.liquid-metal-surface{animation:none}}

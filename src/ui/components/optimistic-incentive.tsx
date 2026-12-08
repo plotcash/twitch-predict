@@ -10,14 +10,6 @@ import {Sheet} from './sheet.js';
 export type {MarketIncentive} from '../../markets/provider.js';
 export const usdcAsset:Asset={id:'usdc',symbol:'USDC',decimals:6};
 
-const units=(value:string|undefined)=>value===undefined?null:BigInt(value);
-/** Goal progress in percent with one decimal, computed in bigint. */
-export function incentiveProgress(incentive:MarketIncentive){
- const goal=units(incentive.goal);if(!goal||goal<=0n)return null;
- const tenths=BigInt(incentive.amount)*1000n/goal;
- return Number(tenths>1000n?1000n:tenths)/10;
-}
-
 /** Bounties a market card shows, in the order of its options: those above 0, and the backable one at 0 while bounties can be added. */
 export function shownIncentives(market:Pick<PlotReadMarket,'options'|'incentives'>):{incentive:MarketIncentive;label:string;backed:boolean}[]{
  const incentives=market.incentives;if(!incentives)return [];
@@ -25,20 +17,6 @@ export function shownIncentives(market:Pick<PlotReadMarket,'options'|'incentives
   const incentive=incentives.options.find(entry=>entry.outcomeId===option.id),backed=incentives.backedOutcomeId===option.id;
   return incentive&&(BigInt(incentive.amount)>0n||(backed&&incentives.canAdd))?[{incentive,label:option.label??option.id,backed}]:[];
  });
-}
-
-/** Bounty block for a market card: amount, note and the add action. Sits under the pool bar, before the options. `paidBy` is the venue that pays it out. */
-export function IncentiveBar({incentive,outcomeTitle,paidBy,asset=usdcAsset,management=false,onAdd}:{incentive:MarketIncentive;outcomeTitle:string;paidBy:string;asset?:Asset;management?:boolean;onAdd?:()=>void}){
- const amount=BigInt(incentive.amount),goal=units(incentive.goal),progress=incentiveProgress(incentive);
- const reached=goal!==null&&goal>0n&&amount>=goal;const fmt=(v:bigint)=>formatAssetAmount(v,asset);
- const backers=incentive.backers??0;
- const note=management?`Yours if ${outcomeTitle} wins · ${backers} ${backers===1?'backer':'backers'}`
-  :amount===0n?`Be the first · paid out by ${paidBy} if ${outcomeTitle} wins · refunded otherwise`:`Paid out by ${paidBy} if ${outcomeTitle} wins · refunded otherwise`;
- return <div className="phone-incentive">
-  <div className="phone-incentive-row"><span className="phone-incentive-label"><Sun size={13} aria-hidden="true"/>{outcomeTitle} bounty</span><span><strong>{fmt(amount)}</strong>{goal!==null&&goal>0n?<> / {fmt(goal)}</>:null} {asset.symbol}</span></div>
-  {progress!==null&&goal!==null&&<div className="phone-incentive-bar" role="img" aria-label={`${fmt(amount)} of ${fmt(goal)} ${asset.symbol}${reached?', goal reached':''}`}><span style={{width:`${progress}%`}}/></div>}
-  <div className="phone-incentive-row"><span className="phone-incentive-note">{reached&&!management?<><b><Check size={12} aria-hidden="true"/>Goal reached</b> · still open to add</>:note}</span>{onAdd&&<button type="button" className="phone-incentive-add" aria-label={`Add ${asset.symbol} bounty to ${outcomeTitle}`} onClick={event=>{event.stopPropagation();onAdd();}}><span className="phone-incentive-coin" aria-hidden="true">$</span>Add</button>}</div>
- </div>;
 }
 
 /** Why a bounty amount does not fit the venue's window or the wallet, or null. Checked before anything is prepared or signed. */

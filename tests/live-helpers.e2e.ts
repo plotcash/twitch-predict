@@ -29,11 +29,11 @@ const signInPage=`<main>
 // Single quotes only: this page sits in a srcdoc inside another srcdoc.
 const cardFrame=`<form id='card'><label>Card number<input autocomplete='cc-number' placeholder='1234 1234 1234 1234'></label>
  <label>Expiry<input autocomplete='cc-exp' placeholder='MM / YY'></label><label>CVC<input autocomplete='cc-csc' placeholder='CVC'></label></form>`;
-const checkoutFrame=(cardFields:boolean)=>`<div><button type="button" id="choose">Card</button><button type="button">Google Pay</button><button type="button" id="gpay" hidden onclick="parent.postMessage({wallet:true},'*')">Buy with GPay</button>
+const checkoutFrame=(cardFields:boolean)=>`<div><button type="button" id="choose">Card</button><button type="button">Google Pay</button><button type="button" id="gpay" hidden onclick="parent.postMessage({wallet:true},'*')">Buy with GPay</button><button type="button" id="crypto" hidden onclick="parent.postMessage({wallet:true},'*')">Pay with crypto</button><button type="button" id="other" hidden onclick="parent.postMessage({wallet:true},'*')">Pay later</button>
  <div id="fields" hidden><iframe title="Secure card fields" srcdoc="${cardFields?cardFrame:'<p>Unavailable</p>'}"></iframe>
  <label>Email<input type="email" id="email"></label><button type="button" id="pay">Pay $5.00</button></div></div>
 <script>
- document.getElementById('choose').onclick=()=>{document.getElementById('fields').hidden=false;document.getElementById('gpay').hidden=false;};
+ document.getElementById('choose').onclick=()=>{document.getElementById('fields').hidden=false;for(const id of ['gpay','crypto','other'])document.getElementById(id).hidden=false;};
  document.getElementById('pay').onclick=()=>{
   const inputs=[...document.querySelector('iframe').contentDocument.querySelectorAll('input')].map(i=>i.value);
   parent.postMessage({paid:inputs,email:document.getElementById('email').value},'*');

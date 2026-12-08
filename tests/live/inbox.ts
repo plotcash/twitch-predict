@@ -11,19 +11,27 @@ export type Mail={to:string[];received:Date;subject:string;text:string};
 /** Received this long before the request still counts: mail servers and this machine disagree by a few seconds. */
 export const CLOCK_SKEW_MS=30_000;
 const addresses=(field:AddressObject|AddressObject[]|undefined)=>[field??[]].flat().flatMap(o=>o.value.map(a=>a.address??'')).filter(Boolean);
-const SIX_DIGITS=/(?<![#\w&])\d{6}(?![\w])/;
+const SIX_DIGITS=/(?<![#\w&=/])\d{6}(?![\w])/;
+const NEAR_CODE=[/\bcode\b\D{0,40}?(?<![#\w&=/])(\d{6})(?!\w)/i,/(?<![#\w&=/])(\d{6})(?!\w)\D{0,20}\b(?:is your|code)\b/i];
+/** A six-digit code: one next to the word "code" first, then any standalone one. URLs never count. */
+function codeIn(texts:string[]):string|null{
+ const clean=texts.map(t=>t.replace(/\bhttps?:\/\/\S+/gi,' '));
+ for(const pattern of NEAR_CODE)for(const t of clean){const m=t.match(pattern);if(m)return m[1]!;}
+ for(const t of clean){const m=t.match(SIX_DIGITS);if(m)return m[0];}
+ return null;
+}
 
 /** The visible text of an email body: tags, styles and entities out, so a CSS color like #123456 is never a code. */
 export function visibleText(html:string):string{
  return html.replace(/<(style|script|head)[\s\S]*?<\/\1>/gi,' ').replace(/<[^>]+>/g,' ').replace(/&nbsp;/g,' ').replace(/&#?\w+;/g,' ').replace(/\s+/g,' ');
 }
 
-/** The newest six-digit code sent to `to` since `since` and not in `used`, from the subject first, then the body. */
+/** The newest six-digit code sent to `to` since `since` and not in `used`: next to the word "code" in the subject or body first, then any standalone one. */
 export function findCode(mails:Mail[],o:{to:string;since:number;used?:ReadonlySet<string>}):string|null{
  const to=o.to.toLowerCase();
  const fresh=mails.filter(m=>m.to.some(a=>a.toLowerCase()===to)&&m.received.getTime()>=o.since-CLOCK_SKEW_MS).sort((a,b)=>b.received.getTime()-a.received.getTime());
  for(const mail of fresh){
-  const code=(mail.subject.match(SIX_DIGITS)??mail.text.match(SIX_DIGITS))?.[0];
+  const code=codeIn([mail.subject,mail.text]);
   if(code&&!o.used?.has(code))return code;
  }
  return null;

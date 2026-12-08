@@ -22,7 +22,7 @@ export const CARD_FIELDS:Field[]=[
  {name:'postal',value:()=>'10001',selector:'input[autocomplete="postal-code"], input[name*="postal" i], input[name*="zip" i]'},
  {name:'email',value:o=>o.email,selector:'input[type="email"], input[autocomplete="email"]'},
 ];
-const PAY=/^(pay|buy|purchase|complete|place order|confirm)\b/i,WALLET_PAY=/apple ?pay|google ?pay|g ?pay/i;
+const PAY=/^(pay|buy|purchase|complete|place order|confirm)\b/i,NOT_PAY=/apple ?pay|google ?pay|g ?pay|\bwith (card|crypto)\b|crypto/i,AMOUNT=/[$€£]|\d|usd/i;
 const CARD_CHOICE=/^(card|credit card|debit card|credit or debit card|pay with card)$/i;
 
 /** The checkout's frames: every iframe, never Plot's own page. */
@@ -39,17 +39,18 @@ async function inventory(page:Page):Promise<string>{
  return rows.join('; ')||'no checkout frame';
 }
 
-/** The enabled pay button of the card form, never Apple Pay or Google Pay ("Buy with GPay"). */
+/** The enabled pay button of the card form: one showing the amount ("Pay $5.00") first. Never Apple Pay, Google Pay ("Buy with GPay") or a method tab ("Pay with card"). */
 async function cardPayButton(frames:Frame[]):Promise<Locator|null>{
+ const candidates:{button:Locator;label:string}[]=[];
  for(const frame of frames){
   const buttons=frame.getByRole('button',{name:PAY});
   for(let i=0,n=await buttons.count().catch(()=>0);i<n;i++){
    const button=buttons.nth(i);
    const label=`${await button.getAttribute('aria-label').catch(()=>'')??''} ${await button.innerText().catch(()=>'')}`;
-   if(!WALLET_PAY.test(label)&&await button.isVisible().catch(()=>false)&&await button.isEnabled().catch(()=>false))return button;
+   if(!NOT_PAY.test(label)&&await button.isVisible().catch(()=>false)&&await button.isEnabled().catch(()=>false))candidates.push({button,label});
   }
  }
- return null;
+ return (candidates.find(c=>AMOUNT.test(c.label))??candidates[0])?.button??null;
 }
 
 async function typeInto(field:Locator,value:string){await field.click();await field.pressSequentially(value,{delay:40});}

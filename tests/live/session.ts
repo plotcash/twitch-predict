@@ -71,7 +71,7 @@ export async function plotPage(role:LiveRole,cdp:string|undefined){
  const app=process.env[APP_ENV[role]];
  if(cdp&&app&&process.platform==='darwin')execFileSync('osascript',['-e',`tell application "${app.replace(/"/g,'')}" to activate`]);
  if(cdp){const browser=await chromium.connectOverCDP(await shimCdp(cdp),{timeout:5*60_000});opened.push({browser});context=browser.contexts()[0];if(!context)throw new Error(`${role}: the browser has no open window`);}
- else{context=await chromium.launchPersistentContext(profileDir(role),{headless:process.env.PLOT_LIVE_HEADED!=='1',viewport:{width:390,height:844}});opened.push({context});}
+ else{context=await chromium.launchPersistentContext(profileDir(role),{headless:process.env.PLOT_LIVE_HEADED!=='1',channel:process.env.PLOT_LIVE_CHANNEL||undefined,viewport:{width:390,height:844}});opened.push({context});}
  const page=await context.newPage();
  await page.setViewportSize({width:390,height:844});
  await page.goto(`${base}/app`);

@@ -6,7 +6,7 @@ import {BET_FAILURE} from './bet-step.js';
 import {byteLiveConfig,counterSkip,usdcNeeds} from './byte-config.js';
 import {emailOf} from './accounts.js';
 import {payByTestCard,usdcPackage} from './card-checkout.js';
-import {visibleIn} from './frames.js';
+import {textIn,visibleIn} from './frames.js';
 import {USDC,balanceError,bountyOf,msUntilClose,parseLimits,parseUsdc,providerSkip,stakeOf,topUpUnits,units,usdcStakeLabel,winReceiptError,type LiveMarket} from './markets.js';
 import {profileDir} from './profiles.js';
 import {accounts,answerCodePrompt,awaitBetPlaced,base,canSignIn,closeBrowsers,createMarket,openBrowsers,openCounter,step,watchApp} from './session.js';
@@ -33,13 +33,13 @@ test.beforeAll(async()=>{
 });
 
 // PLOT_LIVE_EVIDENCE: a folder (like .humanlayer/tasks/<task>/) that gets each window's screenshot after every test. A window
-// still on the sign-in form is skipped, so an email never lands in a screenshot.
+// still on a sign-in or emailed-code screen is skipped, so an email never lands in a screenshot.
 test.afterEach(async()=>{
  const dir=process.env.PLOT_LIVE_EVIDENCE,info=test.info();if(!dir)return;
  mkdirSync(dir,{recursive:true});
  const name=info.title.split(':')[0]!.replace(/\W+/g,'-');
  for(const [who,page] of [['streamer',streamer],['viewer',viewer],['counterparty',counterPage]] as const){
-  if(!page||page.isClosed()||await visibleIn(page,'#emailInput, input[type="email"]'))continue;
+  if(!page||page.isClosed()||await visibleIn(page,'#emailInput, input[type="email"]')||await textIn(page,/Check your email|Confirm it's you|sent to/i))continue;
   await page.screenshot({path:join(dir,`${name}-${info.status}-${who}.png`)}).catch(()=>{});
  }
 });

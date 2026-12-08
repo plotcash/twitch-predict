@@ -54,15 +54,23 @@ const openMyBets=()=>myBets(viewer);
 const optionOf=(m:LiveMarket,label:string)=>{const option=m.options.find(o=>o.label===label);if(!option)throw new Error(`the market has no "${label}" option`);return option;};
 
 /** Creates the market, skips unless Byte made it, and waits for its pm_… link (venue, the only wait for it) and for it to open. */
-async function createByteMarket(title:string):Promise<LiveMarket>{
- const created=await step('streamer creates the market',()=>createMarket(streamer,streamerApp,{title,window:cfg.window}));
- const skip=providerSkip(created,'byte-usdc-devnet');test.skip(skip!==null,skip??'');
- return step('the market is linked to Byte',async()=>{
-  const linked=await streamerApp.until(()=>streamerApp.market(title),m=>m.venue!==null,90_000,'venue')
-   .catch(()=>{throw new Error('the Byte market must be linked to a pm_… (venue is null)');});
+/** Byte sometimes never links a new market. That is Byte's failure, not the suite's: annotate it and create one more market, once. */
+async function createByteMarket(kind:'resolve'|'void'):Promise<{market:LiveMarket;title:string}>{
+ for(let attempt=1;;attempt++){
+  const title=`Live byte ${new Date().toISOString().slice(0,19)} ${kind}`;
+  const created=await step('streamer creates the market',()=>createMarket(streamer,streamerApp,{title,window:cfg.window}));
+  const skip=providerSkip(created,'byte-usdc-devnet');test.skip(skip!==null,skip??'');
+  const linked=await step('the market is linked to Byte',()=>streamerApp.until(()=>streamerApp.market(title),m=>m.venue!==null,90_000,'venue').catch(()=>null));
+  if(!linked){
+   test.info().annotations.push({type:'byte-link-failure',description:`"${title}" had no pm_… after 90 s (Byte did not link it)`});
+   if(attempt>=2)throw new Error('the Byte market must be linked to a pm_… (venue is null), twice in a row');
+   console.log('[live] Byte did not link the market in 90 s: creating another one');
+   continue;
+  }
   test.info().annotations.push({type:'byte-market',description:linked.venue!.account});
-  return streamerApp.until(()=>streamerApp.market(title),m=>m.chainStatus==='open',90_000,`"${title}" open in /api/plot/v1/markets`);
- });
+  const market=await step('the market opens',()=>streamerApp.until(()=>streamerApp.market(title),m=>m.chainStatus==='open',90_000,`"${title}" open in /api/plot/v1/markets`));
+  return {market,title};
+ }
 }
 
 /** In Balance, buys what the bettor lacks for `need` ("Buy N USDC by card", the in-app purchase) and pays the staging checkout with the test card. */
@@ -206,8 +214,7 @@ test(`byte market resolves and pays: create, bounty, bet ${cfg.amount} USDC, res
  counterPage=counter.page;
  await ensureUsdc(asViewer(),needs.viewer);
  await ensureUsdc(counter,needs.counter);
- const title=`Live byte ${new Date().toISOString().slice(0,19)} resolve`;
- const market=await createByteMarket(title);
+ const {market,title}=await createByteMarket('resolve');
  await seeMarketOpen(title);
  // Byte caps a side's bounties at volume ÷ options, so the bet goes first.
  await betOn(market,title,{option:'Sí',amount:cfg.amount});
@@ -258,8 +265,7 @@ test(`byte market resolves and pays: create, bounty, bet ${cfg.amount} USDC, res
 test(`byte market voids and refunds: create, bounty, bet ${cfg.amount} USDC, void, refund`,async()=>{
  test.setTimeout(25*60_000);
  await ensureUsdc(asViewer(),needs.viewer);
- const title=`Live byte ${new Date().toISOString().slice(0,19)} void`;
- const market=await createByteMarket(title);
+ const {market,title}=await createByteMarket('void');
  await seeMarketOpen(title);
  const before=await step('viewer notes the USDC balance',async()=>{
   if(viewerApp.usdcBalance()===undefined)await openMyBets();

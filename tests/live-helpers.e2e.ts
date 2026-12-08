@@ -19,7 +19,8 @@ const signInPage=`<main>
  const $=id=>document.getElementById(id);let sent=0;window.sentTo=[];
  $('login').onclick=()=>{$('modal').hidden=false;};
  $('emailForm').onsubmit=e=>{e.preventDefault();window.sentTo.push($('emailInput').value);sent++;$('emailForm').hidden=true;$('otp').hidden=false;};
- $('resend').onclick=()=>{sent++;$('error').hidden=true;$('code').value='';};
+ // Like Crossmint's input-otp: a rejected code stays in the field, also after a resend.
+ $('resend').onclick=()=>{sent++;$('error').hidden=true;};
  $('code').oninput=()=>{const v=$('code').value;if(v.length<6)return;
   if(v===(sent>1?'222222':'111111')){$('modal').hidden=true;$('signin').hidden=true;$('nav').hidden=false;}
   else $('error').hidden=false;};
@@ -28,11 +29,11 @@ const signInPage=`<main>
 // Single quotes only: this page sits in a srcdoc inside another srcdoc.
 const cardFrame=`<form id='card'><label>Card number<input autocomplete='cc-number' placeholder='1234 1234 1234 1234'></label>
  <label>Expiry<input autocomplete='cc-exp' placeholder='MM / YY'></label><label>CVC<input autocomplete='cc-csc' placeholder='CVC'></label></form>`;
-const checkoutFrame=(cardFields:boolean)=>`<div><button type="button" id="choose">Card</button><button type="button">Google Pay</button>
+const checkoutFrame=(cardFields:boolean)=>`<div><button type="button" id="choose">Card</button><button type="button">Google Pay</button><button type="button" id="gpay" hidden onclick="parent.postMessage({wallet:true},'*')">Buy with GPay</button>
  <div id="fields" hidden><iframe title="Secure card fields" srcdoc="${cardFields?cardFrame:'<p>Unavailable</p>'}"></iframe>
  <label>Email<input type="email" id="email"></label><button type="button" id="pay">Pay $5.00</button></div></div>
 <script>
- document.getElementById('choose').onclick=()=>{document.getElementById('fields').hidden=false;};
+ document.getElementById('choose').onclick=()=>{document.getElementById('fields').hidden=false;document.getElementById('gpay').hidden=false;};
  document.getElementById('pay').onclick=()=>{
   const inputs=[...document.querySelector('iframe').contentDocument.querySelectorAll('input')].map(i=>i.value);
   parent.postMessage({paid:inputs,email:document.getElementById('email').value},'*');
@@ -40,7 +41,7 @@ const checkoutFrame=(cardFields:boolean)=>`<div><button type="button" id="choose
 </script>`;
 const checkoutPage=(cardFields=true)=>`<section aria-label="Your USDC"><h2>Buy USDC</h2><p role="status" id="status"></p>
  <div role="dialog" aria-label="Pay by card"><iframe title="Crossmint checkout" style="width:100%;height:420px" srcdoc="${checkoutFrame(cardFields).replace(/"/g,'&quot;')}"></iframe></div></section>
-<script>window.paid=null;addEventListener('message',e=>{window.paid=e.data;setTimeout(()=>{document.getElementById('status').textContent='Your 5 USDC arrived.';},300);});</script>`;
+<script>window.paid=null;addEventListener('message',e=>{if(e.data.wallet){window.wallet=true;return;}window.paid=e.data;setTimeout(()=>{document.getElementById('status').textContent='Your 5 USDC arrived.';},300);});</script>`;
 
 async function open(page:Page,html:string){await page.setViewportSize({width:360,height:740});await page.setContent(html);}
 
@@ -66,7 +67,8 @@ test('a valid session is left alone, and a role without an email fails saying wh
 test('the card checkout is paid with the staging test card in its nested iframe',async({page})=>{
  await open(page,checkoutPage());
  await payByTestCard(page,{done:page.getByText('Your 5 USDC arrived.'),email:'live+viewer@example.com',ms:30_000,screenshot:test.info().outputPath('checkout.png'),who:'viewer'});
- expect(await page.evaluate(()=>(window as unknown as {paid:unknown}).paid)).toEqual({paid:['4242 4242 4242 4242'.replace(/ /g,''),'1234','123'],email:'live+viewer@example.com'});
+ expect(await page.evaluate(()=>(window as unknown as {paid:unknown}).paid)).toEqual({paid:['4242424242424242','1234','123'],email:'live+viewer@example.com'});
+ expect(await page.evaluate(()=>(window as unknown as {wallet?:true}).wallet)).toBeUndefined();
 });
 
 test('a checkout without card fields fails listing what it shows, with a screenshot',async({page})=>{
@@ -75,4 +77,6 @@ test('a checkout without card fields fails listing what it shows, with a screens
  await expect(payByTestCard(page,{done:page.getByText('Your 5 USDC arrived.'),email:'live+viewer@example.com',ms:4_000,screenshot,who:'counterparty'}))
   .rejects.toThrow(/^the counterparty card checkout did not finish in 4 s \(filled: email\)\. Checkout: .*button\[Google Pay\|button\].*Screenshot: /);
  expect(existsSync(screenshot)).toBe(true);
+ const checkout=page.frameLocator('iframe[title="Crossmint checkout"]');
+ await expect(checkout.locator('#email'),'the screenshot shows no email').toHaveValue('');
 });

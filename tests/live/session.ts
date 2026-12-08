@@ -7,16 +7,16 @@ import {BET_FAILURE,assertPlaced,betOutcome,crossmintFailure} from './bet-step.j
 import {parseMarkets,type LiveMarket} from './markets.js';
 import {accountsPath,emailOf,loadAccounts} from './accounts.js';
 import {findCode,readMails,waitForCode} from './inbox.js';
-import {OTP_FIELD,ensureSignedIn} from './sign-in.js';
-import {visibleIn} from './frames.js';
+import {INVALID_CODE,OTP_FIELD,ensureSignedIn,resendCode,typeCode} from './sign-in.js';
+import {textIn,visibleIn} from './frames.js';
 
 // What every live spec shares: the signed-in browsers (streamer, viewer and, for Byte, the counterparty), the step timings, the emailed code and what the app reads.
 export const base=(process.env.PLOT_LIVE_URL??'https://plot.cash').replace(/\/$/,'');
 
 // The accounts file (tests/live/accounts.ts): each role's email and the mailbox its Crossmint codes reach. Checked when a spec loads.
 export const accounts=loadAccounts(accountsPath());
-/** Per page: the role's email, the codes already typed and when the last "Send code" was tapped. */
-type Mailbox={email:string;used:Set<string>;sentAt:number;readAt:number};
+/** Per page: the role's email, the codes already typed, when the last code was asked for and whether one was typed since. */
+type Mailbox={email:string;used:Set<string>;sentAt:number;readAt:number;entered:boolean};
 const mailboxes=new WeakMap<Page,Mailbox>();
 
 /** For a role without email: what to fix, naming the file but never its contents. */
@@ -29,11 +29,16 @@ export async function answerCodePrompt(page:Page){
  const mailbox=mailboxes.get(page);
  for(const frame of page.frames()){
   const send=frame.getByRole('button',{name:/^send code$/i});
-  if(await send.count()&&await send.first().isVisible()){await send.first().click();if(mailbox)mailbox.sentAt=Date.now();console.log('[live] tapped "Send code"');return 'sent';}
+  if(await send.count()&&await send.first().isVisible()){await send.first().click();if(mailbox){mailbox.sentAt=Date.now();mailbox.entered=false;}console.log('[live] tapped "Send code"');return 'sent';}
+ }
+ // A rejected code: ask for a new one; the mailbox skips the codes already typed.
+ if(mailbox?.entered&&await textIn(page,INVALID_CODE)){
+  if(await resendCode(page)){mailbox.sentAt=Date.now();mailbox.entered=false;console.log('[live] Crossmint rejected the code: asked for a new one');return 'sent';}
+  return 'waiting';
  }
  let code:string|null=null,fromFile=false;
  if(otpFile&&existsSync(otpFile)){const value=readFileSync(otpFile,'utf8').trim();if(/^\d{4,8}$/.test(value)){code=value;fromFile=true;}}
- if(!code&&accounts&&mailbox?.sentAt&&Date.now()-mailbox.readAt>=5000){
+ if(!code&&accounts&&mailbox?.sentAt&&!mailbox.entered&&Date.now()-mailbox.readAt>=5000){
   mailbox.readAt=Date.now();
   const mails=await readMails(accounts.inbox,mailbox.email,mailbox.sentAt).catch((error:Error)=>{console.log(`[live] ${error.message}; retrying`);return [];});
   code=findCode(mails,{to:mailbox.email,since:mailbox.sentAt,used:mailbox.used});
@@ -41,8 +46,8 @@ export async function answerCodePrompt(page:Page){
  if(!code)return 'waiting';
  const field=await visibleIn(page,`${OTP_FIELD}, input[type="tel"]`);
  if(!field)return 'waiting';
- await field.click();await page.keyboard.type(code,{delay:80});
- if(fromFile)rmSync(otpFile!);else mailbox?.used.add(code);
+ await typeCode(page,code,field);
+ if(fromFile)rmSync(otpFile!);else if(mailbox){mailbox.used.add(code);mailbox.entered=true;}
  const submit=await visibleIn(page,'button[type="submit"]:has-text("Submit")');
  if(submit&&await submit.isEnabled())await submit.click();
  console.log('[live] entered the emailed code');return 'entered';
@@ -71,7 +76,7 @@ export async function plotPage(role:LiveRole,cdp:string|undefined){
  await page.setViewportSize({width:390,height:844});
  await page.goto(`${base}/app`);
  const email=emailOf(accounts,role);
- if(email)mailboxes.set(page,{email,used:new Set(),sentAt:0,readAt:0});
+ if(email)mailboxes.set(page,{email,used:new Set(),sentAt:0,readAt:0,entered:false});
  const used=mailboxes.get(page)?.used??new Set<string>();
  await ensureSignedIn(page,{role,signedIn:signedIn(page,role),email:email??missingEmail(role),code:since=>waitForCode(accounts!.inbox,{to:email!,since,ms:180_000,used})});
  return page;
@@ -172,8 +177,8 @@ export async function awaitBetsOpen(streamer:Page,app:ReturnType<typeof watchApp
 export async function awaitBetPlaced(viewer:Page,card:Locator,label:string,o:{option?:string;who?:string}={}):Promise<void>{
  const failure=viewer.locator(BET_FAILURE),who=o.who??'viewer';
  const placed=card.getByRole('button',{name:new RegExp(`^${o.option??'Sí'}`)}).locator('.phone-outcome-stake',{hasText:label});
- // On a new device Crossmint first asks for an emailed code: someone has to tap "Send code"
- // and enter it in the viewer window, so the wait is longer and says so once.
+ // On a new device Crossmint first asks for an emailed code: the suite taps "Send code" and types it
+ // from the role's mailbox, so the wait is longer and says so once.
  let asked=false;
  const deadline=Date.now()+300_000;let outcome=await betOutcome(failure,placed);
  while(outcome==='waiting'&&Date.now()<deadline){

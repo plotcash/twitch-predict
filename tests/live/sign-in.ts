@@ -8,6 +8,22 @@ import type {LiveRole} from './profiles.js';
 export const OTP_FIELD='input[autocomplete="one-time-code"], #otpInput, input[inputmode="numeric"]';
 const EMAIL_FIELD='#emailInput, input[type="email"]';
 
+/** Types `code` in Crossmint's code field. The field keeps a rejected code, so it is emptied first. */
+export async function typeCode(page:Page,code:string,field:Locator|null){
+ if(field){await field.fill('').catch(()=>{});await field.click();}
+ else for(let i=0;i<8;i++)await page.keyboard.press('Backspace');
+ await page.keyboard.type(code,{delay:80});
+}
+
+/** Taps Crossmint's "Re-send code" once its countdown ends; true when tapped. */
+export async function resendCode(page:Page):Promise<boolean>{
+ const resend=await visibleIn(page,'button:has-text("Re-send code")');
+ if(!resend||!await resend.isEnabled())return false;
+ await resend.click();return true;
+}
+
+export const INVALID_CODE=/Invalid code/i;
+
 export type SignIn={role:LiveRole;/** Visible only when the role is signed in (Streamer console, or the Sections nav). */signedIn:Locator;
  /** The role's email, or why there is none. */email:string|{missing:string};/** Waits for the newest unused code sent since `since`. */code:(since:number)=>Promise<string>;ms?:number};
 
@@ -27,12 +43,9 @@ export async function ensureSignedIn(page:Page,o:SignIn):Promise<'already'|'sign
   if(email&&!sentAt){await email.fill(o.email);sentAt=Date.now();await email.press('Enter');}
   else if(sentAt&&!typed&&await textIn(page,'Check your email')){
    const code=await o.code(sentAt);
-   const field=await visibleIn(page,OTP_FIELD);
-   if(field)await field.click();
-   await page.keyboard.type(code,{delay:80});typed=true;
-  }else if(typed&&await textIn(page,/Invalid code/i)){
-   const resend=await visibleIn(page,'button:has-text("Re-send code")');
-   if(resend&&await resend.isEnabled()){await resend.click();sentAt=Date.now();typed=false;}
+   await typeCode(page,code,await visibleIn(page,OTP_FIELD));typed=true;
+  }else if(typed&&await textIn(page,INVALID_CODE)){
+   if(await resendCode(page)){sentAt=Date.now();typed=false;}
   }else if(!email&&!sentAt&&Date.now()-clickedAt>15_000&&await login.isVisible()&&await login.isEnabled()){await login.click();clickedAt=Date.now();}
   await page.waitForTimeout(1000);
  }

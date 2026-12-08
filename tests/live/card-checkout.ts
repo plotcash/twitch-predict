@@ -22,7 +22,7 @@ export const CARD_FIELDS:Field[]=[
  {name:'postal',value:()=>'10001',selector:'input[autocomplete="postal-code"], input[name*="postal" i], input[name*="zip" i]'},
  {name:'email',value:o=>o.email,selector:'input[type="email"], input[autocomplete="email"]'},
 ];
-const PAY=/^(pay|buy|purchase|complete|place order|confirm)\b/i;
+const PAY=/^(pay|buy|purchase|complete|place order|confirm)\b/i,WALLET_PAY=/apple ?pay|google ?pay|g ?pay/i;
 const CARD_CHOICE=/^(card|credit card|debit card|credit or debit card|pay with card)$/i;
 
 /** The checkout's frames: every iframe, never Plot's own page. */
@@ -37,6 +37,19 @@ async function inventory(page:Page):Promise<string>{
   rows.push(`${host}: ${fields.join(' ')||'(nothing visible)'}`);
  }
  return rows.join('; ')||'no checkout frame';
+}
+
+/** The enabled pay button of the card form, never Apple Pay or Google Pay ("Buy with GPay"). */
+async function cardPayButton(frames:Frame[]):Promise<Locator|null>{
+ for(const frame of frames){
+  const buttons=frame.getByRole('button',{name:PAY});
+  for(let i=0,n=await buttons.count().catch(()=>0);i<n;i++){
+   const button=buttons.nth(i);
+   const label=`${await button.getAttribute('aria-label').catch(()=>'')??''} ${await button.innerText().catch(()=>'')}`;
+   if(!WALLET_PAY.test(label)&&await button.isVisible().catch(()=>false)&&await button.isEnabled().catch(()=>false))return button;
+  }
+ }
+ return null;
 }
 
 async function typeInto(field:Locator,value:string){await field.click();await field.pressSequentially(value,{delay:40});}
@@ -66,15 +79,15 @@ export async function payByTestCard(page:Page,o:{done:Locator;email:string;ms:nu
     }
    }
    if(CARD_FIELDS.every(f=>!f.required||filled.has(f.name))){
-    for(const frame of frames){
-     const pay=frame.getByRole('button',{name:PAY}).first();
-     if(await pay.isVisible().catch(()=>false)&&await pay.isEnabled().catch(()=>false)){await pay.click();paid=true;console.log(`[live] ${o.who}: paid the Crossmint staging checkout with the test card`);break;}
-    }
+    const pay=await cardPayButton(frames);
+    if(pay){await pay.click();paid=true;console.log(`[live] ${o.who}: paid the Crossmint staging checkout with the test card`);}
    }
   }
   await page.waitForTimeout(1000);
  }
  const found=await inventory(page);
+ // The screenshot must not show the account email typed in the checkout.
+ for(const frame of checkoutFrames(page))await frame.locator(CARD_FIELDS.find(f=>f.name==='email')!.selector).evaluateAll(els=>els.forEach(e=>{(e as HTMLInputElement).value='';})).catch(()=>{});
  await page.screenshot({path:o.screenshot}).catch(()=>{});
  throw new Error(`the ${o.who} card checkout did not finish in ${Math.round(o.ms/1000)} s (${paid?'paid, the USDC never arrived':`filled: ${[...filled].join(', ')||'nothing'}`}). Checkout: ${found}. Screenshot: ${o.screenshot}`);
 }

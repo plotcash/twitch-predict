@@ -1,0 +1,40 @@
+import {expect,type Locator,type Page} from '@playwright/test';
+import {textIn,visibleIn} from './frames.js';
+import type {LiveRole} from './profiles.js';
+
+// Signs a live browser in through Plot's own "Continue with Google or email" (Crossmint email code), as a person would.
+// No test login: the code comes from the account's mailbox (tests/live/inbox.ts).
+
+export const OTP_FIELD='input[autocomplete="one-time-code"], #otpInput, input[inputmode="numeric"]';
+const EMAIL_FIELD='#emailInput, input[type="email"]';
+
+export type SignIn={role:LiveRole;/** Visible only when the role is signed in (Streamer console, or the Sections nav). */signedIn:Locator;
+ /** The role's email, or why there is none. */email:string|{missing:string};/** Waits for the newest unused code sent since `since`. */code:(since:number)=>Promise<string>;ms?:number};
+
+/** 'already' when the session is still valid; otherwise signs in and returns 'signed-in'. Throws on a role without email or after `ms` (5 min). */
+export async function ensureSignedIn(page:Page,o:SignIn):Promise<'already'|'signed-in'>{
+ const signIn=page.getByRole('region',{name:'Sign in'});
+ await expect(o.signedIn.or(signIn).first()).toBeVisible({timeout:90_000});
+ if(await o.signedIn.first().isVisible())return 'already';
+ if(typeof o.email!=='string')throw new Error(`${o.role} is signed out: ${o.email.missing}`);
+ console.log(`[live] ${o.role}: signed out, signing in with the account email`);
+ const login=signIn.getByRole('button',{name:'Continue with Google or email'});
+ const deadline=Date.now()+(o.ms??300_000);
+ let sentAt=0,typed=false,clickedAt=0;
+ while(Date.now()<deadline){
+  if(await o.signedIn.first().isVisible()){console.log(`[live] ${o.role}: signed in`);return 'signed-in';}
+  const email=await visibleIn(page,EMAIL_FIELD);
+  if(email&&!sentAt){await email.fill(o.email);sentAt=Date.now();await email.press('Enter');}
+  else if(sentAt&&!typed&&await textIn(page,'Check your email')){
+   const code=await o.code(sentAt);
+   const field=await visibleIn(page,OTP_FIELD);
+   if(field)await field.click();
+   await page.keyboard.type(code,{delay:80});typed=true;
+  }else if(typed&&await textIn(page,/Invalid code/i)){
+   const resend=await visibleIn(page,'button:has-text("Re-send code")');
+   if(resend&&await resend.isEnabled()){await resend.click();sentAt=Date.now();typed=false;}
+  }else if(!email&&!sentAt&&Date.now()-clickedAt>15_000&&await login.isVisible()&&await login.isEnabled()){await login.click();clickedAt=Date.now();}
+  await page.waitForTimeout(1000);
+ }
+ throw new Error(`${o.role}: not signed in after ${Math.round((o.ms??300_000)/1000)} s`);
+}

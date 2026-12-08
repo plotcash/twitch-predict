@@ -5,32 +5,61 @@ import {existsSync,readFileSync,rmSync} from 'node:fs';
 import {profileDir,type LiveRole} from './profiles.js';
 import {BET_FAILURE,assertPlaced,betOutcome,crossmintFailure} from './bet-step.js';
 import {parseMarkets,type LiveMarket} from './markets.js';
+import {accountsPath,emailOf,loadAccounts} from './accounts.js';
+import {findCode,readMails,waitForCode} from './inbox.js';
+import {OTP_FIELD,ensureSignedIn} from './sign-in.js';
+import {visibleIn} from './frames.js';
 
 // What every live spec shares: the signed-in browsers (streamer, viewer and, for Byte, the counterparty), the step timings, the emailed code and what the app reads.
 export const base=(process.env.PLOT_LIVE_URL??'https://plot.cash').replace(/\/$/,'');
 
-// A new device makes Crossmint email a code first. The suite taps "Send code" itself; whoever reads
-// the email writes the code to PLOT_LIVE_OTP_FILE (never committed) or types it in the viewer window.
+// The accounts file (tests/live/accounts.ts): each role's email and the mailbox its Crossmint codes reach. Checked when a spec loads.
+export const accounts=loadAccounts(accountsPath());
+/** Per page: the role's email, the codes already typed and when the last "Send code" was tapped. */
+type Mailbox={email:string;used:Set<string>;sentAt:number;readAt:number};
+const mailboxes=new WeakMap<Page,Mailbox>();
+
+/** For a role without email: what to fix, naming the file but never its contents. */
+const missingEmail=(role:LiveRole)=>({missing:accounts?`${accountsPath()} has no emails.${role}`:`no accounts file at ${accountsPath()} (see tests/live/README.md)`});
+
+// A new device makes Crossmint email a code first ("Confirm it's you"). The suite taps "Send code" itself and reads the
+// code from the role's mailbox; PLOT_LIVE_OTP_FILE (never committed) still works for a code someone else reads.
 export const otpFile=process.env.PLOT_LIVE_OTP_FILE;
 export async function answerCodePrompt(page:Page){
+ const mailbox=mailboxes.get(page);
  for(const frame of page.frames()){
   const send=frame.getByRole('button',{name:/^send code$/i});
-  if(await send.count()&&await send.first().isVisible()){await send.first().click();console.log('[live] tapped "Send code"');return 'sent';}
+  if(await send.count()&&await send.first().isVisible()){await send.first().click();if(mailbox)mailbox.sentAt=Date.now();console.log('[live] tapped "Send code"');return 'sent';}
  }
- if(!otpFile||!existsSync(otpFile))return 'waiting';
- const code=readFileSync(otpFile,'utf8').trim();if(!/^\d{4,8}$/.test(code))return 'waiting';
- for(const frame of page.frames()){
-  const field=frame.locator('input[autocomplete="one-time-code"], input[inputmode="numeric"], input[type="tel"]').first();
-  if(await field.count()&&await field.isVisible()){await field.click();await page.keyboard.type(code,{delay:80});rmSync(otpFile);console.log('[live] entered the emailed code');return 'entered';}
+ let code:string|null=null,fromFile=false;
+ if(otpFile&&existsSync(otpFile)){const value=readFileSync(otpFile,'utf8').trim();if(/^\d{4,8}$/.test(value)){code=value;fromFile=true;}}
+ if(!code&&accounts&&mailbox?.sentAt&&Date.now()-mailbox.readAt>=5000){
+  mailbox.readAt=Date.now();
+  const mails=await readMails(accounts.inbox,mailbox.email,mailbox.sentAt).catch((error:Error)=>{console.log(`[live] ${error.message}; retrying`);return [];});
+  code=findCode(mails,{to:mailbox.email,since:mailbox.sentAt,used:mailbox.used});
  }
- return 'waiting';
+ if(!code)return 'waiting';
+ const field=await visibleIn(page,`${OTP_FIELD}, input[type="tel"]`);
+ if(!field)return 'waiting';
+ await field.click();await page.keyboard.type(code,{delay:80});
+ if(fromFile)rmSync(otpFile!);else mailbox?.used.add(code);
+ const submit=await visibleIn(page,'button[type="submit"]:has-text("Submit")');
+ if(submit&&await submit.isEnabled())await submit.click();
+ console.log('[live] entered the emailed code');return 'entered';
 }
+
+/** Whether a role can sign in on its own: the accounts file names its email. */
+export const canSignIn=(role:LiveRole)=>emailOf(accounts,role)!==null;
 
 const opened:{browser?:Browser,context?:BrowserContext}[]=[];
 const pages:Page[]=[];
 
 const APP_ENV:Record<LiveRole,string>={streamer:'PLOT_STREAMER_APP',viewer:'PLOT_VIEWER_APP',counter:'PLOT_COUNTER_APP'};
 
+/** What shows only while the role is signed in. */
+const signedIn=(page:Page,role:LiveRole)=>role==='streamer'?page.getByRole('region',{name:'Streamer console'}):page.getByRole('navigation',{name:'Sections'});
+
+/** The role's page on `/app`, signed in: an expired session or an empty profile signs in again with the account email. */
 export async function plotPage(role:LiveRole,cdp:string|undefined){
  let context:BrowserContext;
  // Chrome and Dia ask to approve each debugging connection; bring the app forward so the prompt is visible.
@@ -41,6 +70,10 @@ export async function plotPage(role:LiveRole,cdp:string|undefined){
  const page=await context.newPage();
  await page.setViewportSize({width:390,height:844});
  await page.goto(`${base}/app`);
+ const email=emailOf(accounts,role);
+ if(email)mailboxes.set(page,{email,used:new Set(),sentAt:0,readAt:0});
+ const used=mailboxes.get(page)?.used??new Set<string>();
+ await ensureSignedIn(page,{role,signedIn:signedIn(page,role),email:email??missingEmail(role),code:since=>waitForCode(accounts!.inbox,{to:email!,since,ms:180_000,used})});
  return page;
 }
 
@@ -145,7 +178,7 @@ export async function awaitBetPlaced(viewer:Page,card:Locator,label:string,o:{op
  const deadline=Date.now()+300_000;let outcome=await betOutcome(failure,placed);
  while(outcome==='waiting'&&Date.now()<deadline){
   if(await viewer.getByText("Confirm it's you").count()){
-   if(!asked){asked=true;console.log(`[live] new device: Crossmint asks for an emailed code${otpFile?` (write it to ${otpFile})`:` (type it in the ${who} window)`}`);test.info().annotations.push({type:'new-device',description:'Crossmint asked for an emailed code'});}
+   if(!asked){asked=true;console.log(`[live] new device: Crossmint asks the ${who} for an emailed code${mailboxes.has(viewer)?' (reading it from the mailbox)':otpFile?` (write it to ${otpFile})`:` (no email for this role in ${accountsPath()}: type it in the ${who} window)`}`);test.info().annotations.push({type:'new-device',description:'Crossmint asked for an emailed code'});}
    await answerCodePrompt(viewer);
   }
   await viewer.waitForTimeout(1000);outcome=await betOutcome(failure,placed);

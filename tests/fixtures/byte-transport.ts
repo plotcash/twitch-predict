@@ -23,7 +23,9 @@ export type ByteFixtureState={markets:FixtureMarket[];balances:Record<string,big
   /** `GET /api/predictions/:pm/incentive-quote`; absent answers 503. */
   quote?:FixtureQuote;
   /** `POST /api/partner/markets/:pm/incentives`: how many arrived, what they carried and how the fixture answers. */
-  incentiveCalls?:number;incentiveRequests?:{pm:string;option:unknown;tx:unknown;idempotencyKey:string|null}[];incentiveReply?:'ok'|'timeout'|'500'|'400'};
+  incentiveCalls?:number;incentiveRequests?:{pm:string;option:unknown;tx:unknown;idempotencyKey:string|null}[];incentiveReply?:'ok'|'timeout'|'500'|'400';
+  /** Byte's partner quota: with this many markets created in the last 24 h, a new create answers 429. */
+  createQuota?:number};
 
 type Address=PublicKey|string;
 type Context={context:{slot:number}};
@@ -129,6 +131,7 @@ export function byteFixture(initial:Partial<ByteFixtureState>={}):{state:ByteFix
         if(failure==='timeout-always')throw timeout();
         return json({market:marketJson(existing),replayed:true},200);
       }
+      if(state.createQuota!==undefined&&state.markets.filter(m=>m.openMs>Date.now()-86_400_000).length>=state.createQuota)return json({error:'partner market limit reached'},429);
       const account=Keypair.generate().publicKey.toBase58(),openMs=Date.now();
       const market:FixtureMarket={id:`pm_${Keypair.generate().publicKey.toBase58().slice(0,16)}`,title:request.title,options:options as string[],
         currency:failure==='wrong-currency'?'sol':'usdc',status:'open',openMs,closeMs:openMs+windowSecs*1000,chain:{market:account,settled:false},

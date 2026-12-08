@@ -52,7 +52,7 @@ export function createFailure(error:unknown,stage:'precheck'|'config'|'send'):{r
   if(stage==='config')return {reason:'config',...code};
   if(error instanceof ProviderError)return {reason:status===422?'window':'invalid',...code};
   if(error instanceof ByteError&&(error.kind==='rejected'||error.kind==='mismatch'))return {reason:'rejected',...code};
-  return {reason:'unavailable'};
+  return {reason:'unavailable',...code};
 }
 
 /**
@@ -81,6 +81,9 @@ export function byteLifecycle(d:ByteLifecycleDeps):ReconciledPlotMarketChain&{bi
       const {broadcaster,prediction}=input,who={broadcaster,prediction};
       const requestId=createHash('sha256').update(JSON.stringify([database.namespace,broadcaster,prediction])).digest('hex').slice(0,32);
       let created:ByteMarket,options:[string,string],incentiveWallet:string|undefined,stage:'precheck'|'config'|'send'='precheck';
+      // The last failed attempt stays on the command for the operator panel until the next claim replaces the row.
+      const record=(failure:ReturnType<typeof createFailure>)=>database.query("UPDATE plot_private.plot_chain_commands SET failure=$4::jsonb WHERE namespace=$1 AND broadcaster=$2 AND prediction=$3 AND operation='create'",
+        [database.namespace,broadcaster,prediction,JSON.stringify(failure)]).catch(()=>{});
       try{
         const market=await row(broadcaster,prediction);
         if(!market)throw new ProviderError('Market not found',404);
@@ -103,12 +106,19 @@ export function byteLifecycle(d:ByteLifecycleDeps):ReconciledPlotMarketChain&{bi
           catch(error){if(error instanceof ByteError&&error.kind==='ambiguous')created=await partner.create(body,{idempotencyKey:requestId});else throw error;}
         }catch(error){
           // Still unconfirmed: the reconciler never resends (the window, and so the body, changed); the operator resolves it.
-          if(error instanceof ByteError&&error.kind==='ambiguous'){d.alert('create_ambiguous',who);return `ambiguous:${requestId}`;}
+          if(error instanceof ByteError&&error.kind==='ambiguous'){
+            const failure=createFailure(error,stage);
+            d.alert('create_ambiguous',{...who,...(failure.status===undefined?{}:{status:failure.status})});
+            await record(failure);
+            return `ambiguous:${requestId}`;
+          }
           throw error; // A rejection leaves the signature empty, so the reconciler retries after 120 s.
         }
       }catch(error){
         // One line per failed attempt, so the operator sees a market that never got created before its close.
-        d.alert('create_failed',{...who,...createFailure(error,stage)});
+        const failure=createFailure(error,stage);
+        d.alert('create_failed',{...who,...failure});
+        await record(failure);
         throw error;
       }
       const rejected=()=>{d.alert('create_mismatch',{...who,detail:created.id});return `rejected:${created.id}`;};

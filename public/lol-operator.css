@@ -29,3 +29,8 @@ html,body{margin:0;background:var(--lol-bg);color:var(--lol-text)}
 .lol-preview figcaption{color:var(--lol-muted);font-size:13px;margin-top:4px}
 .lol-verification{display:grid;gap:6px;overflow-wrap:anywhere}
 .lol-verification p{color:var(--lol-muted)}
+.lol-warning{display:grid;gap:4px;margin:0;padding:12px;border:1px solid var(--lol-warn);border-radius:12px;color:var(--lol-text);font-size:14px;overflow-wrap:anywhere}
+.lol-warning strong{color:var(--lol-warn)}
+.lol-links{display:grid;gap:10px;margin:0;padding:0;list-style:none}
+.lol-links li{display:grid;gap:2px;padding-block:8px;border-top:1px solid var(--lol-line);overflow-wrap:anywhere}
+.lol-links small{color:var(--lol-muted);font-size:13px}

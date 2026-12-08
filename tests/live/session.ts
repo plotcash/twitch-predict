@@ -29,7 +29,7 @@ export async function answerCodePrompt(page:Page){
  const mailbox=mailboxes.get(page);
  for(const frame of page.frames()){
   const send=frame.getByRole('button',{name:/^send code$/i});
-  if(await send.count()&&await send.first().isVisible()){await send.first().click();if(mailbox){mailbox.sentAt=Date.now();mailbox.entered=false;}console.log('[live] tapped "Send code"');return 'sent';}
+  if(await send.count()&&await send.first().isVisible()&&await send.first().click({timeout:10_000}).then(()=>true,()=>false)){if(mailbox){mailbox.sentAt=Date.now();mailbox.entered=false;}console.log('[live] tapped "Send code"');return 'sent';}
  }
  // A rejected code: ask for a new one; the mailbox skips the codes already typed.
  if(mailbox?.entered&&await textIn(page,INVALID_CODE)){
@@ -52,7 +52,8 @@ export async function answerCodePrompt(page:Page){
  await typeCode(page,code,field);
  if(fromFile)rmSync(otpFile!);else if(mailbox){mailbox.used.add(code);mailbox.entered=true;}
  const submit=await visibleIn(page,'button[type="submit"]:has-text("Submit")');
- if(submit&&await submit.isEnabled())await submit.click();
+ // Crossmint may submit on the last digit and drop the button: a click that cannot land is fine.
+ if(submit&&await submit.isEnabled())await submit.click({timeout:5_000}).catch(()=>{});
  console.log('[live] entered the emailed code');return 'entered';
 }
 
@@ -75,7 +76,7 @@ export async function plotPage(role:LiveRole,cdp:string|undefined){
  if(cdp&&app&&process.platform==='darwin')execFileSync('osascript',['-e',`tell application "${app.replace(/"/g,'')}" to activate`]);
  if(cdp){const browser=await chromium.connectOverCDP(await shimCdp(cdp),{timeout:5*60_000});opened.push({browser});context=browser.contexts()[0];if(!context)throw new Error(`${role}: the browser has no open window`);}
  else{context=await chromium.launchPersistentContext(profileDir(role),{headless:process.env.PLOT_LIVE_HEADED!=='1',channel:process.env.PLOT_LIVE_CHANNEL||undefined,viewport:{width:390,height:844}});opened.push({context});}
- const page=await context.newPage();
+ const page=await context.newPage();pages.push(page);
  await page.setViewportSize({width:390,height:844});
  await page.goto(`${base}/app`);
  const email=emailOf(accounts,role);
@@ -87,15 +88,15 @@ export async function plotPage(role:LiveRole,cdp:string|undefined){
 
 /** For `beforeAll`: the streamer and viewer pages, with the streamer signed in. */
 export async function openBrowsers():Promise<{streamer:Page;viewer:Page}>{
- const streamer=await plotPage('streamer',process.env.PLOT_STREAMER_CDP);pages.push(streamer);
- const viewer=await plotPage('viewer',process.env.PLOT_VIEWER_CDP);pages.push(viewer);
+ const streamer=await plotPage('streamer',process.env.PLOT_STREAMER_CDP);
+ const viewer=await plotPage('viewer',process.env.PLOT_VIEWER_CDP);
  await expect(streamer.getByRole('region',{name:'Streamer console'}),'the streamer browser must be signed in as a streamer').toBeVisible({timeout:60_000});
  return {streamer,viewer};
 }
 
 /** The counterparty: a second Plot viewer account, from PLOT_COUNTER_CDP or the `counter` profile. Closed by `closeBrowsers`. */
 export async function openCounter():Promise<Page>{
- const counter=await plotPage('counter',process.env.PLOT_COUNTER_CDP);pages.push(counter);
+ const counter=await plotPage('counter',process.env.PLOT_COUNTER_CDP);
  return counter;
 }
 

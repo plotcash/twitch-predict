@@ -10,7 +10,7 @@ const EMAIL_FIELD='#emailInput, input[type="email"]';
 
 /** Types `code` in Crossmint's code field. The field keeps a rejected code, so it is emptied first. */
 export async function typeCode(page:Page,code:string,field:Locator|null){
- if(field){await field.fill('').catch(()=>{});await field.click();}
+ if(field){await field.fill('',{timeout:5_000}).catch(()=>{});await field.click({timeout:5_000}).catch(()=>{});}
  else for(let i=0;i<8;i++)await page.keyboard.press('Backspace');
  await page.keyboard.type(code,{delay:80});
 }
@@ -19,7 +19,7 @@ export async function typeCode(page:Page,code:string,field:Locator|null){
 export async function resendCode(page:Page):Promise<boolean>{
  const resend=await visibleIn(page,'button:has-text("Re-send code")');
  if(!resend||!await resend.isEnabled())return false;
- await resend.click();return true;
+ return resend.click({timeout:5_000}).then(()=>true,()=>false);
 }
 
 export const INVALID_CODE=/Invalid code/i;

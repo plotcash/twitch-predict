@@ -66,10 +66,12 @@ async function typeInto(field:Locator,value:string):Promise<boolean>{
  * On timeout it saves `screenshot` and throws listing the fields it found (names and placeholders only).
  */
 export async function payByTestCard(page:Page,o:{done:Locator;email:string;ms:number;screenshot:string;who:string}):Promise<void>{
- const deadline=Date.now()+o.ms,filled=new Set<string>();let paid=false;
+ const deadline=Date.now()+o.ms,filled=new Set<string>();let paid=false,paidAt=0;
  while(Date.now()<deadline){
   if(await o.done.first().isVisible().catch(()=>false))return;
   const frames:Frame[]=checkoutFrames(page);
+  // A pay tap with no USDC a minute later may have only run validation, or a field appeared late: look again.
+  if(paid&&Date.now()-paidAt>60_000){paid=false;filled.clear();}
   if(!paid){
    for(const field of CARD_FIELDS){
     if(filled.has(field.name))continue;
@@ -86,7 +88,7 @@ export async function payByTestCard(page:Page,o:{done:Locator;email:string;ms:nu
    }
    if(CARD_FIELDS.every(f=>!f.required||filled.has(f.name))){
     const pay=await cardPayButton(frames);
-    if(pay&&await pay.click({timeout:10_000}).then(()=>true,()=>false)){paid=true;console.log(`[live] ${o.who}: paid the Crossmint staging checkout with the test card`);}
+    if(pay&&await pay.click({timeout:10_000}).then(()=>true,()=>false)){paid=true;paidAt=Date.now();console.log(`[live] ${o.who}: paid the Crossmint staging checkout with the test card`);}
    }
   }
   await page.waitForTimeout(1000);

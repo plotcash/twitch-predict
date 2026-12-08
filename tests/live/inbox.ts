@@ -12,11 +12,11 @@ export type Mail={to:string[];received:Date;subject:string;text:string};
 export const CLOCK_SKEW_MS=30_000;
 const addresses=(field:AddressObject|AddressObject[]|undefined)=>[field??[]].flat().flatMap(o=>o.value.map(a=>a.address??'')).filter(Boolean);
 const SIX_DIGITS=/(?<![#\w&=/])\d{6}(?![\w])/;
-const NEAR_CODE=[/\bcode\b\D{0,40}?(?<![#\w&=/])(\d{6})(?!\w)/i,/(?<![#\w&=/])(\d{6})(?!\w)\D{0,20}\b(?:is your|code)\b/i];
-/** A six-digit code: one next to the word "code" first, then any standalone one. URLs never count. */
+const NEAR_CODE=[/\bcode\b\D{0,40}?(?<![#\w&=/])(\d{3}[ -]?\d{3})(?![\w-])/i,/(?<![#\w&=/])(\d{3}[ -]?\d{3})(?![\w-])\D{0,20}\b(?:is your|code)\b/i];
+/** A six-digit code: one next to the word "code" first (also written "123 456"), then any standalone one. URLs never count. */
 function codeIn(texts:string[]):string|null{
  const clean=texts.map(t=>t.replace(/\bhttps?:\/\/\S+/gi,' '));
- for(const pattern of NEAR_CODE)for(const t of clean){const m=t.match(pattern);if(m)return m[1]!;}
+ for(const pattern of NEAR_CODE)for(const t of clean){const m=t.match(pattern);if(m)return m[1]!.replace(/\D/g,'');}
  for(const t of clean){const m=t.match(SIX_DIGITS);if(m)return m[0];}
  return null;
 }

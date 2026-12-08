@@ -36,6 +36,9 @@ export async function answerCodePrompt(page:Page){
   if(await resendCode(page)){mailbox.sentAt=Date.now();mailbox.entered=false;console.log('[live] Crossmint rejected the code: asked for a new one');return 'sent';}
   return 'waiting';
  }
+ // Crossmint may send the code on its own and show only the field: count from a minute before the field showed up.
+ const field=await visibleIn(page,`${OTP_FIELD}, input[type="tel"]`);
+ if(mailbox&&!mailbox.sentAt&&field)mailbox.sentAt=Date.now()-60_000;
  let code:string|null=null,fromFile=false;
  if(otpFile&&existsSync(otpFile)){const value=readFileSync(otpFile,'utf8').trim();if(/^\d{4,8}$/.test(value)){code=value;fromFile=true;}}
  if(!code&&accounts&&mailbox?.sentAt&&!mailbox.entered&&Date.now()-mailbox.readAt>=5000){
@@ -43,9 +46,7 @@ export async function answerCodePrompt(page:Page){
   const mails=await readMails(accounts.inbox,mailbox.email,mailbox.sentAt).catch((error:Error)=>{console.log(`[live] ${error.message}; retrying`);return [];});
   code=findCode(mails,{to:mailbox.email,since:mailbox.sentAt,used:mailbox.used});
  }
- if(!code)return 'waiting';
- const field=await visibleIn(page,`${OTP_FIELD}, input[type="tel"]`);
- if(!field)return 'waiting';
+ if(!code||!field)return 'waiting';
  await typeCode(page,code,field);
  if(fromFile)rmSync(otpFile!);else if(mailbox){mailbox.used.add(code);mailbox.entered=true;}
  const submit=await visibleIn(page,'button[type="submit"]:has-text("Submit")');

@@ -43,6 +43,7 @@ test('a code next to the word "code" wins over other six-digit numbers, and a UR
  assert.equal(at('Sign in','Open https://example.com/verify?t=987654 or type 271828, your code'),'271828');
  assert.equal(at('Sign in','https://example.com/verify?t=987654'),null);
  assert.equal(at('Your code: 161803','Ref 123456'),'161803');
+ assert.equal(at('Sign in','Your code is 141 421. It expires in 10 minutes.'),'141421');
 });
 
 test('waiting retries a failed read and returns the code once it arrives, marking it used',async()=>{

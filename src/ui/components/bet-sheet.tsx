@@ -51,7 +51,7 @@ export function BetSheet({market,optionId,asset,balance,stake,busy,blocked,onClo
  const boosting=!!bounty&&boost,boostValue=boosting?boostUnits??0n:0n,total=value+boostValue;
  const boostAlert=boosting?(bounty.quoteError??(quote?.open===false?'Bounties are closed for this market.':quote&&boostValue>0n?incentiveAlert(boostValue,quote,null,asset):null)):null;
  const overTotal=boosting&&balance!==null&&value>0n&&!overBalance&&total>balance;
- const boostBlocked=boosting&&(!quote||!quote.open||boostValue<=0n||!!boostAlert||overTotal);
+ const boostBlocked=boosting&&(!quote||!quote.open||!boostQuick.length||boostValue<=0n||!!boostAlert||overTotal);
  const disabled=blocked||balance===null||value<1n||(overBalance&&(!onTopUp||boosting))||!!limit||boostBlocked;
  const closes=new Date(market.closesAt).toLocaleString('en-US',{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'});
  return <Sheet label="Confirm bet" title="Your bet" tone={tone} locked={busy} onClose={onClose}><form onSubmit={event=>{event.preventDefault();if(disabled||busy)return;if(topUp&&!boosting)onTopUp!(value.toString());else onConfirm(value.toString(),boosting?boostValue.toString():undefined);}}>
@@ -84,6 +84,7 @@ export function BetSheet({market,optionId,asset,balance,stake,busy,blocked,onClo
    {boost&&<>
     {quote?<div className="phone-bet-bounty-quick" role="group" aria-label="Bounty amount">{boostQuick.map(units=><button type="button" key={String(units)} aria-pressed={boostUnits===units} aria-label={`Bounty of ${format(units)}`} onClick={()=>setBoostUnits(units)}>+{formatAssetAmount(units,asset)}</button>)}</div>
      :!bounty.quoteError&&<p className="phone-bet-bounty-note">Checking the bounty window…</p>}
+    {quote?.open&&!boostQuick.length&&<p role="alert">No bounty amount fits Byte's window right now: {formatAssetAmount(quote.minUnits,asset)} to {formatAssetAmount(quote.maxUnits,asset)} {asset.symbol}.</p>}
     <p className="phone-bet-bounty-note">Sent right after your bet, as its own transaction.</p>
     {boostAlert&&<p role="alert">{boostAlert}</p>}
     {overTotal&&<p role="alert">Bet and bounty exceed your balance of {format(balance)}.</p>}

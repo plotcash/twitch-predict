@@ -9,15 +9,16 @@ function flush(){
  queued=false;
  const logins=[...waiting.keys()].filter(login=>!known.has(login)).slice(0,50);
  if(!logins.length)return;
- const settle=(avatars:Record<string,string|null>)=>{
+ // A failed request shows initials now and is asked again by the next card that mounts.
+ const settle=(avatars:Record<string,string|null>,ok:boolean)=>{
   for(const login of logins){
-   const url=avatars[login]??null;known.set(login,url);
+   const url=avatars[login]??null;if(ok)known.set(login,url);
    for(const done of waiting.get(login)??[])done(url);
    waiting.delete(login);
   }
   if(waiting.size)schedule();
  };
- void fetch(`/api/twitch/avatars?logins=${logins.join(',')}`).then(r=>r.ok?r.json():null).then(body=>settle(body?.avatars??{}),()=>settle({}));
+ void fetch(`/api/twitch/avatars?logins=${logins.join(',')}`).then(r=>r.ok?r.json():null).then(body=>body?.avatars?settle(body.avatars,true):settle({},false),()=>settle({},false));
 }
 function schedule(){if(!queued){queued=true;setTimeout(flush,0);}}
 

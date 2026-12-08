@@ -554,10 +554,12 @@ html,body{margin:0;min-width:0;background:#080808;color:#f2f2f2}*{box-sizing:bor
 .phone-outcome-slot{position:relative;display:grid;min-width:0}
 .phone-outcome-slot[data-boosted]{container-type:inline-size}
 .phone-outcomes:has(.phone-outcome-slot[data-boosted]){padding-top:16px}
-.phone-app .phone-outcome-slot[data-boosted]>.phone-outcome{padding-top:20px}
+.phone-app .phone-outcome-slot[data-boosted]>.phone-outcome{padding-top:20px;min-height:calc(44px + 15px)}
 .phone-app .plot-button.phone-boost-chip{position:absolute;z-index:3;top:-15px;left:0;right:0;height:30px;min-height:0;padding:0 10px;border-radius:999px;font:700 11.5px/1 Inter,system-ui,sans-serif;opacity:1;box-shadow:0 4px 14px rgb(var(--incentive-rgb) / .35);white-space:nowrap}
-/* ::before sits in the padding box, inside the 2px border: 30 px drawn + 2×(7+2) px reaches 44 px to touch. */
-.phone-boost-chip::before{content:'';position:absolute;inset:-9px -10px}
+/* ::before sits in the padding box, inside the 2px border. It grows upward only, to 44 px, so it never covers the
+   option below; a chip that cannot add lets taps through to the option. */
+.phone-boost-chip::before{content:'';position:absolute;inset:-16px -10px -2px}
+.phone-boost-chip:disabled{pointer-events:none}
 /* The phone button rule forces white text with !important. */
 .phone-app .phone-boost-chip,.phone-app .phone-boost-chip :is(span,svg){color:var(--incentive-ink)!important}
 .phone-app .phone-boost-chip .plot-button-content{justify-content:flex-start;gap:5px;width:100%;font-size:inherit;font-weight:700}

@@ -30,3 +30,9 @@ test('Twitch avatar errors are not cached',async()=>{
  const avatars=new TwitchAvatars(transport);await assert.rejects(avatars.lookup(['ibai']),/unavailable/);
  assert.deepEqual(await avatars.lookup(['ibai']),{ibai:'https://static-cdn.jtvnw.net/i.png'});assert.equal(calls,2);
 });
+
+test('a partial Twitch avatar answer with errors is not cached as channels without a picture',async()=>{
+ let calls=0;const transport:typeof fetch=async()=>{calls++;return Response.json(calls===1?{errors:[{message:'rate limited'}],data:{users:[null]}}:{data:{users:[{login:'ibai',profileImageURL:'https://static-cdn.jtvnw.net/i.png'}]}});};
+ const avatars=new TwitchAvatars(transport);await assert.rejects(avatars.lookup(['ibai']),/unavailable/);
+ assert.deepEqual(await avatars.lookup(['ibai']),{ibai:'https://static-cdn.jtvnw.net/i.png'});assert.equal(calls,2);
+});

@@ -136,8 +136,11 @@ for(const size of sizes){
   await expect(chip).toContainText('paid out by Byte if Yes wins · refunded otherwise');
   // The chip hangs on the backed option, inside the options row.
   expect(await chip.evaluate(node=>!!node.closest('.phone-outcomes')&&node.parentElement!.querySelector('.phone-outcome')!.textContent!.startsWith('Yes'))).toBe(true);
-  // 30 px drawn, 44 px to touch: the points 7 px above and below the chip still hit it.
-  expect(await addButton(page).evaluate(node=>{const r=node.getBoundingClientRect(),x=r.left+r.width/2;return r.height+14>=44&&[r.top-6,r.bottom+6].every(y=>node.contains(document.elementFromPoint(x,y)));})).toBe(true);
+  // 30 px drawn, 44 px to touch: the touch area grows upward only, so the option below keeps 44 px of its own.
+  expect(await addButton(page).evaluate(node=>{
+   const r=node.getBoundingClientRect(),x=r.left+r.width/2,option=node.parentElement!.querySelector('.phone-outcome')!,o=option.getBoundingClientRect();
+   return [r.top-13,r.bottom-1].every(y=>node.contains(document.elementFromPoint(x,y)))&&option.contains(document.elementFromPoint(x,r.bottom+1))&&o.bottom-r.bottom>=44;
+  })).toBe(true);
   await fits(page);await shot(page,`bounty-card-${at}`);
 
   const sheet=await openSheet(page);

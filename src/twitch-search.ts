@@ -36,8 +36,9 @@ export class TwitchAvatars {
   if(missing.length){
    const response=await this.transport('https://gql.twitch.tv/gql',{method:'POST',headers:{'Client-ID':TWITCH_CLIENT_ID,'Content-Type':'application/json'},body:JSON.stringify({query:AVATARS,variables:{logins:missing}}),signal:AbortSignal.timeout(8000)});
    if(!response.ok)throw new Error('Twitch avatars unavailable');
-   const data=await response.json() as {data?:{users?:Array<{login?:unknown;profileImageURL?:unknown}|null>}};
-   if(!Array.isArray(data.data?.users))throw new Error('Twitch avatars unavailable');
+   const data=await response.json() as {errors?:unknown[];data?:{users?:Array<{login?:unknown;profileImageURL?:unknown}|null>}};
+   // A partial answer (rate limit, transient error) would cache channels as having no picture for hours.
+   if(data.errors?.length||!Array.isArray(data.data?.users))throw new Error('Twitch avatars unavailable');
    const found=new Map(data.data.users.flatMap(user=>typeof user?.login==='string'&&typeof user.profileImageURL==='string'&&user.profileImageURL.startsWith('https://static-cdn.jtvnw.net/')?[[user.login.toLowerCase(),user.profileImageURL] as const]:[]));
    for(const login of missing){
     if(this.cache.size>=2000)this.cache.delete(this.cache.keys().next().value!);

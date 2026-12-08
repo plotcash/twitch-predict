@@ -36,6 +36,8 @@ function bountyText(registration:IncentiveRegistration,amount:string,label:strin
 }
 const CLOSED_DURING_TOP_UP='This market closed before your USDC arrived. The USDC stays in your wallet.';
 const TOP_UP_POLL_MS=4000,TOP_UP_WAIT_MS=30*60_000;
+/** How long a bet still confirming is followed before its optional bounty is given up. */
+const BET_LAND_POLL_MS=1500,BET_LAND_TRIES=20;
 /** Asks for the card top-up of a prepared bet. The server computes what is missing and returns one order per bet. */
 async function requestBetTopUp(market:PlotReadMarket,intentId:string,receiptEmail:string):Promise<OnrampOrder|'enough_usdc'>{
  const response=await fetch(`/api/plot/v1/markets/${encodeURIComponent(market.broadcasterId)}/${encodeURIComponent(market.predictionId)}/actions/${encodeURIComponent(intentId)}/onramp`,{method:'POST',headers:{'Content-Type':'application/json',Authorization:`Bearer ${sessionToken()}`},body:JSON.stringify({receiptEmail}),signal:AbortSignal.timeout(20_000)});
@@ -259,10 +261,28 @@ export function PlotMarketExperience({wallet,canBet,managed,onAccount,initialQue
  const choice=selection,market=selected;
  setSelection(null);
  void run(async()=>{
-  await submitBet(choice,market,amount);
-  // The bet already went through: a bounty that fails says so on its own, never as a failed bet.
-  if(bountyUnits)await sendBounty(market,choice.optionId,BigInt(bountyUnits)).catch((e:unknown)=>{setError(`Your bet went through, but the bounty was not added. ${e instanceof Error?e.message:'Nothing was charged.'}`);});
+  try{await submitBet(choice,market,amount);}
+  catch(e){
+   // Signed but not confirmed yet (a lost response, or Phantom's broadcast ahead of the chain): followed below.
+   const intent=controller.snapshot().intent;
+   if(!bountyUnits||!intentPending(intent)||!intent.signature)throw e;
+  }
+  if(bountyUnits)await bountyAfterBet(market,choice.optionId,BigInt(bountyUnits));
  },'bet');};
+ /** The bounty goes only on a bet that landed; one still confirming is followed for a while first. */
+ const bountyAfterBet=async(market:PlotReadMarket,outcomeId:string,units:bigint)=>{
+  let intent=controller.snapshot().intent;
+  for(let tries=0;intentPending(intent);tries++){
+   if(tries>=BET_LAND_TRIES){setError('Your bet is still confirming, so the bounty was not sent and nothing was charged for it. Add it from the bounty chip once the bet lands.');return;}
+   await new Promise(resolve=>setTimeout(resolve,BET_LAND_POLL_MS));
+   const next=await controller.reconcileIntent().catch(()=>null);
+   if(next)setSnapshot(next);
+   intent=controller.snapshot().intent;
+  }
+  if(controller.snapshot().intent?.stage!=='confirmed'){setError('Your bet did not go through, so the bounty was not sent. Nothing was charged.');return;}
+  // The bet already went through: a bounty that fails says so on its own, never as a failed bet.
+  await sendBounty(market,outcomeId,units).catch((e:unknown)=>{setError(`Your bet went through, but the bounty was not added. ${e instanceof Error?e.message:'Nothing was charged.'}`);});
+ };
  /** Short on USDC: prepares the bet, asks for the card top-up of that bet, then waits for the USDC. */
  const startTopUp=(amount:string)=>{
   const choice=selection,market=selected,email=managed.email;

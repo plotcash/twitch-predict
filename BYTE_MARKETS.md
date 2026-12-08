@@ -38,6 +38,8 @@ Ante un timeout, un 5xx o un corte de conexión, la creación se reenvía una ve
 
 Un mercado vencido sin crear (sin `pm_…`: pendiente, `ambiguous:`, `rejected:` o con creación fallida) termina `canceled` y liquidado a los 60 s de su cierre, aun si su provider no está registrado en el proceso; el feed público no lo lista y la consola del streamer lo muestra como `Not created`. `scripts/byte-ambiguous.ts` sirve solo antes de ese momento.
 
+Ese cierre no depende del ciclo que reconcilia el resto de los mercados: el worker `never-created-worker` revisa cada 5 s los mercados vencidos sin `pm_…` y los cancela por su cuenta, así que una lectura lenta o colgada de otro mercado no los deja `open`. Un mercado al que se le vincula un `pm_…` justo antes de cancelarlo no se cancela. El listado por canal pone primero los mercados que aún aceptan apuestas, para que los vencidos pendientes no tapen los 100 que devuelve.
+
 - `byte_create_ambiguous` lleva `status` cuando Byte respondió con un código (5xx); sin `status` fue un timeout o un corte.
 - Cada create que falla sin ambigüedad escribe en stderr `{"event":"byte_create_failed","broadcaster","prediction","reason","status"}`, con `reason` en `rejected|invalid|window|config|unavailable` y `status` solo si hay código HTTP. Nunca lleva la key ni el texto de Byte.
 - El último intento fallido queda en `plot_chain_commands.failure` (`{reason,status}`) hasta que un reintento lo reemplaza.

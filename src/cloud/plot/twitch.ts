@@ -84,7 +84,7 @@ const NEVER_CREATED_GRACE_MS=60_000;
 async function settleMarket(pool:Pool,namespace:string,m:MarketRow,result:Parameters<MarketSettled>[1],onSettled?:MarketSettled){
  // A market never created has no chain life and nobody to pay: it ends canceled and paid in the same write. One already resolved or canceled keeps its phase.
  const sql=result==='never_created'
-  ?"UPDATE plot_private.plot_twitch_markets SET chain_settled_at=now(),payouts_settled_at=now(),phase=CASE WHEN phase IN ('open','locked') THEN 'canceled' ELSE phase END WHERE namespace=$1 AND broadcaster=$2 AND prediction=$3 AND chain_settled_at IS NULL"
+  ?"UPDATE plot_private.plot_twitch_markets SET chain_settled_at=now(),payouts_settled_at=now(),phase=CASE WHEN phase IN ('open','locked') THEN 'canceled' ELSE phase END WHERE namespace=$1 AND broadcaster=$2 AND prediction=$3 AND chain_settled_at IS NULL AND provider_market_id IS NULL"
   :'UPDATE plot_private.plot_twitch_markets SET chain_settled_at=now() WHERE namespace=$1 AND broadcaster=$2 AND prediction=$3 AND chain_settled_at IS NULL';
  const {rowCount}=await pool.query(sql,[namespace,m.broadcaster,m.prediction]);
  if(rowCount)onSettled?.(m,result);
@@ -129,6 +129,29 @@ const lifecycleFor=(chain:MarketLifecycle,market:MarketRow)=>typeof chain==='fun
 export async function advanceTwitchMarket(pool:Pool,namespace:string,chain:MarketLifecycle,broadcaster:string,prediction:string,now=Date.now(),onSettled?:MarketSettled){
  const {rows}=await pool.query('SELECT * FROM plot_private.plot_twitch_markets WHERE namespace=$1 AND broadcaster=$2 AND prediction=$3 AND chain_settled_at IS NULL',[namespace,broadcaster,prediction]);
  return rows[0]?reconcileTwitchMarket(pool,namespace,lifecycleFor(chain,rows[0]),rows[0],now,onSettled):'settled';
+}
+const NEVER_CREATED_SWEEP_TIMEOUT_MS=15_000;
+/** Settles the markets past their close that the provider never created. It only asks `exists`, so it never waits on the lifecycle of another market. */
+export async function sweepNeverCreatedMarkets(pool:Pool,namespace:string,chain:MarketLifecycle,now=Date.now(),canRun:()=>Promise<boolean>=async()=>true,onSettled?:MarketSettled,timeoutMs=NEVER_CREATED_SWEEP_TIMEOUT_MS){
+ const {rows}=await pool.query<MarketRow>('SELECT * FROM plot_private.plot_twitch_markets WHERE namespace=$1 AND chain_settled_at IS NULL AND provider_market_id IS NULL AND closes_at<=$2 ORDER BY closes_at',[namespace,new Date(now-NEVER_CREATED_GRACE_MS)]);
+ let failure:unknown;
+ for(const m of rows){
+  if(!await canRun())break;
+  let timer:NodeJS.Timeout|undefined;
+  try{
+   let lifecycle:ReconciledPlotMarketChain;
+   try{lifecycle=lifecycleFor(chain,m);}
+   catch(error){
+    if(error instanceof ProviderError&&error.status===503){await settleMarket(pool,namespace,m,'never_created',onSettled);continue;}
+    throw error;
+   }
+   if(!lifecycle.exists||!lifecycle.create)continue;
+   const exists=await Promise.race([lifecycle.exists(m.broadcaster,m.prediction),new Promise<never>((_,reject)=>{timer=setTimeout(()=>reject(new Error('Market existence check timed out')),timeoutMs);})]);
+   if(!exists)await settleMarket(pool,namespace,m,'never_created',onSettled);
+  }catch(error){failure??=error;}
+  finally{clearTimeout(timer);}
+ }
+ if(failure)throw failure;
 }
 /** A cycle only submits the next operation after observing chain state; adapters reconcile ambiguous submissions. */
 export async function reconcileTwitchMarkets(pool:Pool,namespace:string,chain:MarketLifecycle,now=Date.now(),canRun:()=>Promise<boolean>=async()=>true,onSettled?:MarketSettled){

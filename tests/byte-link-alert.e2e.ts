@@ -10,10 +10,10 @@ import {byteFixture} from './fixtures/byte-transport.js';
 import {withDatabase,testDatabaseUrl} from './fixtures/database.js';
 import {fixtureProvider} from './fixtures/provider.js';
 
-test('the operator sees a Byte market refused by the partner limit until a retry links it',async({page})=>{
+test('the operator sees a Byte market refused by the partner quota until a retry links it',async({page})=>{
  test.skip(!testDatabaseUrl,'Requires disposable PostgreSQL');
  await withDatabase(async database=>{
-  const fixture=byteFixture({marketLimit:1,keepsRefusedKeys:true});
+  const fixture=byteFixture({createQuota:1});
   const clock={now:Date.now()};
   const lifecycle=byteLifecycle({database,partner:new BytePartnerClient({key:fixture.key,fetch:fixture.fetch,now:()=>clock.now}),
    connection:fixture.connection as unknown as ByteLifecycleDeps['connection'],alert:()=>{},now:()=>clock.now});
@@ -48,15 +48,15 @@ test('the operator sees a Byte market refused by the partner limit until a retry
    await expect(links.getByRole('alert')).toHaveText(/Atención: 1 mercado sin vincular a Byte en las últimas 24 h\. 1 todavía puede vincularse antes del cierre\./);
    await expect(links.getByRole('listitem')).toHaveCount(1);
    await expect(links.getByRole('listitem')).toContainText('@raidergo · Will RaiderGO win their next LoL ranked game after close?');
-   await expect(links.getByRole('listitem')).toContainText('Byte rechazó por el tope de mercados del partner (429). Se reintenta cada 2 min hasta el cierre.');
+   await expect(links.getByRole('listitem')).toContainText('Byte rechazó: se llenó el cupo de mercados por día del partner (429). Se reintenta cada 2 min hasta el cierre.');
    await expect(links).toBeInViewport();
    await page.screenshot({path:'test-results/issue/byte-link-alert-360.png',fullPage:true});
    await page.setViewportSize({width:320,height:740});
    expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
    await page.screenshot({path:'test-results/issue/byte-link-alert-320.png',fullPage:true});
 
-   // The manual market closes on Byte, which frees the slot; the retry 2 min later sends the new window under a new key.
-   fixture.state.markets[0].status='invalid';
+   // Byte stops counting a market a day after its creation; the retry 2 min later takes that slot.
+   fixture.state.markets[0].openMs-=86_400_000;
    clock.now+=121_000;
    await database.query(`UPDATE plot_private.plot_chain_commands SET sent_at=now()-interval '121 seconds' WHERE namespace=$1 AND prediction='lol-win'`,[database.namespace]);
    expect(await cycle('lol-win')).toBe('submitted');

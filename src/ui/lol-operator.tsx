@@ -28,9 +28,9 @@ const failureText:Record<NonNullable<UnlinkedMarket['failure']>['reason'],string
  unavailable:'Byte o la base no respondieron',
 };
 function linkText(market:UnlinkedMarket){
- const failure=market.failure?.status===429?'Byte rechazó por el tope de mercados del partner (429)'
+ const failure=market.failure?.status===429?'Byte rechazó: se llenó el cupo de mercados por día del partner (429)'
   :market.failure?`${failureText[market.failure.reason]}${market.failure.status?` (${market.failure.status})`:''}`:undefined;
- if(market.state==='ambiguous')return 'Se perdió la respuesta de Byte. Resolvelo con scripts/byte-ambiguous.ts.';
+ if(market.state==='ambiguous')return `Byte no confirmó la creación${market.failure?.status?` (${market.failure.status})`:''}. Resolvelo con scripts/byte-ambiguous.ts.`;
  if(market.state==='mismatch')return 'Byte creó un mercado que no coincide. No se vincula.';
  if(market.state==='canceled')return `Cerró sin vincularse y se canceló.${failure?` Último intento: ${failure}.`:''}`;
  return `${failure??'Todavía no se creó en Byte'}. Se reintenta cada 2 min hasta el cierre.`;

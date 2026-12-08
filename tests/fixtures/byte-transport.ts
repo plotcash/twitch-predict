@@ -24,10 +24,8 @@ export type ByteFixtureState={markets:FixtureMarket[];balances:Record<string,big
   quote?:FixtureQuote;
   /** `POST /api/partner/markets/:pm/incentives`: how many arrived, what they carried and how the fixture answers. */
   incentiveCalls?:number;incentiveRequests?:{pm:string;option:unknown;tx:unknown;idempotencyKey:string|null}[];incentiveReply?:'ok'|'timeout'|'500'|'400';
-  /** The partner's market limit: with this many markets open, a new create answers 429. */
-  marketLimit?:number;
-  /** Byte keeps the key and body of a create it refused with 429, so the same key with another body answers 422. */
-  keepsRefusedKeys?:boolean;refusedKeys?:Map<string,string>};
+  /** Byte's partner quota: with this many markets created in the last 24 h, a new create answers 429. */
+  createQuota?:number};
 
 type Address=PublicKey|string;
 type Context={context:{slot:number}};
@@ -128,16 +126,12 @@ export function byteFixture(initial:Partial<ByteFixtureState>={}):{state:ByteFix
       // Like Byte: the same key and body replay the market; the same key with another body is refused.
       const idempotencyKey=new Headers(init?.headers).get('idempotency-key')??undefined,requestBody=JSON.stringify(request);
       const existing=idempotencyKey?state.markets.find(m=>m.idempotencyKey===idempotencyKey):undefined;
-      const refused=idempotencyKey?state.refusedKeys?.get(idempotencyKey):undefined;
-      if(existing&&existing.requestBody!==requestBody||refused!==undefined&&refused!==requestBody)return json({error:'this Idempotency-Key was already used with a different request'},422);
+      if(existing&&existing.requestBody!==requestBody)return json({error:'this Idempotency-Key was already used with a different request'},422);
       if(existing){
         if(failure==='timeout-always')throw timeout();
         return json({market:marketJson(existing),replayed:true},200);
       }
-      if(state.marketLimit!==undefined&&state.markets.filter(m=>m.status==='open').length>=state.marketLimit){
-        if(idempotencyKey&&state.keepsRefusedKeys)(state.refusedKeys??=new Map()).set(idempotencyKey,requestBody);
-        return json({error:'partner market limit reached'},429);
-      }
+      if(state.createQuota!==undefined&&state.markets.filter(m=>m.openMs>Date.now()-86_400_000).length>=state.createQuota)return json({error:'partner market limit reached'},429);
       const account=Keypair.generate().publicKey.toBase58(),openMs=Date.now();
       const market:FixtureMarket={id:`pm_${Keypair.generate().publicKey.toBase58().slice(0,16)}`,title:request.title,options:options as string[],
         currency:failure==='wrong-currency'?'sol':'usdc',status:'open',openMs,closeMs:openMs+windowSecs*1000,chain:{market:account,settled:false},

@@ -339,7 +339,9 @@ export function PlotMarketExperience({wallet,canBet,managed,onAccount,initialQue
  const progress=placing?'Placing':'Confirming';
  const search=query.trim();
  // The card follows the channel the viewer arrived for, and goes away when they search for something else.
- const channelContext=initialQuery&&search.toLowerCase()===initialQuery.toLowerCase()?initialQuery.toLowerCase():'';
+ // Only while the server says trading is on: with the flag off the card makes no request at all.
+ const tradingOn=(config as {trading?:boolean}|undefined)?.trading===true;
+ const channelContext=tradingOn&&initialQuery&&search.toLowerCase()===initialQuery.toLowerCase()?initialQuery.toLowerCase():'';
  const foundMarkets=snapshot.markets.filter(m=>(m.chainStatus==='open'||m.chainStatus==='locked')&&(!search||plotChannelMatches(m,search)||plotGameMatches(m,search)||(m.title??'').toLowerCase().includes(search.toLowerCase())));
  const games=groupByGame(foundMarkets);
  // The chosen game stays in the list without markets, so the viewer can see why the feed is empty.

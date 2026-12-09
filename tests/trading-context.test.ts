@@ -25,41 +25,41 @@ test('money is shortened for reading and prices keep their small digits',()=>{
 test('liquidity: a pool is easy from $1M, small from $100K, thin from $10K and nearly empty below',()=>{
  const tone=(reserveUsd:number)=>liquidityPhrase({reserveUsd,dex:'orca'}).tone;
  assert.deepEqual([LIQUIDITY_USD.easy,LIQUIDITY_USD.easy-1,LIQUIDITY_USD.small,LIQUIDITY_USD.small-1,LIQUIDITY_USD.thin,LIQUIDITY_USD.thin-1].map(tone),['good','neutral','neutral','warn','warn','danger']);
- assert.equal(liquidityPhrase({reserveUsd:14_633_384,dex:'orca'}).text,'Fácil de comprar y vender: $14.6M en Orca');
- assert.equal(liquidityPhrase({reserveUsd:5_000,dex:'raydium-clmm'}).text,'Casi sin liquidez: cuesta vender aunque el precio se vea bien ($5K en Raydium Clmm)');
- assert.match(liquidityPhrase({reserveUsd:2_000_000,dex:null}).text,/\$2M en el pool$/);
+ assert.equal(liquidityPhrase({reserveUsd:14_633_384,dex:'orca'}).text,'Easy to buy and sell: $14.6M in Orca');
+ assert.equal(liquidityPhrase({reserveUsd:5_000,dex:'raydium-clmm'}).text,'Almost no liquidity: it can be hard to sell even if the price looks fine ($5K in Raydium Clmm)');
+ assert.match(liquidityPhrase({reserveUsd:2_000_000,dex:null}).text,/\$2M in the pool$/);
 });
 
 test('liquidity of a coin is read from its volume',()=>{
  assert.deepEqual([2_626_228_144,3_000_000,200_000,null].map(volume24hUsd=>liquidityPhrase({volume24hUsd}).tone),['good','neutral','warn','neutral']);
- assert.equal(liquidityPhrase({volume24hUsd:2_626_228_144}).text,'Fácil de comprar y vender: se operan $2.6B por día');
+ assert.equal(liquidityPhrase({volume24hUsd:2_626_228_144}).text,'Easy to buy and sell: $2.6B traded per day');
 });
 
 test('pressure: 60 % of the trades of the last hour decide a side, and few trades say so',()=>{
- assert.equal(pressurePhrase({buys:587,sells:1030}).text,'Última hora: más ventas que compras (1030 contra 587)');
- assert.equal(pressurePhrase({buys:1030,sells:587}).text,'Última hora: más compras que ventas (1030 contra 587)');
+ assert.equal(pressurePhrase({buys:587,sells:1030}).text,'Last hour: more sells than buys (1030 vs 587)');
+ assert.equal(pressurePhrase({buys:1030,sells:587}).text,'Last hour: more buys than sells (1030 vs 587)');
  assert.equal(pressurePhrase({buys:60,sells:40}).direction,'buys');
  assert.equal(pressurePhrase({buys:59,sells:41}).direction,'balanced');
  assert.equal(pressurePhrase({buys:41,sells:59}).direction,'balanced');
  assert.equal(pressurePhrase({buys:40,sells:60}).direction,'sells');
  assert.equal(pressurePhrase({buys:MIN_PRESSURE_TRADES/2,sells:MIN_PRESSURE_TRADES/2}).direction,'balanced');
- assert.equal(pressurePhrase({buys:MIN_PRESSURE_TRADES-1,sells:0}).text,'Última hora: casi no hubo operaciones (19 operaciones)');
- assert.equal(pressurePhrase({buys:1,sells:0}).text,'Última hora: casi no hubo operaciones (1 operación)');
+ assert.equal(pressurePhrase({buys:MIN_PRESSURE_TRADES-1,sells:0}).text,'Last hour: almost no trades (19 trades)');
+ assert.equal(pressurePhrase({buys:1,sells:0}).text,'Last hour: almost no trades (1 trade)');
  assert.deepEqual([1.2,-3.456,0.1,null].map(change1hPct=>pressurePhrase({change1hPct}).direction),['up','down','flat','quiet']);
- assert.equal(pressurePhrase({change1hPct:-3.456}).text,'Última hora: el precio bajó 3.46%');
+ assert.equal(pressurePhrase({change1hPct:-3.456}).text,'Last hour: the price fell 3.46%');
 });
 
 test('safety: the worst check leads and the creator powers are named plainly',()=>{
- assert.deepEqual(tokenSafetyChecks(safe),[{id:'safety',tone:'good',text:'Sin señales de alarma: el creador no puede emitir más tokens ni congelar cuentas'}]);
- assert.deepEqual(tokenSafetyChecks({...safe,mintAuthority:'yes'}).map(check=>check.text),['Ojo: el creador todavía puede emitir más tokens']);
- assert.equal(tokenSafetyChecks({...safe,freezeAuthority:'yes'})[0].text,'Ojo: el creador puede congelar cuentas y bloquear ventas');
- assert.equal(tokenSafetyChecks({...safe,mintAuthority:'yes',freezeAuthority:'yes'})[0].text,'Ojo: el creador todavía puede emitir más tokens y congelar cuentas');
+ assert.deepEqual(tokenSafetyChecks(safe),[{id:'safety',tone:'good',text:'No red flags: the creator can no longer mint more tokens or freeze accounts'}]);
+ assert.deepEqual(tokenSafetyChecks({...safe,mintAuthority:'yes'}).map(check=>check.text),['Watch out: the creator can still mint more tokens']);
+ assert.equal(tokenSafetyChecks({...safe,freezeAuthority:'yes'})[0].text,'Watch out: the creator can freeze accounts and block sales');
+ assert.equal(tokenSafetyChecks({...safe,mintAuthority:'yes',freezeAuthority:'yes'})[0].text,'Watch out: the creator can still mint more tokens and freeze accounts');
  const worst=tokenSafetyChecks({...safe,isHoneypot:'yes',mintAuthority:'yes',top10HoldersPct:CONCENTRATION_PCT});
  assert.deepEqual(worst.map(check=>check.tone),['danger','warn','warn']);
- assert.equal(worst[0].text,'Peligro: parece una trampa, puede que no puedas vender');
- assert.equal(worst[2].text,'Ojo: 10 billeteras tienen el 80% de los tokens');
+ assert.equal(worst[0].text,'Danger: this looks like a trap, you may not be able to sell');
+ assert.equal(worst[2].text,'Watch out: 10 wallets hold 80% of the tokens');
  assert.equal(tokenSafetyChecks({...safe,top10HoldersPct:CONCENTRATION_PCT-1}).length,1);
- assert.equal(tokenSafetyChecks({...safe,poolCreatedAt:'2026-12-09T09:00:00Z'})[0].text,'Ojo: el pool tiene solo 3 horas, es muy nuevo');
+ assert.equal(tokenSafetyChecks({...safe,poolCreatedAt:'2026-12-09T09:00:00Z'})[0].text,'Watch out: the pool is only 3 hours old, so the token is very new');
  assert.equal(tokenSafetyChecks({...safe,poolCreatedAt:'2026-12-08T12:00:01Z'})[0].tone,'warn');
  assert.equal(tokenSafetyChecks({...safe,poolCreatedAt:'2026-12-08T12:00:00Z'})[0].tone,'good');
  assert.deepEqual(tokenSafetyChecks({...safe,mintAuthority:'unknown'}).map(check=>check.tone),['neutral']);
@@ -67,7 +67,7 @@ test('safety: the worst check leads and the creator powers are named plainly',()
 
 test('safety of a coin is its place in the ranking',()=>{
  assert.deepEqual([7,100,101,1000,1001,null].map(rank=>coinSafetyPhrase(rank).tone),['good','good','neutral','neutral','warn','warn']);
- assert.equal(coinSafetyPhrase(7).text,'Moneda grande: puesto 7 por valor de mercado');
+ assert.equal(coinSafetyPhrase(7).text,'Large coin: ranked #7 by market cap');
 });
 
 const series=(count:number,price:(index:number)=>number):PricePoint[]=>Array.from({length:count},(_,index)=>({at:Date.UTC(2026,11,9)+index*300_000,price:price(index),source:'coingecko_market_chart'}));
@@ -78,11 +78,11 @@ test('moves: the threshold is the round percentage that was reached about half o
  assert.equal(steady.windowMinutes,15);
  assert.ok(steady.thresholdPct>=0.5&&steady.thresholdPct<=1,String(steady.thresholdPct));
  const alternating=movesSummary(series(288,index=>(Math.floor(index/3)%2===0?100:101)),'SOL')!;
- assert.equal(alternating.text,`En las últimas 24 h, SOL se movió más de ${alternating.thresholdPct}% en 15 min en ${Math.round(alternating.frequency*10)} de cada 10 ventanas`);
+ assert.equal(alternating.text,`In the last 24 h, SOL moved more than ${alternating.thresholdPct}% in 15 min in ${Math.round(alternating.frequency*10)} of every 10 windows`);
  assert.equal(movesSummary(series(20,()=>100),'SOL'),null,'less than 3 hours is not a day');
  assert.equal(movesSummary([],'SOL'),null);
  const flat=movesSummary(series(288,()=>100),'SOL')!;
- assert.match(flat.text,/en menos de 1 de cada 10 ventanas$/);
+ assert.match(flat.text,/in fewer than 1 of every 10 windows$/);
 });
 
 test('a coin gets its price, market numbers, a sparkline and three sentences',async()=>{
@@ -93,10 +93,10 @@ test('a coin gets its price, market numbers, a sparkline and three sentences',as
  assert.equal(typeof context.change1hPct,'number');
  assert.ok(context.sparkline&&context.sparkline.prices.length>=60&&context.sparkline.prices.length<=96);
  assert.deepEqual(context.phrases.map(phrase=>phrase.id),['liquidity','pressure','safety']);
- assert.equal(context.phrases[0].text,'Fácil de comprar y vender: se operan $2.6B por día');
- assert.equal(context.phrases[2].text,'Moneda grande: puesto 7 por valor de mercado');
+ assert.equal(context.phrases[0].text,'Easy to buy and sell: $2.6B traded per day');
+ assert.equal(context.phrases[2].text,'Large coin: ranked #7 by market cap');
  assert.equal(context.onchain,null);
- assert.match(context.moves!.text,/^En las últimas 24 h, SOL se movió más de [\d.]+% en 15 min en \d+ de cada 10 ventanas$|menos de 1 de cada 10|casi todas/);
+ assert.match(context.moves!.text,/^In the last 24 h, SOL moved more than [\d.]+% in 15 min (in \d+ of every 10 windows|in fewer than 1 of every 10 windows|in almost every window)$/);
  assert.deepEqual([context.links.coingecko,context.links.geckoterminal,context.attribution],['https://www.coingecko.com/en/coins/solana',null,{coingecko:true,geckoterminal:false}]);
  assert.deepEqual([context.stale,context.missing],[false,[]]);
  assert.equal(calls.length,2);
@@ -107,9 +107,9 @@ test('a Solana token adds the pool, the trades of the last hour and the safety o
  const context=await new TradingContextService(sources.coingecko).get(TOKEN);
  assert.equal(context.priceUsd,59.542665135);
  assert.deepEqual(context.phrases.map(phrase=>phrase.text),[
-  'Fácil de comprar y vender: $14.6M en Orca',
-  'Última hora: más ventas que compras (988 contra 605)',
-  'Sin señales de alarma: el creador no puede emitir más tokens ni congelar cuentas',
+  'Easy to buy and sell: $14.6M in Orca',
+  'Last hour: more sells than buys (988 vs 605)',
+  'No red flags: the creator can no longer mint more tokens or freeze accounts',
  ]);
  const {onchain}=context;
  assert.deepEqual([onchain?.dex,onchain?.poolName,onchain?.mintAuthority,onchain?.freezeAuthority,onchain?.gtVerified,onchain?.holders,onchain?.top10HoldersPct,onchain?.buys1h,onchain?.sells1h],['orca','SOL / USDC','no','no',true,4370515,59.3687,605,988]);
@@ -126,7 +126,7 @@ test('without the token info the card says it could not check, and still shows t
  control.noInfo=true;
  const context=await new TradingContextService(sources.coingecko).get(TOKEN);
  assert.deepEqual(context.missing,['safety']);
- assert.deepEqual(context.phrases[2],{id:'safety',tone:'neutral',text:'No pudimos revisar la seguridad del token ahora'});
+ assert.deepEqual(context.phrases[2],{id:'safety',tone:'neutral',text:'Could not check this token\'s safety right now'});
  assert.equal(context.phrases[0].tone,'good');
  assert.equal(context.onchain?.mintAuthority,null);
 });

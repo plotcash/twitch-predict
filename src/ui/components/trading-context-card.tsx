@@ -51,11 +51,11 @@ function useTradingContext(login:string){
 const hasChange=(value:number|null):value is number=>value!==null&&Number.isFinite(value);
 
 function Change({label,value}:{label:string;value:number|null}){
- if(!hasChange(value))return <li className="trading-ctx-change" data-direction="none"><Minus size={16} aria-hidden="true"/><span><b>{label}</b> sin datos</span></li>;
+ if(!hasChange(value))return <li className="trading-ctx-change" data-direction="none"><Minus size={16} aria-hidden="true"/><span><b>{label}</b> no data</span></li>;
  const flat=Math.abs(value)<0.005,up=value>0;
  return <li className="trading-ctx-change" data-direction={flat?'flat':up?'up':'down'}>
   {flat?<Minus size={16} aria-hidden="true"/>:up?<ArrowUp size={16} aria-hidden="true"/>:<ArrowDown size={16} aria-hidden="true"/>}
-  <span><b>{label}</b> {flat?'sin cambios':`${up?'subió':'bajó'} ${formatPercent(value)}`}</span>
+  <span><b>{label}</b> {flat?'no change':`${up?'rose':'fell'} ${formatPercent(value)}`}</span>
  </li>;
 }
 
@@ -64,10 +64,10 @@ function Sparkline({data,symbol}:{data:NonNullable<TradingContext['sparkline']>;
  const points=prices.map((price,index)=>`${((index/(prices.length-1))*100).toFixed(2)},${(30-((price-min)/span)*28).toFixed(2)}`).join(' ');
  const trend=prices[prices.length-1]>=prices[0]?'up':'down';
  return <figure className="trading-ctx-spark" data-trend={trend}>
-  <svg viewBox="0 0 100 32" preserveAspectRatio="none" role="img" aria-label={`Precio de ${symbol} en las últimas 24 horas, de ${formatPriceUsd(prices[0])} a ${formatPriceUsd(prices[prices.length-1])}`}>
+  <svg viewBox="0 0 100 32" preserveAspectRatio="none" role="img" aria-label={`${symbol} price over the last 24 hours, from ${formatPriceUsd(prices[0])} to ${formatPriceUsd(prices[prices.length-1])}`}>
    <polyline points={points} fill="none" stroke="currentColor" strokeWidth="2" strokeLinejoin="round" strokeLinecap="round" vectorEffect="non-scaling-stroke"/>
   </svg>
-  <figcaption>Últimas 24 h</figcaption>
+  <figcaption>Last 24 h</figcaption>
  </figure>;
 }
 
@@ -94,73 +94,74 @@ function age(iso:string|null,now:number){
  const created=iso?Date.parse(iso):NaN;
  if(!Number.isFinite(created)||created>now)return null;
  const hours=Math.floor((now-created)/3_600_000),days=Math.floor((now-created)/DAY);
- if(days>=365)return `hace ${Math.floor(days/365)} ${Math.floor(days/365)===1?'año':'años'}`;
- if(days>=60)return `hace ${Math.floor(days/30)} meses`;
- if(days>=2)return `hace ${days} días`;
- return hours<1?'hace menos de 1 hora':`hace ${hours} ${hours===1?'hora':'horas'}`;
+ const ago=(count:number,unit:string)=>`${count} ${unit}${count===1?'':'s'} ago`;
+ if(days>=365)return ago(Math.floor(days/365),'year');
+ if(days>=60)return ago(Math.floor(days/30),'month');
+ if(days>=2)return ago(days,'day');
+ return hours<1?'less than 1 hour ago':ago(hours,'hour');
 }
-const authority=(value:'yes'|'no'|'unknown'|null,yes:string,no:string)=>value==='yes'?yes:value==='no'?no:'Sin datos';
+const authority=(value:'yes'|'no'|'unknown'|null,yes:string,no:string)=>value==='yes'?yes:value==='no'?no:'No data';
 
 function Detail({context,displayName,onClose}:{context:TradingContext;displayName:string;onClose:()=>void}){
  const {asset,onchain}=context,rows:[string,string][]=[];
  const add=(label:string,value:string|null)=>{if(value!==null)rows.push([label,value]);};
- add('Precio',context.priceUsd!==null?formatPriceUsd(context.priceUsd):null);
- add('Volumen en 24 h',context.volume24hUsd!==null?formatCompactUsd(context.volume24hUsd):null);
- add('Valor de mercado',context.marketCapUsd!==null?`${formatCompactUsd(context.marketCapUsd)}${context.marketCapRank?` (puesto ${context.marketCapRank})`:''}`:null);
+ add('Price',context.priceUsd!==null?formatPriceUsd(context.priceUsd):null);
+ add('24 h volume',context.volume24hUsd!==null?formatCompactUsd(context.volume24hUsd):null);
+ add('Market cap',context.marketCapUsd!==null?`${formatCompactUsd(context.marketCapUsd)}${context.marketCapRank?` (rank #${context.marketCapRank})`:''}`:null);
  if(onchain){
-  add('Liquidez del pool',`${formatCompactUsd(onchain.poolReserveUsd)} en ${onchain.poolName}${onchain.dex?` (${onchain.dex})`:''}`);
-  add('Liquidez total del token',onchain.totalReserveUsd!==null?formatCompactUsd(onchain.totalReserveUsd):null);
-  add('Edad del pool',age(onchain.poolCreatedAt,Date.parse(context.fetchedAt)));
-  add('Última hora',`${onchain.buys1h} compras · ${onchain.sells1h} ventas · ${onchain.uniqueTraders1h} personas distintas`);
-  add('Puntaje GeckoTerminal',onchain.gtScore!==null?`${Math.round(onchain.gtScore)} de 100${onchain.gtVerified?' · verificado':''}`:null);
-  add('Emitir más tokens',authority(onchain.mintAuthority,'El creador puede','El creador ya no puede'));
-  add('Congelar cuentas',authority(onchain.freezeAuthority,'El creador puede','El creador ya no puede'));
-  add('Tenedores',onchain.holders!==null?onchain.holders.toLocaleString('en-US'):null);
-  add('10 mayores billeteras',onchain.top10HoldersPct!==null?`${onchain.top10HoldersPct.toFixed(1)}% de los tokens`:null);
+  add('Pool liquidity',`${formatCompactUsd(onchain.poolReserveUsd)} en ${onchain.poolName}${onchain.dex?` (${onchain.dex})`:''}`);
+  add('Total token liquidity',onchain.totalReserveUsd!==null?formatCompactUsd(onchain.totalReserveUsd):null);
+  add('Pool age',age(onchain.poolCreatedAt,Date.parse(context.fetchedAt)));
+  add('Last hour',`${onchain.buys1h} buys · ${onchain.sells1h} sells · ${onchain.uniqueTraders1h} distinct traders`);
+  add('GeckoTerminal score',onchain.gtScore!==null?`${Math.round(onchain.gtScore)} of 100${onchain.gtVerified?' · verified':''}`:null);
+  add('Mint more tokens',authority(onchain.mintAuthority,'The creator can','The creator no longer can'));
+  add('Freeze accounts',authority(onchain.freezeAuthority,'The creator can','The creator no longer can'));
+  add('Holders',onchain.holders!==null?onchain.holders.toLocaleString('en-US'):null);
+  add('Top 10 wallets',onchain.top10HoldersPct!==null?`${onchain.top10HoldersPct.toFixed(1)}% of the tokens`:null);
  }
  const updated=new Date(context.fetchedAt).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'});
- return <Sheet label={`Detalle de ${asset.symbol}`} title={`${asset.name} (${asset.symbol})`} onClose={onClose}>
+ return <Sheet label={`Details of ${asset.symbol}`} title={`${asset.name} (${asset.symbol})`} onClose={onClose}>
   <div className="trading-ctx-sheet">
-   <p className="trading-ctx-sheet-lead">Lo que mira {displayName}, explicado simple.</p>
+   <p className="trading-ctx-sheet-lead">What {displayName} is watching, explained simply.</p>
    <Phrases phrases={[...context.phrases.slice(0,2),...(context.checks.length?context.checks:context.phrases.slice(2))]}/>
-   {context.moves&&<p className="trading-ctx-moves">{context.moves.text}. Es un dato del pasado, no un consejo.</p>}
+   {context.moves&&<p className="trading-ctx-moves">{context.moves.text}. This is past data, not advice.</p>}
    <dl className="trading-ctx-facts">{rows.map(([label,value])=><div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl>
    {onchain&&<p className="trading-ctx-mint"><b>Mint</b> <code>{onchain.mint}</code></p>}
    <div className="trading-ctx-links">
-    {context.links.coingecko&&<a href={context.links.coingecko} target="_blank" rel="noopener noreferrer">Ver en CoinGecko<ExternalLink size={16} aria-hidden="true"/></a>}
-    {context.links.geckoterminal&&<a href={context.links.geckoterminal} target="_blank" rel="noopener noreferrer">Ver en GeckoTerminal<ExternalLink size={16} aria-hidden="true"/></a>}
+    {context.links.coingecko&&<a href={context.links.coingecko} target="_blank" rel="noopener noreferrer">View on CoinGecko<ExternalLink size={16} aria-hidden="true"/></a>}
+    {context.links.geckoterminal&&<a href={context.links.geckoterminal} target="_blank" rel="noopener noreferrer">View on GeckoTerminal<ExternalLink size={16} aria-hidden="true"/></a>}
    </div>
    <Attribution onchain={context.attribution.geckoterminal}/>
-   <p className="trading-ctx-attribution">Actualizado a las {updated}{context.stale?' (los últimos datos que tenemos)':''}. Es información, no un consejo de inversión.</p>
+   <p className="trading-ctx-attribution">Updated at {updated}{context.stale?' (the latest data we have)':''}. Information only, not investment advice.</p>
   </div>
  </Sheet>;
 }
 
-/** "Qué está mirando": the asset a trading streamer watches, for a viewer who is new to crypto. Renders nothing while the channel watches nothing. */
+/** "What they’re watching": the asset a trading streamer watches, for a viewer who is new to crypto. Renders nothing while the channel watches nothing. */
 export function TradingContextCard({login}:{login:string}){
  useStyles();
  const {load,notice,dismiss,retry}=useTradingContext(login),titleId=useId();
  const [open,setOpen]=useState(false);
  if(load.status==='none')return null;
- if(load.status==='loading')return <PhoneGlass className="trading-ctx" aria-busy="true"><div role="status" className="trading-ctx-loading"><p className="trading-ctx-eyebrow">Qué está mirando</p><i/><i/><i/><span className="phone-sr-only">Cargando datos…</span></div></PhoneGlass>;
+ if(load.status==='loading')return <PhoneGlass className="trading-ctx" aria-busy="true"><div role="status" className="trading-ctx-loading"><p className="trading-ctx-eyebrow">What they’re watching</p><i/><i/><i/><span className="phone-sr-only">Loading data…</span></div></PhoneGlass>;
  if(load.status==='error')return <PhoneGlass className="trading-ctx"><section aria-labelledby={titleId}>
-  <p id={titleId} className="trading-ctx-eyebrow">Qué está mirando</p>
-  <p className="trading-ctx-unavailable" role="alert"><TriangleAlert size={20} aria-hidden="true"/><span>Datos no disponibles ahora</span></p>
-  <button type="button" className="trading-ctx-button" onClick={retry}>Reintentar</button>
+  <p id={titleId} className="trading-ctx-eyebrow">What they’re watching</p>
+  <p className="trading-ctx-unavailable" role="alert"><TriangleAlert size={20} aria-hidden="true"/><span>Data not available right now</span></p>
+  <button type="button" className="trading-ctx-button" onClick={retry}>Retry</button>
   <Attribution onchain={false}/>
  </section></PhoneGlass>;
  const {payload,outdated}=load,{context}=payload,{asset}=context;
  return <PhoneGlass className="trading-ctx"><section aria-labelledby={titleId} data-asset={assetKey(asset)}>
-  <p id={titleId} className="trading-ctx-eyebrow">Qué está mirando <span>{payload.displayName}</span></p>
-  {notice&&<div className="trading-ctx-notice" role="status"><span>El streamer cambió de activo: ahora mira {notice.to} (antes, {notice.from}).</span><button type="button" onClick={dismiss}>Entendido</button></div>}
+  <p id={titleId} className="trading-ctx-eyebrow">What they’re watching <span>{payload.displayName}</span></p>
+  {notice&&<div className="trading-ctx-notice" role="status"><span>The streamer switched asset: now watching {notice.to} (was {notice.from}).</span><button type="button" onClick={dismiss}>Got it</button></div>}
   <div className="trading-ctx-top">
-   <div className="trading-ctx-name"><h2>{asset.name} <span>{asset.symbol}</span></h2><p className="trading-ctx-price" aria-label="Precio">{context.priceUsd!==null?formatPriceUsd(context.priceUsd):'Sin precio'}</p></div>
+   <div className="trading-ctx-name"><h2>{asset.name} <span>{asset.symbol}</span></h2><p className="trading-ctx-price" aria-label="Price">{context.priceUsd!==null?formatPriceUsd(context.priceUsd):'No price'}</p></div>
    {context.sparkline&&<Sparkline data={context.sparkline} symbol={asset.symbol}/>}
   </div>
-  <ul className="trading-ctx-changes" aria-label="Variación del precio"><Change label="1 h" value={context.change1hPct}/><Change label="24 h" value={context.change24hPct}/></ul>
+  <ul className="trading-ctx-changes" aria-label="Price change"><Change label="1 h:" value={context.change1hPct}/><Change label="24 h:" value={context.change24hPct}/></ul>
   <Phrases phrases={context.phrases}/>
-  {(outdated||context.stale)&&<p className="trading-ctx-unavailable" role="status"><TriangleAlert size={20} aria-hidden="true"/><span>Datos no disponibles ahora. Mostramos los últimos que tenemos.</span></p>}
-  <button type="button" className="trading-ctx-button" onClick={()=>setOpen(true)}>Ver detalle <ChevronRight size={18} aria-hidden="true"/></button>
+  {(outdated||context.stale)&&<p className="trading-ctx-unavailable" role="status"><TriangleAlert size={20} aria-hidden="true"/><span>Data not available right now. Showing the latest we have.</span></p>}
+  <button type="button" className="trading-ctx-button" onClick={()=>setOpen(true)}>See details <ChevronRight size={18} aria-hidden="true"/></button>
   <Attribution onchain={context.attribution.geckoterminal}/>
   {open&&<Detail context={context} displayName={payload.displayName} onClose={()=>setOpen(false)}/>}
  </section></PhoneGlass>;

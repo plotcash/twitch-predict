@@ -11,7 +11,7 @@ import {cacheConfig} from './config-cache.js';
 import {marketStreamHub,type MarketStreamHub} from './market-stream.js';
 import type {Database} from './database.js';
 import {TwitchProjection} from './plot/twitch.js';
-export function providerRouter(providers:MarketProviders,database:Database,accounts:Accounts,o:{marketStreams?:MarketStreamHub}={}){
+export function providerRouter(providers:MarketProviders,database:Database,accounts:Accounts,o:{marketStreams?:MarketStreamHub;/** PLOT_TRADING_ENABLED: the app asks for trading only when the config says so. */trading?:boolean}={}){
  const provider=providers.current;
  // The default account and lane stay PLOT so its markets keep working; `current` tells the app which provider sets its balance and purchase.
  const plot=providers.plot??provider;
@@ -27,7 +27,7 @@ export function providerRouter(providers:MarketProviders,database:Database,accou
   return plotBroadcaster?[`b:${plotBroadcaster}`,{kind:'broadcaster',id:plotBroadcaster}]:['feed',{kind:'feed'}];
  };
  const actor=(request:Request)=>accounts.me(request.get('authorization')?.replace(/^Bearer /,'')??'');
- router.get('/config',(_req,res)=>{cacheConfig(res,'public').json({...plot.config,current:{id:provider.config.id,asset:provider.config.asset}});});
+ router.get('/config',(_req,res)=>{cacheConfig(res,'public').json({...plot.config,current:{id:provider.config.id,asset:provider.config.asset},...(o.trading?{trading:true}:{})});});
  router.get('/packages',(_req,res)=>{const body=plot.packages();cacheConfig(res,'public').json(body);});
  router.get('/account',async(req,res)=>{
   try{

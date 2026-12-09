@@ -81,31 +81,31 @@ const plural = (count: number, one: string, many: string) => `${count} ${count =
 
 export function liquidityPhrase(input: { reserveUsd: number; dex: string | null } | { volume24hUsd: number | null }): ContextPhrase {
   if ('reserveUsd' in input) {
-    const where = input.dex ? `en ${titleCase(input.dex)}` : 'en el pool', amount = `${formatCompactUsd(input.reserveUsd)} ${where}`;
-    if (input.reserveUsd >= LIQUIDITY_USD.easy) return { id: 'liquidity', tone: 'good', text: `Fácil de comprar y vender: ${amount}` };
-    if (input.reserveUsd >= LIQUIDITY_USD.small) return { id: 'liquidity', tone: 'neutral', text: `Se puede comprar y vender, pero con montos chicos: ${amount}` };
-    if (input.reserveUsd >= LIQUIDITY_USD.thin) return { id: 'liquidity', tone: 'warn', text: `Poca liquidez: una compra grande mueve el precio (${amount})` };
-    return { id: 'liquidity', tone: 'danger', text: `Casi sin liquidez: cuesta vender aunque el precio se vea bien (${amount})` };
+    const where = input.dex ? `in ${titleCase(input.dex)}` : 'in the pool', amount = `${formatCompactUsd(input.reserveUsd)} ${where}`;
+    if (input.reserveUsd >= LIQUIDITY_USD.easy) return { id: 'liquidity', tone: 'good', text: `Easy to buy and sell: ${amount}` };
+    if (input.reserveUsd >= LIQUIDITY_USD.small) return { id: 'liquidity', tone: 'neutral', text: `You can trade it, but only in small amounts: ${amount}` };
+    if (input.reserveUsd >= LIQUIDITY_USD.thin) return { id: 'liquidity', tone: 'warn', text: `Thin liquidity: a big buy moves the price (${amount})` };
+    return { id: 'liquidity', tone: 'danger', text: `Almost no liquidity: it can be hard to sell even if the price looks fine (${amount})` };
   }
   const volume = input.volume24hUsd;
-  if (volume === null) return { id: 'liquidity', tone: 'neutral', text: 'No hay datos de volumen ahora' };
-  if (volume >= COIN_VOLUME_USD.easy) return { id: 'liquidity', tone: 'good', text: `Fácil de comprar y vender: se operan ${formatCompactUsd(volume)} por día` };
-  if (volume >= COIN_VOLUME_USD.active) return { id: 'liquidity', tone: 'neutral', text: `Se opera bastante: ${formatCompactUsd(volume)} por día` };
-  return { id: 'liquidity', tone: 'warn', text: `Poco movimiento: se operan solo ${formatCompactUsd(volume)} por día` };
+  if (volume === null) return { id: 'liquidity', tone: 'neutral', text: 'No volume data right now' };
+  if (volume >= COIN_VOLUME_USD.easy) return { id: 'liquidity', tone: 'good', text: `Easy to buy and sell: ${formatCompactUsd(volume)} traded per day` };
+  if (volume >= COIN_VOLUME_USD.active) return { id: 'liquidity', tone: 'neutral', text: `Fairly active: ${formatCompactUsd(volume)} traded per day` };
+  return { id: 'liquidity', tone: 'warn', text: `Low activity: only ${formatCompactUsd(volume)} traded per day` };
 }
 
 export function pressurePhrase(input: { buys: number; sells: number } | { change1hPct: number | null }): ContextPhrase {
   if ('buys' in input) {
     const { buys, sells } = input, total = buys + sells;
-    if (total < MIN_PRESSURE_TRADES) return { id: 'pressure', tone: 'neutral', direction: 'quiet', text: `Última hora: casi no hubo operaciones (${plural(total, 'operación', 'operaciones')})` };
-    if (buys / total >= PRESSURE_SHARE) return { id: 'pressure', tone: 'neutral', direction: 'buys', text: `Última hora: más compras que ventas (${buys} contra ${sells})` };
-    if (sells / total >= PRESSURE_SHARE) return { id: 'pressure', tone: 'neutral', direction: 'sells', text: `Última hora: más ventas que compras (${sells} contra ${buys})` };
-    return { id: 'pressure', tone: 'neutral', direction: 'balanced', text: `Última hora: compras y ventas parejas (${buys} y ${sells})` };
+    if (total < MIN_PRESSURE_TRADES) return { id: 'pressure', tone: 'neutral', direction: 'quiet', text: `Last hour: almost no trades (${plural(total, 'trade', 'trades')})` };
+    if (buys / total >= PRESSURE_SHARE) return { id: 'pressure', tone: 'neutral', direction: 'buys', text: `Last hour: more buys than sells (${buys} vs ${sells})` };
+    if (sells / total >= PRESSURE_SHARE) return { id: 'pressure', tone: 'neutral', direction: 'sells', text: `Last hour: more sells than buys (${sells} vs ${buys})` };
+    return { id: 'pressure', tone: 'neutral', direction: 'balanced', text: `Last hour: buys and sells are even (${buys} and ${sells})` };
   }
   const change = input.change1hPct;
-  if (change === null) return { id: 'pressure', tone: 'neutral', direction: 'quiet', text: 'Última hora: no hay datos del precio' };
-  if (Math.abs(change) < FLAT_CHANGE_PCT) return { id: 'pressure', tone: 'neutral', direction: 'flat', text: `Última hora: el precio casi no se movió (${formatPercent(change)})` };
-  return { id: 'pressure', tone: 'neutral', direction: change > 0 ? 'up' : 'down', text: `Última hora: el precio ${change > 0 ? 'subió' : 'bajó'} ${formatPercent(change)}` };
+  if (change === null) return { id: 'pressure', tone: 'neutral', direction: 'quiet', text: 'Last hour: no price data' };
+  if (Math.abs(change) < FLAT_CHANGE_PCT) return { id: 'pressure', tone: 'neutral', direction: 'flat', text: `Last hour: the price barely moved (${formatPercent(change)})` };
+  return { id: 'pressure', tone: 'neutral', direction: change > 0 ? 'up' : 'down', text: `Last hour: the price ${change > 0 ? 'rose' : 'fell'} ${formatPercent(change)}` };
 }
 
 export type SafetyInput = Pick<ContextOnchain, 'mintAuthority' | 'freezeAuthority' | 'isHoneypot' | 'top10HoldersPct' | 'poolCreatedAt'> & { now: number };
@@ -114,28 +114,28 @@ export type SafetyInput = Pick<ContextOnchain, 'mintAuthority' | 'freezeAuthorit
 export function tokenSafetyChecks(input: SafetyInput): ContextPhrase[] {
   const checks: ContextPhrase[] = [];
   const add = (tone: ContextTone, text: string) => checks.push({ id: 'safety', tone, text });
-  if (input.isHoneypot === 'yes') add('danger', 'Peligro: parece una trampa, puede que no puedas vender');
-  if (input.mintAuthority === 'yes' && input.freezeAuthority === 'yes') add('warn', 'Ojo: el creador todavía puede emitir más tokens y congelar cuentas');
-  else if (input.mintAuthority === 'yes') add('warn', 'Ojo: el creador todavía puede emitir más tokens');
-  else if (input.freezeAuthority === 'yes') add('warn', 'Ojo: el creador puede congelar cuentas y bloquear ventas');
-  if (input.top10HoldersPct !== null && input.top10HoldersPct >= CONCENTRATION_PCT) add('warn', `Ojo: 10 billeteras tienen el ${Math.round(input.top10HoldersPct)}% de los tokens`);
+  if (input.isHoneypot === 'yes') add('danger', 'Danger: this looks like a trap, you may not be able to sell');
+  if (input.mintAuthority === 'yes' && input.freezeAuthority === 'yes') add('warn', 'Watch out: the creator can still mint more tokens and freeze accounts');
+  else if (input.mintAuthority === 'yes') add('warn', 'Watch out: the creator can still mint more tokens');
+  else if (input.freezeAuthority === 'yes') add('warn', 'Watch out: the creator can freeze accounts and block sales');
+  if (input.top10HoldersPct !== null && input.top10HoldersPct >= CONCENTRATION_PCT) add('warn', `Watch out: 10 wallets hold ${Math.round(input.top10HoldersPct)}% of the tokens`);
   const created = input.poolCreatedAt ? Date.parse(input.poolCreatedAt) : NaN;
   if (Number.isFinite(created) && input.now - created < NEW_POOL_MS) {
     const hours = Math.max(1, Math.floor((input.now - created) / HOUR_MS));
-    add('warn', `Ojo: el pool tiene solo ${plural(hours, 'hora', 'horas')}, es muy nuevo`);
+    add('warn', `Watch out: the pool is only ${plural(hours, 'hour', 'hours')} old, so the token is very new`);
   }
-  if (input.mintAuthority === 'unknown') add('neutral', 'No pudimos confirmar si el creador puede emitir más tokens');
-  if (input.freezeAuthority === 'unknown') add('neutral', 'No pudimos confirmar si el creador puede congelar cuentas');
-  if (!checks.length) add('good', 'Sin señales de alarma: el creador no puede emitir más tokens ni congelar cuentas');
+  if (input.mintAuthority === 'unknown') add('neutral', 'Could not confirm whether the creator can mint more tokens');
+  if (input.freezeAuthority === 'unknown') add('neutral', 'Could not confirm whether the creator can freeze accounts');
+  if (!checks.length) add('good', 'No red flags: the creator can no longer mint more tokens or freeze accounts');
   const order: ContextTone[] = ['danger', 'warn', 'neutral', 'good'];
   return checks.sort((a, b) => order.indexOf(a.tone) - order.indexOf(b.tone));
 }
 
 export function coinSafetyPhrase(rank: number | null): ContextPhrase {
-  if (rank === null) return { id: 'safety', tone: 'warn', text: 'Ojo: no figura en el ranking de CoinGecko, es una moneda muy chica o nueva' };
-  if (rank <= COIN_RANK.big) return { id: 'safety', tone: 'good', text: `Moneda grande: puesto ${rank} por valor de mercado` };
-  if (rank <= COIN_RANK.medium) return { id: 'safety', tone: 'neutral', text: `Moneda mediana: puesto ${rank} por valor de mercado` };
-  return { id: 'safety', tone: 'warn', text: `Ojo: moneda chica, puesto ${rank} por valor de mercado. El precio puede moverse mucho` };
+  if (rank === null) return { id: 'safety', tone: 'warn', text: 'Watch out: not in the CoinGecko ranking, so it is a very small or new coin' };
+  if (rank <= COIN_RANK.big) return { id: 'safety', tone: 'good', text: `Large coin: ranked #${rank} by market cap` };
+  if (rank <= COIN_RANK.medium) return { id: 'safety', tone: 'neutral', text: `Mid-size coin: ranked #${rank} by market cap` };
+  return { id: 'safety', tone: 'warn', text: `Watch out: small coin, ranked #${rank} by market cap. The price can swing a lot` };
 }
 
 /** How often the price moved by a round percentage over a 15-minute window. A fact about the last day, never advice. */
@@ -147,9 +147,9 @@ export function movesSummary(series: PricePoint[], symbol: string): ContextMoves
   const candidates = stats.atLeast.filter((entry): entry is { thresholdPct: number; frequency: number } => entry.frequency !== null);
   const best = candidates.reduce((chosen, entry) => Math.abs(entry.frequency - 0.5) <= Math.abs(chosen.frequency - 0.5) ? entry : chosen);
   const hours = Math.min(24, Math.round(span / HOUR_MS)), tenths = Math.round(best.frequency * 10);
-  const windows = tenths === 0 ? 'en menos de 1 de cada 10 ventanas' : tenths === 10 ? 'en casi todas las ventanas' : `en ${tenths} de cada 10 ventanas`;
+  const windows = tenths === 0 ? 'in fewer than 1 of every 10 windows' : tenths === 10 ? 'in almost every window' : `in ${tenths} of every 10 windows`;
   return {
-    text: `En las últimas ${hours} h, ${symbol} se movió más de ${best.thresholdPct}% en ${MOVE_WINDOW_MINUTES} min ${windows}`,
+    text: `In the last ${hours} h, ${symbol} moved more than ${best.thresholdPct}% in ${MOVE_WINDOW_MINUTES} min ${windows}`,
     windowMinutes: MOVE_WINDOW_MINUTES, thresholdPct: best.thresholdPct, frequency: best.frequency, samples: stats.samples, hours,
   };
 }
@@ -279,7 +279,7 @@ export class TradingContextService {
     };
     const checks: ContextPhrase[] = safety
       ? tokenSafetyChecks({ ...onchain, now })
-      : [{ id: 'safety', tone: 'neutral', text: 'No pudimos revisar la seguridad del token ahora' }];
+      : [{ id: 'safety', tone: 'neutral', text: 'Could not check this token\'s safety right now' }];
     const coinId = safety?.coingeckoCoinId ?? detail?.coingeckoCoinId ?? null;
     const missing: TradingContext['missing'] = [...(candles.ok ? [] : ['chart' as const]), ...(info.ok ? [] : ['safety' as const])];
     return {

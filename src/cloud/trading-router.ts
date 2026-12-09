@@ -5,6 +5,7 @@ import { CoinGeckoClient } from '../coingecko/client.js';
 import { SessionError } from '../identity.js';
 import type { Accounts } from './accounts.js';
 import type { Database } from './database.js';
+import { describeError } from './lol-creation.js';
 import {
   TradingChannels, TradingConflict, TradingDataUnavailable, TradingInputError, tradingQuerySchema,
   type TradingChannelIdentity, type TradingSources,
@@ -13,7 +14,10 @@ import { TradingContextService } from './trading-context.js';
 
 const COOKIE = 'plot_trading_operator';
 const SESSION_MS = 8 * 60 * 60_000;
-const SEARCHES_PER_MINUTE = 20;
+/** Per actor (one streamer, or the operator) and for the whole namespace, per minute. Each search costs up to 7 CoinGecko calls, each pick 1 or 2. */
+const LIMITS = { search: { actor: 20, total: 60 }, asset: { actor: 10, total: 30 } } as const;
+/** The same counter as the LoL operator: one password, one budget of attempts. */
+const PASSWORD_LIMIT = { name: 'lol-operator-password', perMinute: 10 } as const;
 const passwordInput = z.object({ password: z.string().min(1).max(1024) }).strict();
 const loginInput = z.string().trim().toLowerCase().regex(/^[a-z0-9_]{1,40}$/);
 const assetInput = z.object({ ref: z.unknown() }).strict();
@@ -43,24 +47,32 @@ export function tradingRouter(database: Database, accounts: Accounts, options: T
         if (error.retryAfterMs) res.set('Retry-After', String(Math.ceil(error.retryAfterMs / 1000)));
         res.status(503).json({ error: error.message, reason: error.reason }); return;
       }
-      const status = error instanceof z.ZodError || error instanceof TradingInputError ? 400 : error instanceof SessionError ? 401
-        : error instanceof Forbidden ? 403 : error instanceof TradingConflict ? 409 : 'code' in Object(error) ? 503 : 400;
-      res.status(status).json({
-        error: error instanceof z.ZodError ? 'Check the data you entered.' : status === 503 ? 'Trading is not available right now.' : (error as Error).message,
-      });
+      const known = error instanceof z.ZodError || error instanceof TradingInputError ? 400 : error instanceof SessionError ? 401
+        : error instanceof Forbidden ? 403 : error instanceof TradingConflict ? 409 : undefined;
+      if (known) { res.status(known).json({ error: error instanceof z.ZodError ? 'Check the data you entered.' : (error as Error).message }); return; }
+      // A database error (it has a code) or a bug: never echo its message.
+      if (!('code' in Object(error))) console.error('trading route failed', describeError(error));
+      res.status('code' in Object(error) ? 503 : 500).json({ error: 'Trading is not available right now.' });
     }
   };
-  const search = async (req: Request, res: Response) => {
+  /** True (and a 429 sent) when the actor or the namespace used up its budget. The actor is checked first, so a throttled actor does not spend the shared one. */
+  const throttled = async (res: Response, kind: keyof typeof LIMITS, actor: string) => {
+    const limit = LIMITS[kind];
+    if (await database.allowRequest(`trading-${kind}:${actor}`, limit.actor) && await database.allowRequest(`trading-${kind}`, limit.total)) return false;
+    res.set('Retry-After', '60').status(429).json({ error: kind === 'search' ? 'Too many searches. Try again in a minute.' : 'Too many changes. Try again in a minute.' });
+    return true;
+  };
+  const search = async (req: Request, res: Response, actor: string) => {
     const query = tradingQuerySchema.parse(typeof req.query.q === 'string' ? req.query.q : '');
-    if (!await database.allowRequest('trading-search', SEARCHES_PER_MINUTE)) {
-      res.set('Retry-After', '60').status(429).json({ error: 'Too many searches. Try again in a minute.' }); return;
-    }
+    if (await throttled(res, 'search', actor)) return;
     res.json(await channels.search(query));
   };
-  const setAsset = async (identity: TradingChannelIdentity, body: unknown, source: 'operator' | 'streamer') => {
-    const candidate = await channels.resolve(assetInput.parse(body).ref);
+  const setAsset = async (res: Response, identity: TradingChannelIdentity, body: unknown, source: 'operator' | 'streamer', actor: string) => {
+    const { ref } = assetInput.parse(body);
+    if (await throttled(res, 'asset', actor)) return;
+    const candidate = await channels.resolve(ref);
     if (!candidate) throw new TradingInputError('That asset no longer exists.');
-    return { channel: await channels.setTradingAsset(identity, candidate, source), candidate };
+    res.json({ channel: await channels.setTradingAsset(identity, candidate, source), candidate });
   };
 
   // First, so a channel called "streamer" or "operator" still reads publicly: the other routes all have two segments or more.
@@ -86,9 +98,9 @@ export function tradingRouter(database: Database, accounts: Accounts, options: T
   };
   const streamer = Router();
   streamer.get('/channel', json(async (req, res) => res.json({ channel: await channels.channelOrDefaults(await streamerIdentity(req)) })));
-  streamer.get('/search', json(async (req, res) => { await streamerIdentity(req); await search(req, res); }));
+  streamer.get('/search', json(async (req, res) => { const me = await streamerIdentity(req); await search(req, res, `streamer:${me.twitchId}`); }));
   streamer.post('/settings', json(async (req, res) => res.json({ channel: await channels.configure(await streamerIdentity(req), req.body) })));
-  streamer.post('/asset', json(async (req, res) => res.json(await setAsset(await streamerIdentity(req), req.body, 'streamer'))));
+  streamer.post('/asset', json(async (req, res) => { const me = await streamerIdentity(req); await setAsset(res, me, req.body, 'streamer', `streamer:${me.twitchId}`); }));
   router.use('/streamer', streamer);
 
   const operator = Router(), password = options.operatorPassword;
@@ -98,7 +110,7 @@ export function tradingRouter(database: Database, accounts: Accounts, options: T
   operator.post('/session', json(async (req, res) => {
     const body = passwordInput.safeParse(req.body);
     if (!body.success) { res.status(400).json({ error: 'Enter the password.' }); return; }
-    if (!await database.allowRequest('trading-operator-password', 10)) { res.set('Retry-After', '60').status(429).json({ error: 'Too many attempts. Try again in a minute.' }); return; }
+    if (!await database.allowRequest(PASSWORD_LIMIT.name, PASSWORD_LIMIT.perMinute)) { res.set('Retry-After', '60').status(429).json({ error: 'Too many attempts. Try again in a minute.' }); return; }
     if (!timingSafeEqual(digest(body.data.password), digest(password!))) { res.status(401).json({ error: 'Wrong password.' }); return; }
     const expires = String(Date.now() + SESSION_MS);
     res.cookie(COOKIE, `${expires}.${sign(expires)}`, { ...cookie, maxAge: SESSION_MS }).sendStatus(204);
@@ -114,7 +126,7 @@ export function tradingRouter(database: Database, accounts: Accounts, options: T
   });
   operator.delete('/session', (_req, res) => { res.clearCookie(COOKIE, cookie).sendStatus(204); });
   operator.get('/channels', json(async (_req, res) => res.json({ channels: await channels.channels() })));
-  operator.get('/search', json(search));
+  operator.get('/search', json((req, res) => search(req, res, 'operator')));
   operator.get('/channels/:login', json(async (req, res) => {
     const login = loginInput.parse(req.params.login);
     const saved = await channels.getTradingChannel(login);
@@ -123,7 +135,7 @@ export function tradingRouter(database: Database, accounts: Accounts, options: T
   operator.post('/channels/:login/settings', json(async (req, res) =>
     res.json({ channel: await channels.configure(await channels.operatorIdentity(loginInput.parse(req.params.login)), req.body) })));
   operator.post('/channels/:login/asset', json(async (req, res) =>
-    res.json(await setAsset(await channels.operatorIdentity(loginInput.parse(req.params.login)), req.body, 'operator'))));
+    setAsset(res, await channels.operatorIdentity(loginInput.parse(req.params.login)), req.body, 'operator', 'operator')));
   router.use('/operator', operator);
 
   return router;

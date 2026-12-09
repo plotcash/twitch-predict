@@ -148,9 +148,28 @@ jobs:
           prompt="$(cat .review/prompt.md)
           Read files with your file tools only; do not run shell commands."
           # The prompt goes attached to --print: a separate argument would be taken for the next flag.
+          status=0
           (cd "$cwd" && agy --sandbox --model "$MODEL" --print-timeout 20m \
             --settings "$settings" \
-            --print="$prompt" < /dev/null) > .review/out.md 2> .review/agent.log
+            --print="$prompt" < /dev/null) > .review/out.md 2> .review/agent.log || status=$?
+          # An exhausted quota is the only failure that passes. agy exits 3 with no output and prints one
+          # `AGY_ERROR: <json>` line to stderr; any other error, or a quota error with output, still fails.
+          if [ "$status" -eq 3 ] && [ ! -s .review/out.md ] && jq -e -R --slurp '
+              [split("\n")[] | select(startswith("AGY_ERROR: ")) | .[11:] | fromjson?
+                | select(.status == "RESOURCE_EXHAUSTED" and .error_code == 429)] | length == 1' \
+              .review/agent.log > /dev/null; then
+            until=""
+            wait=$(jq -r -R --slurp '[split("\n")[] | select(startswith("AGY_ERROR: ")) | .[11:] | fromjson?
+              | .short_error | capture("Resets in (?<w>[0-9]+h[0-9]+m[0-9]+s)\\.").w] | first // empty' .review/agent.log)
+            if [[ $wait =~ ^([0-9]+)h([0-9]+)m([0-9]+)s$ ]]; then
+              until=$(date -u -d "+${BASH_REMATCH[1]} hours ${BASH_REMATCH[2]} minutes ${BASH_REMATCH[3]} seconds" '+%Y-%m-%d %H:%M UTC')
+            fi
+            echo "::notice::Gemini quota exhausted; the review is skipped."
+            printf 'Review de %s omitida: cuota agotada%s.\n' "$TITLE" "${until:+ hasta $until}" > .review/out.md
+            touch .review/skipped
+            exit 0
+          fi
+          [ "$status" -eq 0 ] || { echo "::error::agy failed with exit code $status."; exit 1; }
           [ -s .review/out.md ] || { echo "::error::agy returned no output."; exit 1; }
       - name: Show the agent log
         if: failure() && github.event_name == 'pull_request'
@@ -166,6 +185,10 @@ jobs:
         run: |
           model=$(cat .review/model.txt 2>/dev/null || true)
           [ -s .review/out.md ] || { echo "::error::The $TITLE review came back empty."; exit 1; }
+          # A review always has the verdict heading; anything else (for example a "waiting for the subagent" line) is
+          # not published.
+          [ -f .review/skipped ] || grep -q '^### Veredicto' .review/out.md \
+            || { echo "::error::The $TITLE output has no '### Veredicto' section; it was not published."; exit 1; }
           python3 .review/check-secrets.py .review/out.md \
             || { echo "::error::The review quotes a credential stored on the runner; it was not published."; exit 1; }
           marker="<!-- ai-review:$REVIEWER -->"

@@ -4,7 +4,7 @@ import {Buffer} from 'node:buffer';
 import {Keypair,PublicKey,SystemProgram,Transaction,TransactionInstruction} from '@solana/web3.js';
 import {
   ATA_PROGRAM,BYTE_PROGRAM,BYTE_TOKEN_PROGRAM,BYTE_USDC_MINT,CLAIM_TOKEN,PLACE_BET_TOKEN,
-  associatedTokenAddress,betAddress,buildClaimToken,buildPlaceBetToken,createAtaIdempotent,decodePlaceBetToken,validateBytePlaceBet,
+  associatedTokenAddress,betAddress,buildClaimToken,buildPlaceBetToken,createAtaIdempotent,decodeByteMarketAccount,decodePlaceBetToken,validateBytePlaceBet,
   type PlaceBet,
 } from '../src/markets/byte/program.js';
 import {compiledExecution} from '../src/cloud/plot/swig-execution.js';
@@ -163,4 +163,25 @@ test('swigExecution wraps the instruction as a direct Swig CPI the verifier can 
   assert.equal(execution.instructions[0].programId,BYTE_PROGRAM);
   assert.deepEqual(execution.instructions[0].accounts,ix.keys.map(key=>key.pubkey.toBase58()));
   assert.deepEqual(execution.instructions[0].data,Buffer.from(ix.data));
+});
+
+// Devnet account CzBYpsSQ45R9cvLTSqvJ3CHpPUWYD84d7fZaEvTMcBoi (pm_50e897eead), read 2026-12-09 with one bet of 1 USDC on option 0, Byte voided it but
+// its on-chain transaction failed: the account is still open.
+const OBSERVED_MARKET='dbbed53700e3c69aff009b94ebfe9b07c16815fa493f78658cd61ac024775007e3c6fc79878064d250e900000000000000000000000000000000000000000000000000000000000000000d000000706d5f35306538393765656164000200c8a7186b00000000f3a8186b00000000000000000000000040420f0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000007a540e00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000040420f0000000000000000000000000000000000000000000000000000000000010000000000000040787d01000000000065cd1d000000003b442cb3912157f13a933d0134282d032b5ffecd01a2dbf1b7790608df002ea700000000000000000000000000000000000000';
+
+test('the market account gives its on-chain pools, total and whether Byte settled it',()=>{
+  const data=Buffer.from(OBSERVED_MARKET,'hex');
+  assert.deepEqual(decodeByteMarketAccount({owner:BYTE_PROGRAM,data},2),{settled:false,pools:[1_000_000n,0n],total:1_000_000n});
+  const resolved=Buffer.from(data);resolved[91]=1;
+  assert.equal(decodeByteMarketAccount({owner:program,data:resolved},2)?.settled,true);
+  assert.equal(decodeByteMarketAccount(null,2),null,'swept after settlement');
+});
+
+test('a market account that does not fit the observed layout is not read',()=>{
+  const data=Buffer.from(OBSERVED_MARKET,'hex');
+  assert.equal(decodeByteMarketAccount({owner:SystemProgram.programId,data},2),null,'another owner');
+  assert.equal(decodeByteMarketAccount({owner:BYTE_PROGRAM,data:data.subarray(0,320)},2),null,'another size');
+  assert.equal(decodeByteMarketAccount({owner:BYTE_PROGRAM,data},3),null,'another option count');
+  const unbalanced=Buffer.from(data);unbalanced.writeBigUInt64LE(2_000_000n,214);
+  assert.equal(decodeByteMarketAccount({owner:BYTE_PROGRAM,data:unbalanced},2),null,'pools that do not add up to the total');
 });

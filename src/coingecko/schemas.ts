@@ -148,7 +148,7 @@ export const tokenInfoSchema = z.object({
       mint_authority: yesNoUnknown,
       freeze_authority: yesNoUnknown,
       is_honeypot: yesNoUnknown,
-      holders: z.object({ count: number.nullish() }).nullish(),
+      holders: z.object({ count: number.nullish(), distribution_percentage: z.object({ top_10: nullableDecimal.catch(null) }).nullish() }).nullish(),
     }),
   }),
 }).transform(({ data: { attributes: a } }) => ({
@@ -162,6 +162,7 @@ export const tokenInfoSchema = z.object({
   freezeAuthority: a.freeze_authority,
   isHoneypot: a.is_honeypot,
   holders: a.holders?.count ?? null,
+  top10HoldersPct: a.holders?.distribution_percentage?.top_10 ?? null,
 }));
 export type OnchainTokenInfo = z.output<typeof tokenInfoSchema>;
 

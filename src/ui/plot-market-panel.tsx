@@ -10,6 +10,7 @@ import type {ManagedWalletClient} from '../plot/managed-wallet.js';
 import {accountFinalized,intentPending,marketPastClose} from '../plot/plot-action-guards.js';
 import {PlotMarketCard} from './components/plot-market-card.js';
 import {PlotResolutionCard} from './components/plot-resolution-card.js';
+import {TradingContextCard} from './components/trading-context-card.js';
 import {PhoneGlass as Glass} from './components/phone-glass.js';
 import {Button} from './components/button.js';
 import {BetSheet} from './components/bet-sheet.js';
@@ -337,6 +338,8 @@ export function PlotMarketExperience({wallet,canBet,managed,onAccount,initialQue
  const pendingBet=placing??(pending&&snapshot.intent?.request.operation==='place_prediction'?snapshot.intent.request.parameters:null);
  const progress=placing?'Placing':'Confirming';
  const search=query.trim();
+ // The card follows the channel the viewer arrived for, and goes away when they search for something else.
+ const channelContext=initialQuery&&search.toLowerCase()===initialQuery.toLowerCase()?initialQuery.toLowerCase():'';
  const foundMarkets=snapshot.markets.filter(m=>(m.chainStatus==='open'||m.chainStatus==='locked')&&(!search||plotChannelMatches(m,search)||plotGameMatches(m,search)||(m.title??'').toLowerCase().includes(search.toLowerCase())));
  const games=groupByGame(foundMarkets);
  // The chosen game stays in the list without markets, so the viewer can see why the feed is empty.
@@ -349,6 +352,7 @@ export function PlotMarketExperience({wallet,canBet,managed,onAccount,initialQue
  const ownPositions=Object.entries(snapshot.accounts).flatMap(([lane,account])=>(account?.positions??[]).map(position=>({lane,account,position}))).sort((a,b)=>(marketDates.get(b.position.marketId)??0)-(marketDates.get(a.position.marketId)??0));
  return <>
   <div className="phone-search-wrap"><Glass className="phone-search"><Search size={18}/><input aria-label="Search streamers or games" placeholder="Search streamers or games" value={query} onChange={e=>setQuery(e.target.value)}/></Glass></div>
+  {channelContext&&<TradingContextCard login={channelContext}/>}
   <div className="phone-feed-tabs" role="group" aria-label="View bets">
    <span className="phone-feed-indicator" aria-hidden="true" style={{left:tab==='active'?4:'50%',width:'calc(50% - 4px)'}}/>
    <button type="button" aria-pressed={tab==='active'} onClick={()=>setTab('active')}>Active</button>

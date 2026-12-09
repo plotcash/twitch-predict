@@ -1,6 +1,7 @@
 import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
 import { Router, type Request, type RequestHandler, type Response } from 'express';
 import { z } from 'zod';
+import { CoinGeckoClient } from '../coingecko/client.js';
 import { SessionError } from '../identity.js';
 import type { Accounts } from './accounts.js';
 import type { Database } from './database.js';
@@ -8,6 +9,7 @@ import {
   TradingChannels, TradingConflict, TradingDataUnavailable, TradingInputError, tradingQuerySchema,
   type TradingChannelIdentity, type TradingSources,
 } from './trading-channels.js';
+import { TradingContextService } from './trading-context.js';
 
 const COOKIE = 'plot_trading_operator';
 const SESSION_MS = 8 * 60 * 60_000;
@@ -33,7 +35,8 @@ export type TradingRouterOptions = {
  * - GET /:login: anyone, the asset a channel is watching or 404. Registered first, so it wins for any one-segment path.
  */
 export function tradingRouter(database: Database, accounts: Accounts, options: TradingRouterOptions) {
-  const router = Router(), channels = new TradingChannels(database, options.sources);
+  const coingecko = options.sources?.coingecko ?? new CoinGeckoClient();
+  const router = Router(), channels = new TradingChannels(database, { ...options.sources, coingecko }), context = new TradingContextService(coingecko);
   const json = (handler: (req: Request, res: Response) => Promise<unknown>): RequestHandler => async (req, res) => {
     try { await handler(req, res); } catch (error) {
       if (error instanceof TradingDataUnavailable) {
@@ -66,6 +69,14 @@ export function tradingRouter(database: Database, accounts: Accounts, options: T
     const channel = login.success ? await channels.getTradingChannel(login.data) : null;
     if (!channel?.asset) { res.status(404).json({ error: 'This channel is not watching an asset.' }); return; }
     res.json({ login: channel.login, displayName: channel.displayName, asset: channel.asset, assetSource: channel.assetSource, assetUpdatedAt: channel.assetUpdatedAt });
+  }));
+
+  // Registered before the streamer and operator routers, so a channel called "streamer" or "operator" still has its context.
+  router.get('/:login/context', json(async (req, res) => {
+    const login = loginInput.safeParse(req.params.login);
+    const channel = login.success ? await channels.getTradingChannel(login.data) : null;
+    if (!channel?.asset) { res.status(404).json({ error: 'This channel is not watching an asset.' }); return; }
+    res.set('Cache-Control', 'no-store').json({ login: channel.login, displayName: channel.displayName, assetUpdatedAt: channel.assetUpdatedAt, context: await context.get(channel.asset) });
   }));
 
   const streamerIdentity = async (req: Request): Promise<TradingChannelIdentity> => {

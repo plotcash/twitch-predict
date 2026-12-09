@@ -92,7 +92,7 @@ export class TradingConflict extends Error {}
 export class TradingInputError extends Error {}
 
 export type TradingSources = {
-  coingecko: Pick<CoinGeckoClient, 'searchCoins' | 'searchPools' | 'coinMarkets' | 'token' | 'tokenPools'>;
+  coingecko: Pick<CoinGeckoClient, 'searchCoins' | 'searchPools' | 'coinMarkets' | 'token' | 'tokenPools' | 'coinMarket' | 'marketChartRange' | 'pool' | 'tokenInfo' | 'poolOhlcvMinute'>;
   stream: Pick<TwitchStream, 'info'>;
 };
 

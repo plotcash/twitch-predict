@@ -107,7 +107,7 @@ export async function plotPage(role:LiveRole,cdp:string|undefined){
  if(email&&inbox)mailboxes.set(page,{email,used:new Set(),sentAt:0,readAt:0,entered:false});
  const used=mailboxes.get(page)?.used??new Set<string>();
  // A code someone reads by hand takes longer than one read over IMAP.
- const signIn:SignIn={role,signedIn:signedIn(page,role),email:email??missingEmail(role),ms:inbox?300_000:900_000,
+ const signIn:SignIn={role,signedIn:signedIn(page,role),email:email??missingEmail(role),ms:inbox?300_000:900_000,wallet:role!=='streamer',
   code:since=>inbox?waitForCode(inbox,{to:email!,since,ms:180_000,used}):codeFromFile(role,since,600_000)};
  signIns.set(page,signIn);
  await ensureSignedIn(page,signIn);

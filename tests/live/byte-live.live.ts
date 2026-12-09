@@ -9,6 +9,7 @@ import {payByTestCard,usdcPackage} from './card-checkout.js';
 import {textIn,visibleIn} from './frames.js';
 import {USDC,balanceError,bountyOf,msUntilClose,parseLimits,parseUsdc,providerSkip,stakeOf,topUpUnits,units,usdcStakeLabel,winReceiptError,type LiveMarket} from './markets.js';
 import {profileDir} from './profiles.js';
+import {readyToBet} from './sign-in.js';
 import {accounts,answerCodePrompt,awaitBetPlaced,base,canSignIn,closeBrowsers,createMarket,ensureSession,openBrowsers,openCounter,step,watchApp} from './session.js';
 
 // A Byte USDC market end to end against a deployed Plot with PLOT_MARKET_PROVIDER=byte-usdc-devnet:
@@ -107,10 +108,9 @@ async function ensureUsdc({page,role,who}:Bettor,need:bigint){
 
 async function seeMarketOpen(title:string,{page,who}:Bettor=asViewer()){
  await step(`${who} sees the market open`,async()=>{
-  await expect(async()=>{await page.reload();await expect(cardOf(page,title).getByRole('button',{name:/^Sí/})).toBeEnabled({timeout:15_000});}).toPass({timeout:90_000});
+  // The wallet session can end while Plot's stays, and then Sí stays disabled: sign back in before waiting for it.
+  await readyToBet(page,cardOf(page,title).getByRole('button',{name:/^Sí/}),()=>ensureSession(page));
  });
- // The wallet session can end while Plot's stays: sign back in before the bet, not when it fails to sign.
- await step(`${who} wallet session is valid`,()=>ensureSession(page));
 }
 
 /** Waits for `done` while answering Crossmint's emailed code on a new device; a visible error fails with its text. */

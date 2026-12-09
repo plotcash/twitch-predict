@@ -1,6 +1,6 @@
 import {test,expect,type Page} from '@playwright/test';
 import {existsSync} from 'node:fs';
-import {GOOGLE_ONLY,ensureSignedIn} from './live/sign-in.js';
+import {GOOGLE_ONLY,ensureSignedIn,readyToBet} from './live/sign-in.js';
 import {payByTestCard} from './live/card-checkout.js';
 
 // The live suite's sign-in and card checkout helpers against stand-in pages shaped like Plot's sign-in with
@@ -58,10 +58,10 @@ test('a signed-out role signs in with its email and the emailed code, retrying a
 
 // Plot's session is valid (the Sections nav shows) but Crossmint's ended: the wallet notice appears once the wallet loads.
 const sessionEndedPage=signInPage.replace('id="signin"','id="signin" hidden').replace('id="nav" hidden','id="nav"')
- .replace('<div role="dialog" id="modal" hidden>','<div id="wallet"><p role="status" id="connecting">Connecting your Plot wallet…</p><div id="ended" hidden><p role="status">Your wallet session ended. Sign in again to bet.</p><button type="button" id="again">Sign in again</button></div></div>\n <div role="dialog" id="modal" hidden>')
+ .replace('<div role="dialog" id="modal" hidden>','<div id="wallet"><p role="status" id="connecting">Connecting your Plot wallet…</p><div class="phone-wallet-notice" id="ended" hidden><p role="status">Your wallet session ended. Sign in again to bet.</p><button type="button" id="again">Sign in again</button></div></div>\n <article class="phone-market"><button type="button" class="phone-outcome" id="yes" disabled>Sí</button></article>\n <div role="dialog" id="modal" hidden>')
  // Like the app: opening Crossmint's modal swaps the notice for "Connecting…" at once, and the wallet is ready a moment after the code.
  .replace("$('login').onclick=","setTimeout(()=>{$('connecting').hidden=true;$('ended').hidden=false;},2500);$('again').onclick=()=>{$('ended').hidden=true;$('connecting').hidden=false;$('modal').hidden=false;};\n $('login').onclick=")
- .replace("$('nav').hidden=false;}","$('nav').hidden=false;setTimeout(()=>{$('connecting').hidden=true;},1500);}");
+ .replace("$('nav').hidden=false;}","$('nav').hidden=false;setTimeout(()=>{$('connecting').hidden=true;$('yes').disabled=false;},1500);}");
 
 test('an ended wallet session behind a valid Plot session signs in again with the emailed code',async({page})=>{
  await open(page,sessionEndedPage);
@@ -75,6 +75,50 @@ test('an ended wallet session behind a valid Plot session signs in again with th
  expect(await ensureSignedIn(page,{role:'counter',signedIn:page.getByRole('navigation',{name:'Sections'}),email:'live+counter@example.com',code:async()=>{throw new Error('no code expected');}})).toBe('already');
 });
 
+// The markets panel as the app draws it (plot-market-panel.tsx, managed-wallet-provider.tsx, crossmint-runtime.tsx): "Loading markets…" until
+// its snapshot arrives, then the wallet notice only once the panel knows the wallet, and every bet button disabled while read-only.
+// `restore`: a stored Crossmint session that no longer refreshes ("Connecting…", then the notice); otherwise the notice right away.
+const marketsPanel=(o:{restore:boolean;snapshotAt:number})=>`<main>
+ <nav aria-label="Sections"><button>My bets</button></nav><section id="panel"></section>
+ <div role="dialog" id="cm" hidden><form id="ef"><label for="emailInput">Email</label><input id="emailInput" type="email"></form>
+  <div id="otpView" hidden><p>Check your email</p><input id="otp" autocomplete="one-time-code" inputmode="numeric" maxlength="6"></div></div>
+</main>
+<script>
+ const o=${JSON.stringify(o)},$=id=>document.getElementById(id);window.sentTo=[];
+ let snapshot=false,status=o.restore?'loading':'logged-out';
+ function render(){
+  if(!snapshot){$('panel').innerHTML='<p role="status">Loading markets…</p>';return;}
+  const ro=status!=='ready';
+  const notice=!ro?'':status==='logged-out'?'<div class="phone-wallet-notice"><p role="status">Your wallet session ended. Sign in again to bet.</p><button type="button" id="again">Sign in again</button></div>'
+   :'<p role="status" class="phone-busy"><span>Connecting your Plot wallet…</span></p>';
+  $('panel').innerHTML=notice+'<article class="phone-market"><h3>Live byte market</h3><button type="button" class="phone-outcome" '+(ro?'disabled':'')+'>Sí</button><button type="button" class="phone-outcome" '+(ro?'disabled':'')+'>No</button></article>';
+  const again=$('again');if(again)again.onclick=()=>{$('cm').hidden=false;status='logging-in';render();};
+ }
+ const set=v=>{status=v;render();};
+ $('ef').onsubmit=e=>{e.preventDefault();window.sentTo.push($('emailInput').value);$('ef').hidden=true;$('otpView').hidden=false;};
+ $('otp').oninput=()=>{if($('otp').value!=='111111')return;$('cm').hidden=true;set('creating-wallet');setTimeout(()=>set('ready'),1500);};
+ render();setTimeout(()=>{snapshot=true;render();},o.snapshotAt);
+ if(o.restore)setTimeout(()=>set('logged-out'),o.snapshotAt+800);
+</script>`;
+const counterSignIn=(page:Page)=>({role:'counter' as const,signedIn:page.getByRole('navigation',{name:'Sections'}),email:'live+counter@example.com',code:async()=>'111111',ms:60_000});
+
+test('before a bet, an ended wallet session keeps Sí disabled: the session is renewed first, then Sí enables',async({page})=>{
+ await open(page,marketsPanel({restore:true,snapshotAt:800}));
+ const yes=page.locator('.phone-market').getByRole('button',{name:'Sí'});
+ await expect(page.getByText('Your wallet session ended. Sign in again to bet.')).toBeVisible({timeout:10_000});
+ await expect(yes).toBeDisabled();
+ await readyToBet(page,yes,()=>ensureSignedIn(page,counterSignIn(page)),{reload:false,ms:30_000});
+ await expect(yes).toBeEnabled({timeout:0});
+ expect(await page.evaluate(()=>(window as unknown as {sentTo:string[]}).sentTo)).toEqual(['live+counter@example.com']);
+});
+
+test('a slow markets panel does not pass an ended wallet session for a valid one',async({page})=>{
+ await open(page,marketsPanel({restore:false,snapshotAt:3500}));
+ expect(await ensureSignedIn(page,counterSignIn(page))).toBe('signed-in');
+ expect(await page.evaluate(()=>(window as unknown as {sentTo:string[]}).sentTo)).toEqual(['live+counter@example.com']);
+ await expect(page.locator('.phone-market').getByRole('button',{name:'Sí'})).toBeEnabled({timeout:0});
+});
+
 test('a plain Gmail address fails at once: Crossmint only offers Google for it',async({page})=>{
  expect(GOOGLE_ONLY('Live@GMail.com')).toBe(true);expect(GOOGLE_ONLY('live@googlemail.com')).toBe(false);expect(GOOGLE_ONLY('live+viewer@gmail.com')).toBe(false);expect(GOOGLE_ONLY('live@example.com')).toBe(false);
  await open(page,signInPage);
@@ -84,7 +128,7 @@ test('a plain Gmail address fails at once: Crossmint only offers Google for it',
 });
 
 test('a valid session is left alone, and a role without an email fails saying what to set',async({page})=>{
- await open(page,signInPage.replace('id="signin"','id="signin" hidden').replace('id="nav" hidden','id="nav"'));
+ await open(page,signInPage.replace('id="signin"','id="signin" hidden').replace('id="nav" hidden','id="nav"').replace('<main>','<main><div class="phone-empty" role="status">No markets right now.</div>'));
  expect(await ensureSignedIn(page,{role:'viewer',signedIn:page.getByRole('navigation',{name:'Sections'}),email:{missing:'x'},code:async()=>{throw new Error('no code expected');}})).toBe('already');
  await open(page,signInPage);
  await expect(ensureSignedIn(page,{role:'streamer',signedIn:page.getByRole('region',{name:'Streamer console'}),email:{missing:'/home/live/.plot-live/accounts.json has no emails.streamer'},code:async()=>'000000'}))

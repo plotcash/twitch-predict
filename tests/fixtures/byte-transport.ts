@@ -9,6 +9,10 @@ import {SWIG_PROGRAM} from '../../src/cloud/plot/swig-execution.js';
 
 export type FixtureMarket={id:string;title:string;options:string[];currency:string;status:'open'|'resolved'|'invalid';openMs:number;closeMs:number;
   chain:{market:string;settled:boolean};pools:bigint[];total:bigint;bettors:number;winner:number|null;weightNow:number|null;invalidReason:string|null;idempotencyKey?:string;
+  /** `pools`, `total` and `bettors` are what the chain holds. With `indexed`, the API serves these instead: Byte's index, behind the chain until a chain-sync. */
+  indexed?:{pools:bigint[];total:bigint;bettors:number};
+  /** The status of the market account when it differs from Byte's answer: Byte settled it but its transaction failed. */
+  chainStatus?:'open'|'resolved'|'invalid';
   /** The create body Byte keeps for its idempotency key. */
   requestBody?:string;incentiveWallet?:string|null;
   /** Sent as Byte does: base units per option. Anything else is sent as is, to test malformed totals. */
@@ -25,7 +29,11 @@ export type ByteFixtureState={markets:FixtureMarket[];balances:Record<string,big
   /** `POST /api/partner/markets/:pm/incentives`: how many arrived, what they carried and how the fixture answers. */
   incentiveCalls?:number;incentiveRequests?:{pm:string;option:unknown;tx:unknown;idempotencyKey:string|null}[];incentiveReply?:'ok'|'timeout'|'500'|'400';
   /** Byte's partner quota: with this many markets created in the last 24 h, a new create answers 429. */
-  createQuota?:number};
+  createQuota?:number;
+  /** New markets start with a lagging index (`indexed`) that only a chain-sync catches up; `'stuck'` keeps chain-syncs failing too. */
+  lagIndex?:boolean|'stuck';
+  /** Byte answers resolve and invalidate but its on-chain transaction fails, as with its RPC rate limited: the account stays open. */
+  failSettle?:boolean};
 
 type Address=PublicKey|string;
 type Context={context:{slot:number}};
@@ -67,8 +75,17 @@ const encodeBet=(b:{market:string;bettor:string;option:number;amount:bigint;nonc
 };
 const decodeBet=(data:Buffer)=>({market:new PublicKey(data.subarray(0,32)).toBase58(),bettor:new PublicKey(data.subarray(32,64)).toBase58(),option:data[64],amount:data.readBigUInt64LE(65),rentPayer:new PublicKey(data.subarray(81,113)).toBase58()});
 
+// Byte's market account, laid out as observed on devnet: status at 91, option count at 92, pools at 118, total at 214.
+const MARKET_SIZE=321,CHAIN_STATUS={open:0,resolved:1,invalid:2} as const;
+const encodeMarket=(m:FixtureMarket)=>{
+  const data=Buffer.alloc(MARKET_SIZE);
+  data[91]=CHAIN_STATUS[m.chainStatus??m.status];data[92]=m.pools.length;
+  m.pools.forEach((pool,i)=>data.writeBigUInt64LE(pool,118+8*i));data.writeBigUInt64LE(m.total,214);
+  return data;
+};
+
 const marketJson=(m:FixtureMarket)=>({id:m.id,title:m.title,options:m.options,currency:m.currency,status:m.status,openMs:m.openMs,closeMs:m.closeMs,
-  chain:m.chain,pools:m.pools.map(Number),total:Number(m.total),bettors:m.bettors,winner:m.winner,weightNow:m.weightNow,invalidReason:m.invalidReason,incentiveWallet:m.incentiveWallet??null,
+  chain:m.chain,pools:(m.indexed??m).pools.map(Number),total:Number((m.indexed??m).total),bettors:(m.indexed??m).bettors,winner:m.winner,weightNow:m.weightNow,invalidReason:m.invalidReason,incentiveWallet:m.incentiveWallet??null,
   ...(m.incentiveTotals===undefined?{}:{incentiveTotals:Array.isArray(m.incentiveTotals)?m.incentiveTotals.map(v=>typeof v==='bigint'?Number(v):v):m.incentiveTotals}),
   ...(m.incentives===undefined?{}:{incentives:m.incentives})});
 
@@ -101,7 +118,12 @@ export function byteFixture(initial:Partial<ByteFixtureState>={}):{state:ByteFix
         usdc:{mint:c.mint??BYTE_USDC_MINT,decimals:c.decimals??BYTE_USDC_DECIMALS,tokenProgram:c.tokenProgram??BYTE_TOKEN_PROGRAM}}});
     }
     const chainSync=/^\/api\/predictions\/([^/]+)\/chain-sync$/.exec(url.pathname);
-    if(chainSync&&method==='POST')return json({ok:true});
+    if(chainSync&&method==='POST'){
+      if(state.lagIndex==='stuck')return json({error:'429 Too Many Requests'},500);
+      const synced=state.markets.find(m=>m.id===chainSync[1]);
+      if(synced?.indexed)synced.indexed={pools:[...synced.pools],total:synced.total,bettors:synced.bettors};
+      return json({ok:true});
+    }
     const quote=/^\/api\/predictions\/([^/]+)\/incentive-quote$/.exec(url.pathname);
     if(quote&&method==='GET'){
       const q=state.quote;
@@ -136,7 +158,8 @@ export function byteFixture(initial:Partial<ByteFixtureState>={}):{state:ByteFix
       const market:FixtureMarket={id:`pm_${Keypair.generate().publicKey.toBase58().slice(0,16)}`,title:request.title,options:options as string[],
         currency:failure==='wrong-currency'?'sol':'usdc',status:'open',openMs,closeMs:openMs+windowSecs*1000,chain:{market:account,settled:false},
         pools:[0n,0n],total:0n,bettors:0,winner:null,weightNow:0.986735,invalidReason:null,idempotencyKey,requestBody,
-        incentiveWallet:failure==='wrong-incentive-wallet'?Keypair.generate().publicKey.toBase58():typeof incentiveWallet==='string'?incentiveWallet:null};
+        incentiveWallet:failure==='wrong-incentive-wallet'?Keypair.generate().publicKey.toBase58():typeof incentiveWallet==='string'?incentiveWallet:null,
+        ...(state.lagIndex?{indexed:{pools:[0n,0n],total:0n,bettors:0}}:{})};
       state.markets.push(market);
       state.accounts.set(account,{owner:failure==='wrong-owner'?SYSTEM:BYTE_PROGRAM});
       state.accounts.set(ata(account),{owner:BYTE_TOKEN_PROGRAM});tokenOwners.set(ata(account),account);
@@ -154,7 +177,7 @@ export function byteFixture(initial:Partial<ByteFixtureState>={}):{state:ByteFix
       if(failure===409||typeof winner!=='number'||!Number.isInteger(winner)||winner<0||winner>=market.options.length)return json({error:'conflict'},409);
       if(market.status==='resolved'&&market.winner===winner)return json({market:marketJson(market)});
       if(market.status!=='open')return json({error:'conflict'},409);
-      Object.assign(market,{status:'resolved',winner,chain:{...market.chain,settled:true}});
+      Object.assign(market,{status:'resolved',winner,chain:{...market.chain,settled:!state.failSettle},...(state.failSettle?{chainStatus:'open'}:{})});
       return json({market:marketJson(market)});
     }
     if(action[2]==='incentives'&&method==='POST'){
@@ -170,7 +193,7 @@ export function byteFixture(initial:Partial<ByteFixtureState>={}):{state:ByteFix
     if(action[2]==='invalidate'&&method==='POST'){
       const {reason}=await body();
       if(market.status==='resolved')return json({error:'conflict'},409);
-      Object.assign(market,{status:'invalid',invalidReason:typeof reason==='string'?reason:null,chain:{...market.chain,settled:true}});
+      Object.assign(market,{status:'invalid',invalidReason:typeof reason==='string'?reason:null,chain:{...market.chain,settled:!state.failSettle},...(state.failSettle?{chainStatus:'open'}:{})});
       return json({market:marketJson(market)});
     }
     return json({error:'Not found'},404);
@@ -201,7 +224,7 @@ export function byteFixture(initial:Partial<ByteFixtureState>={}):{state:ByteFix
     if(PublicKey.isOnCurve(new PublicKey(bet).toBytes())||bet!==betPda(market,bettor,nonce))reject('wrong bet PDA');
     if(!flags(ix,[[false,true],[false,false],[false,true],[false,true],[false,true],[true,true],[true,true],[false,false],[false,false]]))reject('bettor and payer must sign; missing writable accounts');
     const target=fixtureMarket(market);
-    if(target.status!=='open')reject('market is not open (6003)');
+    if((target.chainStatus??target.status)!=='open')reject('market is not open (6003)');
     if(state.accounts.has(bet))reject('bet account already exists');
     const option=data[8],amount=data.readBigUInt64LE(9),{maxBet,maxPool}=limits();
     if(option>=target.pools.length)reject('invalid option (6005)');
@@ -232,7 +255,7 @@ export function byteFixture(initial:Partial<ByteFixtureState>={}):{state:ByteFix
     if(stored.market!==market)reject('bet belongs to another market');
     if(stored.bettor!==bettor)reject('bet belongs to another wallet');
     if(stored.rentPayer!==rentPayer)reject('rent payer does not match the bet');
-    if(target.status==='open')reject('market is not resolved or void yet');
+    if((target.chainStatus??target.status)==='open')reject('market is not resolved or void yet');
     const winning=target.status==='resolved'&&target.winner===stored.option;
     const payout=target.status==='invalid'?stored.amount:winning?stored.amount*target.total/target.pools[stored.option]:0n;
     return ()=>{
@@ -314,7 +337,8 @@ export function byteFixture(initial:Partial<ByteFixtureState>={}):{state:ByteFix
     async getAccountInfo(address){
       const key=text(address),account=state.accounts.get(key);
       if(!account)return null;
-      const data=account.data??Buffer.alloc(0);
+      const market=account.owner===BYTE_PROGRAM?state.markets.find(m=>m.chain.market===key):undefined;
+      const data=market?encodeMarket(market):account.data??Buffer.alloc(0);
       return {owner:new PublicKey(account.owner),data,lamports:data.length===BET_SIZE?Number(BET_RENT):Number(balance(key)),executable:false,rentEpoch:0};
     },
     async getMinimumBalanceForRentExemption(size){return size===BET_SIZE?Number(BET_RENT):(size+128)*6960;},

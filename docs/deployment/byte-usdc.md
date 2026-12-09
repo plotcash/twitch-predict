@@ -26,7 +26,7 @@ Funcionamiento: [BYTE_MARKETS.md](../../BYTE_MARKETS.md).
 
 Si la evidencia muestra que Byte rechaza Swig como bettor, se documenta en el issue y Byte no se habilita para wallets gestionadas.
 
-**Evidencia de apuestas (2026-12-06):** completa en `.humanlayer/tasks/issue-110-byte-usdc-adapter/08-evidencia-devnet.md` con una keypair (sin Swig). Byte paga y devuelve solo (`ClaimToken` firmado por Byte) y el tope da 6015. Swig como bettor quedó verificado con el live suite (apuesta y devolución en un mercado anulado).
+**Evidencia de apuestas (2026-12-06):** completa en `.humanlayer/tasks/issue-110-byte-usdc-adapter/08-evidencia-devnet.md` con una keypair (sin Swig). Byte paga y devuelve solo (`ClaimToken` firmado por Byte) y el tope da 6015. Swig como bettor funciona: `PlaceBetToken` por CPI desde la wallet gestionada queda en el pozo en cadena y Byte la cuenta (live suite del 2026-12-09, #175). La apuesta tarda en aparecer en el pozo de la API de Byte, y su liquidación en cadena puede fallar por el 429 de su RPC: ver "Pozo" y "Resolución" en [BYTE_MARKETS.md](../../BYTE_MARKETS.md).
 
 **`Idempotency-Key` (desde el 2026-12-06):** Byte devuelve el mismo mercado (`replayed: true`) para la misma key y el mismo body, también con dos pedidos a la vez; la misma key con otro body da 422. Por eso una respuesta perdida se reenvía **una vez, enseguida**, con el mismo body. Si tampoco hay respuesta, queda `ambiguous:` y no se reenvía más: el reconciliador recalcula `windowSecs`, así que el body ya no sería el mismo. Lo resuelve el operador con `scripts/byte-ambiguous.ts`.
 

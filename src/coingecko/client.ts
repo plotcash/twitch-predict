@@ -15,7 +15,7 @@ export type CoinGeckoRequest = { endpoint: string; params: Record<string, string
 
 export type CoinGeckoResult<T> =
   | { ok: true; data: T; request: CoinGeckoRequest; fetchedAt: string; cached: boolean }
-  | { ok: false; reason: CoinGeckoErrorReason; message: string; request: CoinGeckoRequest; status?: number; retryAfterMs?: number };
+  | { ok: false; reason: CoinGeckoErrorReason; message: string; request: CoinGeckoRequest; status?: number; retryAfterMs?: number; local?: true };
 
 export type CoinGeckoClientOptions = {
   config?: CoinGeckoConfig;
@@ -66,8 +66,22 @@ export class CoinGeckoClient {
     this.log = options.log ?? (() => {});
   }
 
+  get plan() {
+    return this.config.plan;
+  }
+
+  /** The URL a request goes to (never with the key, which travels in a header). */
+  requestUrl(request: CoinGeckoRequest) {
+    const { endpoint, params } = request;
+    const query = new URLSearchParams(Object.entries(params).sort(([a], [b]) => a.localeCompare(b))).toString();
+    const onchain = this.config.onchainBaseUrl !== undefined && endpoint.startsWith('/onchain/');
+    const base = onchain ? `${this.config.onchainBaseUrl}${endpoint.slice('/onchain'.length)}` : `${this.config.baseUrl}${endpoint}`;
+    return `${base}${query ? `?${query}` : ''}`;
+  }
+
+  /** A key, or the keyless public plan. */
   get configured() {
-    return this.config.apiKey !== undefined;
+    return this.config.apiKey !== undefined || this.config.plan === 'public';
   }
 
   simplePrice(coinId: string): Promise<CoinGeckoResult<SimplePrice>> {
@@ -165,7 +179,7 @@ export class CoinGeckoClient {
     return this.get(`${ONCHAIN}/pools/${address}${suffix}`, params, schema);
   }
 
-  private fail(request: CoinGeckoRequest, reason: CoinGeckoErrorReason, message: string, extra: { status?: number; retryAfterMs?: number } = {}): Failure {
+  private fail(request: CoinGeckoRequest, reason: CoinGeckoErrorReason, message: string, extra: { status?: number; retryAfterMs?: number; local?: true } = {}): Failure {
     const clean = this.scrub(message);
     if (reason !== 'not_configured') this.log(`coingecko ${reason}: ${request.endpoint} ${clean}`);
     return { ok: false, reason, message: clean, request, ...extra };
@@ -186,9 +200,8 @@ export class CoinGeckoClient {
     endpoint: string, params: Record<string, string>, schema: S, pick?: (data: z.output<S>) => T | undefined,
   ): Promise<CoinGeckoResult<T>> {
     const request: CoinGeckoRequest = { endpoint, params };
-    if (!this.config.apiKey) return Promise.resolve(this.fail(request, 'not_configured', 'COINGECKO_API_KEY is not set'));
-    const query = new URLSearchParams(Object.entries(params).sort(([a], [b]) => a.localeCompare(b))).toString();
-    const url = `${this.config.baseUrl}${endpoint}${query ? `?${query}` : ''}`;
+    if (!this.configured) return Promise.resolve(this.fail(request, 'not_configured', 'COINGECKO_API_KEY is not set'));
+    const url = this.requestUrl(request);
     // A call that picks one entry out of the body and one that returns the whole body share a URL, so they must not share an entry.
     const key = pick ? `${url}#picked` : url;
     const hit = this.cache.get(key);
@@ -204,11 +217,12 @@ export class CoinGeckoClient {
     url: string, key: string, request: CoinGeckoRequest, schema: S, pick?: (data: z.output<S>) => T | undefined,
   ): Promise<CoinGeckoResult<T>> {
     const now = this.now();
-    if (now < this.blockedUntil) return this.fail(request, 'rate_limited', 'waiting out a CoinGecko rate limit', { retryAfterMs: this.blockedUntil - now });
-    if (now < this.backoffUntil) return this.fail(request, 'upstream', 'backing off after a CoinGecko server error', { retryAfterMs: this.backoffUntil - now });
+    // Calls refused here never reached CoinGecko: `local` tells callers they say nothing about the source.
+    if (now < this.blockedUntil) return this.fail(request, 'rate_limited', 'waiting out a CoinGecko rate limit', { retryAfterMs: this.blockedUntil - now, local: true });
+    if (now < this.backoffUntil) return this.fail(request, 'upstream', 'backing off after a CoinGecko server error', { retryAfterMs: this.backoffUntil - now, local: true });
     while (this.calls.length && this.calls[0] <= now - MINUTE_MS) this.calls.shift();
     if (this.calls.length >= this.config.rpm) {
-      return this.fail(request, 'rate_limited', `local limit of ${this.config.rpm} calls per minute`, { retryAfterMs: this.calls[0] + MINUTE_MS - now });
+      return this.fail(request, 'rate_limited', `local limit of ${this.config.rpm} calls per minute`, { retryAfterMs: this.calls[0] + MINUTE_MS - now, local: true });
     }
     this.calls.push(now);
 
@@ -216,7 +230,7 @@ export class CoinGeckoClient {
     let text: string;
     try {
       response = await this.transport(url, {
-        headers: { accept: 'application/json', [this.config.keyHeader]: this.config.apiKey! },
+        headers: { accept: 'application/json', ...(this.config.keyHeader && this.config.apiKey ? { [this.config.keyHeader]: this.config.apiKey } : {}) },
         signal: AbortSignal.timeout(this.timeoutMs),
       });
       text = await response.text();

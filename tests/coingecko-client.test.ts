@@ -2,7 +2,7 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {CoinGeckoClient,type CoinGeckoResult} from '../src/coingecko/client.js';
-import {coingeckoConfig,DEFAULT_RPM} from '../src/coingecko/config.js';
+import {coingeckoConfig,DEFAULT_PUBLIC_RPM,DEFAULT_RPM} from '../src/coingecko/config.js';
 
 const fixture=(name:string)=>JSON.parse(readFileSync(new URL(`./fixtures/coingecko/${name}.json`,import.meta.url),'utf8'));
 const KEY='CG-test-secret-key-0123456789abcdef0123456789';
@@ -64,6 +64,50 @@ test('without a key every call reports not_configured and never reaches the netw
  for(const result of results)assert.equal(failure(result).reason,'not_configured');
  assert.equal(calls.length,0);
  assert.equal(client.configured,false);
+});
+
+test('the public plan needs no key: api.coingecko.com without a key header, GeckoTerminal for on-chain, 10 calls per minute',async()=>{
+ const config=coingeckoConfig({COINGECKO_API_PLAN:' Public ',COINGECKO_API_KEY:KEY});
+ assert.deepEqual([config.plan,config.apiKey,config.keyHeader,config.baseUrl,config.onchainBaseUrl,config.rpm],['public',undefined,null,'https://api.coingecko.com/api/v3','https://api.geckoterminal.com/api/v2',DEFAULT_PUBLIC_RPM]);
+ assert.equal(DEFAULT_PUBLIC_RPM,10);
+ assert.equal(coingeckoConfig({COINGECKO_API_PLAN:'public',COINGECKO_RPM:'25'}).rpm,25);
+ const {client,calls}=setup(call=>({body:call.url.pathname.endsWith('/market_chart/range')?fixture('market-chart-range'):fixture('onchain-ohlcv-minute')}),{env:{COINGECKO_API_PLAN:'public'}});
+ assert.equal(client.configured,true);
+ const chart=success(await client.marketChartRange('solana',1796792700000,1796796000000));
+ assert.equal(chart.data.length,12);
+ const candles=success(await client.poolOhlcvMinute(ORCA,{aggregate:1,limit:5,token:SOL}));
+ assert.ok(candles.data.length>0);
+ assert.deepEqual(calls.map(call=>call.url.origin+call.url.pathname),['https://api.coingecko.com/api/v3/coins/solana/market_chart/range',`https://api.geckoterminal.com/api/v2/networks/solana/pools/${ORCA}/ohlcv/minute`]);
+ assert.equal(calls[1].url.searchParams.get('token'),SOL);
+ for(const call of calls){
+  assert.deepEqual(Object.keys(call.headers),['accept'],'no key header, even with COINGECKO_API_KEY set');
+  assert.ok(!call.url.href.includes(KEY));
+ }
+ // Evidence keeps CoinGecko's endpoint path; GeckoTerminal serves the same body under the same path minus /onchain.
+ assert.equal(candles.request.endpoint,`/onchain/networks/solana/pools/${ORCA}/ohlcv/minute`);
+});
+
+test('the public plan keeps the local rate limit, the backoff after a 429 and the cache',async()=>{
+ const {client,calls,clock}=setup(call=>call.url.searchParams.get('ids')==='busy'?{status:429,body:{status:{error_code:429,error_message:'Throttled'}},headers:{'retry-after':'30'}}:{body:fixture('simple-price')},{env:{COINGECKO_API_PLAN:'public'}});
+ success(await client.simplePrice('solana'));
+ assert.equal(success(await client.simplePrice('solana')).cached,true);
+ assert.equal(calls.length,1);
+ assert.equal(failure(await client.simplePrice('busy')).reason,'rate_limited');
+ assert.equal(failure(await client.simplePrice('bitcoin')).reason,'rate_limited','blocked until Retry-After');
+ assert.equal(calls.length,2);
+ clock.now+=31_000;
+ for(let i=0;i<8;i++)await client.simplePrice(`coin-${i}`);
+ const limited=failure(await client.simplePrice('one-too-many'));
+ assert.deepEqual([limited.reason,calls.length],['rate_limited',10]);
+ assert.match(limited.message,/local limit of 10 calls per minute/);
+});
+
+test('without a key and without the public plan nothing changes: not_configured',async()=>{
+ for(const plan of ['','demo','pro','publico']){
+  const {client,calls}=setup({body:{}},{env:{COINGECKO_API_KEY:'',COINGECKO_API_PLAN:plan}});
+  assert.equal(failure(await client.simplePrice('solana')).reason,'not_configured',plan);
+  assert.equal(calls.length,0);
+ }
 });
 
 test('simplePrice hits the demo endpoint with the demo header and parses the recorded body',async()=>{

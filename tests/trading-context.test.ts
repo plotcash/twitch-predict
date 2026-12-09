@@ -217,7 +217,8 @@ const env=(extra:Record<string,string>={})=>({AUTH_ORIGIN:'https://plot.example'
 
 test('GET /api/trading/:login/context: 404 with the flag off or without an asset, then the context, with the key nowhere',sqlOptions,async()=>{
  await withDatabase(async database=>{
-  const {sources}=fixtureTradingSources();
+  // Unlisted, with a second pool: the SOL mint goes through the token path (a listed mint resolves as its coin since #182).
+  const {sources}=fixtureTradingSources({unlisted:true,secondPool:true});
   const identity={login:'streamer',twitchId:'123',displayName:'Streamer'};
   await withServer(cloudApp(database,env(),undefined,{tradingSources:sources}),async base=>{
    assert.equal((await fetch(`${base}/api/trading/streamer/context`)).status,404);

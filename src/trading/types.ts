@@ -12,12 +12,18 @@ export type PriceSource = 'coingecko_simple_price' | 'coingecko_market_chart' | 
 /** `at` is epoch milliseconds. */
 export type PricePoint = { at: number; price: number; source: PriceSource };
 
-/** Every template is binary: `yes` is "up" (direction), "moves at least the threshold" (move) or "beats the usual move" (momentum). */
+/**
+ * Every template is binary: `yes` (outcome '0') wins when the rule holds. Direction is "ends above the start
+ * price", move is "moves at least the threshold either way" and momentum is "keeps going the way it just moved".
+ */
 export type TradingSide = 'yes' | 'no';
 
-export type TradingRule = 'close_above_open' | 'abs_change_at_least_threshold' | 'abs_change_above_median';
+export type TradingRule = 'close_above_open' | 'close_below_open' | 'abs_change_at_least_threshold';
 
-export type TradingCancelReason = 'missing_point' | 'flat_price' | 'unsafe_reference_pool' | 'data_unavailable';
+/** Where the start and end prices of a market are read. */
+export type TradingDataSource = Extract<PriceSource, 'coingecko_market_chart' | 'onchain_pool_ohlcv'>;
+
+export type TradingCancelReason = 'missing_point' | 'data_unavailable' | 'invalid_window';
 
 export type TradingPendingReason = 'window_open' | 'data_delayed';
 
@@ -25,13 +31,27 @@ export type TradingEvidence = {
   template: TradingTemplate;
   rule: TradingRule;
   window: TradingWindow;
-  /** Endpoint path and query parameters of the request, never the key. */
-  request: { endpoint: string; params: Record<string, string> };
+  source: TradingDataSource;
+  asset: TradingAsset;
+  /**
+   * Endpoint path and query parameters of the request, never the key, plus the URL it actually went to and the
+   * CoinGecko plan (on the keyless public plan, on-chain data comes from api.geckoterminal.com).
+   */
+  request: { endpoint: string; params: Record<string, string>; url?: string; plan?: string };
+  /** The start and end points found, each at its exact timestamp; a missing one is left out. */
   points: PricePoint[];
-  /** ISO-8601 time of the response the points came from. */
-  fetchedAt: string;
+  /** ISO-8601 time of the response the points came from (absent when the source never answered). */
+  fetchedAt?: string;
+  decidedAt: string;
   thresholdPct?: number;
+  /** (end - start) / start in percent, rounded to 6 decimals for reading; the rule is applied to the exact value. */
   changePct?: number;
+  side?: TradingSide;
+  cancelReason?: TradingCancelReason;
+  /** Why the source did not answer, for 'data_unavailable'. */
+  sourceError?: string;
+  /** For 'data_unavailable': how many source failures were counted and since when (ISO-8601). */
+  sourceFailures?: { count: number; since: string };
 };
 
 export type TradingDecision =

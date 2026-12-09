@@ -25,7 +25,8 @@ test('a viewer sees what the streamer is watching, in plain words, at 360 and 32
  mkdirSync(SHOTS,{recursive:true});
  await withDatabase(async(database,accounts)=>{
   const viewer=await accounts.walletLogin('fixture-viewer-wallet');
-  const {sources,calls}=fixtureTradingSources();
+  // Unlisted, with a second pool: the SOL mint goes through the token path (a listed mint resolves as its coin since #182).
+  const {sources,calls}=fixtureTradingSources({unlisted:true,secondPool:true});
   const channels=new TradingChannels(database,sources);
   const identity={login:'streamer',twitchId:'123',displayName:'Streamer'};
   const token=(await channels.resolve({kind:'solana_token',mint:SOL_MINT}))!,coin=(await channels.resolve({kind:'coin',coingeckoId:'solana'}))!;

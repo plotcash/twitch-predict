@@ -50,8 +50,8 @@ export function observationWindow(closesAt: number, windowMinutes: number) {
 }
 
 const hhmm = (ms: number) => new Date(ms).toISOString().slice(11, 16);
-const percent = (value: number) => `${Math.abs(value).toFixed(2).replace('.', ',')}%`;
-const symbolOf = (asset: TradingAsset) => asset.symbol.trim().toUpperCase().slice(0, MAX_SYMBOL) || 'el activo';
+const percent = (value: number) => `${Math.abs(value).toFixed(2)}%`;
+const symbolOf = (asset: TradingAsset) => asset.symbol.trim().toUpperCase().slice(0, MAX_SYMBOL) || 'the asset';
 const sorted = (points: SeriesPoint[]) => [...points].filter(point => Number.isFinite(point.price) && point.price > 0).sort((a, b) => a.at - b.at);
 const mean = (values: number[]) => values.reduce((sum, value) => sum + value, 0) / values.length;
 
@@ -97,23 +97,23 @@ export function planTradingMarket(input: {
   const { asset, templates, windowMinutes, betSeconds, series, now } = input;
   const closesAt = now + betSeconds * 1000, window = observationWindow(closesAt, windowMinutes);
   const symbol = symbolOf(asset), from = hhmm(window.start), to = hhmm(window.end);
-  const up = { rule: 'close_above_open' as const, options: ['Sí, termina arriba', 'No, igual o abajo'] as [string, string] };
+  const up = { rule: 'close_above_open' as const, options: ['Yes, higher', 'No, same or lower'] as [string, string] };
   const base = { closesAt, window, threshold: null };
   if (templates.includes('momentum')) {
     const trigger = momentumTrigger(series, input.momentumMultiple, now);
     if (trigger) {
-      const moved = `${symbol} ${trigger.direction === 'up' ? 'subió' : 'bajó'} ${percent(trigger.changePct)} en 5 min${trigger.by === 'volume' ? ` con ${trigger.ratio.toFixed(1).replace('.', ',')}× su volumen habitual` : ''}.`;
-      const side = trigger.direction === 'up' ? up : { rule: 'close_below_open' as const, options: ['Sí, termina abajo', 'No, igual o arriba'] as [string, string] };
+      const moved = `${symbol} ${trigger.direction === 'up' ? 'rose' : 'fell'} ${percent(trigger.changePct)} in 5 min${trigger.by === 'volume' ? ` on ${trigger.ratio.toFixed(1)}× its usual volume` : ''}.`;
+      const side = trigger.direction === 'up' ? up : { rule: 'close_below_open' as const, options: ['Yes, lower', 'No, same or higher'] as [string, string] };
       return {
         ...base, ...side, template: 'momentum', context: { momentum: trigger },
-        title: `${moved} ¿Termina ${trigger.direction === 'up' ? 'arriba' : 'abajo'} de su precio de las ${from} UTC a las ${to} UTC?`,
+        title: `${moved} Will it close ${trigger.direction === 'up' ? 'above' : 'below'} its ${from} UTC price at ${to} UTC?`,
       };
     }
   }
   const regular = (['direction', 'move'] as const).filter(template => templates.includes(template));
   if (!regular.length) return { skip: 'no_trigger' };
   const next = regular[(regular.indexOf(input.lastTemplate as 'direction' | 'move') + 1) % regular.length];
-  const direction = (): TradingMarketPlan => ({ ...base, ...up, template: 'direction', context: {}, title: `¿${symbol} termina arriba de su precio de las ${from} UTC a las ${to} UTC?` });
+  const direction = (): TradingMarketPlan => ({ ...base, ...up, template: 'direction', context: {}, title: `Will ${symbol} close above its ${from} UTC price at ${to} UTC?` });
   if (next === 'direction') return direction();
   const stats = moveStats(sorted(series), windowMinutes);
   const threshold = stats.medianAbsMovePct === null ? null : Math.round(stats.medianAbsMovePct * 100) / 100;
@@ -121,14 +121,14 @@ export function planTradingMarket(input: {
   const y = percent(threshold);
   return {
     ...base, template: 'move', rule: 'abs_change_at_least_threshold', threshold,
-    title: `¿${symbol} se mueve ${y} o más (para arriba o para abajo) entre las ${from} y las ${to} UTC?`,
-    options: [`Sí, ${y} o más`, `No, menos de ${y}`],
+    title: `Will ${symbol} move ${y} or more (up or down) between ${from} and ${to} UTC?`,
+    options: [`Yes, ${y} or more`, `No, less than ${y}`],
     context: { moveStats: { windowMinutes, samples: stats.samples, medianAbsMovePct: stats.medianAbsMovePct } },
   };
 }
 
 export type TradingCreationSources = {
-  coingecko: Pick<CoinGeckoClient, 'marketChartRange' | 'poolOhlcvMinute' | 'token' | 'tokenPools'>;
+  coingecko: Pick<CoinGeckoClient, 'marketChartRange' | 'poolOhlcvMinute' | 'token' | 'tokenPools' | 'requestUrl' | 'plan'>;
   stream: Pick<TwitchStream, 'info'>;
 };
 

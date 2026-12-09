@@ -59,8 +59,8 @@ test('an automatic SOL market opens, resolves from CoinGecko history and shows i
    await creation.tick(async()=>true);
    const marketsOf=async()=>(await (await fetch(base+'/api/plot/v1/markets?plotBroadcaster=456')).json()).markets;
    const [opened]=await marketsOf();
-   expect(opened.title).toBe(`¿SOL termina arriba de su precio de las ${new Date(windowStart).toISOString().slice(11,16)} UTC a las ${new Date(windowEnd).toISOString().slice(11,16)} UTC?`);
-   expect(opened.options.map((option:{label:string})=>option.label)).toEqual(['Sí, termina arriba','No, igual o abajo']);
+   expect(opened.title).toBe(`Will SOL close above its ${new Date(windowStart).toISOString().slice(11,16)} UTC price at ${new Date(windowEnd).toISOString().slice(11,16)} UTC?`);
+   expect(opened.options.map((option:{label:string})=>option.label)).toEqual(['Yes, higher','No, same or lower']);
    expect(opened.trading).toMatchObject({asset:{kind:'coin',coingeckoId:'solana'},template:'direction',rule:'close_above_open',windowStart:new Date(windowStart).toISOString(),windowEnd:new Date(windowEnd).toISOString(),source:'coingecko_market_chart',evidence:null});
    expect(Date.parse(opened.closesAt)).toBeLessThan(windowStart);
 

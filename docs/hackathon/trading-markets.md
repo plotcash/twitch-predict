@@ -9,9 +9,10 @@ Con `PLOT_TRADING_ENABLED=true`, el worker abre y resuelve mercados binarios sob
 - La apuesta queda abierta `betSeconds`. La observación empieza en el primer múltiplo de 5 min UTC que esté al menos un minuto después de `closes_at` y dura `windowMinutes`. Así ningún precio que decide el mercado se conoce con la apuesta abierta.
 - Mercado de operador (`registerOperatorMarket`, wallet `PLOT_LOL_MARKET_WALLET` o `PLOT_SOL_RECIPIENT`) con el provider actual e `intentId` `trading:<canal>:<window_start>:<template>`: reintentar la misma ventana devuelve el mismo mercado.
 - Plantillas, con títulos en español, hora UTC y unidades:
-  - **Dirección:** "¿SOL termina arriba de su precio de las 15:20 UTC a las 15:35 UTC?". Sí = el precio final es estrictamente mayor.
-  - **Movimiento:** "¿SOL se mueve 0,21% o más (para arriba o para abajo) entre las 15:20 y las 15:35 UTC?". El umbral es la mediana de |Δ%| de ventanas de la misma duración en las últimas 24 h (`moveStats`), redondeada a 2 decimales. Sí = |Δ| ≥ umbral.
-  - **Momentum:** se dispara cuando el último |Δ5m|, o el volumen de 5 min de un pool, supera `PLOT_TRADING_MOMENTUM_MULTIPLE` (3 por defecto) veces su media de 24 h. "SOL subió 2,90% en 5 min. ¿Termina arriba de su precio de las …?" (o "bajó … ¿Termina abajo …?").
+  Los títulos y las opciones están en inglés, como el resto de la app (DESIGN.md, sección 9), con punto decimal.
+  - **Dirección:** "Will SOL close above its 15:20 UTC price at 15:35 UTC?", con "Yes, higher" / "No, same or lower". Sí = el precio final es estrictamente mayor.
+  - **Movimiento:** "Will SOL move 0.21% or more (up or down) between 15:20 and 15:35 UTC?", con "Yes, 0.21% or more" / "No, less than 0.21%". El umbral es la mediana de |Δ%| de ventanas de la misma duración en las últimas 24 h (`moveStats`), redondeada a 2 decimales. Sí = |Δ| ≥ umbral, con el Δ exacto (el redondeado de la evidencia es solo para leer).
+  - **Momentum:** se dispara cuando el último |Δ5m|, o el volumen de 5 min de un pool, supera `PLOT_TRADING_MOMENTUM_MULTIPLE` (3 por defecto) veces su media de 24 h. "SOL rose 2.90% in 5 min. Will it close above its 15:20 UTC price at 15:35 UTC?" (o "fell … Will it close below …?", con "Yes, lower" / "No, same or higher").
   - Dirección y movimiento se turnan; momentum va primero cuando se dispara.
 
 ## Precio de referencia
@@ -23,7 +24,8 @@ Con `PLOT_TRADING_ENABLED=true`, el worker abre y resuelve mercados binarios sob
 ## Resolución (`trading-resolution-worker`, [src/cloud/trading-resolution.ts](../../src/cloud/trading-resolution.ts))
 
 - Nunca antes de `window_end` más el retraso del dato (6 min para CoinGecko, 2 min para velas). Lee la serie histórica y toma los puntos de `window_start` y `window_end` por timestamp exacto (`pointAt`): nunca un vecino, y una vela faltante no se rellena.
-- Si un punto sigue faltando 30 min después de `window_end`, o la fuente no responde durante 2 h, cancela (las apuestas se reembolsan).
+- Si un punto sigue faltando 30 min después de `window_end`, cancela (las apuestas se reembolsan).
+- Si la fuente falla, cancela solo con al menos 5 fallas seguidas a lo largo de 2 h contadas desde la primera (`source_failures`, `first_source_failure_at`); una respuesta de la fuente reinicia la cuenta. Un 429 de CoinGecko, el límite local de llamadas por minuto y las llamadas retenidas tras un 429 o un 5xx nunca cuentan como falla.
 - Escribe `phase/winner/source='trading'` solo si el mercado sigue `open` o `locked`, sin liquidar y con la ventana terminada. La liquidación on-chain y el pago los hacen los workers de siempre.
 - La evidencia queda en `plot_private.trading_market_resolution.evidence` y la expone `GET /api/plot/v1/markets` en `trading.evidence`: endpoint y parámetros (nunca la key), los dos puntos con su timestamp y fuente, `fetchedAt`, `decidedAt`, la regla, el umbral y el cambio en %.
 
@@ -31,6 +33,6 @@ Sin key, `COINGECKO_API_PLAN=public` alcanza para abrir y resolver mercados (ver
 
 ## Verificar una resolución
 
-Con `trading.evidence.request`, cualquiera repite la consulta y obtiene los mismos puntos. Para una coin, sin key: `https://api.coingecko.com/api/v3<endpoint>?<params>`. Para un token: `https://api.geckoterminal.com/api/v2/networks/solana/pools/<pool>/ohlcv/minute?<params>` (el endpoint guardado es el `/onchain/…` de CoinGecko, que sirve el mismo cuerpo).
+Con `trading.evidence.request`, cualquiera repite la consulta y obtiene los mismos puntos. Para una coin, sin key: `https://api.coingecko.com/api/v3<endpoint>?<params>`. Para un token: `https://api.geckoterminal.com/api/v2/networks/solana/pools/<pool>/ohlcv/minute?<params>` (el endpoint guardado es el `/onchain/…` de CoinGecko, que sirve el mismo cuerpo). Además, `request.url` guarda la URL que se pidió de verdad, sin la key, y `request.plan` el plan (`public` pide las velas a `api.geckoterminal.com`).
 
 Datos: [CoinGecko](https://www.coingecko.com) y [GeckoTerminal](https://www.geckoterminal.com).

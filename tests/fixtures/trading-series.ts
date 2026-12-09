@@ -3,17 +3,18 @@ import {coingeckoConfig} from '../../src/coingecko/config.js';
 
 const KEY='CG-test-secret-key-0123456789abcdef0123456789';
 export const MINUTE=60_000,FIVE=300_000;
-type SeriesOptions={clock:()=>number;price:(at:number)=>number;volume?:(at:number)=>number;delayMs?:number;missing?:Set<number>;};
+type SeriesOptions={clock:()=>number;price:(at:number)=>number;volume?:(at:number)=>number;delayMs?:number;missing?:Set<number>;fail?:()=>Response|undefined;plan?:'demo'|'public'};
 
 /**
  * A CoinGecko client over a fake fetch that serves generated history: `price(at)` for every 5-minute
  * point of a coin and every candle of a pool (`volume(at)` for the candle volume). Points show up
  * `delayMs` after their timestamp on the fake `clock`, and `missing` timestamps are never served,
- * like a minute without swaps. Nothing reaches the network.
+ * like a minute without swaps. `fail` answers a call instead (a 500, a 429) when it returns a response, and
+ * `plan: 'public'` uses the keyless plan. Nothing reaches the network.
  */
 export function seriesCoinGecko(options:SeriesOptions){
  const {fetchImpl,calls}=seriesFetch(options);
- const client=new CoinGeckoClient({config:coingeckoConfig({COINGECKO_API_KEY:KEY,COINGECKO_API_PLAN:'demo',COINGECKO_RPM:'1000'}),fetch:fetchImpl,ttlMs:0,serverErrorBackoffMs:0});
+ const client=new CoinGeckoClient({config:coingeckoConfig({COINGECKO_API_KEY:KEY,COINGECKO_API_PLAN:options.plan??'demo',COINGECKO_RPM:'1000'}),fetch:fetchImpl,ttlMs:0,serverErrorBackoffMs:0});
  return {client,calls,key:KEY};
 }
 
@@ -24,6 +25,8 @@ export function seriesFetch(options:SeriesOptions){
  const visible=(at:number)=>at<=options.clock()-delay&&!options.missing?.has(at);
  const fetchImpl=(async(input:string|URL|Request)=>{
   const url=new URL(String(input));calls.push(url);
+  const failure=options.fail?.();
+  if(failure)return failure;
   const chart=url.pathname.match(/\/coins\/([^/]+)\/market_chart\/range$/);
   if(chart){
    const from=Number(url.searchParams.get('from'))*1000,to=Number(url.searchParams.get('to'))*1000;

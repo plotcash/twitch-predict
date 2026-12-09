@@ -5,7 +5,7 @@ import type {Database} from '../src/cloud/database.js';
 import {reconcileTwitchMarkets,type ChainMarketState} from '../src/cloud/plot/twitch.js';
 import {TradingChannels,DEFAULT_TRADING_SETTINGS,type TradingCandidate} from '../src/cloud/trading-channels.js';
 import {TradingCreation,momentumTrigger,observationWindow,planTradingMarket,tradingWorkers,type SeriesPoint,type TradingCreationSources} from '../src/cloud/trading-creation.js';
-import {DATA_DELAY_MS,DATA_UNAVAILABLE_GRACE_MS,MISSING_POINT_GRACE_MS,TradingResolution,decideTradingMarket,fetchWindowSeries,type TradingMarketRule,type TradingSeries} from '../src/cloud/trading-resolution.js';
+import {DATA_DELAY_MS,DATA_UNAVAILABLE_GRACE_MS,MIN_SOURCE_FAILURES,MISSING_POINT_GRACE_MS,TradingResolution,decideTradingMarket,fetchWindowSeries,type TradingMarketRule,type TradingSeries} from '../src/cloud/trading-resolution.js';
 import {readMarkets} from '../src/markets/read.js';
 import type {MarketProviders} from '../src/markets/registry.js';
 import {pickConfirmedPool} from '../src/trading/stats.js';
@@ -18,7 +18,7 @@ const SOL:TradingAsset={kind:'coin',coingeckoId:'solana',symbol:'SOL',name:'Sola
 const BONK:TradingAsset={kind:'solana_token',mint:'DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263',pool:'Czfq3xZZDmsdGdUyrNLtRhGc47cXcZtLG4crryfu44zE',symbol:'Bonk',name:'Bonk'};
 const T=Date.parse('2026-12-09T15:15:00Z');
 const request={endpoint:'/coins/solana/market_chart/range',params:{vs_currency:'usd',from:'1',to:'2'}};
-const rule=(extra:Partial<TradingMarketRule>={}):TradingMarketRule=>({asset:SOL,template:'direction',rule:'close_above_open',windowStart:T,windowEnd:T+15*MINUTE,closesAt:T-90_000,threshold:null,source:'coingecko_market_chart',...extra});
+const rule=(extra:Partial<TradingMarketRule>={}):TradingMarketRule=>({asset:SOL,template:'direction',rule:'close_above_open',windowStart:T,windowEnd:T+15*MINUTE,closesAt:T-90_000,threshold:null,source:'coingecko_market_chart',sourceFailures:{count:0,since:null},...extra});
 const series=(start:number|null,end:number|null,extra:Partial<TradingMarketRule>={}):TradingSeries=>{
  const r=rule(extra);
  return {ok:true,request,fetchedAt:'2026-12-09T15:40:00.000Z',points:[
@@ -43,6 +43,9 @@ test('the decision table: up is strictly greater, a move counts at its threshold
  assert.equal(winner(decide(59.55,59.0736,move)),'yes','-0.8% exactly');
  assert.equal(winner(decide(100,100.79,move)),'no');
  assert.equal(winner(decide(100,98,move)),'yes');
+ assert.deepEqual([winner(decide(125,126,move)),winner(decide(125,124,move))],['yes','yes'],'exactly 0.8% either way');
+ // The rule takes the exact change: 0.2099996% is less than 0.21%, even though it reads 0.21 rounded.
+ assert.equal(winner(decide(100,100.2099996,{...move,threshold:0.21})),'no');
 
  const resolved=decide(59.55,60.0264,move);
  assert.equal(resolved.phase,'resolved');
@@ -65,10 +68,19 @@ test('never decides before the window ends plus the data delay, and cancels a so
  assert.deepEqual(decideTradingMarket(rule(),series(100,101),after-1),{phase:'pending',reason:'data_delayed'});
  assert.equal(decideTradingMarket(rule(),series(100,101),after).phase,'resolved');
  assert.deepEqual(decideTradingMarket(rule({source:'onchain_pool_ohlcv',asset:BONK}),series(100,101),T+15*MINUTE+DATA_DELAY_MS.onchain_pool_ohlcv-1),{phase:'pending',reason:'data_delayed'});
- const down:TradingSeries={ok:false,reason:'rate_limited',request};
- assert.deepEqual(decideTradingMarket(rule(),down,after+60*MINUTE),{phase:'pending',reason:'data_delayed'});
- const gone=decideTradingMarket(rule(),down,T+15*MINUTE+DATA_UNAVAILABLE_GRACE_MS);
+ const pending={phase:'pending',reason:'data_delayed'};
+ const down:TradingSeries={ok:false,reason:'upstream',request,counts:true};
+ const since=after+3*60*MINUTE;
+ // Measured from the first failure, never from the window end, and never on one failure.
+ assert.deepEqual(decideTradingMarket(rule({sourceFailures:{count:1,since}}),down,since),pending,'one failure, hours after the window');
+ assert.deepEqual(decideTradingMarket(rule({sourceFailures:{count:MIN_SOURCE_FAILURES,since}}),down,since+DATA_UNAVAILABLE_GRACE_MS-1),pending);
+ assert.deepEqual(decideTradingMarket(rule({sourceFailures:{count:MIN_SOURCE_FAILURES-1,since}}),down,since+5*DATA_UNAVAILABLE_GRACE_MS),pending,'too few failures');
+ const gone=decideTradingMarket(rule({sourceFailures:{count:MIN_SOURCE_FAILURES,since}}),down,since+DATA_UNAVAILABLE_GRACE_MS);
  assert.equal(gone.phase==='canceled'&&gone.reason,'data_unavailable');
+ if(gone.phase==='canceled')assert.deepEqual([gone.evidence.sourceError,gone.evidence.sourceFailures],['upstream',{count:MIN_SOURCE_FAILURES,since:new Date(since).toISOString()}]);
+ // A rate limit (CoinGecko's or the client's own) never cancels.
+ const limited:TradingSeries={ok:false,reason:'rate_limited',request,counts:false};
+ assert.deepEqual(decideTradingMarket(rule({sourceFailures:{count:50,since}}),limited,since+10*DATA_UNAVAILABLE_GRACE_MS),pending);
  // A window that starts while bets are still open can never be fair.
  const early=decideTradingMarket(rule({closesAt:T}),series(100,101),after);
  assert.equal(early.phase==='canceled'&&early.reason,'invalid_window');
@@ -95,14 +107,14 @@ test('templates: direction and move take turns, move uses the median 24 h move, 
  const direction=plan();
  assert.ok(!('skip' in direction));
  assert.deepEqual([direction.template,direction.rule,direction.title,direction.options,direction.threshold],
-  ['direction','close_above_open','¿SOL termina arriba de su precio de las 15:20 UTC a las 15:35 UTC?',['Sí, termina arriba','No, igual o abajo'],null]);
+  ['direction','close_above_open','Will SOL close above its 15:20 UTC price at 15:35 UTC?',['Yes, higher','No, same or lower'],null]);
  assert.deepEqual([direction.closesAt,direction.window.start],[now+180_000,Date.parse('2026-12-09T15:20:00Z')]);
  const move=plan({lastTemplate:'direction'});
  assert.ok(!('skip' in move));
  // Half the windows move +1% and half -0.990099%: the median is 0.995, rounded to 1.00.
  assert.equal(move.template,'move');assert.equal(move.threshold,1);
- assert.equal(move.title,'¿SOL se mueve 1,00% o más (para arriba o para abajo) entre las 15:20 y las 15:35 UTC?');
- assert.deepEqual(move.options,['Sí, 1,00% o más','No, menos de 1,00%']);
+ assert.equal(move.title,'Will SOL move 1.00% or more (up or down) between 15:20 and 15:35 UTC?');
+ assert.deepEqual(move.options,['Yes, 1.00% or more','No, less than 1.00%']);
  for(const option of [...move.options,...direction.options])assert.ok(option.length<=60);
  assert.equal((plan({lastTemplate:'move'}) as {template:string}).template,'direction');
  // Not enough history for a median: direction instead, or nothing when move is the only template.
@@ -116,13 +128,18 @@ test('templates: direction and move take turns, move uses the median 24 h move, 
  assert.ok(fired!.ratio>28&&fired!.ratio<30,String(fired?.ratio));
  const momentum=plan({templates:['direction','momentum'],series:spike});
  assert.ok(!('skip' in momentum));
- assert.deepEqual([momentum.template,momentum.rule,momentum.title],['momentum','close_above_open','SOL subió 2,90% en 5 min. ¿Termina arriba de su precio de las 15:20 UTC a las 15:35 UTC?']);
+ assert.deepEqual([momentum.template,momentum.rule,momentum.title],['momentum','close_above_open','SOL rose 2.90% in 5 min. Will it close above its 15:20 UTC price at 15:35 UTC?']);
  const drop=plan({templates:['momentum'],series:day(i=>(i===286?97:i%2?100.1:100),now)});
  assert.ok(!('skip' in drop));
- assert.deepEqual([drop.rule,drop.options],['close_below_open',['Sí, termina abajo','No, igual o arriba']]);
- assert.match(drop.title,/^SOL bajó 3,10% en 5 min\. ¿Termina abajo/);
- const volume=momentumTrigger(day(i=>(i%2?100.1:100),now,i=>(i===286?50_000:10_000)),3,now);
+ assert.deepEqual([drop.rule,drop.options],['close_below_open',['Yes, lower','No, same or higher']]);
+ assert.equal(drop.title,'SOL fell 3.10% in 5 min. Will it close below its 15:20 UTC price at 15:35 UTC?');
+ const quiet=day(i=>(i%2?100.1:100),now,i=>(i===286?50_000:10_000));
+ const volume=momentumTrigger(quiet,3,now);
  assert.deepEqual([volume?.by,volume?.ratio],['volume',5]);
+ const surge=plan({templates:['momentum'],series:quiet});
+ assert.ok(!('skip' in surge));
+ assert.equal(surge.title,'SOL fell 0.10% in 5 min on 5.0× its usual volume. Will it close below its 15:20 UTC price at 15:35 UTC?');
+ assert.match((plan({asset:{...SOL,symbol:'  '}}) as {title:string}).title,/^Will the asset close above/);
  assert.equal(momentumTrigger(spike,3,now+20*MINUTE),null,'a stale last point never fires');
 });
 
@@ -148,6 +165,30 @@ test('a token resolves with the close of the 1-minute candle that ends at each t
  assert.equal(calls[0].searchParams.get('token'),BONK.mint);
  assert.deepEqual(decision.evidence.request.params,{aggregate:'1',before_timestamp:String((T+16*MINUTE)/1000),currency:'usd',limit:'25',token:BONK.mint});
  assert.ok(!JSON.stringify(decision.evidence).includes('CG-test'),'the key never shows up in the evidence');
+ assert.deepEqual([decision.evidence.request.plan,decision.evidence.request.url?.split('?')[0]],['demo',`https://api.coingecko.com/api/v3/onchain/networks/solana/pools/${BONK.pool}/ohlcv/minute`]);
+ // On the keyless public plan the candles come from GeckoTerminal, and the evidence says so.
+ const open=seriesCoinGecko({clock:()=>T+20*MINUTE,price:at=>(at-T)/MINUTE+100,plan:'public'});
+ const publicSeries=await fetchWindowSeries({coingecko:open.client},BONK,T,T+15*MINUTE);
+ assert.ok(publicSeries.ok);
+ assert.equal(publicSeries.request.plan,'public');
+ assert.equal(publicSeries.request.url,open.calls[0].href);
+ assert.ok(publicSeries.request.url!.startsWith(`https://api.geckoterminal.com/api/v2/networks/solana/pools/${BONK.pool}/ohlcv/minute?`));
+});
+
+test('only a source that answered with an error counts as failing: never a 429, the local limit or a held-back call',async()=>{
+ let reply:Response|undefined;
+ const {client}=seriesCoinGecko({clock:()=>T+30*MINUTE,price:()=>100,fail:()=>reply});
+ const counts=async()=>{const result=await fetchWindowSeries({coingecko:client},SOL,T,T+15*MINUTE);return result.ok?'ok':result.counts;};
+ reply=new Response('{}',{status:500});
+ assert.equal(await counts(),true,'a 5xx');
+ reply=new Response('{}',{status:429,headers:{'retry-after':'30'}});
+ assert.equal(await counts(),false,'a 429');
+ assert.equal(await counts(),false,'held back while the 429 lasts');
+ const limited=seriesCoinGecko({clock:()=>T+30*MINUTE,price:()=>100}).client;
+ Object.assign(limited,{config:{...(limited as unknown as {config:object}).config,rpm:1}});
+ assert.equal((await fetchWindowSeries({coingecko:limited},SOL,T,T+15*MINUTE)).ok,true);
+ const local=await fetchWindowSeries({coingecko:limited},SOL,T+FIVE,T+20*MINUTE);
+ assert.deepEqual([local.ok,!local.ok&&local.counts],[false,false],'the local limit');
 });
 
 test('with PLOT_TRADING_ENABLED off no trading loop starts',()=>{
@@ -195,7 +236,7 @@ test('opening: one market per channel at a time, deterministic intent, cadence, 
  assert.deepEqual([market.template,market.rule,market.window_start.getTime(),market.window_end.getTime(),market.data_source,market.operator_managed,market.wallet,market.phase],
   ['direction','close_above_open',windowStart,windowStart+15*MINUTE,'coingecko_market_chart',true,WALLET,'open']);
  assert.ok(market.window_start.getTime()>market.closes_at.getTime());
- assert.deepEqual(market.outcome_labels,{0:'Sí, termina arriba',1:'No, igual o abajo'});
+ assert.deepEqual(market.outcome_labels,{0:'Yes, higher',1:'No, same or lower'});
  assert.equal((await creation().create(channel)).status,'market_open');
  const {rows:[rls]}=await database.query<{rls:boolean}>("SELECT relrowsecurity AS rls FROM pg_class WHERE oid='plot_private.trading_market_resolution'::regclass");
  assert.equal(rls.rls,true);
@@ -295,7 +336,7 @@ test('a saved token is checked again before each market: listed tokens and uncon
  const {channels,channel}=await tradingChannel(database,token,{templates:['direction']});
  const open=(options:Parameters<typeof fixtureCoinGecko>[0])=>{
   const recorded=fixtureCoinGecko(options).client;
-  const coingecko={marketChartRange:series.marketChartRange.bind(series),poolOhlcvMinute:series.poolOhlcvMinute.bind(series),token:recorded.token.bind(recorded),tokenPools:recorded.tokenPools.bind(recorded)};
+  const coingecko={marketChartRange:series.marketChartRange.bind(series),poolOhlcvMinute:series.poolOhlcvMinute.bind(series),token:recorded.token.bind(recorded),tokenPools:recorded.tokenPools.bind(recorded),requestUrl:series.requestUrl.bind(series),plan:series.plan};
   return new TradingCreation(database,{channels,sources:{coingecko,stream:live},operatorWallet:WALLET,providerId:'solana-devnet',now:()=>clock}).create(channel);
  };
  assert.deepEqual(await open({}),{status:'listed_token'},'CoinGecko lists the mint: its markets must use the coin');
@@ -307,4 +348,36 @@ test('a saved token is checked again before each market: listed tokens and uncon
  assert.equal(row.context.reference.pool,ORCA_SOL_USDC);
  assert.ok(row.context.reference.confirmed.includes(ORCA_SOL_USDC));
  assert.equal(row.context.series.request.params.token,SOL_MINT,'candles priced in the traded mint');
+}));
+
+test('a source that keeps failing cancels only after 5 failures over 2 hours from the first, and an answer starts the count over',sqlOptions,()=>withDatabase(async database=>{
+ let clock=Math.floor(Date.now()/FIVE)*FIVE+30_000,down=true;
+ const windowStart=Math.ceil((clock+180_000+MINUTE)/FIVE)*FIVE,windowEnd=windowStart+15*MINUTE;
+ const {client}=seriesCoinGecko({clock:()=>clock,price:()=>100,missing:new Set([windowEnd]),fail:()=>(down?new Response('{}',{status:503}):undefined)});
+ const {channels,channel}=await tradingChannel(database,SOL,{templates:['direction']});
+ down=false;
+ await new TradingCreation(database,{channels,sources:{coingecko:client,stream:live},operatorWallet:WALLET,providerId:'solana-devnet',now:()=>clock}).create(channel);
+ down=true;
+ const resolver=new TradingResolution(database,{coingecko:client},{now:()=>clock});
+ const failures=async()=>(await database.query('SELECT source_failures,first_source_failure_at,evidence FROM plot_private.trading_market_resolution WHERE namespace=$1',[database.namespace])).rows[0];
+ const first=windowEnd+DATA_DELAY_MS.coingecko_market_chart;
+ clock=first;
+ assert.deepEqual(await resolver.resolvePending(run),[]);
+ assert.deepEqual([(await failures()).source_failures,(await failures()).first_source_failure_at.getTime()],[1,first]);
+ // The source answers (the end point is still missing): the count starts over.
+ down=false;clock=first+MINUTE;
+ assert.deepEqual(await resolver.resolvePending(run),[]);
+ assert.deepEqual([(await failures()).source_failures,(await failures()).first_source_failure_at],[0,null]);
+ down=true;
+ const since=first+2*MINUTE;
+ for(const at of [since,since+30*MINUTE,since+DATA_UNAVAILABLE_GRACE_MS+MINUTE,since+DATA_UNAVAILABLE_GRACE_MS+2*MINUTE]){
+  clock=at;
+  assert.deepEqual(await resolver.resolvePending(run),[],'two hours have passed, but only four failures');
+ }
+ clock=since+DATA_UNAVAILABLE_GRACE_MS+3*MINUTE;
+ const [canceled]=await resolver.resolvePending(run);
+ assert.equal(canceled.decision.phase==='canceled'&&canceled.decision.reason,'data_unavailable');
+ const row=await failures();
+ assert.deepEqual([row.source_failures,row.evidence.sourceFailures,row.evidence.request.plan],[MIN_SOURCE_FAILURES,{count:MIN_SOURCE_FAILURES,since:new Date(since).toISOString()},'demo']);
+ assert.equal((await marketRows(database))[0].phase,'canceled');
 }));

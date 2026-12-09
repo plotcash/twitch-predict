@@ -20,12 +20,16 @@ CREATE TABLE IF NOT EXISTS plot_private.trading_market_resolution (
  -- What the worker saw when it opened the market (the 24 h move statistics or the momentum trigger).
  context jsonb NOT NULL DEFAULT '{}' CHECK (jsonb_typeof(context)='object'),
  opened_at timestamptz NOT NULL,
+ -- Failures of the price source while resolving (rate limits excluded) and when the first one happened; reset when it answers.
+ source_failures integer NOT NULL DEFAULT 0 CHECK (source_failures >= 0),
+ first_source_failure_at timestamptz,
  -- Set together with the market's phase: the request, the two points with their timestamps, fetchedAt and the rule.
  evidence jsonb,
  decided_at timestamptz,
  CHECK (window_end > window_start),
  CHECK ((rule='abs_change_at_least_threshold') = (threshold IS NOT NULL)),
  CHECK ((evidence IS NULL) = (decided_at IS NULL)),
+ CHECK ((source_failures = 0) = (first_source_failure_at IS NULL)),
  PRIMARY KEY (namespace,broadcaster,prediction),
  FOREIGN KEY (namespace,broadcaster,prediction) REFERENCES plot_private.plot_twitch_markets(namespace,broadcaster,prediction) ON DELETE CASCADE
 );

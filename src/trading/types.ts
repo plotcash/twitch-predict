@@ -33,20 +33,25 @@ export type TradingEvidence = {
   window: TradingWindow;
   source: TradingDataSource;
   asset: TradingAsset;
-  /** Endpoint path and query parameters of the request, never the key. */
-  request: { endpoint: string; params: Record<string, string> };
+  /**
+   * Endpoint path and query parameters of the request, never the key, plus the URL it actually went to and the
+   * CoinGecko plan (on the keyless public plan, on-chain data comes from api.geckoterminal.com).
+   */
+  request: { endpoint: string; params: Record<string, string>; url?: string; plan?: string };
   /** The start and end points found, each at its exact timestamp; a missing one is left out. */
   points: PricePoint[];
   /** ISO-8601 time of the response the points came from (absent when the source never answered). */
   fetchedAt?: string;
   decidedAt: string;
   thresholdPct?: number;
-  /** (end - start) / start in percent, rounded to 6 decimals before the rule is applied. */
+  /** (end - start) / start in percent, rounded to 6 decimals for reading; the rule is applied to the exact value. */
   changePct?: number;
   side?: TradingSide;
   cancelReason?: TradingCancelReason;
   /** Why the source did not answer, for 'data_unavailable'. */
   sourceError?: string;
+  /** For 'data_unavailable': how many source failures were counted and since when (ISO-8601). */
+  sourceFailures?: { count: number; since: string };
 };
 
 export type TradingDecision =

@@ -13,9 +13,11 @@ Un entorno público que sirve el head de `origin/coingecko` en una VPS nuestra (
 
 ## Cómo funciona
 
-- [`compose.yml`](../../deploy/preview/compose.yml): `postgres`, `plot-api`, `plot-worker` y `plot-web`, con las mismas imágenes que el `Dockerfile` de producción, construidas en la VPS. La web escucha solo en `127.0.0.1:8380`. El perfil `domain` suma un Caddy que pide el certificado si el preview tiene subdominio propio (`PREVIEW_DOMAIN`).
+- [`compose.yml`](../../deploy/preview/compose.yml): `postgres`, `plot-api`, `plot-worker` y `plot-web`, con las mismas imágenes que el `Dockerfile` de producción, construidas en la VPS. La web escucha solo en `127.0.0.1:8380`. El perfil `domain` suma un Caddy que pide el certificado si el preview tiene subdominio propio (`PREVIEW_DOMAIN`). **En ovh-agents no se puede usar:** Caddy necesita el 443 y ahí ya lo ocupa tailscaled; el compose no levantaría y el release quedaría marcado como fallido. Sirve solo en una VPS con el 443 libre.
+- **Qué viene de la branch y qué no.** De `coingecko` solo sale el código de la app, que se construye dentro de las imágenes. El timer corre como root, así que el script, el `compose.yml` y lo que monta salen de una copia instalada y de root (`/usr/local/bin/plot-preview-deploy.sh` y `/opt/plot-preview/kit/`), nunca del checkout: un push a la branch no puede cambiar qué monta Docker ni qué corre root. Esa copia solo cambia cuando alguien corre [`install.sh`](../../deploy/preview/install.sh) a mano desde un checkout revisado.
 - HTTPS: sin subdominio, Tailscale Funnel publica `127.0.0.1:8380` en `https://ovh-agents.<tailnet>.ts.net:8443` (el 443 de esa máquina ya lo usa otro servicio, solo dentro de la tailnet).
 - [`preview-deploy.sh`](../../deploy/preview/preview-deploy.sh), cada 2 minutos desde `plot-preview-deploy.timer`: hace fetch de la branch, construye las dos imágenes con `RELEASE_SHA`, levanta el compose y comprueba que `/release.json` diga el commit nuevo y que `/api/health` responda `ok`. Si falla, vuelve al commit anterior y no reintenta hasta que la branch se mueva. `--check` muestra qué haría.
+- Disco (ovh es la máquina compartida de los agentes): después de cada deploy, exitoso o no, se borran las imágenes del preview salvo las del release actual y el anterior, y el cache de build queda topeado en 5 GB (`docker builder prune --max-used-space 5gb`). Si quedan menos de 5 GB libres (`PREVIEW_MIN_FREE_GB`), primero limpia y, si no alcanza, no construye y reintenta en la próxima vuelta. El recibo borra su imagen de build al terminar. Docker se instaló en ovh solo para el preview.
 - El commit que sirve el preview está en `https://<preview>/release.json`.
 - Secretos: `/etc/plot-preview/preview.env` y `postgres.env` (root, modo 600; el script se niega a correr si no) y las keys en `/etc/plot-preview/keys` (modo 600). Los nombres de las variables están en [`preview.env.example`](../../deploy/preview/preview.env.example).
 
@@ -28,15 +30,15 @@ mkdir -m 700 -p /etc/plot-preview
 # postgres.env (POSTGRES_PASSWORD) y preview.env (ver preview.env.example), los dos en modo 600.
 
 # Programa PLOT propio en devnet, con Agave (solana, cargo-build-sbf) en el PATH:
+# bootstrap-program.sh se corre a mano, una vez, desde un checkout revisado (no lo usa el timer).
 deploy/preview/bootstrap-program.sh keys                    # genera las keys y muestra solo las direcciones
 deploy/preview/bootstrap-program.sh build <program id> out  # como un usuario con cargo-build-sbf
 # Cargar SOL de devnet en la dirección `admin` (el faucet RPC de devnet está cerrado: https://faucet.solana.com).
 deploy/preview/bootstrap-program.sh deploy out/plot.so      # deploy, config, mint y fondos de las autoridades
 deploy/preview/bootstrap-program.sh env                     # escribe program, mint, digest y autoridades en preview.env
 
-install -m 755 deploy/preview/preview-deploy.sh /usr/local/bin/plot-preview-deploy.sh
-install -m 644 deploy/preview/plot-preview-deploy.{service,timer} /etc/systemd/system/
-systemctl daemon-reload && systemctl enable --now plot-preview-deploy.timer
+deploy/preview/install.sh                                   # kit de root: script, units, compose y recibo
+systemctl enable --now plot-preview-deploy.timer
 tailscale funnel --bg --https=8443 http://127.0.0.1:8380
 ```
 
@@ -47,7 +49,8 @@ tailscale funnel --bg --https=8443 http://127.0.0.1:8380
 - Estado: `systemctl status plot-preview-deploy.timer`, `journalctl -u plot-preview-deploy -n 50` y `docker compose -p plot-preview ps`.
 - Redeploy del mismo commit: `FORCE=1 /usr/local/bin/plot-preview-deploy.sh`.
 - Logs de la app: `docker logs plot-preview-plot-api-1` (o `-plot-worker-1`).
-- Recibo de punta a punta: `deploy/preview/receipt.sh` crea a mano un mercado en el namespace del preview, dos viewers de prueba compran PLOT con SOL de devnet por la API y apuestan 600 y 400 a lados opuestos, el mercado se resuelve y el worker del preview lo liquida y le paga al ganador (960). Imprime un JSON con links al explorer de devnet y sin secretos.
+- Cambios al kit (`deploy/preview/`): después del merge, revisar el diff y correr `deploy/preview/install.sh` desde ese checkout. Sin eso, el timer sigue con la copia instalada.
+- Recibo de punta a punta: `plot-preview-receipt.sh` crea a mano un mercado en el namespace del preview, dos viewers de prueba compran PLOT con SOL de devnet por la API y apuestan 600 y 400 a lados opuestos, el mercado se resuelve y el worker del preview lo liquida y le paga al ganador (960). Comprueba los cuatro saldos de la corrida (alice 1360, bob 600, 20 al streamer y 20 más en la tesorería) e imprime un JSON con links al explorer de devnet y sin secretos. Usa la key `admin` para fondear a los viewers (unos 0.04 SOL por corrida) y corre código de la app del commit servido: es una key de devnet del preview, nunca de producción.
 - Apagar: `systemctl disable --now plot-preview-deploy.timer && docker compose -p plot-preview down` y `tailscale funnel --https=8443 off`.
 
 ## Twitch

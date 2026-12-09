@@ -81,14 +81,18 @@ try{
  await bet('alice',alice,tokens.alice,identity,0,'600');await bet('bob',bob,tokens.bob,identity,1,'400');
  await until('both bets on chain',async()=>await plot(alice.publicKey)===400n&&await plot(bob.publicKey)===600n,300);
 
+ // The treasury collects from every market, so its fee is measured as a delta over this run.
+ const treasury=new PublicKey(need('PLOT_SOL_RECIPIENT')),treasuryBefore=await plot(treasury);
  const projection=new TwitchProjection(database.pool,database.namespace);
  await projection.ingest({id:`receipt:${prediction}:lock`,broadcaster:twitch.id,prediction,kind:'lock',source:'streamer'});
  await until('the scheduled close',async()=>{const {rows}=await database.pool.query('SELECT closes_at<now() AS closed FROM plot_private.plot_twitch_markets WHERE namespace=$1 AND broadcaster=$2 AND prediction=$3',[database.namespace,twitch.id,prediction]);return rows[0]?.closed;},300);
  await projection.ingest({id:`receipt:${prediction}:resolve`,broadcaster:twitch.id,prediction,kind:'resolve',winner:'0',source:'streamer'});
  await until('the worker to settle and pay the winner',async()=>await plot(alice.publicKey)===400n+960n,900);
+ const balances={alice:await plot(alice.publicKey),bob:await plot(bob.publicKey),streamerFee:await plot(streamer.publicKey),treasuryFee:await plot(treasury)-treasuryBefore};
+ receipt.balances={alice:`${balances.alice} PLOT (kept 400, bet 600 of a 1000 pool and was paid 960: stake back plus 360 net)`,bob:`${balances.bob} PLOT (kept 600, lost the 400 bet)`,streamerFee:`${balances.streamerFee} PLOT`,treasuryFee:`${balances.treasuryFee} PLOT this run`};
+ const expected={alice:1360n,bob:600n,streamerFee:20n,treasuryFee:20n};
+ for(const [name,amount] of Object.entries(expected))if(balances[name as keyof typeof balances]!==amount)throw new Error(`${name} has ${balances[name as keyof typeof balances]} PLOT, expected ${amount}`);
 
- const treasury=new PublicKey(need('PLOT_SOL_RECIPIENT'));
- receipt.balances={alice:`${await plot(alice.publicKey)} PLOT (bet 600 of 1000, won 960)`,bob:`${await plot(bob.publicKey)} PLOT (bet 400 of 1000, lost)`,streamerFee:`${await plot(streamer.publicKey)} PLOT`,treasuryTotal:`${await plot(treasury)} PLOT`};
  for(const tx of (await connection.getSignaturesForAddress(account,{limit:20},'finalized')).reverse())receipt.steps.push({stage:`market-account${tx.err?' (failed)':''}`,tx:explorer('tx',tx.signature)});
  receipt.result='PASS';
 }catch(error){receipt.result=`INCOMPLETE: ${error instanceof Error?error.message:'unknown error'}`;process.exitCode=1;}

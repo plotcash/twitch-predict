@@ -145,7 +145,8 @@ export function createByteUsdcProvider(d:{database:Database;key:string;runtime:B
     chainMarkets.set(bound.pm,bound.market.chain.market);
     const option=placed[0].bet.option,optionId=bound.outcomes[option];
     if(optionId===undefined||placed.some(entry=>entry.bet.option!==option))throw new Error('Invalid Byte position');
-    const stake=placed.reduce((sum,entry)=>sum+entry.bet.amount,0n),state=await lifecycle.read(broadcaster,prediction);
+    // Phase and winner come from the Byte answer already read: a position never waits on the RPC.
+    const stake=placed.reduce((sum,entry)=>sum+entry.bet.amount,0n),state={phase:bytePhase(bound.market,clock()),winner:bound.market.winner===null?undefined:bound.outcomes[bound.market.winner]};
     let payout:string|null=null,claimed=false;
     if(state.phase==='canceled'){
       payout=stake.toString();

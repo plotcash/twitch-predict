@@ -165,3 +165,14 @@ test('a market account the RPC fails to read at the close never makes Plot cance
   assert.equal(h.calls(`/${m.id}/resolve`),1);
   assert.equal(h.calls(`/${m.id}/invalidate`),0);
 }));
+
+test('a market account the RPC fails to read never hides a confirmed bet from My bets',sqlOptions,()=>withDatabase(async database=>{
+  const h=await harness(database,{lagIndex:'stuck'});
+  const m=await h.market('rpc-account');
+  const viewer=Keypair.generate();
+  await h.bet(viewer,m.chain.market,0,1_000_000n);
+  h.fixture.connection.getAccountInfo=async()=>{throw new Error('429 Too Many Requests');};
+  const account=await h.provider.account(viewer.publicKey.toBase58(),[{broadcaster:'b1',prediction:'rpc-account'}]);
+  assert.equal(account.readStatus,'finalized');
+  assert.deepEqual(account.positions,[{marketId:'b1:rpc-account',optionId:'o1',optionIndex:0,sequence:'1',stake:'1000000',payout:null,claimed:false,chainStatus:'open'}]);
+}));

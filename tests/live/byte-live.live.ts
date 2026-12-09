@@ -142,11 +142,18 @@ async function addBounty(market:LiveMarket,title:string):Promise<bigint|null>{
  return step('viewer adds a USDC bounty to Sí',async()=>{
   if(!market.incentives?.canAdd){test.info().annotations.push({type:'bounty',description:'skipped: the market takes no bounties (PLOT_BYTE_INCENTIVES off, or an operator market)'});return null;}
   const yes=optionOf(market,'Sí'),card=viewerCard(title),before=bountyOf(viewerApp.market(title)??market,yes.id);
-  await card.getByRole('button',{name:'Add USDC bounty to Sí'}).click({timeout:60_000});
   const sheet=viewer.getByRole('dialog',{name:'Add bounty'}),limits=sheet.locator('.phone-incentive-limits');
-  await expect(limits).toBeVisible({timeout:30_000});
-  const {min,max}=parseLimits(await limits.innerText()),added=cfg.bounty?units(cfg.bounty,USDC.decimals):min;
-  if(added<min||added>max)throw new Error(`PLOT_LIVE_BYTE_BOUNTY ${usdc(added)} is outside the bounty limits (Min ${usdc(min)} · Max ${usdc(max)})`);
+  // Byte caps a side's bounties at volume ÷ options and counts a new bet seconds after it lands (Max 0 until then): reopen the sheet for a new quote.
+  let added=0n;
+  for(const deadline=Date.now()+120_000;;){
+   await card.getByRole('button',{name:'Add USDC bounty to Sí'}).click({timeout:60_000});
+   await expect(limits).toBeVisible({timeout:30_000});
+   const {min,max}=parseLimits(await limits.innerText());added=cfg.bounty?units(cfg.bounty,USDC.decimals):min;
+   if(added>=min&&added<=max)break;
+   if(added<min||Date.now()>=deadline)throw new Error(`PLOT_LIVE_BYTE_BOUNTY ${usdc(added)} is outside the bounty limits (Min ${usdc(min)} · Max ${usdc(max)})`);
+   await sheet.getByRole('button',{name:'Close'}).click({timeout:10_000});
+   await viewer.waitForTimeout(5000);
+  }
   await sheet.getByLabel('USDC to add').fill(decimalAmount(added,USDC.decimals));
   const submit=sheet.locator('button[type="submit"]');
   await readyToSubmit(sheet,submit,'the bounty');

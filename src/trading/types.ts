@@ -41,7 +41,10 @@ export type TradingDecision =
 
 export type PoolTransactions = { buys: number; sells: number; buyers: number; sellers: number; uniqueTraders: number };
 
-/** A DEX pool as GeckoTerminal reports it. `priceUsd` is the USD price of the asset being traded, not of the quote token. */
+/**
+ * A DEX pool as GeckoTerminal reports it. `priceUsd` is the USD price of the base token, except for pools
+ * returned by `tokenPools(mint)`, where it is the price of that `mint` whichever side of the pair it is on.
+ */
 export type PoolStats = {
   address: string;
   name: string;

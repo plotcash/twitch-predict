@@ -22,6 +22,7 @@ test.beforeAll(async()=>{
    '/api/v3/simple/price':'simple-price',
    '/api/v3/coins/solana/market_chart/range':'market-chart-range',
    '/api/v3/onchain/search/pools':'onchain-search-pools-sol-spam',
+   [`/api/v3/onchain/networks/solana/pools/${ORCA}/ohlcv/minute`]:'onchain-ohlcv-minute',
   };
   const name=routes[url.pathname];
   if(req.headers['x-cg-demo-api-key']!==KEY){res.writeHead(401).end(JSON.stringify({status:{error_code:10002,error_message:'API Key Missing'}}));return;}
@@ -57,4 +58,12 @@ test('a missing key never reaches the network and a rejected key is a typed erro
  const wrong=await clientFor('wrong-key').tokenInfo(SOL);
  expect(wrong).toMatchObject({ok:false,reason:'plan_restricted',status:401});
  expect(JSON.stringify(wrong)).not.toContain('wrong-key');
+});
+
+test('the OHLCV request carries the mint of the traded token over the wire',async()=>{
+ const client=clientFor(KEY);
+ const candles=await client.poolOhlcvMinute(ORCA,{aggregate:5,limit:6,token:SOL});
+ expect(candles.ok&&candles.data.length).toBe(6);
+ const call=seen.filter(c=>c.path.includes('/ohlcv/minute')).at(-1)!;
+ expect(new URL(call.path,'http://stub').searchParams.get('token')).toBe(SOL);
 });

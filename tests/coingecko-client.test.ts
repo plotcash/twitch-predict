@@ -49,9 +49,9 @@ test('config picks the base URL and key header from the plan',()=>{
  assert.equal(coingeckoConfig({COINGECKO_API_KEY:'  '}).apiKey,undefined);
 });
 
-test('.env.example lists both variables without a value',()=>{
+test('.env.example lists its variables without a value',()=>{
  const lines=readFileSync(new URL('../.env.example',import.meta.url),'utf8').split('\n');
- for(const name of ['COINGECKO_API_KEY','COINGECKO_API_PLAN'])assert.ok(lines.includes(`${name}=`),name);
+ for(const name of ['COINGECKO_API_KEY','COINGECKO_API_PLAN','COINGECKO_RPM'])assert.ok(lines.includes(`${name}=`),name);
 });
 
 test('without a key every call reports not_configured and never reaches the network',async()=>{
@@ -164,6 +164,18 @@ test('poolOhlcvMinute sends aggregate, before_timestamp and limit and returns ca
  assert.equal(calls.length,1);
 });
 
+test('poolOhlcvMinute asks for the candles of the traded mint, also when it is the quote side',async()=>{
+ const quoteSide=fixture('onchain-token-pools').data.find((p:{attributes:{name:string}})=>p.attributes.name==='MONERO / SOL').attributes.address as string;
+ const {client,calls}=setup({body:fixture('onchain-ohlcv-minute')});
+ success(await client.poolOhlcvMinute(quoteSide,{aggregate:5,token:SOL}));
+ success(await client.poolOhlcvMinute(quoteSide,{aggregate:5,token:'quote'}));
+ success(await client.poolOhlcvMinute(quoteSide,{aggregate:5}));
+ assert.deepEqual(calls.map(call=>call.url.searchParams.get('token')),[SOL,'quote','base']);
+ assert.equal(failure(await client.poolOhlcvMinute(quoteSide,{token:'not a mint'})).reason,'not_found');
+ assert.equal(failure(await client.poolOhlcvMinute(quoteSide,{token:'ba/se'})).reason,'not_found');
+ assert.equal(calls.length,3);
+});
+
 test('poolTrades parses buys and sells',async()=>{
  const trades=success(await setup({body:fixture('onchain-trades')}).client.poolTrades(ORCA)).data;
  assert.ok(trades.length>0);
@@ -245,9 +257,38 @@ test('responses are cached by URL for the TTL',async()=>{
 
 test('errors are not cached',async()=>{
  let n=0;
- const {client,calls}=setup(()=>n++===0?{status:500,body:{}}:{body:fixture('simple-price')});
- assert.equal(failure(await client.simplePrice('solana')).reason,'upstream');
+ const {client,calls,clock}=setup(()=>n++===0?{status:404,body:{}}:{body:fixture('simple-price')});
+ assert.equal(failure(await client.simplePrice('solana')).reason,'not_found');
+ clock.now+=1;
  success(await client.simplePrice('solana'));
+ assert.equal(calls.length,2);
+});
+
+test('a 5xx makes every call back off for a few seconds instead of hitting CoinGecko again',async()=>{
+ let down=true;
+ const {client,calls,clock}=setup(()=>down?{status:503,body:{}}:{body:fixture('simple-price')});
+ assert.equal(failure(await client.simplePrice('solana')).reason,'upstream');
+ clock.now+=2_000;
+ const blocked=failure(await client.coinMarket('solana'));
+ assert.deepEqual([blocked.reason,blocked.retryAfterMs],['upstream',3_000]);
+ assert.equal(calls.length,1);
+ clock.now+=3_000;
+ down=false;
+ success(await client.simplePrice('solana'));
+ assert.equal(calls.length,2);
+ const quiet=setup({status:404,body:{}});
+ await quiet.client.simplePrice('solana');
+ await quiet.client.coinMarket('solana');
+ assert.equal(quiet.calls.length,2);
+});
+
+test('cached answers are still served during a 5xx backoff',async()=>{
+ let n=0;
+ const {client,calls,clock}=setup(()=>n++===0?{body:fixture('simple-price')}:{status:500,body:{}});
+ success(await client.simplePrice('solana'));
+ failure(await client.coinMarket('solana'));
+ clock.now+=1_000;
+ assert.equal(success(await client.simplePrice('solana')).cached,true);
  assert.equal(calls.length,2);
 });
 

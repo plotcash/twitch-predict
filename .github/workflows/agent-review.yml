@@ -153,10 +153,11 @@ jobs:
             --settings "$settings" \
             --print="$prompt" < /dev/null) > .review/out.md 2> .review/agent.log || status=$?
           # An exhausted quota is the only failure that passes. agy exits 3 with no output and prints one
-          # `AGY_ERROR: <json>` line to stderr; any other error, or a quota error with output, still fails.
+          # `AGY_ERROR: <json>` line to stderr. Every such line is counted: it passes only when there is exactly one
+          # and it is the quota error. Any other error, or a quota error with output, still fails.
           if [ "$status" -eq 3 ] && [ ! -s .review/out.md ] && jq -e -R --slurp '
-              [split("\n")[] | select(startswith("AGY_ERROR: ")) | .[11:] | fromjson?
-                | select(.status == "RESOURCE_EXHAUSTED" and .error_code == 429)] | length == 1' \
+              [split("\n")[] | select(startswith("AGY_ERROR: "))] | length == 1
+                and (.[0][11:] | fromjson? | .status == "RESOURCE_EXHAUSTED" and .error_code == 429)' \
               .review/agent.log > /dev/null; then
             until=""
             wait=$(jq -r -R --slurp '[split("\n")[] | select(startswith("AGY_ERROR: ")) | .[11:] | fromjson?

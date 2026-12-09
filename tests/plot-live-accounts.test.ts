@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {chmodSync,mkdtempSync,writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {accountsPath,emailOf,insideRepo,loadAccounts} from './live/accounts.js';
+import {accountsPath,emailOf,insideRepo,loadAccounts,openToOthers} from './live/accounts.js';
 
 const dir=mkdtempSync(join(tmpdir(),'plot-live-accounts-'));
 const write=(name:string,body:unknown,mode=0o600)=>{const path=join(dir,name);writeFileSync(path,typeof body==='string'?body:JSON.stringify(body));chmodSync(path,mode);return path;};
@@ -47,4 +47,10 @@ test('insideRepo tells a path in the repository from one outside it (PLOT_LIVE_O
  assert.equal(insideRepo('/repo','/repo'),true);
  assert.equal(insideRepo('/home/live/.plot-live/otp','/repo'),false);
  assert.equal(insideRepo('/repo-other/otp','/repo'),false);
+});
+
+test('openToOthers flags a code file other users can read (PLOT_LIVE_OTP_FILE)',{skip:process.platform==='win32'},()=>{
+ const file=join(dir,'otp');writeFileSync(file,'123456\n');
+ chmodSync(file,0o644);assert.equal(openToOthers(file),true);
+ chmodSync(file,0o600);assert.equal(openToOthers(file),false);
 });

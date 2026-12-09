@@ -22,11 +22,14 @@ export function insideRepo(path:string,repo:string=process.cwd()){
  return inside!=='..'&&!inside.startsWith(`..${sep}`)&&!isAbsolute(inside);
 }
 
+/** True when users other than the owner can read or write `path` (never on Windows, which has no such bits). */
+export const openToOthers=(path:string)=>process.platform!=='win32'&&(statSync(path).mode&0o077)!==0;
+
 /** null without the file. A file inside the repository, readable by others or invalid fails naming the rule, never a value. */
 export function loadAccounts(path:string,repo:string=process.cwd()):LiveAccounts|null{
  if(!existsSync(path))return null;
  if(insideRepo(path,repo))throw new Error(`${path} is inside the repository: keep the live accounts file outside it (PLOT_LIVE_ACCOUNTS)`);
- if(process.platform!=='win32'&&(statSync(path).mode&0o077))throw new Error(`${path} is readable by other users: run chmod 600 on it`);
+ if(openToOthers(path))throw new Error(`${path} is readable by other users: run chmod 600 on it`);
  let raw:unknown;
  try{raw=JSON.parse(readFileSync(path,'utf8'));}catch{throw new Error(`${path} is not valid JSON`);}
  const parsed=schema.safeParse(raw);

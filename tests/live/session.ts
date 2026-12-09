@@ -5,7 +5,7 @@ import {existsSync,readFileSync,rmSync,statSync} from 'node:fs';
 import {profileDir,type LiveRole} from './profiles.js';
 import {BET_FAILURE,assertPlaced,betOutcome,crossmintFailure} from './bet-step.js';
 import {parseMarkets,type LiveMarket} from './markets.js';
-import {accountsPath,emailOf,insideRepo,loadAccounts} from './accounts.js';
+import {accountsPath,emailOf,insideRepo,loadAccounts,openToOthers} from './accounts.js';
 import {CLOCK_SKEW_MS,findCode,readMails,waitForCode} from './inbox.js';
 import {INVALID_CODE,OTP_FIELD,ensureSignedIn,resendCode,typeCode,type SignIn} from './sign-in.js';
 import {textIn,visibleIn} from './frames.js';
@@ -26,6 +26,13 @@ const missingEmail=(role:LiveRole)=>({missing:accounts?`${accountsPath()} has no
 // code from the role's mailbox; PLOT_LIVE_OTP_FILE (never committed) still works for a code someone else reads.
 export const otpFile=process.env.PLOT_LIVE_OTP_FILE;
 if(otpFile&&insideRepo(otpFile))throw new Error(`PLOT_LIVE_OTP_FILE (${otpFile}) is inside the repository: keep the emailed code outside it`);
+/** The code in PLOT_LIVE_OTP_FILE, or null. A file others can read fails, like the accounts file: write it with umask 077. */
+function readOtpFile():string|null{
+ if(!otpFile||!existsSync(otpFile))return null;
+ if(openToOthers(otpFile)){rmSync(otpFile);throw new Error(`PLOT_LIVE_OTP_FILE (${otpFile}) was readable by other users, so the code was discarded: write it with umask 077 (chmod 600)`);}
+ const value=readFileSync(otpFile,'utf8').trim();
+ return /^\d{4,8}$/.test(value)?value:null;
+}
 export async function answerCodePrompt(page:Page){
  const mailbox=mailboxes.get(page);
  for(const frame of page.frames()){
@@ -43,7 +50,7 @@ export async function answerCodePrompt(page:Page){
  // An empty field after a code went in, with no rejection, is a later prompt: read the mailbox again.
  if(mailbox?.entered&&field&&await field.inputValue().catch(()=>'x')===''&&!await textIn(page,INVALID_CODE)){mailbox.entered=false;mailbox.sentAt=Date.now()-60_000;}
  let code:string|null=null,fromFile=false;
- if(otpFile&&existsSync(otpFile)){const value=readFileSync(otpFile,'utf8').trim();if(/^\d{4,8}$/.test(value)){code=value;fromFile=true;}}
+ const fileCode=readOtpFile();if(fileCode){code=fileCode;fromFile=true;}
  if(!code&&accounts?.inbox&&mailbox?.sentAt&&!mailbox.entered&&Date.now()-mailbox.readAt>=5000){
   mailbox.readAt=Date.now();
   const mails=await readMails(accounts.inbox,mailbox.email,mailbox.sentAt).catch((error:Error)=>{console.log(`[live] ${error.message}; retrying`);return [];});
@@ -65,8 +72,8 @@ export async function codeFromFile(role:LiveRole,since:number,ms:number):Promise
  const deadline=Date.now()+ms;
  while(Date.now()<deadline){
   if(existsSync(otpFile)&&statSync(otpFile).mtimeMs>=since-CLOCK_SKEW_MS){
-   const value=readFileSync(otpFile,'utf8').trim();
-   if(/^\d{4,8}$/.test(value)){rmSync(otpFile);return value;}
+   const value=readOtpFile();
+   if(value){rmSync(otpFile);return value;}
   }
   await new Promise(resolve=>setTimeout(resolve,1000));
  }

@@ -59,8 +59,9 @@ test('a signed-out role signs in with its email and the emailed code, retrying a
 // Plot's session is valid (the Sections nav shows) but Crossmint's ended: the wallet notice appears once the wallet loads.
 const sessionEndedPage=signInPage.replace('id="signin"','id="signin" hidden').replace('id="nav" hidden','id="nav"')
  .replace('<div role="dialog" id="modal" hidden>','<div id="wallet"><p role="status" id="connecting">Connecting your Plot wallet…</p><div id="ended" hidden><p role="status">Your wallet session ended. Sign in again to bet.</p><button type="button" id="again">Sign in again</button></div></div>\n <div role="dialog" id="modal" hidden>')
- .replace("$('login').onclick=","setTimeout(()=>{$('connecting').hidden=true;$('ended').hidden=false;},2500);$('again').onclick=()=>{$('modal').hidden=false;};\n $('login').onclick=")
- .replace("$('nav').hidden=false;}","$('nav').hidden=false;$('wallet').hidden=true;}");
+ // Like the app: opening Crossmint's modal swaps the notice for "Connecting…" at once, and the wallet is ready a moment after the code.
+ .replace("$('login').onclick=","setTimeout(()=>{$('connecting').hidden=true;$('ended').hidden=false;},2500);$('again').onclick=()=>{$('ended').hidden=true;$('connecting').hidden=false;$('modal').hidden=false;};\n $('login').onclick=")
+ .replace("$('nav').hidden=false;}","$('nav').hidden=false;setTimeout(()=>{$('connecting').hidden=true;},1500);}");
 
 test('an ended wallet session behind a valid Plot session signs in again with the emailed code',async({page})=>{
  await open(page,sessionEndedPage);
@@ -69,6 +70,8 @@ test('an ended wallet session behind a valid Plot session signs in again with th
  expect(result).toBe('signed-in');
  expect(await page.evaluate(()=>(window as unknown as {sentTo:string[]}).sentTo)).toEqual(['live+counter@example.com']);
  await expect(page.getByText('Your wallet session ended. Sign in again to bet.')).toBeHidden();
+ await expect(page.getByText('Connecting your Plot wallet…'),'the wallet is ready, not still connecting').toBeHidden({timeout:0});
+ await expect(page.locator('#modal'),"Crossmint's modal is closed").toBeHidden({timeout:0});
  expect(await ensureSignedIn(page,{role:'counter',signedIn:page.getByRole('navigation',{name:'Sections'}),email:'live+counter@example.com',code:async()=>{throw new Error('no code expected');}})).toBe('already');
 });
 

@@ -37,13 +37,17 @@ export type SignIn={role:LiveRole;/** Visible only when the role is signed in (S
  * Throws on a role without email or after `ms` (5 min). */
 export async function ensureSignedIn(page:Page,o:SignIn):Promise<'already'|'signed-in'>{
  const signIn=page.getByRole('region',{name:'Sign in'}),ended=page.getByText(SESSION_ENDED,{exact:true});
- const isIn=async()=>await o.signedIn.first().isVisible()&&!await ended.first().isVisible();
+ const connecting=page.getByText(CONNECTING);
+ // Opening Crossmint's modal hides the notice at once (Plot shows "Connecting your Plot wallet…" while Crossmint is in progress),
+ // so a missing notice proves nothing: signed in means the nav, no notice, no "Connecting…" and no Crossmint email or code field.
+ const isIn=async()=>await o.signedIn.first().isVisible()&&!await ended.first().isVisible()&&!await connecting.first().isVisible()
+  &&!await visibleIn(page,EMAIL_FIELD)&&!await visibleIn(page,OTP_FIELD);
  await expect(o.signedIn.or(signIn).first()).toBeVisible({timeout:90_000});
  const signedOut=!await o.signedIn.first().isVisible();
  if(!signedOut){
   // The wallet loads after the nav: give it time to show either the notice or nothing.
   await page.waitForTimeout(2000);
-  await page.getByText(CONNECTING).first().waitFor({state:'hidden',timeout:30_000}).catch(()=>{});
+  await connecting.first().waitFor({state:'hidden',timeout:30_000}).catch(()=>{});
   if(!await ended.first().isVisible())return 'already';
  }
  const what=signedOut?'signed out':'wallet session ended';
@@ -52,9 +56,11 @@ export async function ensureSignedIn(page:Page,o:SignIn):Promise<'already'|'sign
  console.log(signedOut?`[live] ${o.role}: signed out, signing in with the account email`:`[live] ${o.role}: wallet session ended, signing in again with the account email`);
  const login=signedOut?signIn.getByRole('button',{name:'Continue with Google or email'}):page.getByRole('button',{name:'Sign in again'}).first();
  const deadline=Date.now()+(o.ms??300_000);
- let sentAt=0,typed=false,clickedAt=0;
+ let sentAt=0,typed=false,clickedAt=0,settled=false;
  while(Date.now()<deadline){
-  if(await isIn()){console.log(`[live] ${o.role}: signed in`);return 'signed-in';}
+  // Twice in a row, a second apart: one frame between the modal closing and "Connecting…" showing is not a session.
+  if(await isIn()){if(settled){console.log(`[live] ${o.role}: signed in`);return 'signed-in';}settled=true;await page.waitForTimeout(1000);continue;}
+  settled=false;
   const email=await visibleIn(page,EMAIL_FIELD);
   if(email&&!sentAt){await email.fill(o.email);sentAt=Date.now();await email.press('Enter');}
   else if(sentAt&&!typed&&await textIn(page,'Check your email')){

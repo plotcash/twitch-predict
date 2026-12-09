@@ -65,6 +65,13 @@ npx tsx scripts/byte-ambiguous.ts absent <broadcaster> <prediction>
 - Wallet gestionada (Crossmint/Swig): funciona en el navegador del móvil.
 - Phantom: funciona con wallet inyectada (escritorio o navegador interno de Phantom).
 
+## Pozo: el índice de Byte y la cuenta en cadena
+
+Los pools de la API de Byte salen de su propio índice, no de la cadena. Byte cuenta una apuesta confirmada recién cuando su índice la ve: puede tardar minutos, o no pasar nunca mientras su RPC responde 429 (#175). La wallet no importa: pasa igual con una keypair que con Swig.
+
+- El pozo que muestra Plot y el que usa para decidir al cierre (vacío o de una sola opción → anular) nunca es menor que el de la cuenta del mercado en cadena. Mientras Byte no la liquida, Plot la lee en cada vista y toma el mayor por opción. Ya liquidada, la cuenta se barre y valen los pools de Byte. Byte no publica el layout. El de `decodeByteMarketAccount` se observó en devnet y coincide con los pools de Byte en 34 mercados. Si la cuenta no encaja, se ignora y valen los pools de Byte.
+- Plot avisa a Byte de cada apuesta con `chain-sync` al registrarla. Si después el pool de Byte de una opción queda por debajo de lo que Plot confirmó ahí, el worker vuelve a llamar a `chain-sync` por cada wallet de ese mercado, como mucho cada 30 s y mientras siga abierto. Hasta que Byte la cuenta, no acepta bounties en esa opción.
+
 ## Recarga (FIAT → USDC)
 
 - Solo con wallet gestionada.
@@ -79,6 +86,7 @@ npx tsx scripts/byte-ambiguous.ts absent <broadcaster> <prediction>
 - Byte ejecuta `ClaimToken` solo, segundos después. Los fondos van siempre al ATA del apostador.
 - "My bets" separa el resultado del mercado del resultado personal. Muestra apuesta, cobro total y neto en `USDC`, y el estado de entrega observado en cadena: pendiente, pagado o devuelto.
 - Respaldo: si 10 min después de liquidar quedan cuentas `bet` de apuestas de Plot abiertas, el worker envía `ClaimToken` con el sponsor de Plot como pagador de la comisión. No hay botón de cobro.
+- Si Byte responde `/resolve` o `/invalidate` pero su transacción en cadena falla (`chain.settled:false` con `chain.error`, como el 429 de su RPC), la cuenta del mercado sigue abierta y ningún `ClaimToken` puede pagar. El worker no lo envía: registra `{"event":"byte_settle_pending",…,"pm":"pm_…"}` y reintenta con la espera creciente de los pagos. Solo la autoridad de Byte puede liquidarlo en cadena: el operador tiene que pedírselo a Byte.
 
 ## Limitaciones
 

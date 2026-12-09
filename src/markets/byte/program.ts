@@ -75,6 +75,25 @@ export function decodePlaceBetToken(ix:{programId:string;accounts:Account[];data
   return {market,bettor,option,amount,nonce,minWeight};
 }
 
+/** Size of Byte's market account. */
+export const BYTE_MARKET_SIZE=321;
+/** What the market account holds on-chain: `settled` once Byte resolved or voided it there; stakes in base units per option. */
+export type ByteChainMarket={settled:boolean;pools:bigint[];total:bigint};
+
+/**
+ * Byte publishes no layout for its market account. Observed on devnet (2026-12-09) and matched against Byte's API pools on 34
+ * markets: status u8 at 91 (0 while open), option count u8 at 92, pools u64le[6] at 118 and total u64le at 214. Anything that
+ * does not fit (another owner or size, another option count, pools that do not add up to the total) is not read: null.
+ */
+export function decodeByteMarketAccount(account:{owner:PublicKey|string;data:Uint8Array}|null,options:number):ByteChainMarket|null{
+  if(!account)return null;
+  const owner=typeof account.owner==='string'?account.owner:account.owner.toBase58(),data=account.data;
+  if(owner!==BYTE_PROGRAM||data.length!==BYTE_MARKET_SIZE||options<2||options>6||data[92]!==options)return null;
+  const pools=Array.from({length:options},(_,i)=>readU64(data,118+8*i)),total=readU64(data,214);
+  if(pools.reduce((sum,pool)=>sum+pool,0n)!==total)return null;
+  return {settled:data[91]!==0,pools,total};
+}
+
 /**
  * Client check before signing (CA-11): exact layout, market===marketAccount, bettor===request.wallet,
  * option, amount and nonce (= sequence) equal to the request, and no other signers.

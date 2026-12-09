@@ -5,9 +5,9 @@ import type {ChainMarketState,ReconciledPlotMarketChain} from '../../cloud/plot/
 import {ProviderError} from '../provider.js';
 import {ByteError,type ByteMarket,type BytePartnerClient} from './partner-client.js';
 import type {BytePayout} from './payout.js';
-import {BYTE_PROGRAM,BYTE_PROVIDER_ID,BYTE_TOKEN_PROGRAM,associatedTokenAddress} from './program.js';
+import {BYTE_PROGRAM,BYTE_PROVIDER_ID,BYTE_TOKEN_PROGRAM,associatedTokenAddress,decodeByteMarketAccount} from './program.js';
 
-export type ByteAlert='create_ambiguous'|'create_mismatch'|'resolve_conflict'|'create_failed';
+export type ByteAlert='create_ambiguous'|'create_mismatch'|'resolve_conflict'|'create_failed'|'settle_pending';
 /** Why a create failed without ambiguity: a closed set the operator can act on, never Byte's text. */
 export type ByteCreateFailure='rejected'|'invalid'|'window'|'config'|'unavailable';
 export type ByteLifecycleDeps={database:Database;partner:BytePartnerClient;
@@ -36,6 +36,21 @@ export async function assertUsdcMarket(connection:Pick<Connection,'getAccountInf
   const [market,vault]=await Promise.all([connection.getAccountInfo(address),connection.getAccountInfo(token)]);
   if(market?.owner.toBase58()!==BYTE_PROGRAM)throw mismatch('market account');
   if(vault?.owner.toBase58()!==BYTE_TOKEN_PROGRAM)throw mismatch('token account');
+}
+
+/**
+ * The stake per option, never below what the market account holds on-chain. Byte's pools come from its own index, which
+ * counts a bet late, or never while its RPC is rate limited (#175). Once Byte settled the market on-chain its account is swept,
+ * so Byte's pools stand alone; they also stand when the account cannot be read or decoded.
+ */
+export async function observedPools(connection:Pick<Connection,'getAccountInfo'>,market:ByteMarket):Promise<{pools:bigint[];total:bigint}>{
+  let onChain=null;
+  if(!market.chain.settled){
+    try{onChain=decodeByteMarketAccount(await connection.getAccountInfo(new PublicKey(market.chain.market),'confirmed'),market.pools.length);}
+    catch{/* Byte's pools stand. */}
+  }
+  const pools=market.pools.map((pool,i)=>onChain&&onChain.pools[i]>pool?onChain.pools[i]:pool);
+  return {pools,total:pools.reduce((sum,pool)=>sum+pool,0n)};
 }
 
 /** Plot's phase for a Byte market. Plot stops taking bets at its close even though Byte's on-chain window stays open until closeMs. */
@@ -140,7 +155,8 @@ export function byteLifecycle(d:ByteLifecycleDeps):ReconciledPlotMarketChain&{bi
     async read(broadcaster,prediction):Promise<ChainMarketState>{
       const bound=await binding(broadcaster,prediction);
       if(!bound)throw new ProviderError('Market not created',409);
-      const {market,outcomes}=bound,pool=market.total,sides=market.pools.filter(stake=>stake>0n).length,phase=bytePhase(market,now());
+      const {market,outcomes}=bound,phase=bytePhase(market,now());
+      const {pools,total:pool}=await observedPools(d.connection,market),sides=pools.filter(stake=>stake>0n).length;
       if(phase==='resolved')return {phase,...(market.winner===null?{}:{winner:outcomes[market.winner]}),pool,sides};
       return {phase,pool,sides};
     },

@@ -93,6 +93,13 @@ export class CoinGeckoClient {
     return this.get('/coins/markets', { vs_currency: 'usd', ids: coinId }, coinMarketsSchema, coins => coins[0]);
   }
 
+  /** One call for several coins. Coins CoinGecko does not know are missing from the result. */
+  coinMarkets(coinIds: string[]): Promise<CoinGeckoResult<CoinMarket[]>> {
+    const ids = [...new Set(coinIds)];
+    if (!ids.length || ids.length > 50 || !ids.every(id => COIN_ID.test(id))) return Promise.resolve(this.invalid('/coins/markets', { ids: ids.join(',') }, 'invalid coin ids'));
+    return this.get('/coins/markets', { vs_currency: 'usd', ids: ids.join(',') }, coinMarketsSchema);
+  }
+
   searchCoins(query: string): Promise<CoinGeckoResult<CoinSearchHit[]>> {
     const q = query.trim();
     if (!q || q.length > 64) return Promise.resolve(this.invalid('/search', { query: q }, 'invalid query'));

@@ -7,6 +7,12 @@ Cada PR que no es draft tiene dos reviews, cada una con su propio workflow y su 
 
 Los dos llaman a `.github/workflows/agent-review.yml`, que tiene el prompt, el control de credenciales y la publicación. Esas piezas viven en `.github/workflows/` porque los agentes de issue-factory pueden pushear cualquier ruta salvo esa. Cada review deja un comentario en la PR, que dice el modelo usado y se actualiza en cada push. Los hallazgos son orientativos.
 
+## Review omitida por cuota
+
+Si `agy` sale con código 3 y sin salida, y su stderr trae un error `RESOURCE_EXHAUSTED` con código 429, el job pasa y el comentario dice `Review de Gemini omitida: cuota agotada hasta <fecha>` (la fecha sale del "Resets in" del error, si viene). Ese comentario lleva las mismas líneas de marcador que una review, así que la merge queue lo acepta, pero no dice "Sin hallazgos": la PR se mergeó sin review de Gemini. Cualquier otro error de `agy`, o una salida vacía, sigue fallando el job.
+
+Antes de publicar, el workflow exige que la salida de la review (Codex o Gemini) tenga la sección `### Veredicto`; si no, el paso falla y no publica nada.
+
 ## Merge queue
 
 En la queue, `Gemini / review` no vuelve a revisar: pasa si la PR encolada tiene un comentario de Gemini cuya línea `<!-- ai-review-sha:<sha> -->` coincide con su head. Si la review de Gemini falló, volvé a correr el workflow `Gemini review` desde la PR. Las PRs desde forks no reciben review y el check falla: solo se mergean con bypass de un admin. Los admins del repo pueden saltear el ruleset en una emergencia.

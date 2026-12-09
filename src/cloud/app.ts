@@ -25,6 +25,8 @@ import {TwitchProjection,advanceTwitchMarket} from './plot/twitch.js';
 import {createMarketInput,registerMarket} from './create-market.js';
 import type {LolCreationSources} from './lol-creation.js';
 import {lolOperatorRouter} from './lol-operator-router.js';
+import {tradingRouter} from './trading-router.js';
+import type {TradingSources} from './trading-channels.js';
 import {Analytics,marketFact,reportMarketCreated} from './analytics.js';
 import {requestLimits,type RequestLimits} from './request-limits.js';
 import {cacheConfig} from './config-cache.js';
@@ -36,7 +38,7 @@ const HEALTH_STATUS_SQL=`SELECT status.checked_at,status.source_error,
    LEFT JOIN plot_private.plot_market_views views ON views.namespace=market.namespace AND views.broadcaster=market.broadcaster AND views.prediction=market.prediction
    WHERE market.namespace=$1 AND market.created_at>=now()-interval '24 hours' AND market.created_at<now()-interval '5 minutes' AND views.view IS NULL) AS unlinked
 FROM (SELECT 1) one LEFT JOIN plot_private.worker_status status ON status.namespace=$1 AND status.worker='markets'`;
-export function cloudApp(documents:Database,env:NodeJS.ProcessEnv=process.env,markets?:MarketProvider|MarketProviders,options:{lolSources?:LolCreationSources;stream?:Pick<TwitchStream,'game'>;analytics?:Analytics;requestLimits?:RequestLimits;/** The market streams, so the entrypoint can end them on shutdown. */marketStreams?:MarketStreamHub}={}){
+export function cloudApp(documents:Database,env:NodeJS.ProcessEnv=process.env,markets?:MarketProvider|MarketProviders,options:{lolSources?:LolCreationSources;tradingSources?:Partial<TradingSources>;stream?:Pick<TwitchStream,'game'>;analytics?:Analytics;requestLimits?:RequestLimits;/** The market streams, so the entrypoint can end them on shutdown. */marketStreams?:MarketStreamHub}={}){
  const analytics=options.analytics??new Analytics();
  const limits=options.requestLimits??requestLimits();
  const tooMany=(res:express.Response,retryAfter:number,error:string)=>{res.set('Retry-After',String(retryAfter)).status(429).json({error});};
@@ -256,6 +258,9 @@ export function cloudApp(documents:Database,env:NodeJS.ProcessEnv=process.env,ma
  if(plot&&env.PLOT_LOL_CREATION_ENABLED==='true'&&env.PLOT_LOL_OPERATOR_PASSWORD){
   app.use('/api/lol',lolOperatorRouter(documents,env.PLOT_LOL_OPERATOR_PASSWORD,options.lolSources,new URL(config.origin).protocol==='https:',env,plot.config.id,analytics));
  }
+ // Trading channels (#181) are hackathon work: with the flag off nothing is mounted and every path answers 404.
+ const tradingEnabled=env.PLOT_TRADING_ENABLED==='true';
+ if(tradingEnabled)app.use('/api/trading',tradingRouter(documents,accounts,{operatorPassword:env.PLOT_LOL_OPERATOR_PASSWORD,secure:new URL(config.origin).protocol==='https:',sources:options.tradingSources}));
  app.get('/api/channels',route(async(_req,res)=>res.json({channels:await accounts.channels(),details:[],sourceError:null})));
  app.post('/api/channels',route(async(req,res)=>{await accounts.me(bearer(req));const channel=z.string().regex(/^[a-zA-Z0-9_]{1,40}$/).parse(req.body.channel);res.json({channels:await accounts.watch(channel)});}));
  if(serveWeb){
@@ -272,6 +277,8 @@ export function cloudApp(documents:Database,env:NodeJS.ProcessEnv=process.env,ma
    res.redirect(302,`/app?channel=${encodeURIComponent(login.toLowerCase())}#markets`);
   });
   app.get(['/operador/lol','/operador/lol/'],(_req,res)=>{res.set('Cache-Control',REVALIDATE);res.sendFile('operador/lol/index.html',{root:webRoot});});
+  if(tradingEnabled)app.get(['/operador/trading','/operador/trading/'],(_req,res)=>{res.set('Cache-Control',REVALIDATE);res.sendFile('operador/trading/index.html',{root:webRoot});});
+  else app.use('/operador/trading',(_req,res)=>{res.status(404).json({error:'Route not available'});});
   app.get('/overlay/:platform/:login',(_req,res)=>{res.set('Cache-Control',REVALIDATE);res.sendFile('streamer.html',{root:webRoot});});
   app.get(['/','/landing','/landing.html'],(_req,res)=>{res.set({'Referrer-Policy':'same-origin','Cache-Control':REVALIDATE});res.sendFile('landing.html',{root:webRoot});});
   app.get('/wallet.html',(_req,res)=>{res.set('Cache-Control',REVALIDATE);res.redirect('/app#balance');});

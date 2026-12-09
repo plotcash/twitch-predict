@@ -24,6 +24,7 @@ export type CoinGeckoClientOptions = {
   timeoutMs?: number;
   ttlMs?: number;
   maxCacheEntries?: number;
+  serverErrorBackoffMs?: number;
   log?: (message: string) => void;
 };
 
@@ -34,6 +35,7 @@ const COIN_ID = /^[a-z0-9][a-z0-9._-]{0,127}$/;
 const SOLANA_ADDRESS = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
 const ONCHAIN = '/onchain/networks/solana';
 const DEFAULT_BLOCK_MS = 60_000;
+const DEFAULT_SERVER_ERROR_BACKOFF_MS = 5_000;
 const MINUTE_MS = 60_000;
 
 const KEY_ERRORS = new Set([10010, 10011, 10012]);
@@ -45,11 +47,13 @@ export class CoinGeckoClient {
   private readonly timeoutMs: number;
   private readonly ttlMs: number;
   private readonly maxCacheEntries: number;
+  private readonly serverErrorBackoffMs: number;
   private readonly log: (message: string) => void;
   private readonly cache = new Map<string, { expires: number; result: Success<unknown> }>();
   private readonly inflight = new Map<string, Promise<CoinGeckoResult<unknown>>>();
   private readonly calls: number[] = [];
   private blockedUntil = 0;
+  private backoffUntil = 0;
 
   constructor(options: CoinGeckoClientOptions = {}) {
     this.config = options.config ?? coingeckoConfig(process.env);
@@ -58,6 +62,7 @@ export class CoinGeckoClient {
     this.timeoutMs = options.timeoutMs ?? 8000;
     this.ttlMs = options.ttlMs ?? 30_000;
     this.maxCacheEntries = options.maxCacheEntries ?? 500;
+    this.serverErrorBackoffMs = options.serverErrorBackoffMs ?? DEFAULT_SERVER_ERROR_BACKOFF_MS;
     this.log = options.log ?? (() => {});
   }
 
@@ -117,11 +122,16 @@ export class CoinGeckoClient {
     return this.onchainPool(address, '', poolSchema);
   }
 
-  /** Candles come newest first. `at` is the candle start in epoch milliseconds. */
-  poolOhlcvMinute(address: string, options: { aggregate?: 1 | 5 | 15; beforeTimestamp?: number; limit?: number } = {}): Promise<CoinGeckoResult<OhlcvCandle[]>> {
-    const { aggregate = 1, beforeTimestamp, limit } = options;
-    const params: Record<string, string> = { aggregate: String(aggregate), currency: 'usd', token: 'base' };
+  /**
+   * Candles come newest first. `at` is the candle start in epoch milliseconds. `token` picks whose price
+   * the candles carry: the base or quote side of the pool, or a mint that is in the pool. Pass the mint of
+   * the traded asset so the candles are always its price, whichever side of the pair it is on.
+   */
+  poolOhlcvMinute(address: string, options: { aggregate?: 1 | 5 | 15; beforeTimestamp?: number; limit?: number; token?: 'base' | 'quote' | string } = {}): Promise<CoinGeckoResult<OhlcvCandle[]>> {
+    const { aggregate = 1, beforeTimestamp, limit, token = 'base' } = options;
+    const params: Record<string, string> = { aggregate: String(aggregate), currency: 'usd', token };
     const valid = [1, 5, 15].includes(aggregate)
+      && (token === 'base' || token === 'quote' || SOLANA_ADDRESS.test(token))
       && (beforeTimestamp === undefined || Number.isSafeInteger(beforeTimestamp) && beforeTimestamp > 0)
       && (limit === undefined || Number.isInteger(limit) && limit >= 1 && limit <= 1000);
     if (!valid) return Promise.resolve(this.invalid(`${ONCHAIN}/pools/${address}/ohlcv/minute`, params, 'invalid ohlcv options'));
@@ -186,6 +196,7 @@ export class CoinGeckoClient {
   ): Promise<CoinGeckoResult<T>> {
     const now = this.now();
     if (now < this.blockedUntil) return this.fail(request, 'rate_limited', 'waiting out a CoinGecko rate limit', { retryAfterMs: this.blockedUntil - now });
+    if (now < this.backoffUntil) return this.fail(request, 'upstream', 'backing off after a CoinGecko server error', { retryAfterMs: this.backoffUntil - now });
     while (this.calls.length && this.calls[0] <= now - MINUTE_MS) this.calls.shift();
     if (this.calls.length >= this.config.rpm) {
       return this.fail(request, 'rate_limited', `local limit of ${this.config.rpm} calls per minute`, { retryAfterMs: this.calls[0] + MINUTE_MS - now });
@@ -238,6 +249,7 @@ export class CoinGeckoClient {
     }
     if (status === 401 || status === 403 || (status === 400 && code !== undefined && KEY_ERRORS.has(code))) return this.fail(request, 'plan_restricted', message, { status });
     if (status === 404) return this.fail(request, 'not_found', message, { status });
+    if (status >= 500) this.backoffUntil = this.now() + this.serverErrorBackoffMs;
     return this.fail(request, 'upstream', message, { status });
   }
 }

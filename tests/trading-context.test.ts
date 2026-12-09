@@ -40,6 +40,7 @@ test('pressure: 60 % of the trades of the last hour decide a side, and few trade
  assert.equal(pressurePhrase({buys:1030,sells:587}).text,'Last hour: more buys than sells (1030 vs 587)');
  assert.equal(pressurePhrase({buys:60,sells:40}).direction,'buys');
  assert.equal(pressurePhrase({buys:59,sells:41}).direction,'balanced');
+ assert.equal(pressurePhrase({buys:590,sells:410}).text,'Last hour: buys and sells are roughly even (590 and 410)');
  assert.equal(pressurePhrase({buys:41,sells:59}).direction,'balanced');
  assert.equal(pressurePhrase({buys:40,sells:60}).direction,'sells');
  assert.equal(pressurePhrase({buys:MIN_PRESSURE_TRADES/2,sells:MIN_PRESSURE_TRADES/2}).direction,'balanced');
@@ -50,7 +51,7 @@ test('pressure: 60 % of the trades of the last hour decide a side, and few trade
 });
 
 test('safety: the worst check leads and the creator powers are named plainly',()=>{
- assert.deepEqual(tokenSafetyChecks(safe),[{id:'safety',tone:'good',text:'No red flags: the creator can no longer mint more tokens or freeze accounts'}]);
+ assert.deepEqual(tokenSafetyChecks(safe),[{id:'safety',tone:'good',text:'No issues found in these checks: the creator can no longer mint more tokens or freeze accounts'}]);
  assert.deepEqual(tokenSafetyChecks({...safe,mintAuthority:'yes'}).map(check=>check.text),['Watch out: the creator can still mint more tokens']);
  assert.equal(tokenSafetyChecks({...safe,freezeAuthority:'yes'})[0].text,'Watch out: the creator can freeze accounts and block sales');
  assert.equal(tokenSafetyChecks({...safe,mintAuthority:'yes',freezeAuthority:'yes'})[0].text,'Watch out: the creator can still mint more tokens and freeze accounts');
@@ -59,7 +60,7 @@ test('safety: the worst check leads and the creator powers are named plainly',()
  assert.equal(worst[0].text,'Danger: this looks like a trap, you may not be able to sell');
  assert.equal(worst[2].text,'Watch out: 10 wallets hold 80% of the tokens');
  assert.equal(tokenSafetyChecks({...safe,top10HoldersPct:CONCENTRATION_PCT-1}).length,1);
- assert.equal(tokenSafetyChecks({...safe,poolCreatedAt:'2026-12-09T09:00:00Z'})[0].text,'Watch out: the pool is only 3 hours old, so the token is very new');
+ assert.equal(tokenSafetyChecks({...safe,poolCreatedAt:'2026-12-09T09:00:00Z'})[0].text,'Watch out: this pool is very new (3 hours old)');
  assert.equal(tokenSafetyChecks({...safe,poolCreatedAt:'2026-12-08T12:00:01Z'})[0].tone,'warn');
  assert.equal(tokenSafetyChecks({...safe,poolCreatedAt:'2026-12-08T12:00:00Z'})[0].tone,'good');
  assert.deepEqual(tokenSafetyChecks({...safe,mintAuthority:'unknown'}).map(check=>check.tone),['neutral']);
@@ -68,6 +69,7 @@ test('safety: the worst check leads and the creator powers are named plainly',()
 test('safety of a coin is its place in the ranking',()=>{
  assert.deepEqual([7,100,101,1000,1001,null].map(rank=>coinSafetyPhrase(rank).tone),['good','good','neutral','neutral','warn','warn']);
  assert.equal(coinSafetyPhrase(7).text,'Large coin: ranked #7 by market cap');
+ assert.equal(coinSafetyPhrase(null).text,'Watch out: not ranked by market cap on CoinGecko');
 });
 
 const series=(count:number,price:(index:number)=>number):PricePoint[]=>Array.from({length:count},(_,index)=>({at:Date.UTC(2026,11,9)+index*300_000,price:price(index),source:'coingecko_market_chart'}));
@@ -109,7 +111,7 @@ test('a Solana token adds the pool, the trades of the last hour and the safety o
  assert.deepEqual(context.phrases.map(phrase=>phrase.text),[
   'Easy to buy and sell: $14.6M in Orca',
   'Last hour: more sells than buys (988 vs 605)',
-  'No red flags: the creator can no longer mint more tokens or freeze accounts',
+  'No issues found in these checks: the creator can no longer mint more tokens or freeze accounts',
  ]);
  const {onchain}=context;
  assert.deepEqual([onchain?.dex,onchain?.poolName,onchain?.mintAuthority,onchain?.freezeAuthority,onchain?.gtVerified,onchain?.holders,onchain?.top10HoldersPct,onchain?.buys1h,onchain?.sells1h],['orca','SOL / USDC','no','no',true,4370515,59.3687,605,988]);
@@ -166,6 +168,45 @@ test('the last good answer is served, marked stale, while CoinGecko is down, unt
  await assert.rejects(service.get(COIN),TradingDataUnavailable);
 });
 
+test('a failure is remembered: CoinGecko is not asked again until the backoff passes, and the stale answer covers it',async()=>{
+ let now=Date.parse('2026-12-09T12:00:00Z'),down=false,asked=0;
+ const {sources}=fixtureTradingSources();
+ const live=sources.coingecko;
+ const source=withOverrides(live,{coinMarket:(id:string)=>{asked++;return down?failingMarket('upstream')():live.coinMarket(id);}});
+ const service=new TradingContextService(source,{now:()=>now,ttlMs:45_000,staleMs:600_000,failureBackoffMs:20_000});
+ const fresh=await service.get(COIN);
+ assert.equal(asked,1);
+ down=true;now+=46_000;
+ for(let reads=0;reads<10;reads++){
+  const stale=await service.get(COIN);
+  assert.deepEqual([stale.stale,stale.fetchedAt],[true,fresh.fetchedAt]);
+  now+=1_000;
+ }
+ assert.equal(asked,2,'one failed attempt, then nine reads served without asking');
+ now+=20_000;
+ await service.get(COIN);
+ assert.equal(asked,3,'asked again once the backoff passed');
+ down=false;now+=25_000;
+ assert.equal((await service.get(COIN)).stale,false);
+ assert.equal(asked,4);
+ assert.equal((await service.get(COIN)).stale,false);
+ assert.equal(asked,4,'a good answer clears the failure and is cached again');
+});
+
+test('with nothing to fall back on, a failure is repeated for the backoff without asking, with the time left',async()=>{
+ let now=Date.parse('2026-12-09T12:00:00Z'),asked=0;
+ const {sources}=fixtureTradingSources();
+ const source=withOverrides(sources.coingecko,{coinMarket:()=>{asked++;return failingMarket('upstream')();}});
+ const service=new TradingContextService(source,{now:()=>now,failureBackoffMs:20_000});
+ await assert.rejects(service.get(COIN),(error:unknown)=>error instanceof TradingDataUnavailable&&error.retryAfterMs===20_000);
+ now+=5_000;
+ await assert.rejects(service.get(COIN),(error:unknown)=>error instanceof TradingDataUnavailable&&error.reason==='upstream'&&error.retryAfterMs===15_000);
+ assert.equal(asked,1);
+ now+=15_000;
+ await assert.rejects(service.get(COIN),TradingDataUnavailable);
+ assert.equal(asked,2);
+});
+
 test('without a good answer to fall back on, a rate limit is reported with its Retry-After',async()=>{
  const {sources}=fixtureTradingSources();
  const service=new TradingContextService(withOverrides(sources.coingecko,{coinMarket:failingMarket('rate_limited',30_000)}));
@@ -203,6 +244,7 @@ test('GET /api/trading/:login/context: 404 with the flag off or without an asset
   await withServer(cloudApp(database,env({PLOT_TRADING_ENABLED:'true'}),undefined,{tradingSources:unreachable.sources}),async base=>{
    const down=await fetch(`${base}/api/trading/streamer/context`);
    assert.equal(down.status,503);
+   assert.equal(down.headers.get('retry-after'),'20','CoinGecko failed without saying how long: the backoff of the service');
    assert.equal((await down.json()).reason,'upstream');
   });
  });

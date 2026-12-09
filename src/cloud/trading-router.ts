@@ -17,6 +17,8 @@ const SESSION_MS = 8 * 60 * 60_000;
 /** Per actor (one streamer, or the operator) and for the whole namespace, per minute. Each search costs up to 7 CoinGecko calls, each pick 1 or 2. */
 const LIMITS = { search: { actor: 20, total: 60 }, asset: { actor: 10, total: 30 } } as const;
 /** The same counter as the LoL operator: one password, one budget of attempts. */
+/** How long a client is told to wait when CoinGecko failed without saying how long. */
+const DEFAULT_RETRY_MS = 30_000;
 const PASSWORD_LIMIT = { name: 'lol-operator-password', perMinute: 10 } as const;
 const passwordInput = z.object({ password: z.string().min(1).max(1024) }).strict();
 const loginInput = z.string().trim().toLowerCase().regex(/^[a-z0-9_]{1,40}$/);
@@ -44,7 +46,7 @@ export function tradingRouter(database: Database, accounts: Accounts, options: T
   const json = (handler: (req: Request, res: Response) => Promise<unknown>): RequestHandler => async (req, res) => {
     try { await handler(req, res); } catch (error) {
       if (error instanceof TradingDataUnavailable) {
-        if (error.retryAfterMs) res.set('Retry-After', String(Math.ceil(error.retryAfterMs / 1000)));
+        res.set('Retry-After', String(Math.ceil((error.retryAfterMs ?? DEFAULT_RETRY_MS) / 1000)));
         res.status(503).json({ error: error.message, reason: error.reason }); return;
       }
       const known = error instanceof z.ZodError || error instanceof TradingInputError ? 400 : error instanceof SessionError ? 401

@@ -1,0 +1,390 @@
+{
+  "config": {
+    "argv": [
+      "/opt/homebrew/Cellar/node/26.11.1_1/bin/node",
+      "node_modules/.bin/playwright",
+      "test",
+      "-c",
+      "playwright.live.config.ts",
+      "byte-live"
+    ],
+    "configFile": "playwright.live.config.ts",
+    "rootDir": "tests/live",
+    "failOnFlakyTests": false,
+    "forbidOnly": false,
+    "fullyParallel": false,
+    "globalSetup": null,
+    "globalTeardown": null,
+    "globalTimeout": 0,
+    "grep": {},
+    "grepInvert": null,
+    "maxFailures": 0,
+    "metadata": {
+      "actualWorkers": 1
+    },
+    "preserveOutput": "always",
+    "projects": [
+      {
+        "outputDir": "test-results",
+        "repeatEach": 1,
+        "retries": 0,
+        "metadata": {
+          "actualWorkers": 1
+        },
+        "id": "",
+        "name": "",
+        "testDir": "tests/live",
+        "testIgnore": [],
+        "testMatch": [
+          "*.live.ts"
+        ],
+        "timeout": 900000
+      }
+    ],
+    "filteredProjects": [
+      {
+        "grep": {},
+        "grepInvert": null,
+        "outputDir": "test-results",
+        "repeatEach": 1,
+        "retries": 0,
+        "metadata": {
+          "actualWorkers": 1
+        },
+        "name": "",
+        "testDir": "tests/live",
+        "snapshotDir": "tests/live",
+        "testIgnore": [],
+        "testMatch": "*.live.ts",
+        "timeout": 900000,
+        "use": {
+          "screenshot": "off",
+          "trace": "off",
+          "actionTimeout": 30000
+        },
+        "dependencies": [],
+        "ignoreSnapshots": false,
+        "__projectId": ""
+      }
+    ],
+    "quiet": false,
+    "reporter": [
+      [
+        "list",
+        null
+      ],
+      [
+        "json",
+        {
+          "outputFile": "test-results/plot-live.json"
+        }
+      ]
+    ],
+    "reportSlowTests": {
+      "max": 5,
+      "threshold": 300000
+    },
+    "shard": null,
+    "tags": [],
+    "updateSnapshots": "default",
+    "updateSourceMethod": "patch",
+    "version": "1.64.1",
+    "workers": 1,
+    "webServer": null
+  },
+  "suites": [
+    {
+      "title": "byte-live.live.ts",
+      "file": "byte-live.live.ts",
+      "column": 0,
+      "line": 0,
+      "specs": [
+        {
+          "title": "byte market resolves and pays: create, bounty, bet 1 USDC, resolve, payout",
+          "ok": false,
+          "tags": [],
+          "tests": [
+            {
+              "timeout": 1500000,
+              "annotations": [
+                {
+                  "type": "serial",
+                  "location": {
+                    "file": "tests/live/byte-live.live.ts",
+                    "line": 0,
+                    "column": 0
+                  }
+                },
+                {
+                  "type": "timing",
+                  "description": "the counterparty browser opens: 1022 ms"
+                },
+                {
+                  "type": "timing",
+                  "description": "viewer has 2 USDC: 1569 ms"
+                },
+                {
+                  "type": "timing",
+                  "description": "counterparty has 1 USDC: 1846 ms"
+                },
+                {
+                  "type": "timing",
+                  "description": "streamer creates the market: 5449 ms"
+                },
+                {
+                  "type": "timing",
+                  "description": "the market is linked to Byte: 15903 ms"
+                },
+                {
+                  "type": "byte-market",
+                  "description": "7ZshsgfjigEDgts9W4oy2u8oRaD4cUtv6jEnUMHZto3"
+                },
+                {
+                  "type": "timing",
+                  "description": "the market opens: 1 ms"
+                },
+                {
+                  "type": "timing",
+                  "description": "viewer sees the market open: 5554 ms"
+                },
+                {
+                  "type": "timing",
+                  "description": "viewer tops up USDC if needed: 1 ms"
+                },
+                {
+                  "type": "timing",
+                  "description": "viewer bets 1 USDC on Sí: 14326 ms"
+                },
+                {
+                  "type": "timing",
+                  "description": "the viewer bet appears in My bets: 81 ms"
+                }
+              ],
+              "expectedStatus": "passed",
+              "projectId": "",
+              "projectName": "",
+              "results": [
+                {
+                  "workerIndex": 0,
+                  "parallelIndex": 0,
+                  "status": "failed",
+                  "duration": 166653,
+                  "error": {
+                    "message": "Error: PLOT_LIVE_BYTE_BOUNTY 0.1 USDC is outside the bounty limits (Min 0.1 USDC · Max 0 USDC)",
+                    "stack": "Error: PLOT_LIVE_BYTE_BOUNTY 0.1 USDC is outside the bounty limits (Min 0.1 USDC · Max 0 USDC)\n    at tests/live/byte-live.live.ts:153:45\n    at step (tests/live/session.ts:144:34)\n    at tests/live/byte-live.live.ts:228:15",
+                    "location": {
+                      "file": "tests/live/byte-live.live.ts",
+                      "column": 45,
+                      "line": 153
+                    },
+                    "snippet": "  151 |    const {min,max}=parseLimits(await limits.innerText());added=cfg.bounty?units(cfg.bounty,USDC.decimals):min;\n  152 |    if(added>=min&&added<=max)break;\n> 153 |    if(added<min||Date.now()>=deadline)throw new Error(`PLOT_LIVE_BYTE_BOUNTY ${usdc(added)} is outside the bounty limits (Min ${usdc(min)} · Max ${usdc(max)})`);\n      |                                             ^\n  154 |    await sheet.getByRole('button',{name:'Close'}).click({timeout:10_000});\n  155 |    await viewer.waitForTimeout(5000);\n  156 |   }"
+                  },
+                  "errors": [
+                    {
+                      "location": {
+                        "file": "tests/live/byte-live.live.ts",
+                        "column": 45,
+                        "line": 153
+                      },
+                      "message": "Error: PLOT_LIVE_BYTE_BOUNTY 0.1 USDC is outside the bounty limits (Min 0.1 USDC · Max 0 USDC)\n\n  151 |    const {min,max}=parseLimits(await limits.innerText());added=cfg.bounty?units(cfg.bounty,USDC.decimals):min;\n  152 |    if(added>=min&&added<=max)break;\n> 153 |    if(added<min||Date.now()>=deadline)throw new Error(`PLOT_LIVE_BYTE_BOUNTY ${usdc(added)} is outside the bounty limits (Min ${usdc(min)} · Max ${usdc(max)})`);\n      |                                             ^\n  154 |    await sheet.getByRole('button',{name:'Close'}).click({timeout:10_000});\n  155 |    await viewer.waitForTimeout(5000);\n  156 |   }\n    at tests/live/byte-live.live.ts:153:45\n    at step (tests/live/session.ts:144:34)\n    at tests/live/byte-live.live.ts:228:15"
+                    }
+                  ],
+                  "stdout": [],
+                  "stderr": [],
+                  "retry": 0,
+                  "steps": [
+                    {
+                      "title": "the counterparty browser opens",
+                      "duration": 1022
+                    },
+                    {
+                      "title": "viewer has 2 USDC",
+                      "duration": 1569
+                    },
+                    {
+                      "title": "counterparty has 1 USDC",
+                      "duration": 1845
+                    },
+                    {
+                      "title": "streamer creates the market",
+                      "duration": 5449
+                    },
+                    {
+                      "title": "the market is linked to Byte",
+                      "duration": 15903
+                    },
+                    {
+                      "title": "the market opens",
+                      "duration": 0
+                    },
+                    {
+                      "title": "viewer sees the market open",
+                      "duration": 5554
+                    },
+                    {
+                      "title": "viewer bets 1 USDC on Sí",
+                      "duration": 14326,
+                      "steps": [
+                        {
+                          "title": "viewer tops up USDC if needed",
+                          "duration": 1
+                        }
+                      ]
+                    },
+                    {
+                      "title": "the viewer bet appears in My bets",
+                      "duration": 80
+                    },
+                    {
+                      "title": "viewer adds a USDC bounty to Sí",
+                      "duration": 120687,
+                      "error": {
+                        "message": "Error: PLOT_LIVE_BYTE_BOUNTY 0.1 USDC is outside the bounty limits (Min 0.1 USDC · Max 0 USDC)",
+                        "stack": "Error: PLOT_LIVE_BYTE_BOUNTY 0.1 USDC is outside the bounty limits (Min 0.1 USDC · Max 0 USDC)\n    at tests/live/byte-live.live.ts:153:45\n    at step (tests/live/session.ts:144:34)\n    at tests/live/byte-live.live.ts:228:15",
+                        "location": {
+                          "file": "tests/live/byte-live.live.ts",
+                          "column": 45,
+                          "line": 153
+                        },
+                        "snippet": "  151 |    const {min,max}=parseLimits(await limits.innerText());added=cfg.bounty?units(cfg.bounty,USDC.decimals):min;\n  152 |    if(added>=min&&added<=max)break;\n> 153 |    if(added<min||Date.now()>=deadline)throw new Error(`PLOT_LIVE_BYTE_BOUNTY ${usdc(added)} is outside the bounty limits (Min ${usdc(min)} · Max ${usdc(max)})`);\n      |                                             ^\n  154 |    await sheet.getByRole('button',{name:'Close'}).click({timeout:10_000});\n  155 |    await viewer.waitForTimeout(5000);\n  156 |   }"
+                      }
+                    }
+                  ],
+                  "startTime": "2026-12-09T01:01:40.044Z",
+                  "annotations": [
+                    {
+                      "type": "serial",
+                      "location": {
+                        "file": "tests/live/byte-live.live.ts",
+                        "line": 0,
+                        "column": 0
+                      }
+                    },
+                    {
+                      "type": "timing",
+                      "description": "the counterparty browser opens: 1022 ms"
+                    },
+                    {
+                      "type": "timing",
+                      "description": "viewer has 2 USDC: 1569 ms"
+                    },
+                    {
+                      "type": "timing",
+                      "description": "counterparty has 1 USDC: 1846 ms"
+                    },
+                    {
+                      "type": "timing",
+                      "description": "streamer creates the market: 5449 ms"
+                    },
+                    {
+                      "type": "timing",
+                      "description": "the market is linked to Byte: 15903 ms"
+                    },
+                    {
+                      "type": "byte-market",
+                      "description": "7ZshsgfjigEDgts9W4oy2u8oRaD4cUtv6jEnUMHZto3"
+                    },
+                    {
+                      "type": "timing",
+                      "description": "the market opens: 1 ms"
+                    },
+                    {
+                      "type": "timing",
+                      "description": "viewer sees the market open: 5554 ms"
+                    },
+                    {
+                      "type": "timing",
+                      "description": "viewer tops up USDC if needed: 1 ms"
+                    },
+                    {
+                      "type": "timing",
+                      "description": "viewer bets 1 USDC on Sí: 14326 ms"
+                    },
+                    {
+                      "type": "timing",
+                      "description": "the viewer bet appears in My bets: 81 ms"
+                    }
+                  ],
+                  "attachments": [
+                    {
+                      "name": "error-context",
+                      "contentType": "text/markdown",
+                      "path": "test-results/byte-live.live.ts-byte-mar-8a88f-y-bet-1-USDC-resolve-payout/error-context.md"
+                    },
+                    {
+                      "name": "error-context",
+                      "contentType": "text/markdown",
+                      "path": "test-results/byte-live.live.ts-byte-mar-8a88f-y-bet-1-USDC-resolve-payout/error-context.md"
+                    }
+                  ],
+                  "errorLocation": {
+                    "file": "tests/live/byte-live.live.ts",
+                    "column": 45,
+                    "line": 153
+                  }
+                }
+              ],
+              "status": "unexpected"
+            }
+          ],
+          "id": "1c9e472ab33dd0a846ef-44a21ab35a3c66d8389b",
+          "file": "byte-live.live.ts",
+          "line": 216,
+          "column": 1
+        },
+        {
+          "title": "byte market voids and refunds: create, bounty, bet 1 USDC, void, refund",
+          "ok": true,
+          "tags": [],
+          "tests": [
+            {
+              "timeout": 900000,
+              "annotations": [
+                {
+                  "type": "serial",
+                  "location": {
+                    "file": "tests/live/byte-live.live.ts",
+                    "line": 0,
+                    "column": 0
+                  }
+                }
+              ],
+              "expectedStatus": "passed",
+              "projectId": "",
+              "projectName": "",
+              "results": [
+                {
+                  "workerIndex": -1,
+                  "parallelIndex": -1,
+                  "status": "skipped",
+                  "duration": 0,
+                  "errors": [],
+                  "stdout": [],
+                  "stderr": [],
+                  "retry": 0,
+                  "startTime": "2026-12-09T01:04:46.675Z",
+                  "annotations": [],
+                  "attachments": []
+                }
+              ],
+              "status": "skipped"
+            }
+          ],
+          "id": "1c9e472ab33dd0a846ef-bcdc419512266a7ffb69",
+          "file": "byte-live.live.ts",
+          "line": 272,
+          "column": 1
+        }
+      ]
+    }
+  ],
+  "errors": [],
+  "stats": {
+    "startTime": "2026-12-09T01:01:39.606Z",
+    "duration": 187078.823,
+    "expected": 0,
+    "skipped": 1,
+    "unexpected": 1,
+    "flaky": 0
+  }
+}

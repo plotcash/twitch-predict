@@ -1,4 +1,5 @@
 import {test} from 'node:test';
+import {createHmac} from 'node:crypto';
 import assert from 'node:assert/strict';
 import {cloudApp} from '../src/cloud/app.js';
 import {
@@ -6,7 +7,10 @@ import {
 } from '../src/cloud/trading-channels.js';
 import {withDatabase,sqlOptions,testDatabaseUrl} from './fixtures/database.js';
 import {withServer} from './fixtures/http.js';
-import {ORCA_SOL_USDC,SOL_MINT,fixtureTradingSources} from './fixtures/trading.js';
+import {ORCA_SOL_USDC,SOL_MINT,fixtureTradingSources,fixtureTwitchStream} from './fixtures/trading.js';
+import {fixtureProvider} from './fixtures/provider.js';
+import type {Accounts} from '../src/cloud/accounts.js';
+import type {Database} from '../src/cloud/database.js';
 
 const SOL=SOL_MINT,ORCA=ORCA_SOL_USDC;
 const sources=fixtureTradingSources;
@@ -128,13 +132,16 @@ test('trading_channels stores one asset per channel with optimistic settings',sq
 
 const env=(extra:Record<string,string>={})=>({AUTH_ORIGIN:'https://plot.example',DATABASE_URL:testDatabaseUrl!,PLOT_SERVE_WEB:'true',PLOT_WEB_ROOT:'public',...extra});
 
-test('with PLOT_TRADING_ENABLED off nothing under /api/trading or the operator page answers',sqlOptions,async()=>{
+test('with PLOT_TRADING_ENABLED off nothing under /api/trading or the operator page answers, the config says nothing and CoinGecko is never called',sqlOptions,async()=>{
  await withDatabase(async database=>{
-  await withServer(cloudApp(database,env({PLOT_LOL_OPERATOR_PASSWORD:'fixture-password'}),undefined,{tradingSources:sources().sources}),async base=>{
-   for(const [path,init] of [['/api/trading/streamer',{}],['/api/trading/operator/channels',{}],['/api/trading/operator/session',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({password:'fixture-password'})}],['/operador/trading',{}],['/operador/trading/index.html',{}]] as const){
+  const {sources:s,calls}=sources();
+  await withServer(cloudApp(database,env({PLOT_LOL_OPERATOR_PASSWORD:'fixture-password'}),fixtureProvider(),{tradingSources:s}),async base=>{
+   for(const [path,init] of [['/api/trading/streamer/channel',{}],['/api/trading/streamer/search?q=SOL',{}],['/api/trading/streamer',{}],['/api/trading/operator/channels',{}],['/api/trading/operator/session',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({password:'fixture-password'})}],['/operador/trading',{}],['/operador/trading/index.html',{}]] as const){
     assert.equal((await fetch(base+path,init)).status,404,path);
    }
+   assert.equal('trading' in await (await fetch(base+'/api/plot/v1/config')).json(),false);
   });
+  assert.equal(calls.length,0);
  });
 });
 
@@ -146,7 +153,8 @@ test('the trading API: public read, streamer for their own channel, operator wit
   await database.query('INSERT INTO plot_private.identity_roles(namespace,account_id,is_streamer) VALUES($1,$2,true)',[database.namespace,profile.id]);
   const viewer=await accounts.walletLogin('viewer-wallet');
   const {sources:s}=sources({unlisted:true,secondPool:true});
-  await withServer(cloudApp(database,env({PLOT_TRADING_ENABLED:'true',PLOT_LOL_OPERATOR_PASSWORD:'fixture-password'}),undefined,{tradingSources:s}),async base=>{
+  await withServer(cloudApp(database,env({PLOT_TRADING_ENABLED:'true',PLOT_LOL_OPERATOR_PASSWORD:'fixture-password'}),fixtureProvider(),{tradingSources:s}),async base=>{
+   assert.equal((await (await fetch(base+'/api/plot/v1/config')).json()).trading,true);
    const call=(path:string,init:{token?:string;cookie?:string;body?:unknown;method?:string}={})=>fetch(base+path,{method:init.method??(init.body===undefined?'GET':'POST'),
     headers:{...(init.token?{authorization:`Bearer ${init.token}`}:{}),...(init.cookie?{cookie:init.cookie}:{}),...(init.body===undefined?{}:{'content-type':'application/json'})},
     body:init.body===undefined?undefined:JSON.stringify(init.body)});
@@ -207,3 +215,105 @@ test('the trading API: public read, streamer for their own channel, operator wit
   });
  });
 });
+
+async function registeredStreamer(database:Database,accounts:Accounts,id:string,login:string){
+ const session=await accounts.walletLogin(`wallet-${login}`);
+ await accounts.linkTwitch(session.token,{id,login,displayName:login,linkedAt:new Date().toISOString()});
+ const profile=await accounts.me(session.token);
+ await database.query('INSERT INTO plot_private.identity_roles(namespace,account_id,is_streamer) VALUES($1,$2,true)',[database.namespace,profile.id]);
+ return session.token;
+}
+type Call=(path:string,init?:{token?:string;cookie?:string;body?:unknown;method?:string})=>Promise<Response>;
+const caller=(base:string):Call=>(path,init={})=>fetch(base+path,{method:init.method??(init.body===undefined?'GET':'POST'),
+ headers:{...(init.token?{authorization:`Bearer ${init.token}`}:{}),...(init.cookie?{cookie:init.cookie}:{}),...(init.body===undefined?{}:{'content-type':'application/json'})},
+ body:init.body===undefined?undefined:JSON.stringify(init.body)});
+const operatorCookie=async(call:Call)=>{const login=await call('/api/trading/operator/session',{body:{password:'fixture-password'}});assert.equal(login.status,204);return login.headers.get('set-cookie')!.split(';')[0];};
+
+test('searches and picks are limited per streamer and for the operator, with a shared ceiling',sqlOptions,async()=>{
+ await withDatabase(async(database,accounts)=>{
+  const tokens=[await registeredStreamer(database,accounts,'101','alpha'),await registeredStreamer(database,accounts,'102','bravo'),await registeredStreamer(database,accounts,'103','charlie')];
+  await withServer(cloudApp(database,env({PLOT_TRADING_ENABLED:'true',PLOT_LOL_OPERATOR_PASSWORD:'fixture-password'}),undefined,{tradingSources:sources().sources}),async base=>{
+   const call=caller(base),cookie=await operatorCookie(call);
+   const statuses=async(count:number,request:()=>Promise<Response>)=>{const seen:number[]=[];for(let index=0;index<count;index++)seen.push((await request()).status);return seen;};
+   // Picks: 10 per actor per minute.
+   const picks=await statuses(11,()=>call('/api/trading/streamer/asset',{token:tokens[0],body:{ref:{kind:'coin',coingeckoId:'solana'}}}));
+   assert.deepEqual(picks,[...Array(10).fill(200),429]);
+   assert.equal((await call('/api/trading/operator/channels/other_streamer/asset',{cookie,body:{ref:{kind:'coin',coingeckoId:'solana'}}})).status,200,'one streamer cannot use up the operator');
+   // A body that can never be valid is refused before it spends the budget.
+   assert.equal((await call('/api/trading/streamer/asset',{token:tokens[1],body:{nope:true}})).status,400);
+   // Searches: 20 per actor; another streamer and the operator still search.
+   assert.deepEqual(await statuses(21,()=>call('/api/trading/streamer/search?q=SOL',{token:tokens[0]})),[...Array(20).fill(200),429]);
+   const limited=await call('/api/trading/streamer/search?q=SOL',{token:tokens[0]});
+   assert.equal(limited.status,429);assert.equal(limited.headers.get('retry-after'),'60');
+   assert.equal((await call('/api/trading/operator/search?q=SOL',{cookie})).status,200);
+   assert.equal((await call('/api/trading/streamer/search?q=SOL',{token:tokens[1]})).status,200);
+   // The namespace allows 60 a minute in total: alpha 20 + operator 1 + bravo 1, then bravo 19 more and charlie 19 reach it.
+   assert.deepEqual(new Set(await statuses(19,()=>call('/api/trading/streamer/search?q=SOL',{token:tokens[1]}))),new Set([200]));
+   assert.deepEqual(new Set(await statuses(19,()=>call('/api/trading/streamer/search?q=SOL',{token:tokens[2]}))),new Set([200]));
+   assert.equal((await call('/api/trading/operator/search?q=SOL',{cookie})).status,429);
+  });
+ });
+});
+
+test('the operator password shares its attempts with the LoL operator',sqlOptions,async()=>{
+ await withDatabase(async database=>{
+  await withServer(cloudApp(database,env({PLOT_TRADING_ENABLED:'true',PLOT_LOL_CREATION_ENABLED:'true',PLOT_LOL_OPERATOR_PASSWORD:'fixture-password'}),fixtureProvider(),{tradingSources:sources().sources}),async base=>{
+   const call=caller(base);
+   for(let attempt=0;attempt<5;attempt++){
+    assert.equal((await call('/api/trading/operator/session',{body:{password:'wrong'}})).status,401);
+    assert.equal((await call('/api/lol/session',{body:{password:'wrong'}})).status,401);
+   }
+   const blocked=await call('/api/trading/operator/session',{body:{password:'fixture-password'}});
+   assert.equal(blocked.status,429);assert.equal(blocked.headers.get('retry-after'),'60');
+   assert.equal((await call('/api/lol/session',{body:{password:'fixture-password'}})).status,429);
+  });
+ });
+});
+
+test('the operator cookie is HttpOnly, Secure and strict, expires, and only takes its own signature',sqlOptions,async()=>{
+ await withDatabase(async database=>{
+  await withServer(cloudApp(database,env({PLOT_TRADING_ENABLED:'true',PLOT_LOL_CREATION_ENABLED:'true',PLOT_LOL_OPERATOR_PASSWORD:'fixture-password'}),fixtureProvider(),{tradingSources:sources().sources}),async base=>{
+   const call=caller(base);
+   const login=await call('/api/trading/operator/session',{body:{password:'fixture-password'}});
+   const header=login.headers.get('set-cookie')!;
+   for(const part of [/HttpOnly/i,/;\s*Secure/i,/SameSite=Strict/i,/Path=\/api\/trading\/operator/,/Max-Age=28800/])assert.match(header,part);
+   const good=header.split(';')[0];
+   assert.equal((await call('/api/trading/operator/channels',{cookie:good})).status,200);
+   const sign=(tag:string,expires:number)=>`${expires}.${createHmac('sha256','fixture-password').update(JSON.stringify([tag,database.namespace,String(expires)])).digest('base64url')}`;
+   const now=Date.now();
+   assert.equal((await call('/api/trading/operator/channels',{cookie:`plot_trading_operator=${sign('plot-trading-operator',now+60_000)}`})).status,200,'a hand-made cookie with the right tag is accepted');
+   assert.equal((await call('/api/trading/operator/channels',{cookie:`plot_trading_operator=${sign('plot-lol-operator',now+60_000)}`})).status,401,'a LoL signature under the trading name');
+   assert.equal((await call('/api/trading/operator/channels',{cookie:`plot_trading_operator=${sign('plot-trading-operator',now-1_000)}`})).status,401,'expired');
+   assert.equal((await call('/api/trading/operator/channels',{cookie:`plot_trading_operator=${sign('plot-trading-operator',now+9*60*60_000)}`})).status,401,'longer than a session');
+   // A real LoL session does not open trading, and the trading one does not open LoL.
+   const lol=await call('/api/lol/session',{body:{password:'fixture-password'}});
+   const lolCookie=lol.headers.get('set-cookie')!.split(';')[0];
+   assert.equal((await call('/api/trading/operator/channels',{cookie:lolCookie})).status,401);
+   assert.equal((await call('/api/trading/operator/channels',{cookie:lolCookie.replace('plot_lol_operator','plot_trading_operator')})).status,401);
+   assert.equal((await call('/api/lol/channels',{cookie:good.replace('plot_trading_operator','plot_lol_operator')})).status,401);
+  });
+ });
+});
+
+test('an unexpected failure answers a generic 500 and a Twitch failure a 400, never the internal message',sqlOptions,async()=>{
+ await withDatabase(async database=>{
+  const broken=Object.assign(Object.create(sources().sources.coingecko),{searchCoins:async()=>{throw new TypeError('internal detail /srv/secret');}});
+  const stream={info:async()=>{throw new Error('No pudimos consultar Twitch.');}};
+  const errors:unknown[][]=[];const original=console.error;console.error=(...args:unknown[])=>{errors.push(args);};
+  try{
+   await withServer(cloudApp(database,env({PLOT_TRADING_ENABLED:'true',PLOT_LOL_OPERATOR_PASSWORD:'fixture-password'}),undefined,{tradingSources:{coingecko:broken,stream}}),async base=>{
+    const call=caller(base),cookie=await operatorCookie(call);
+    const failed=await call('/api/trading/operator/search?q=SOL',{cookie});
+    assert.equal(failed.status,500);
+    const body=await failed.text();
+    assert.equal(body.includes('internal detail'),false);
+    assert.deepEqual(JSON.parse(body),{error:'Trading is not available right now.'});
+    const twitch=await call('/api/trading/operator/channels/unknown_channel',{cookie});
+    assert.equal(twitch.status,400);
+    assert.deepEqual(await twitch.json(),{error:'Could not verify the Twitch channel @unknown_channel.'});
+   });
+  }finally{console.error=original;}
+  assert.equal(errors.length,1);
+ });
+});
+void fixtureTwitchStream;

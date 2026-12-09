@@ -136,7 +136,9 @@ export function cloudApp(documents:Database,env:NodeJS.ProcessEnv=process.env,ma
   const decision=limits.take(path.startsWith('/api/auth/')||path.startsWith('/auth/')?'auth':'public');
   if(!decision.allowed){tooMany(res,decision.retryAfter,'Too many requests. Try again in a minute.');return;}next();
  });
- if(providers)app.use('/api/plot/v1',providerRouter(providers,documents,accounts,{marketStreams:options.marketStreams}));
+ // Trading channels (#181) are hackathon work: with the flag off nothing is mounted, every path answers 404 and the config says nothing.
+ const tradingEnabled=env.PLOT_TRADING_ENABLED==='true';
+ if(providers)app.use('/api/plot/v1',providerRouter(providers,documents,accounts,{marketStreams:options.marketStreams,trading:tradingEnabled}));
  const context=(_res:express.Response)=>({points:accounts,auth,twitch,google});
  /** Records the first sign-in of an account; linking a provider to an existing one is not a new account. */
  const signedIn=<T,>(result:T,method:FactEvents['account_created']['method'])=>{
@@ -258,8 +260,6 @@ export function cloudApp(documents:Database,env:NodeJS.ProcessEnv=process.env,ma
  if(plot&&env.PLOT_LOL_CREATION_ENABLED==='true'&&env.PLOT_LOL_OPERATOR_PASSWORD){
   app.use('/api/lol',lolOperatorRouter(documents,env.PLOT_LOL_OPERATOR_PASSWORD,options.lolSources,new URL(config.origin).protocol==='https:',env,plot.config.id,analytics));
  }
- // Trading channels (#181) are hackathon work: with the flag off nothing is mounted and every path answers 404.
- const tradingEnabled=env.PLOT_TRADING_ENABLED==='true';
  if(tradingEnabled)app.use('/api/trading',tradingRouter(documents,accounts,{operatorPassword:env.PLOT_LOL_OPERATOR_PASSWORD,secure:new URL(config.origin).protocol==='https:',sources:options.tradingSources}));
  app.get('/api/channels',route(async(_req,res)=>res.json({channels:await accounts.channels(),details:[],sourceError:null})));
  app.post('/api/channels',route(async(req,res)=>{await accounts.me(bearer(req));const channel=z.string().regex(/^[a-zA-Z0-9_]{1,40}$/).parse(req.body.channel);res.json({channels:await accounts.watch(channel)});}));

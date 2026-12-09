@@ -4,11 +4,14 @@ import type {TradingAssetRef,TradingCandidate,TradingChannel,TradingSettings} fr
 import type {PoolRejection} from '../trading/stats.js';
 import type {TradingTemplate} from '../trading/types.js';
 import {apiRequest} from './lib/session.js';
+import {useMarketProvider} from './use-market-provider.js';
 
 export type TradingApi={
  search(query:string):Promise<{candidates:TradingCandidate[];partial:boolean}>;
  setAsset(ref:TradingAssetRef):Promise<{channel:TradingChannel}>;
  saveSettings(settings:TradingSettings,revision:number):Promise<{channel:TradingChannel}>;
+ /** The channel as saved now, after someone else changed it (409). */
+ reload():Promise<{channel:TradingChannel}>;
 };
 
 const TEMPLATES:{id:TradingTemplate;label:string;detail:string}[]=[
@@ -68,9 +71,12 @@ function Attribution({onchain}:{onchain?:boolean}){
 export function TradingConfig({channel,api,onChannel}:{channel:TradingChannel;api:TradingApi;onChannel:(channel:TradingChannel)=>void}){
  const id=useId();
  const [query,setQuery]=useState(''),[results,setResults]=useState<{candidates:TradingCandidate[];partial:boolean;query:string}>();
- const [settings,setSettings]=useState<TradingSettings>(channel.settings);
+ const [settings,setSettings]=useState<TradingSettings>(channel.settings),[dirty,setDirty]=useState(false);
  const [busy,setBusy]=useState<''|'search'|'asset'|'settings'>(''),[error,setError]=useState(''),[message,setMessage]=useState('');
- useEffect(()=>setSettings(channel.settings),[channel.login,channel.revision]);
+ useEffect(()=>{setSettings(channel.settings);setDirty(false);},[channel.login]);
+ // Picking an asset also bumps the revision: rules the person is still editing stay as they are.
+ useEffect(()=>{if(!dirty)setSettings(channel.settings);},[channel.revision]);
+ const edit=(update:(current:TradingSettings)=>TradingSettings)=>{setSettings(update);setDirty(true);};
  const run=async(kind:'search'|'asset'|'settings',work:()=>Promise<void>)=>{
   setBusy(kind);setError('');setMessage('');
   try{await work();}catch(problem){setError(problem instanceof Error?problem.message:'Could not complete the operation.');}finally{setBusy('');}
@@ -84,10 +90,19 @@ export function TradingConfig({channel,api,onChannel}:{channel:TradingChannel;ap
   const {channel:saved}=await api.setAsset(candidate.ref);
   onChannel(saved);setResults(undefined);setQuery('');setMessage(`Now watching ${candidate.symbol}.`);
  });
- const toggleTemplate=(template:TradingTemplate,on:boolean)=>setSettings(current=>({...current,templates:on?TEMPLATES.map(entry=>entry.id).filter(entry=>entry===template||current.templates.includes(entry)):current.templates.filter(entry=>entry!==template)}));
+ const toggleTemplate=(template:TradingTemplate,on:boolean)=>edit(current=>({...current,templates:on?TEMPLATES.map(entry=>entry.id).filter(entry=>entry===template||current.templates.includes(entry)):current.templates.filter(entry=>entry!==template)}));
  const save=(event:FormEvent)=>{
   event.preventDefault();
-  void run('settings',async()=>{const {channel:saved}=await api.saveSettings(settings,channel.revision);onChannel(saved);setMessage('Trading rules saved.');});
+  void run('settings',async()=>{
+   try{
+    const {channel:saved}=await api.saveSettings(settings,channel.revision);
+    onChannel(saved);setDirty(false);setSettings(saved.settings);setMessage('Trading rules saved.');
+   }catch(problem){
+    if((problem as {status?:number}).status!==409)throw problem;
+    onChannel((await api.reload()).channel);
+    throw new Error('Someone else changed this channel. We loaded the latest version and kept your edits: save again to apply them.',{cause:problem});
+   }
+  });
  };
  const asset=channel.asset;
  return <div className="trading-config">
@@ -126,17 +141,18 @@ export function TradingConfig({channel,api,onChannel}:{channel:TradingChannel;ap
   </section>}
   <form className="trading-settings" aria-labelledby={`${id}-rules`} onSubmit={save}>
    <h3 id={`${id}-rules`}>Automatic markets</h3>
-   <label className="trading-check"><input type="checkbox" checked={settings.autoOpen} onChange={event=>setSettings({...settings,autoOpen:event.target.checked})}/><span>Open markets automatically while live</span></label>
+   <label className="trading-check"><input type="checkbox" checked={settings.autoOpen} onChange={event=>{const autoOpen=event.target.checked;edit(current=>({...current,autoOpen}));}}/><span>Open markets automatically while live</span></label>
    <fieldset>
     <legend>Market types</legend>
     {TEMPLATES.map(template=><label key={template.id} className="trading-check"><input type="checkbox" checked={settings.templates.includes(template.id)} disabled={settings.templates.length===1&&settings.templates.includes(template.id)} onChange={event=>toggleTemplate(template.id,event.target.checked)}/><span>{template.label}<small>{template.detail}</small></span></label>)}
    </fieldset>
    <div className="trading-fields">
-    <div><label htmlFor={`${id}-window`}>Window</label><select id={`${id}-window`} value={settings.windowMinutes} onChange={event=>setSettings({...settings,windowMinutes:Number(event.target.value) as TradingSettings['windowMinutes']})}>{[15,30,60].map(minutes=><option key={minutes} value={minutes}>{minutes} min</option>)}</select></div>
-    <div><label htmlFor={`${id}-cadence`}>Every</label><select id={`${id}-cadence`} value={settings.cadenceMinutes} onChange={event=>setSettings({...settings,cadenceMinutes:Number(event.target.value)})}>{[...new Set([5,10,15,20,30,45,60,90,120,settings.cadenceMinutes])].sort((a,b)=>a-b).map(minutes=><option key={minutes} value={minutes}>{minutes} min</option>)}</select></div>
-    <div><label htmlFor={`${id}-bet`}>Bets open</label><select id={`${id}-bet`} value={settings.betSeconds} onChange={event=>setSettings({...settings,betSeconds:Number(event.target.value)})}>{[...new Set([60,90,120,180,240,300,settings.betSeconds])].sort((a,b)=>a-b).map(seconds=><option key={seconds} value={seconds}>{seconds%60?`${seconds} s`:`${seconds/60} min`}</option>)}</select></div>
+    <div><label htmlFor={`${id}-window`}>Window</label><select id={`${id}-window`} value={settings.windowMinutes} onChange={event=>{const windowMinutes=Number(event.target.value) as TradingSettings['windowMinutes'];edit(current=>({...current,windowMinutes}));}}>{[15,30,60].map(minutes=><option key={minutes} value={minutes}>{minutes} min</option>)}</select></div>
+    <div><label htmlFor={`${id}-cadence`}>Every</label><select id={`${id}-cadence`} value={settings.cadenceMinutes} onChange={event=>{const cadenceMinutes=Number(event.target.value);edit(current=>({...current,cadenceMinutes}));}}>{[...new Set([5,10,15,20,30,45,60,90,120,settings.cadenceMinutes])].sort((a,b)=>a-b).map(minutes=><option key={minutes} value={minutes}>{minutes} min</option>)}</select></div>
+    <div><label htmlFor={`${id}-bet`}>Bets open</label><select id={`${id}-bet`} value={settings.betSeconds} onChange={event=>{const betSeconds=Number(event.target.value);edit(current=>({...current,betSeconds}));}}>{[...new Set([60,90,120,180,240,300,settings.betSeconds])].sort((a,b)=>a-b).map(seconds=><option key={seconds} value={seconds}>{seconds%60?`${seconds} s`:`${seconds/60} min`}</option>)}</select></div>
    </div>
    <p className="trading-muted">Markets only open while the channel is live. Bets close before the window starts, so nobody bets knowing the start price.</p>
+   {dirty&&<p className="trading-muted" role="status">Unsaved changes.</p>}
    <button type="submit" className="trading-button trading-primary" disabled={!!busy}>{busy==='settings'?'Saving…':'Save rules'}</button>
   </form>
  </div>;
@@ -146,6 +162,7 @@ const streamerApi:TradingApi={
  search:query=>apiRequest(`/api/trading/streamer/search?q=${encodeURIComponent(query)}`,undefined,{timeoutMs:30000,fallback:'Could not search right now.'}),
  setAsset:ref=>apiRequest('/api/trading/streamer/asset',{ref},{timeoutMs:30000,fallback:'Could not save the asset.'}),
  saveSettings:(settings,revision)=>apiRequest('/api/trading/streamer/settings',{settings,revision},{fallback:'Could not save the rules.'}),
+ reload:()=>apiRequest('/api/trading/streamer/channel',undefined,{fallback:'Could not load the channel.'}),
 };
 
 function useTradingStyles(){
@@ -156,15 +173,18 @@ function useTradingStyles(){
  },[]);
 }
 
-/** The streamer's own trading setup. Renders nothing while trading is off (the API answers 404). */
+/** The streamer's own trading setup. Renders nothing, and asks nothing, unless the config says trading is on. */
 export function TradingStreamerSection(){
+ const {config}=useMarketProvider();
+ const enabled=(config as {trading?:boolean}|undefined)?.trading===true;
  const [channel,setChannel]=useState<TradingChannel|null>();
  useEffect(()=>{
+  if(!enabled)return;
   let active=true;
-  apiRequest<{channel:TradingChannel}>('/api/trading/streamer/channel').then(data=>{if(active)setChannel(data.channel);},()=>{if(active)setChannel(null);});
+  streamerApi.reload().then(data=>{if(active)setChannel(data.channel);},()=>{if(active)setChannel(null);});
   return()=>{active=false;};
- },[]);
- if(!channel)return null;
+ },[enabled]);
+ if(!enabled||!channel)return null;
  return <TradingStreamerPanel channel={channel} onChannel={setChannel}/>;
 }
 function TradingStreamerPanel({channel,onChannel}:{channel:TradingChannel;onChannel:(channel:TradingChannel)=>void}){

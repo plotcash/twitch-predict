@@ -3,6 +3,7 @@ import {createServer} from 'node:http';
 import type {AddressInfo} from 'node:net';
 import {mkdirSync} from 'node:fs';
 import {cloudApp} from '../src/cloud/app.js';
+import {TradingChannels} from '../src/cloud/trading-channels.js';
 import {withDatabase,testDatabaseUrl} from './fixtures/database.js';
 import {fixtureProvider} from './fixtures/provider.js';
 import {ORCA_SOL_USDC,SOL_MINT,fixtureTradingSources} from './fixtures/trading.js';
@@ -45,6 +46,8 @@ test('a streamer and the operator set the asset a trading channel is watching, w
   server.on('request',app);
   const errors:string[]=[];
   page.on('pageerror',error=>errors.push(error.message));
+  const browserHosts=new Set<string>();
+  page.on('request',request=>browserHosts.add(new URL(request.url()).hostname));
   try{
    expect((await page.request.get(base+'/api/trading/streamer')).status()).toBe(404);
 
@@ -96,6 +99,29 @@ test('a streamer and the operator set the asset a trading channel is watching, w
     await shoot(page,section,width,`trading-streamer-${width}`);
    }
 
+   // Rules still being edited survive picking another asset.
+   await page.setViewportSize({width:360,height:780});
+   await section.getByLabel('Window',{exact:true}).selectOption('60');
+   await expect(section.getByText('Unsaved changes.')).toBeVisible();
+   await section.getByLabel('Name, symbol or Solana mint').fill(SOL_MINT);
+   await section.getByRole('button',{name:'Search'}).click();
+   await section.getByRole('listitem').filter({hasText:'Wrapped SOL'}).getByRole('button',{name:'Watch SOL'}).click();
+   await expect(section.getByText('Now watching SOL.')).toBeVisible();
+   await expect(section.locator('.trading-current')).toContainText('Wrapped SOL');
+   await expect(section.getByLabel('Window',{exact:true})).toHaveValue('60');
+   await expect(section.getByText('Unsaved changes.')).toBeVisible();
+   // Someone else saves in between: our save gets a 409, the channel reloads and the edits stay for a second save.
+   const {rows:[current]}=await database.query<{revision:number;settings:object}>('SELECT revision,settings FROM plot_private.trading_channels WHERE namespace=$1 AND login=$2',[database.namespace,'streamer']);
+   await new TradingChannels(database,sources).configure({login:'streamer',twitchId:'123',displayName:'Streamer'},{settings:{...current.settings,cadenceMinutes:45},revision:current.revision});
+   await section.getByRole('button',{name:'Save rules'}).click();
+   await expect(section.getByRole('alert')).toContainText('Someone else changed this channel');
+   await expect(section.getByLabel('Window',{exact:true})).toHaveValue('60');
+   await section.getByRole('button',{name:'Save rules'}).click();
+   await expect(section.getByText('Trading rules saved.')).toBeVisible();
+   await expect(section.getByText('Unsaved changes.')).toHaveCount(0);
+   const saved=await database.query<{settings:{windowMinutes:number};revision:number}>('SELECT settings,revision FROM plot_private.trading_channels WHERE namespace=$1 AND login=$2',[database.namespace,'streamer']);
+   expect([saved.rows[0].settings.windowMinutes,saved.rows[0].revision]).toEqual([60,current.revision+2]);
+
    // The operator, at 320 px, sets another channel's asset to a Solana token by its mint.
    await page.setViewportSize({width:320,height:780});
    expect((await page.goto(base+'/operador/trading'))?.status()).toBe(200);
@@ -126,7 +152,10 @@ test('a streamer and the operator set the asset a trading channel is watching, w
     await checkLayout(page,width);
     await page.screenshot({path:`${SHOTS}/trading-operator-${width}.png`,fullPage:true});
    }
-   expect(calls.every(url=>url.hostname==='api.coingecko.com')).toBe(true);
+   // CoinGecko is called by the server only: the browser never talks to it, so the key never reaches a viewer.
+   expect(calls.length).toBeGreaterThan(0);
+   expect([...browserHosts].filter(host=>/coingecko|geckoterminal/.test(host))).toEqual([]);
+   expect(calls.filter(url=>url.search.includes('CG-'))).toEqual([]);
    expect(errors).toEqual([]);
   }finally{await new Promise<void>(resolve=>server.close(()=>resolve()));}
  });

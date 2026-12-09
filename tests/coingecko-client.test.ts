@@ -131,6 +131,7 @@ test('coin markets, search and on-chain endpoints parse the recorded bodies',asy
  const info=success(await setup({body:fixture('onchain-token-info')}).client.tokenInfo(SOL));
  assert.deepEqual([info.data.mintAuthority,info.data.freezeAuthority,info.data.isHoneypot,info.data.gtVerified],['no','no','unknown',true]);
  assert.equal(typeof info.data.gtScore,'number');
+ assert.equal(info.data.top10HoldersPct,59.3687);
 
  const single=setup({body:fixture('onchain-pool')});
  const pool=success(await single.client.pool(ORCA));
@@ -253,6 +254,18 @@ test('responses are cached by URL for the TTL',async()=>{
  clock.now+=30_001;
  assert.equal(success(await client.simplePrice('solana')).cached,false);
  assert.equal(calls.length,3);
+});
+
+test('coinMarket and coinMarkets share a URL but not a cache entry',async()=>{
+ const {client,calls}=setup({body:fixture('coins-markets')});
+ const list=success(await client.coinMarkets(['solana']));
+ assert.ok(Array.isArray(list.data));
+ const one=success(await client.coinMarket('solana'));
+ assert.equal(Array.isArray(one.data),false);
+ assert.equal(one.data.id,'solana');
+ assert.equal(success(await client.coinMarkets(['solana'])).cached,true);
+ assert.equal(success(await client.coinMarket('solana')).cached,true);
+ assert.equal(calls.length,2);
 });
 
 test('errors are not cached',async()=>{

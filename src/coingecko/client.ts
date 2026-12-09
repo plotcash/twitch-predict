@@ -189,17 +189,19 @@ export class CoinGeckoClient {
     if (!this.config.apiKey) return Promise.resolve(this.fail(request, 'not_configured', 'COINGECKO_API_KEY is not set'));
     const query = new URLSearchParams(Object.entries(params).sort(([a], [b]) => a.localeCompare(b))).toString();
     const url = `${this.config.baseUrl}${endpoint}${query ? `?${query}` : ''}`;
-    const hit = this.cache.get(url);
+    // A call that picks one entry out of the body and one that returns the whole body share a URL, so they must not share an entry.
+    const key = pick ? `${url}#picked` : url;
+    const hit = this.cache.get(key);
     if (hit && hit.expires > this.now()) return Promise.resolve({ ...(hit.result as Success<T>), data: structuredClone(hit.result.data) as T, cached: true });
-    const pending = this.inflight.get(url);
+    const pending = this.inflight.get(key);
     if (pending) return pending.then(result => result.ok ? { ...result, data: structuredClone(result.data), cached: true } : result) as Promise<CoinGeckoResult<T>>;
-    const call = this.fetchOnce(url, request, schema, pick).finally(() => this.inflight.delete(url));
-    this.inflight.set(url, call);
+    const call = this.fetchOnce(url, key, request, schema, pick).finally(() => this.inflight.delete(key));
+    this.inflight.set(key, call);
     return call;
   }
 
   private async fetchOnce<S extends z.ZodType, T>(
-    url: string, request: CoinGeckoRequest, schema: S, pick?: (data: z.output<S>) => T | undefined,
+    url: string, key: string, request: CoinGeckoRequest, schema: S, pick?: (data: z.output<S>) => T | undefined,
   ): Promise<CoinGeckoResult<T>> {
     const now = this.now();
     if (now < this.blockedUntil) return this.fail(request, 'rate_limited', 'waiting out a CoinGecko rate limit', { retryAfterMs: this.blockedUntil - now });
@@ -240,7 +242,7 @@ export class CoinGeckoClient {
     if (data === undefined) return this.fail(request, 'not_found', 'no data for this asset', { status: response.status });
     const result: Success<T> = { ok: true, data, request, fetchedAt: new Date(this.now()).toISOString(), cached: false };
     if (this.cache.size >= this.maxCacheEntries) this.cache.delete(this.cache.keys().next().value!);
-    this.cache.set(url, { expires: this.now() + this.ttlMs, result });
+    this.cache.set(key, { expires: this.now() + this.ttlMs, result });
     return { ...result, data: structuredClone(data) };
   }
 

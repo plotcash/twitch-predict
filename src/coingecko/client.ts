@@ -1,0 +1,251 @@
+import type { z } from 'zod';
+import { sanitizeErrorMessage } from '../cloud/lol-creation.js';
+import type { PoolStats, PricePoint } from '../trading/types.js';
+import { coingeckoConfig, type CoinGeckoConfig } from './config.js';
+import {
+  coinMarketsSchema, marketChartSchema, ohlcvSchema, poolListSchema, poolSchema, searchSchema, simplePriceSchema,
+  tokenInfoSchema, tokenSchema, tradesSchema,
+  type CoinMarket, type CoinSearchHit, type OhlcvCandle, type OnchainToken, type OnchainTokenInfo, type PoolTrade, type SimplePrice,
+} from './schemas.js';
+
+export type CoinGeckoErrorReason = 'rate_limited' | 'plan_restricted' | 'not_found' | 'upstream' | 'invalid_response' | 'not_configured';
+
+/** Endpoint path and query parameters. The key travels in a header and never shows up here. */
+export type CoinGeckoRequest = { endpoint: string; params: Record<string, string> };
+
+export type CoinGeckoResult<T> =
+  | { ok: true; data: T; request: CoinGeckoRequest; fetchedAt: string; cached: boolean }
+  | { ok: false; reason: CoinGeckoErrorReason; message: string; request: CoinGeckoRequest; status?: number; retryAfterMs?: number };
+
+export type CoinGeckoClientOptions = {
+  config?: CoinGeckoConfig;
+  fetch?: typeof fetch;
+  now?: () => number;
+  timeoutMs?: number;
+  ttlMs?: number;
+  maxCacheEntries?: number;
+  log?: (message: string) => void;
+};
+
+type Failure = Extract<CoinGeckoResult<never>, { ok: false }>;
+type Success<T> = Extract<CoinGeckoResult<T>, { ok: true }>;
+
+const COIN_ID = /^[a-z0-9][a-z0-9._-]{0,127}$/;
+const SOLANA_ADDRESS = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
+const ONCHAIN = '/onchain/networks/solana';
+const DEFAULT_BLOCK_MS = 60_000;
+const MINUTE_MS = 60_000;
+
+const KEY_ERRORS = new Set([10010, 10011, 10012]);
+
+export class CoinGeckoClient {
+  private readonly config: CoinGeckoConfig;
+  private readonly transport: typeof fetch;
+  private readonly now: () => number;
+  private readonly timeoutMs: number;
+  private readonly ttlMs: number;
+  private readonly maxCacheEntries: number;
+  private readonly log: (message: string) => void;
+  private readonly cache = new Map<string, { expires: number; result: Success<unknown> }>();
+  private readonly inflight = new Map<string, Promise<CoinGeckoResult<unknown>>>();
+  private readonly calls: number[] = [];
+  private blockedUntil = 0;
+
+  constructor(options: CoinGeckoClientOptions = {}) {
+    this.config = options.config ?? coingeckoConfig(process.env);
+    this.transport = options.fetch ?? fetch;
+    this.now = options.now ?? Date.now;
+    this.timeoutMs = options.timeoutMs ?? 8000;
+    this.ttlMs = options.ttlMs ?? 30_000;
+    this.maxCacheEntries = options.maxCacheEntries ?? 500;
+    this.log = options.log ?? (() => {});
+  }
+
+  get configured() {
+    return this.config.apiKey !== undefined;
+  }
+
+  simplePrice(coinId: string): Promise<CoinGeckoResult<SimplePrice>> {
+    if (!COIN_ID.test(coinId)) return Promise.resolve(this.invalid('/simple/price', { ids: coinId }, 'invalid coin id'));
+    return this.get('/simple/price', { ids: coinId, vs_currencies: 'usd', include_24hr_change: 'true', include_last_updated_at: 'true' },
+      simplePriceSchema, (data): SimplePrice | undefined => {
+        const entry = data[coinId];
+        return entry && { price: entry.usd, change24hPct: entry.usd_24h_change ?? null, lastUpdatedAt: entry.last_updated_at ?? null };
+      });
+  }
+
+  /** `from` and `to` are epoch milliseconds. Inside the last day the points are 5 minutes apart. */
+  marketChartRange(coinId: string, from: number, to: number): Promise<CoinGeckoResult<PricePoint[]>> {
+    if (!COIN_ID.test(coinId) || !Number.isFinite(from) || !Number.isFinite(to) || to <= from) {
+      return Promise.resolve(this.invalid(`/coins/${coinId}/market_chart/range`, { from: String(from), to: String(to) }, 'invalid coin id or range'));
+    }
+    return this.get(`/coins/${coinId}/market_chart/range`,
+      { vs_currency: 'usd', from: String(Math.floor(from / 1000)), to: String(Math.ceil(to / 1000)) }, marketChartSchema);
+  }
+
+  coinMarket(coinId: string): Promise<CoinGeckoResult<CoinMarket>> {
+    if (!COIN_ID.test(coinId)) return Promise.resolve(this.invalid('/coins/markets', { ids: coinId }, 'invalid coin id'));
+    return this.get('/coins/markets', { vs_currency: 'usd', ids: coinId }, coinMarketsSchema, coins => coins[0]);
+  }
+
+  searchCoins(query: string): Promise<CoinGeckoResult<CoinSearchHit[]>> {
+    const q = query.trim();
+    if (!q || q.length > 64) return Promise.resolve(this.invalid('/search', { query: q }, 'invalid query'));
+    return this.get('/search', { query: q }, searchSchema);
+  }
+
+  searchPools(query: string): Promise<CoinGeckoResult<PoolStats[]>> {
+    const q = query.trim();
+    if (!q || q.length > 64) return Promise.resolve(this.invalid('/onchain/search/pools', { query: q, network: 'solana' }, 'invalid query'));
+    return this.get('/onchain/search/pools', { query: q, network: 'solana' }, poolListSchema());
+  }
+
+  token(address: string): Promise<CoinGeckoResult<OnchainToken>> {
+    return this.onchainToken(address, '', tokenSchema);
+  }
+
+  tokenInfo(address: string): Promise<CoinGeckoResult<OnchainTokenInfo>> {
+    return this.onchainToken(address, '/info', tokenInfoSchema);
+  }
+
+  /** `priceUsd` of every pool is the price of `address`, whichever side of the pair it is on. */
+  tokenPools(address: string): Promise<CoinGeckoResult<PoolStats[]>> {
+    return this.onchainToken(address, '/pools', poolListSchema(address));
+  }
+
+  pool(address: string): Promise<CoinGeckoResult<PoolStats>> {
+    return this.onchainPool(address, '', poolSchema);
+  }
+
+  /** Candles come newest first. `at` is the candle start in epoch milliseconds. */
+  poolOhlcvMinute(address: string, options: { aggregate?: 1 | 5 | 15; beforeTimestamp?: number; limit?: number } = {}): Promise<CoinGeckoResult<OhlcvCandle[]>> {
+    const { aggregate = 1, beforeTimestamp, limit } = options;
+    const params: Record<string, string> = { aggregate: String(aggregate), currency: 'usd', token: 'base' };
+    const valid = [1, 5, 15].includes(aggregate)
+      && (beforeTimestamp === undefined || Number.isSafeInteger(beforeTimestamp) && beforeTimestamp > 0)
+      && (limit === undefined || Number.isInteger(limit) && limit >= 1 && limit <= 1000);
+    if (!valid) return Promise.resolve(this.invalid(`${ONCHAIN}/pools/${address}/ohlcv/minute`, params, 'invalid ohlcv options'));
+    if (beforeTimestamp !== undefined) params.before_timestamp = String(beforeTimestamp);
+    if (limit !== undefined) params.limit = String(limit);
+    return this.onchainPool(address, '/ohlcv/minute', ohlcvSchema, params);
+  }
+
+  poolTrades(address: string): Promise<CoinGeckoResult<PoolTrade[]>> {
+    return this.onchainPool(address, '/trades', tradesSchema);
+  }
+
+  trendingPools(): Promise<CoinGeckoResult<PoolStats[]>> {
+    return this.get(`${ONCHAIN}/trending_pools`, {}, poolListSchema());
+  }
+
+  private onchainToken<S extends z.ZodType>(address: string, suffix: string, schema: S) {
+    if (!SOLANA_ADDRESS.test(address)) return Promise.resolve(this.invalid(`${ONCHAIN}/tokens/${address}${suffix}`, {}, 'invalid Solana address'));
+    return this.get(`${ONCHAIN}/tokens/${address}${suffix}`, {}, schema);
+  }
+
+  private onchainPool<S extends z.ZodType>(address: string, suffix: string, schema: S, params: Record<string, string> = {}) {
+    if (!SOLANA_ADDRESS.test(address)) return Promise.resolve(this.invalid(`${ONCHAIN}/pools/${address}${suffix}`, params, 'invalid Solana address'));
+    return this.get(`${ONCHAIN}/pools/${address}${suffix}`, params, schema);
+  }
+
+  private fail(request: CoinGeckoRequest, reason: CoinGeckoErrorReason, message: string, extra: { status?: number; retryAfterMs?: number } = {}): Failure {
+    const clean = this.scrub(message);
+    if (reason !== 'not_configured') this.log(`coingecko ${reason}: ${request.endpoint} ${clean}`);
+    return { ok: false, reason, message: clean, request, ...extra };
+  }
+
+  private invalid(endpoint: string, params: Record<string, string>, message: string): CoinGeckoResult<never> {
+    const request = { endpoint, params };
+    if (!this.configured) return this.fail(request, 'not_configured', 'COINGECKO_API_KEY is not set');
+    return this.fail(request, 'not_found', message);
+  }
+
+  private scrub(message: string) {
+    const key = this.config.apiKey;
+    return sanitizeErrorMessage(key ? message.split(key).join('[redacted]') : message);
+  }
+
+  private get<S extends z.ZodType, T = z.output<S>>(
+    endpoint: string, params: Record<string, string>, schema: S, pick?: (data: z.output<S>) => T | undefined,
+  ): Promise<CoinGeckoResult<T>> {
+    const request: CoinGeckoRequest = { endpoint, params };
+    if (!this.config.apiKey) return Promise.resolve(this.fail(request, 'not_configured', 'COINGECKO_API_KEY is not set'));
+    const query = new URLSearchParams(Object.entries(params).sort(([a], [b]) => a.localeCompare(b))).toString();
+    const url = `${this.config.baseUrl}${endpoint}${query ? `?${query}` : ''}`;
+    const hit = this.cache.get(url);
+    if (hit && hit.expires > this.now()) return Promise.resolve({ ...(hit.result as Success<T>), data: structuredClone(hit.result.data) as T, cached: true });
+    const pending = this.inflight.get(url);
+    if (pending) return pending.then(result => result.ok ? { ...result, data: structuredClone(result.data), cached: true } : result) as Promise<CoinGeckoResult<T>>;
+    const call = this.fetchOnce(url, request, schema, pick).finally(() => this.inflight.delete(url));
+    this.inflight.set(url, call);
+    return call;
+  }
+
+  private async fetchOnce<S extends z.ZodType, T>(
+    url: string, request: CoinGeckoRequest, schema: S, pick?: (data: z.output<S>) => T | undefined,
+  ): Promise<CoinGeckoResult<T>> {
+    const now = this.now();
+    if (now < this.blockedUntil) return this.fail(request, 'rate_limited', 'waiting out a CoinGecko rate limit', { retryAfterMs: this.blockedUntil - now });
+    while (this.calls.length && this.calls[0] <= now - MINUTE_MS) this.calls.shift();
+    if (this.calls.length >= this.config.rpm) {
+      return this.fail(request, 'rate_limited', `local limit of ${this.config.rpm} calls per minute`, { retryAfterMs: this.calls[0] + MINUTE_MS - now });
+    }
+    this.calls.push(now);
+
+    let response: Response;
+    let text: string;
+    try {
+      response = await this.transport(url, {
+        headers: { accept: 'application/json', [this.config.keyHeader]: this.config.apiKey! },
+        signal: AbortSignal.timeout(this.timeoutMs),
+      });
+      text = await response.text();
+    } catch (error) {
+      const timedOut = error instanceof Error && (error.name === 'TimeoutError' || error.name === 'AbortError');
+      return this.fail(request, 'upstream', timedOut ? `timed out after ${this.timeoutMs} ms` : `request failed: ${error instanceof Error ? error.message : String(error)}`);
+    }
+
+    let body: unknown;
+    try {
+      body = text ? JSON.parse(text) : undefined;
+    } catch {
+      body = undefined;
+    }
+    if (!response.ok) return this.httpFailure(request, response, body);
+
+    const parsed = schema.safeParse(body);
+    if (!parsed.success) {
+      const issue = parsed.error.issues[0];
+      return this.fail(request, 'invalid_response', `unexpected response at ${issue?.path.join('.') || 'root'}: ${issue?.message ?? 'invalid'}`, { status: response.status });
+    }
+    const data = pick ? pick(parsed.data) : (parsed.data as T);
+    if (data === undefined) return this.fail(request, 'not_found', 'no data for this asset', { status: response.status });
+    const result: Success<T> = { ok: true, data, request, fetchedAt: new Date(this.now()).toISOString(), cached: false };
+    if (this.cache.size >= this.maxCacheEntries) this.cache.delete(this.cache.keys().next().value!);
+    this.cache.set(url, { expires: this.now() + this.ttlMs, result });
+    return { ...result, data: structuredClone(data) };
+  }
+
+  private httpFailure(request: CoinGeckoRequest, response: Response, body: unknown): Failure {
+    const status = response.status;
+    const { code, text } = errorDetails(body);
+    const message = `HTTP ${status}${text ? `: ${text}` : ''}`;
+    if (status === 429) {
+      const seconds = Number(response.headers.get('retry-after'));
+      const retryAfterMs = Number.isFinite(seconds) && seconds > 0 ? seconds * 1000 : DEFAULT_BLOCK_MS;
+      this.blockedUntil = this.now() + retryAfterMs;
+      return this.fail(request, 'rate_limited', message, { status, retryAfterMs });
+    }
+    if (status === 401 || status === 403 || (status === 400 && code !== undefined && KEY_ERRORS.has(code))) return this.fail(request, 'plan_restricted', message, { status });
+    if (status === 404) return this.fail(request, 'not_found', message, { status });
+    return this.fail(request, 'upstream', message, { status });
+  }
+}
+
+function errorDetails(body: unknown): { code?: number; text?: string } {
+  if (typeof body !== 'object' || body === null) return {};
+  const record = body as Record<string, unknown>;
+  const status = typeof record.status === 'object' && record.status !== null ? record.status as Record<string, unknown> : {};
+  const text = [status.error_message, record.error, record.message].find((value): value is string => typeof value === 'string');
+  return { code: typeof status.error_code === 'number' ? status.error_code : undefined, text };
+}

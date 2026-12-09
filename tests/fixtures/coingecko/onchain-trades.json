@@ -1,0 +1,130 @@
+{
+ "data": [
+  {
+   "id": "solana_479288303_3ekN66ePof5iMtDefhX8wJtHdUZCWxiko5pcPtFCK8vP3knAxqq3maFjTfjLJdE88V3ykYXBmRqxoJLL1mi1NHpy_40_1796796231",
+   "type": "trade",
+   "attributes": {
+    "block_number": 479288303,
+    "block_timestamp": "2026-12-09T06:03:44Z",
+    "tx_hash": "3ekN66ePof5iMtDefhX8wJtHdUZCWxiko5pcPtFCK8vP3knAxqq3maFjTfjLJdE88V3ykYXBmRqxoJLL1mi1NHpy",
+    "tx_from_address": "B8PKQBQmvjeKnyWQGMctko3JHakpbPuk3b9Qxc1pq3w5",
+    "kind": "sell",
+    "from_token_address": "So11111111111111111111111111111111111111112",
+    "to_token_address": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+    "from_token_amount": "0.019455263",
+    "to_token_amount": "1.157445",
+    "price_from_in_usd": "59.544847402685405281849011388",
+    "price_to_in_usd": "1.00087750736675325624125804500271623258609168",
+    "price_from_in_currency_token": "1.0",
+    "price_to_in_currency_token": "0.0168088012821344",
+    "volume_in_usd": "1.158460666514111466019961642843535044",
+    "is_anomalous": false
+   }
+  },
+  {
+   "id": "solana_479288261_5Ung2K9L4s5R2kUVUqWabq3HdLajh2tDgv68zAhtPH2rqhNS6uqTZPUj9Z4nN8QZTLLrM2zzw2eZky2bcz858PR6_20_1796796218",
+   "type": "trade",
+   "attributes": {
+    "block_number": 479288261,
+    "block_timestamp": "2026-12-09T06:03:35Z",
+    "tx_hash": "5Ung2K9L4s5R2kUVUqWabq3HdLajh2tDgv68zAhtPH2rqhNS6uqTZPUj9Z4nN8QZTLLrM2zzw2eZky2bcz858PR6",
+    "tx_from_address": "5SDNW6SW7qQxnTGHLSASTYR7WDHBYvntFtBXRrNaR3Ru",
+    "kind": "buy",
+    "from_token_address": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+    "to_token_address": "So11111111111111111111111111111111111111112",
+    "from_token_amount": "29.7",
+    "to_token_amount": "0.498822236",
+    "price_from_in_usd": "1.00007220437151829382538516463232354001597608",
+    "price_to_in_usd": "59.544547789233068484489216146",
+    "price_from_in_currency_token": "0.0167953614814815",
+    "price_to_in_currency_token": "1.0",
+    "volume_in_usd": "29.702144469834093326613939389580009138474489576",
+    "is_anomalous": false
+   }
+  },
+  {
+   "id": "solana_479288256_44JEEpqMuvb2iVEQNh3cQxXhceXHCUz552v6Wkkgm2fLKFxurJNis46HisMGDj9wi1ajEWyBrRox8kGV7PPTWkVx_50_1796796217",
+   "type": "trade",
+   "attributes": {
+    "block_number": 479288256,
+    "block_timestamp": "2026-12-09T06:03:34Z",
+    "tx_hash": "44JEEpqMuvb2iVEQNh3cQxXhceXHCUz552v6Wkkgm2fLKFxurJNis46HisMGDj9wi1ajEWyBrRox8kGV7PPTWkVx",
+    "tx_from_address": "B8PKQBQmvjeKnyWQGMctko3JHakpbPuk3b9Qxc1pq3w5",
+    "kind": "sell",
+    "from_token_address": "So11111111111111111111111111111111111111112",
+    "to_token_address": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+    "from_token_amount": "0.414963706",
+    "to_token_amount": "24.687279",
+    "price_from_in_usd": "59.544547789233068484489216146",
+    "price_to_in_usd": "1.00087280670803229715832274244567216530849908",
+    "price_from_in_currency_token": "1.0",
+    "price_to_in_currency_token": "0.016808806916307",
+    "volume_in_usd": "24.708826222714260996075448648979197076",
+    "is_anomalous": false
+   }
+  },
+  {
+   "id": "solana_479288239_NjiXZ4kkqbLhiuKaZXYHXXjkkzCWHgFn1DvsMRWNL5Yhn2P6wbcSGVsRRSxNR9nyyMeN6QhwYoeysBzGKUPQ7iF_17_1796796214",
+   "type": "trade",
+   "attributes": {
+    "block_number": 479288239,
+    "block_timestamp": "2026-12-09T06:03:31Z",
+    "tx_hash": "NjiXZ4kkqbLhiuKaZXYHXXjkkzCWHgFn1DvsMRWNL5Yhn2P6wbcSGVsRRSxNR9nyyMeN6QhwYoeysBzGKUPQ7iF",
+    "tx_from_address": "GBCeeLnX597cMVBeaXnJYBSgjL7cWtiy58EKi7YrkUdf",
+    "kind": "sell",
+    "from_token_address": "So11111111111111111111111111111111111111112",
+    "to_token_address": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+    "from_token_amount": "33.9347",
+    "to_token_amount": "2018.914904",
+    "price_from_in_usd": "59.543809118420071421398062689",
+    "price_to_in_usd": "1.00083529785604540346954383447179688468279372",
+    "price_from_in_currency_token": "1.0",
+    "price_to_in_currency_token": "0.0168083855009275",
+    "volume_in_usd": "2020.6012992908495976637168379324083",
+    "is_anomalous": false
+   }
+  },
+  {
+   "id": "solana_479288209_2YLb4bET5ReuHxwFzKmtDo5x2BzvTaY24CBPtwkVEemXPJKap2EKeQLtkV3kmwAhsw7Hie892r5DkzbceoWbbTfy_20_1796796207",
+   "type": "trade",
+   "attributes": {
+    "block_number": 479288209,
+    "block_timestamp": "2026-12-09T06:03:24Z",
+    "tx_hash": "2YLb4bET5ReuHxwFzKmtDo5x2BzvTaY24CBPtwkVEemXPJKap2EKeQLtkV3kmwAhsw7Hie892r5DkzbceoWbbTfy",
+    "tx_from_address": "MfDuWeqSHEqTFVYZ7LoexgAK9dxk7cy4DFJWjWMGVWa",
+    "kind": "sell",
+    "from_token_address": "So11111111111111111111111111111111111111112",
+    "to_token_address": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+    "from_token_amount": "78.230711599",
+    "to_token_amount": "4654.64769",
+    "price_from_in_usd": "59.544306776551096999269988392",
+    "price_to_in_usd": "1.00076177640820548214529432332577602562446032",
+    "price_from_in_currency_token": "1.0",
+    "price_to_in_currency_token": "0.0168070102850255",
+    "volume_in_usd": "4658.193490798750205236964775430629758808",
+    "is_anomalous": false
+   }
+  },
+  {
+   "id": "solana_479288173_3Wezkbqq9BKiTRva8xA57kb8oAn5aXqfnvesiAVyfQ6Z2fcHsaJDLEfhCsFeX3zPk8bmTbUKn8MEXAjKt4xQyy71_17_1796796201",
+   "type": "trade",
+   "attributes": {
+    "block_number": 479288173,
+    "block_timestamp": "2026-12-09T06:03:17Z",
+    "tx_hash": "3Wezkbqq9BKiTRva8xA57kb8oAn5aXqfnvesiAVyfQ6Z2fcHsaJDLEfhCsFeX3zPk8bmTbUKn8MEXAjKt4xQyy71",
+    "tx_from_address": "AjkE15CHCtCiZL3ztKQJRRamjYWi3SVWg2XSPvbaAZjb",
+    "kind": "sell",
+    "from_token_address": "So11111111111111111111111111111111111111112",
+    "to_token_address": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+    "from_token_amount": "33.933",
+    "to_token_amount": "2019.144124",
+    "price_from_in_usd": "59.545159341373400654452171117",
+    "price_to_in_usd": "1.00069423866982164128195369850983855469985053",
+    "price_from_in_currency_token": "1.0",
+    "price_to_in_currency_token": "0.0168056354158501",
+    "volume_in_usd": "2020.545891930823604407525522513161",
+    "is_anomalous": false
+   }
+  }
+ ]
+}

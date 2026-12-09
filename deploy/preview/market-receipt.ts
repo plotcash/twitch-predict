@@ -9,10 +9,11 @@ import {Database} from '../../src/cloud/database.js';
 import {registerOperatorMarket} from '../../src/cloud/create-market.js';
 import {TwitchProjection} from '../../src/cloud/plot/twitch.js';
 import {twitchMarketHash} from '../../src/cloud/plot/identity.js';
+import {TOKEN_2022} from '../../src/cloud/plot/solana.js';
+import {ATA_PROGRAM} from '../../src/markets/byte/program.js';
 
 const DEVNET_GENESIS='EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG';
-const TOKEN_2022=new PublicKey('TokenzQdBNbLqP5VEhdkAS6EPFLC1PG4mtpLjaxN5A6');
-const ATA_PROGRAM=new PublicKey('ATokenGPvbdGVxr1b2hvZbsiqW5xGGmd5uBnq7AFn1Mo');
+const ATA=new PublicKey(ATA_PROGRAM);
 const api=process.env.PREVIEW_API??'http://plot-api:3000',env=process.env;
 const need=(name:string)=>{const value=env[name];if(!value)throw new Error(`Missing ${name}`);return value;};
 const connection=new Connection(need('PLOT_TEST_RPC_URL'),'confirmed');
@@ -27,7 +28,7 @@ async function until<T>(what:string,read:()=>Promise<T|undefined|null|false>,sec
  for(const end=Date.now()+seconds*1000;Date.now()<end;await sleep(3000)){const value=await read().catch(()=>undefined);if(value)return value;}
  throw new Error(`Timed out waiting for ${what}`);
 }
-const ata=(owner:PublicKey)=>PublicKey.findProgramAddressSync([owner.toBuffer(),TOKEN_2022.toBuffer(),mint.toBuffer()],ATA_PROGRAM)[0];
+const ata=(owner:PublicKey)=>PublicKey.findProgramAddressSync([owner.toBuffer(),TOKEN_2022.toBuffer(),mint.toBuffer()],ATA)[0];
 const plot=async(owner:PublicKey)=>{try{return BigInt((await connection.getTokenAccountBalance(ata(owner),'finalized')).value.amount);}catch{return 0n;}};
 async function call(path:string,token?:string,body?:unknown,headers:Record<string,string>={}){
  const res=await fetch(`${api}${path}`,{method:body===undefined?'GET':'POST',headers:{'content-type':'application/json',...(token?{authorization:`Bearer ${token}`}:{}),...headers},body:body===undefined?undefined:JSON.stringify(body)});

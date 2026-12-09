@@ -66,8 +66,9 @@ export class CoinGeckoClient {
     this.log = options.log ?? (() => {});
   }
 
+  /** A key, or the keyless public plan. */
   get configured() {
-    return this.config.apiKey !== undefined;
+    return this.config.apiKey !== undefined || this.config.plan === 'public';
   }
 
   simplePrice(coinId: string): Promise<CoinGeckoResult<SimplePrice>> {
@@ -186,9 +187,11 @@ export class CoinGeckoClient {
     endpoint: string, params: Record<string, string>, schema: S, pick?: (data: z.output<S>) => T | undefined,
   ): Promise<CoinGeckoResult<T>> {
     const request: CoinGeckoRequest = { endpoint, params };
-    if (!this.config.apiKey) return Promise.resolve(this.fail(request, 'not_configured', 'COINGECKO_API_KEY is not set'));
+    if (!this.configured) return Promise.resolve(this.fail(request, 'not_configured', 'COINGECKO_API_KEY is not set'));
     const query = new URLSearchParams(Object.entries(params).sort(([a], [b]) => a.localeCompare(b))).toString();
-    const url = `${this.config.baseUrl}${endpoint}${query ? `?${query}` : ''}`;
+    const onchain = this.config.onchainBaseUrl !== undefined && endpoint.startsWith('/onchain/');
+    const base = onchain ? `${this.config.onchainBaseUrl}${endpoint.slice('/onchain'.length)}` : `${this.config.baseUrl}${endpoint}`;
+    const url = `${base}${query ? `?${query}` : ''}`;
     const hit = this.cache.get(url);
     if (hit && hit.expires > this.now()) return Promise.resolve({ ...(hit.result as Success<T>), data: structuredClone(hit.result.data) as T, cached: true });
     const pending = this.inflight.get(url);
@@ -214,7 +217,7 @@ export class CoinGeckoClient {
     let text: string;
     try {
       response = await this.transport(url, {
-        headers: { accept: 'application/json', [this.config.keyHeader]: this.config.apiKey! },
+        headers: { accept: 'application/json', ...(this.config.keyHeader && this.config.apiKey ? { [this.config.keyHeader]: this.config.apiKey } : {}) },
         signal: AbortSignal.timeout(this.timeoutMs),
       });
       text = await response.text();

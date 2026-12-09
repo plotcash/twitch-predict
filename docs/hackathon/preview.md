@@ -65,3 +65,7 @@ El preview funciona sin Twitch: los mercados se crean a mano (como el recibo) o 
 ## CoinGecko
 
 `COINGECKO_API_KEY` y `COINGECKO_API_PLAN` (`demo` con la key Demo; `pro` con la Analyst del hackathon) van solo en `preview.env`. Después de cambiarlas: `FORCE=1 /usr/local/bin/plot-preview-deploy.sh`.
+
+Mientras no haya key: `COINGECKO_API_PLAN=public`, sin `COINGECKO_API_KEY` (si está, se ignora). Usa la API pública sin key: `api.coingecko.com` sin header de key para coins y `api.geckoterminal.com/api/v2` para los datos on-chain, porque los endpoints `/onchain` de CoinGecko piden key. Tiene el mismo cache, backoff y sanitizado, y por defecto 10 llamadas por minuto (`COINGECKO_RPM` lo cambia). La API pública comparte el límite con todos los anónimos: si devuelve 429, el cliente espera el `Retry-After`. Con la key, volver a `demo` o `pro`. Sin key y sin `public`, todo responde `not_configured`, como siempre.
+
+Los mercados automáticos (#182) se describen en [trading-markets.md](trading-markets.md).

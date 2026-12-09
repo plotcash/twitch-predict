@@ -27,6 +27,8 @@ Con `PLOT_TRADING_ENABLED=true`, el worker abre y resuelve mercados binarios sob
 - Escribe `phase/winner/source='trading'` solo si el mercado sigue `open` o `locked`, sin liquidar y con la ventana terminada. La liquidación on-chain y el pago los hacen los workers de siempre.
 - La evidencia queda en `plot_private.trading_market_resolution.evidence` y la expone `GET /api/plot/v1/markets` en `trading.evidence`: endpoint y parámetros (nunca la key), los dos puntos con su timestamp y fuente, `fetchedAt`, `decidedAt`, la regla, el umbral y el cambio en %.
 
+Sin key, `COINGECKO_API_PLAN=public` alcanza para abrir y resolver mercados (ver [preview.md](preview.md#coingecko)).
+
 ## Verificar una resolución
 
 Con `trading.evidence.request`, cualquiera repite la consulta y obtiene los mismos puntos. Para una coin, sin key: `https://api.coingecko.com/api/v3<endpoint>?<params>`. Para un token: `https://api.geckoterminal.com/api/v2/networks/solana/pools/<pool>/ohlcv/minute?<params>` (el endpoint guardado es el `/onchain/…` de CoinGecko, que sirve el mismo cuerpo).

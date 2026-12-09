@@ -10,10 +10,10 @@ import {ORCA_SOL_USDC,SOL_MINT,fixtureTradingSources} from './fixtures/trading.j
 
 const SHOTS='test-results/issue';
 
-/** Nothing scrolls sideways, and every button and link of the card and its sheet is at least 44 px tall. */
+/** Nothing scrolls sideways, and every button and link of the card and its sheet, the attribution links included, is at least 44 px tall. */
 async function checkLayout(page:Page,width:number){
  expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
- const small=await page.locator('.trading-ctx button:visible, .trading-ctx-links a:visible').evaluateAll(nodes=>nodes
+ const small=await page.locator('.trading-ctx button:visible, .trading-ctx-links a:visible, .trading-ctx-attribution a:visible').evaluateAll(nodes=>nodes
   .map(node=>{const box=node as HTMLElement,rect=box.getBoundingClientRect();return {text:(box.textContent||box.tagName).trim().slice(0,40),width:Math.round(rect.width),height:Math.round(rect.height)};})
   .filter(box=>box.width<44||box.height<44));
  expect(small).toEqual([]);
@@ -56,8 +56,8 @@ test('a viewer sees what the streamer is watching, in plain words, at 360 and 32
    await expect(card.getByRole('img',{name:/SOL price over the last 24 hours/})).toBeVisible();
    await expect(card.getByText('Easy to buy and sell: $14.6M in Orca')).toBeVisible();
    await expect(card.getByText('Last hour: more sells than buys (988 vs 605)')).toBeVisible();
-   await expect(card.getByText('No red flags: the creator can no longer mint more tokens or freeze accounts')).toBeVisible();
-   await expect(card.getByText('Data provided by')).toBeVisible();
+   await expect(card.getByText('No issues found in these checks: the creator can no longer mint more tokens or freeze accounts')).toBeVisible();
+   await expect(card.getByText('Data provided by',{exact:true})).toBeVisible();
    await expect(card.getByRole('link',{name:'CoinGecko'})).toHaveAttribute('href','https://www.coingecko.com');
    await expect(card.getByRole('link',{name:'GeckoTerminal'})).toHaveAttribute('href','https://www.geckoterminal.com');
    await expect(card.getByText('On-chain data provided by')).toBeVisible();
@@ -112,7 +112,7 @@ test('a viewer sees what the streamer is watching, in plain words, at 360 and 32
    // A first load that fails says so and offers a retry that works once CoinGecko is back.
    await page.reload();
    await expect(card.getByText('Data not available right now',{exact:true})).toBeVisible();
-   await expect(card.getByText('Data provided by')).toBeVisible();
+   await expect(card.getByText('Data provided by',{exact:true})).toBeVisible();
    await checkLayout(page,360);
    await page.screenshot({path:`${SHOTS}/viewer-context-unavailable-360.png`});
    await page.unroute('**/api/trading/streamer/context');

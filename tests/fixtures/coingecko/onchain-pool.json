@@ -1,0 +1,103 @@
+{
+ "data": {
+  "id": "solana_Czfq3xZZDmsdGdUyrNLtRhGc47cXcZtLG4crryfu44zE",
+  "type": "pool",
+  "attributes": {
+   "base_token_price_usd": "59.544547789233068484489216146",
+   "base_token_price_native_currency": "1.0",
+   "quote_token_price_usd": "1.00007220437151829382538516463232354001597608",
+   "quote_token_price_native_currency": "0.016808806916307",
+   "base_token_price_quote_token": "59.492622229",
+   "quote_token_price_base_token": "0.01680880692",
+   "address": "Czfq3xZZDmsdGdUyrNLtRhGc47cXcZtLG4crryfu44zE",
+   "name": "SOL / USDC",
+   "pool_name": "SOL / USDC",
+   "pool_fee_percentage": null,
+   "pool_created_at": "2026-05-01T00:00:06Z",
+   "fdv_usd": "825517734.532279",
+   "market_cap_usd": "825797066.188789",
+   "price_change_percentage": {
+    "m5": "0.03",
+    "m15": "-0.122",
+    "m30": "0.047",
+    "h1": "-0.006",
+    "h6": "0.003",
+    "h24": "-0.546"
+   },
+   "transactions": {
+    "m5": {
+     "buys": 29,
+     "sells": 195,
+     "buyers": 15,
+     "sellers": 86,
+     "unique_traders": 90
+    },
+    "m15": {
+     "buys": 138,
+     "sells": 296,
+     "buyers": 35,
+     "sellers": 122,
+     "unique_traders": 141
+    },
+    "m30": {
+     "buys": 209,
+     "sells": 579,
+     "buyers": 65,
+     "sellers": 209,
+     "unique_traders": 250
+    },
+    "h1": {
+     "buys": 611,
+     "sells": 993,
+     "buyers": 145,
+     "sellers": 315,
+     "unique_traders": 398
+    },
+    "h6": {
+     "buys": 5943,
+     "sells": 7636,
+     "buyers": 902,
+     "sellers": 1622,
+     "unique_traders": 2209
+    },
+    "h24": {
+     "buys": 31417,
+     "sells": 40263,
+     "buyers": 3205,
+     "sellers": 5423,
+     "unique_traders": 7468
+    }
+   },
+   "volume_usd": {
+    "m5": "93216.2222208733",
+    "m15": "315818.062866382",
+    "m30": "538149.173295552",
+    "h1": "1253686.04987604",
+    "h6": "11080801.5547568",
+    "h24": "64961425.6040874"
+   },
+   "reserve_in_usd": "14634244.7295",
+   "locked_liquidity_percentage": null
+  },
+  "relationships": {
+   "base_token": {
+    "data": {
+     "id": "solana_So11111111111111111111111111111111111111112",
+     "type": "token"
+    }
+   },
+   "quote_token": {
+    "data": {
+     "id": "solana_EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+     "type": "token"
+    }
+   },
+   "dex": {
+    "data": {
+     "id": "orca",
+     "type": "dex"
+    }
+   }
+  }
+ }
+}

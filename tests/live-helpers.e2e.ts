@@ -1,6 +1,6 @@
 import {test,expect,type Page} from '@playwright/test';
 import {existsSync} from 'node:fs';
-import {ensureSignedIn} from './live/sign-in.js';
+import {GOOGLE_ONLY,ensureSignedIn} from './live/sign-in.js';
 import {payByTestCard} from './live/card-checkout.js';
 
 // The live suite's sign-in and card checkout helpers against stand-in pages shaped like Plot's sign-in with
@@ -56,7 +56,24 @@ test('a signed-out role signs in with its email and the emailed code, retrying a
  await page.screenshot({path:test.info().outputPath('signed-in-360.png')});
 });
 
+// Plot's session is valid (the Sections nav shows) but Crossmint's ended: the wallet notice appears once the wallet loads.
+const sessionEndedPage=signInPage.replace('id="signin"','id="signin" hidden').replace('id="nav" hidden','id="nav"')
+ .replace('<div role="dialog" id="modal" hidden>','<div id="wallet"><p role="status" id="connecting">Connecting your Plot wallet…</p><div id="ended" hidden><p role="status">Your wallet session ended. Sign in again to bet.</p><button type="button" id="again">Sign in again</button></div></div>\n <div role="dialog" id="modal" hidden>')
+ .replace("$('login').onclick=","setTimeout(()=>{$('connecting').hidden=true;$('ended').hidden=false;},2500);$('again').onclick=()=>{$('modal').hidden=false;};\n $('login').onclick=")
+ .replace("$('nav').hidden=false;}","$('nav').hidden=false;$('wallet').hidden=true;}");
+
+test('an ended wallet session behind a valid Plot session signs in again with the emailed code',async({page})=>{
+ await open(page,sessionEndedPage);
+ await expect(page.getByRole('navigation',{name:'Sections'})).toBeVisible();
+ const result=await ensureSignedIn(page,{role:'counter',signedIn:page.getByRole('navigation',{name:'Sections'}),email:'live+counter@example.com',code:async()=>'111111',ms:30_000});
+ expect(result).toBe('signed-in');
+ expect(await page.evaluate(()=>(window as unknown as {sentTo:string[]}).sentTo)).toEqual(['live+counter@example.com']);
+ await expect(page.getByText('Your wallet session ended. Sign in again to bet.')).toBeHidden();
+ expect(await ensureSignedIn(page,{role:'counter',signedIn:page.getByRole('navigation',{name:'Sections'}),email:'live+counter@example.com',code:async()=>{throw new Error('no code expected');}})).toBe('already');
+});
+
 test('a plain Gmail address fails at once: Crossmint only offers Google for it',async({page})=>{
+ expect(GOOGLE_ONLY('Live@GMail.com')).toBe(true);expect(GOOGLE_ONLY('live@googlemail.com')).toBe(false);expect(GOOGLE_ONLY('live+viewer@gmail.com')).toBe(false);expect(GOOGLE_ONLY('live@example.com')).toBe(false);
  await open(page,signInPage);
  await expect(ensureSignedIn(page,{role:'streamer',signedIn:page.getByRole('region',{name:'Streamer console'}),email:'live@gmail.com',code:async()=>'000000'}))
   .rejects.toThrow('streamer is signed out, and Crossmint signs a plain @gmail.com address in only with Google: give it a + alias or an already signed-in browser (PLOT_STREAMER_CDP)');

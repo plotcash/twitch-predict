@@ -9,7 +9,7 @@ import {payByTestCard,usdcPackage} from './card-checkout.js';
 import {textIn,visibleIn} from './frames.js';
 import {USDC,balanceError,bountyOf,msUntilClose,parseLimits,parseUsdc,providerSkip,stakeOf,topUpUnits,units,usdcStakeLabel,winReceiptError,type LiveMarket} from './markets.js';
 import {profileDir} from './profiles.js';
-import {accounts,answerCodePrompt,awaitBetPlaced,base,canSignIn,closeBrowsers,createMarket,openBrowsers,openCounter,step,watchApp} from './session.js';
+import {accounts,answerCodePrompt,awaitBetPlaced,base,canSignIn,closeBrowsers,createMarket,ensureSession,openBrowsers,openCounter,step,watchApp} from './session.js';
 
 // A Byte USDC market end to end against a deployed Plot with PLOT_MARKET_PROVIDER=byte-usdc-devnet:
 // A resolves with a payout (a second Plot account bets on No from its managed wallet) and B is voided with the bet and the bounty refunded.
@@ -109,6 +109,8 @@ async function seeMarketOpen(title:string,{page,who}:Bettor=asViewer()){
  await step(`${who} sees the market open`,async()=>{
   await expect(async()=>{await page.reload();await expect(cardOf(page,title).getByRole('button',{name:/^Sí/})).toBeEnabled({timeout:15_000});}).toPass({timeout:90_000});
  });
+ // The wallet session can end while Plot's stays: sign back in before the bet, not when it fails to sign.
+ await step(`${who} wallet session is valid`,()=>ensureSession(page));
 }
 
 /** Waits for `done` while answering Crossmint's emailed code on a new device; a visible error fails with its text. */
@@ -152,7 +154,8 @@ async function addBounty(market:LiveMarket,title:string):Promise<bigint|null>{
   };
   let limit=await quote();
   for(const deadline=Date.now()+120_000;limit.added<limit.min||limit.added>limit.max;limit=await quote()){
-   if(limit.added<limit.min||Date.now()>=deadline)throw new Error(`PLOT_LIVE_BYTE_BOUNTY ${usdc(limit.added)} is outside the bounty limits (Min ${usdc(limit.min)} · Max ${usdc(limit.max)})`);
+   if(limit.max===0n&&Date.now()>=deadline)throw new Error(`Byte still quotes Max 0 USDC for a Sí bounty after 120 s: it has not counted the bets on this market (no volume), so it takes no bounty`);
+   if(limit.added<limit.min||Date.now()>=deadline)throw new Error(cfg.bounty?`PLOT_LIVE_BYTE_BOUNTY ${usdc(limit.added)} is outside the bounty limits (Min ${usdc(limit.min)} · Max ${usdc(limit.max)})`:`Byte's bounty limits leave no room for the minimum (Min ${usdc(limit.min)} · Max ${usdc(limit.max)})`);
    await sheet.getByRole('button',{name:'Close'}).click({timeout:10_000});
    await viewer.waitForTimeout(5000);
   }

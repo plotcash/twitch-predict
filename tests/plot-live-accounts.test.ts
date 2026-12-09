@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {chmodSync,mkdtempSync,writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {accountsPath,emailOf,loadAccounts} from './live/accounts.js';
+import {accountsPath,emailOf,insideRepo,loadAccounts} from './live/accounts.js';
 
 const dir=mkdtempSync(join(tmpdir(),'plot-live-accounts-'));
 const write=(name:string,body:unknown,mode=0o600)=>{const path=join(dir,name);writeFileSync(path,typeof body==='string'?body:JSON.stringify(body));chmodSync(path,mode);return path;};
@@ -40,4 +40,11 @@ test('an invalid file names the broken keys and never echoes a value',()=>{
   assert.doesNotMatch(error.message,/s3cret|not-an-email/);
   return true;
  });
+});
+
+test('insideRepo tells a path in the repository from one outside it (PLOT_LIVE_OTP_FILE)',()=>{
+ assert.equal(insideRepo('/repo/.plot-live/otp','/repo'),true);
+ assert.equal(insideRepo('/repo','/repo'),true);
+ assert.equal(insideRepo('/home/live/.plot-live/otp','/repo'),false);
+ assert.equal(insideRepo('/repo-other/otp','/repo'),false);
 });

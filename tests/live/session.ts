@@ -5,9 +5,9 @@ import {existsSync,readFileSync,rmSync,statSync} from 'node:fs';
 import {profileDir,type LiveRole} from './profiles.js';
 import {BET_FAILURE,assertPlaced,betOutcome,crossmintFailure} from './bet-step.js';
 import {parseMarkets,type LiveMarket} from './markets.js';
-import {accountsPath,emailOf,loadAccounts} from './accounts.js';
+import {accountsPath,emailOf,insideRepo,loadAccounts} from './accounts.js';
 import {CLOCK_SKEW_MS,findCode,readMails,waitForCode} from './inbox.js';
-import {INVALID_CODE,OTP_FIELD,ensureSignedIn,resendCode,typeCode} from './sign-in.js';
+import {INVALID_CODE,OTP_FIELD,ensureSignedIn,resendCode,typeCode,type SignIn} from './sign-in.js';
 import {textIn,visibleIn} from './frames.js';
 
 // What every live spec shares: the signed-in browsers (streamer, viewer and, for Byte, the counterparty), the step timings, the emailed code and what the app reads.
@@ -25,6 +25,7 @@ const missingEmail=(role:LiveRole)=>({missing:accounts?`${accountsPath()} has no
 // A new device makes Crossmint email a code first ("Confirm it's you"). The suite taps "Send code" itself and reads the
 // code from the role's mailbox; PLOT_LIVE_OTP_FILE (never committed) still works for a code someone else reads.
 export const otpFile=process.env.PLOT_LIVE_OTP_FILE;
+if(otpFile&&insideRepo(otpFile))throw new Error(`PLOT_LIVE_OTP_FILE (${otpFile}) is inside the repository: keep the emailed code outside it`);
 export async function answerCodePrompt(page:Page){
  const mailbox=mailboxes.get(page);
  for(const frame of page.frames()){
@@ -99,9 +100,18 @@ export async function plotPage(role:LiveRole,cdp:string|undefined){
  if(email&&inbox)mailboxes.set(page,{email,used:new Set(),sentAt:0,readAt:0,entered:false});
  const used=mailboxes.get(page)?.used??new Set<string>();
  // A code someone reads by hand takes longer than one read over IMAP.
- await ensureSignedIn(page,{role,signedIn:signedIn(page,role),email:email??missingEmail(role),ms:inbox?300_000:900_000,
-  code:since=>inbox?waitForCode(inbox,{to:email!,since,ms:180_000,used}):codeFromFile(role,since,600_000)});
+ const signIn:SignIn={role,signedIn:signedIn(page,role),email:email??missingEmail(role),ms:inbox?300_000:900_000,
+  code:since=>inbox?waitForCode(inbox,{to:email!,since,ms:180_000,used}):codeFromFile(role,since,600_000)};
+ signIns.set(page,signIn);
+ await ensureSignedIn(page,signIn);
  return page;
+}
+
+const signIns=new WeakMap<Page,SignIn>();
+/** Before a bet: signs the page's role back in when its wallet session ended since `plotPage` opened it. */
+export async function ensureSession(page:Page){
+ const signIn=signIns.get(page);
+ if(signIn)await ensureSignedIn(page,signIn);
 }
 
 /** For `beforeAll`: the streamer and viewer pages, with the streamer signed in. */

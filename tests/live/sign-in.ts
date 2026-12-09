@@ -23,25 +23,38 @@ export async function resendCode(page:Page):Promise<boolean>{
 }
 
 export const INVALID_CODE=/Invalid code/i;
-/** Crossmint's modal offers only "Continue with Google" for these, never an emailed code. */
+/** Crossmint's modal offers only "Continue with Google" for these, never an emailed code. Same rule as Crossmint's SDK
+ * (`email.includes("@gmail.com") && !email.includes("+")`), so a @googlemail.com address still gets a code. */
 export const GOOGLE_ONLY=(email:string)=>email.toLowerCase().includes('@gmail.com')&&!email.includes('+');
+// The Sections nav follows Plot's session; the wallet's (Crossmint) can end on its own and only this notice tells (src/ui/plot-market-panel.tsx).
+export const SESSION_ENDED='Your wallet session ended. Sign in again to bet.';
+const CONNECTING='Connecting your Plot wallet…';
 
 export type SignIn={role:LiveRole;/** Visible only when the role is signed in (Streamer console, or the Sections nav). */signedIn:Locator;
  /** The role's email, or why there is none. */email:string|{missing:string};/** Waits for the newest unused code sent since `since`. */code:(since:number)=>Promise<string>;ms?:number};
 
-/** 'already' when the session is still valid; otherwise signs in and returns 'signed-in'. Throws on a role without email or after `ms` (5 min). */
+/** 'already' when both sessions are valid; otherwise signs in (or back in, after "Your wallet session ended") and returns 'signed-in'.
+ * Throws on a role without email or after `ms` (5 min). */
 export async function ensureSignedIn(page:Page,o:SignIn):Promise<'already'|'signed-in'>{
- const signIn=page.getByRole('region',{name:'Sign in'});
+ const signIn=page.getByRole('region',{name:'Sign in'}),ended=page.getByText(SESSION_ENDED,{exact:true});
+ const isIn=async()=>await o.signedIn.first().isVisible()&&!await ended.first().isVisible();
  await expect(o.signedIn.or(signIn).first()).toBeVisible({timeout:90_000});
- if(await o.signedIn.first().isVisible())return 'already';
- if(typeof o.email!=='string')throw new Error(`${o.role} is signed out: ${o.email.missing}`);
- if(GOOGLE_ONLY(o.email))throw new Error(`${o.role} is signed out, and Crossmint signs a plain @gmail.com address in only with Google: give it a + alias or an already signed-in browser (PLOT_${o.role.toUpperCase()}_CDP)`);
- console.log(`[live] ${o.role}: signed out, signing in with the account email`);
- const login=signIn.getByRole('button',{name:'Continue with Google or email'});
+ const signedOut=!await o.signedIn.first().isVisible();
+ if(!signedOut){
+  // The wallet loads after the nav: give it time to show either the notice or nothing.
+  await page.waitForTimeout(2000);
+  await page.getByText(CONNECTING).first().waitFor({state:'hidden',timeout:30_000}).catch(()=>{});
+  if(!await ended.first().isVisible())return 'already';
+ }
+ const what=signedOut?'signed out':'wallet session ended';
+ if(typeof o.email!=='string')throw new Error(`${o.role} is ${what}: ${o.email.missing}`);
+ if(GOOGLE_ONLY(o.email))throw new Error(`${o.role} is ${what}, and Crossmint signs a plain @gmail.com address in only with Google: give it a + alias or an already signed-in browser (PLOT_${o.role.toUpperCase()}_CDP)`);
+ console.log(signedOut?`[live] ${o.role}: signed out, signing in with the account email`:`[live] ${o.role}: wallet session ended, signing in again with the account email`);
+ const login=signedOut?signIn.getByRole('button',{name:'Continue with Google or email'}):page.getByRole('button',{name:'Sign in again'}).first();
  const deadline=Date.now()+(o.ms??300_000);
  let sentAt=0,typed=false,clickedAt=0;
  while(Date.now()<deadline){
-  if(await o.signedIn.first().isVisible()){console.log(`[live] ${o.role}: signed in`);return 'signed-in';}
+  if(await isIn()){console.log(`[live] ${o.role}: signed in`);return 'signed-in';}
   const email=await visibleIn(page,EMAIL_FIELD);
   if(email&&!sentAt){await email.fill(o.email);sentAt=Date.now();await email.press('Enter');}
   else if(sentAt&&!typed&&await textIn(page,'Check your email')){

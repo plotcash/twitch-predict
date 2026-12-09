@@ -1,0 +1,30 @@
+
+Running 2 tests using 1 worker
+
+  -  1 tests/live/byte-live.live.ts:209:1 › byte market resolves and pays: create, bounty, bet 1 USDC, resolve, payout
+[live] Byte did not link the market in 90 s: creating another one
+  ✘  2 tests/live/byte-live.live.ts:265:1 › byte market voids and refunds: create, bounty, bet 1 USDC, void, refund (3.2m)
+
+
+  1) tests/live/byte-live.live.ts:265:1 › byte market voids and refunds: create, bounty, bet 1 USDC, void, refund 
+
+    Error: the Byte market must be linked to a pm_… (venue is null), twice in a row
+
+      64 |   if(!linked){
+      65 |    test.info().annotations.push({type:'byte-link-failure',description:`"${title}" had no pm_… after 90 s (Byte did not link it)`});
+    > 66 |    if(attempt>=2)throw new Error('the Byte market must be linked to a pm_… (venue is null), twice in a row');
+         |                        ^
+      67 |    console.log('[live] Byte did not link the market in 90 s: creating another one');
+      68 |    continue;
+      69 |   }
+        at createByteMarket (tests/live/byte-live.live.ts:66:24)
+        at tests/live/byte-live.live.ts:268:23
+
+    Error Context: test-results/byte-live.live.ts-byte-mar-91289-unty-bet-1-USDC-void-refund/error-context.md
+
+    Error Context: test-results/byte-live.live.ts-byte-mar-91289-unty-bet-1-USDC-void-refund/error-context.md
+
+  1 failed
+    tests/live/byte-live.live.ts:265:1 › byte market voids and refunds: create, bounty, bet 1 USDC, void, refund 
+  1 skipped
+exit 1

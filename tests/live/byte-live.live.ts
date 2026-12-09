@@ -1,29 +1,48 @@
 import {test,expect,type Locator,type Page} from '@playwright/test';
-import {existsSync} from 'node:fs';
+import {existsSync,mkdirSync} from 'node:fs';
+import {join} from 'node:path';
 import {decimalAmount,formatAssetAmount} from '../../src/markets/amount.js';
 import {BET_FAILURE} from './bet-step.js';
-import {byteLiveConfig,counterSkip} from './byte-config.js';
+import {byteLiveConfig,counterSkip,usdcNeeds} from './byte-config.js';
+import {emailOf} from './accounts.js';
+import {payByTestCard,usdcPackage} from './card-checkout.js';
+import {textIn,visibleIn} from './frames.js';
 import {USDC,balanceError,bountyOf,msUntilClose,parseLimits,parseUsdc,providerSkip,stakeOf,topUpUnits,units,usdcStakeLabel,winReceiptError,type LiveMarket} from './markets.js';
 import {profileDir} from './profiles.js';
-import {answerCodePrompt,awaitBetPlaced,closeBrowsers,createMarket,openBrowsers,openCounter,otpFile,step,watchApp} from './session.js';
+import {readyToBet} from './sign-in.js';
+import {accounts,answerCodePrompt,awaitBetPlaced,base,canSignIn,closeBrowsers,createMarket,ensureSession,openBrowsers,openCounter,step,watchApp} from './session.js';
 
 // A Byte USDC market end to end against a deployed Plot with PLOT_MARKET_PROVIDER=byte-usdc-devnet:
 // A resolves with a payout (a second Plot account bets on No from its managed wallet) and B is voided with the bet and the bounty refunded.
 // Every bet, bounty and top-up goes through the app, as a user would: no wallet outside Plot signs anything.
-const cfg=byteLiveConfig(process.env,{counterProfile:!process.env.PLOT_COUNTER_CDP&&existsSync(profileDir('counter'))});
+// Nobody has to touch anything: each role signs in with its email, and a bettor short of USDC buys it by card with the staging test card.
+const cfg=byteLiveConfig(process.env,{counterProfile:!process.env.PLOT_COUNTER_CDP&&(existsSync(profileDir('counter'))||canSignIn('counter'))});
+const needs=usdcNeeds(cfg);
 const amount=units(cfg.amount,USDC.decimals);
 const usdc=(value:bigint)=>`${formatAssetAmount(value,USDC)} USDC`;
 
-let streamer:Page,viewer:Page,streamerApp:ReturnType<typeof watchApp>,viewerApp:ReturnType<typeof watchApp>;
-/** A signed-in Plot viewer account and the name of its window in the logs. */
-type Bettor={page:Page;who:'viewer'|'counterparty'};
-const asViewer=():Bettor=>({page:viewer,who:'viewer'});
+let streamer:Page,viewer:Page,counterPage:Page|undefined,streamerApp:ReturnType<typeof watchApp>,viewerApp:ReturnType<typeof watchApp>;
+/** A signed-in Plot viewer account, its role in the accounts file and the name of its window in the logs. */
+type Bettor={page:Page;role:'viewer'|'counter';who:'viewer'|'counterparty'};
+const asViewer=():Bettor=>({page:viewer,role:'viewer',who:'viewer'});
 // A runs before B on the same connections; B starts once A's payout has arrived, so the balances do not mix.
 test.describe.configure({mode:'serial'});
 
 test.beforeAll(async()=>{
  ({streamer,viewer}=await openBrowsers());
  streamerApp=watchApp(streamer);viewerApp=watchApp(viewer);
+});
+
+// PLOT_LIVE_EVIDENCE: a folder (like .humanlayer/tasks/<task>/) that gets each window's screenshot after every test. A window
+// still on a sign-in or emailed-code screen is skipped, so an email never lands in a screenshot.
+test.afterEach(async()=>{
+ const dir=process.env.PLOT_LIVE_EVIDENCE,info=test.info();if(!dir)return;
+ mkdirSync(dir,{recursive:true});
+ const name=info.title.split(':')[0]!.replace(/\W+/g,'-');
+ for(const [who,page] of [['streamer',streamer],['viewer',viewer],['counterparty',counterPage]] as const){
+  if(!page||page.isClosed()||await visibleIn(page,'#emailInput, input[type="email"], input[autocomplete="email"]')||await textIn(page,/Check your email|Confirm it's you|sent to/i))continue;
+  await page.screenshot({path:join(dir,`${name}-${info.status}-${who}.png`)}).catch(()=>{});
+ }
 });
 
 test.afterAll(closeBrowsers);
@@ -36,20 +55,61 @@ const openMyBets=()=>myBets(viewer);
 const optionOf=(m:LiveMarket,label:string)=>{const option=m.options.find(o=>o.label===label);if(!option)throw new Error(`the market has no "${label}" option`);return option;};
 
 /** Creates the market, skips unless Byte made it, and waits for its pm_… link (venue, the only wait for it) and for it to open. */
-async function createByteMarket(title:string):Promise<LiveMarket>{
- const created=await step('streamer creates the market',()=>createMarket(streamer,streamerApp,{title,window:cfg.window}));
- const skip=providerSkip(created,'byte-usdc-devnet');test.skip(skip!==null,skip??'');
- return step('the market is linked to Byte',async()=>{
-  const linked=await streamerApp.until(()=>streamerApp.market(title),m=>m.venue!==null,90_000,'venue')
-   .catch(()=>{throw new Error('the Byte market must be linked to a pm_… (venue is null)');});
+/** Byte sometimes never links a new market. That is Byte's failure, not the suite's: annotate it and create one more market, once. */
+async function createByteMarket(kind:'resolve'|'void'):Promise<{market:LiveMarket;title:string}>{
+ for(let attempt=1;;attempt++){
+  const title=`Live byte ${new Date().toISOString().slice(0,19)} ${kind}`;
+  const created=await step('streamer creates the market',()=>createMarket(streamer,streamerApp,{title,window:cfg.window}));
+  const skip=providerSkip(created,'byte-usdc-devnet');test.skip(skip!==null,skip??'');
+  const linked=await step('the market is linked to Byte',()=>streamerApp.until(()=>streamerApp.market(title),m=>m.venue!==null,90_000,'venue').catch(()=>null));
+  if(!linked){
+   test.info().annotations.push({type:'byte-link-failure',description:`"${title}" had no pm_… after 90 s (Byte did not link it)`});
+   if(attempt>=2)throw new Error('the Byte market must be linked to a pm_… (venue is null), twice in a row');
+   console.log('[live] Byte did not link the market in 90 s: creating another one');
+   continue;
+  }
   test.info().annotations.push({type:'byte-market',description:linked.venue!.account});
-  return streamerApp.until(()=>streamerApp.market(title),m=>m.chainStatus==='open',90_000,`"${title}" open in /api/plot/v1/markets`);
+  const market=await step('the market opens',()=>streamerApp.until(()=>streamerApp.market(title),m=>m.chainStatus==='open',90_000,`"${title}" open in /api/plot/v1/markets`));
+  return {market,title};
+ }
+}
+
+/** In Balance, buys what the bettor lacks for `need` ("Buy N USDC by card", the in-app purchase) and pays the staging checkout with the test card. */
+async function ensureUsdc({page,role,who}:Bettor,need:bigint){
+ await step(`${who} has ${usdc(need)}`,async()=>{
+  for(let purchases=0;;purchases++){
+   await page.goto(`${base}/app#balance`);
+   const panel=page.getByRole('region',{name:'Your USDC'});
+   await expect(panel.or(page.getByRole('region',{name:'Your points'}))).toBeVisible({timeout:60_000});
+   // A PLOT deployment sells points here: the spec skips once it sees the market's provider.
+   if(!await panel.isVisible())break;
+   const units=await page.evaluate(async()=>{
+    const response=await fetch('/api/managed-wallet/usdc-balance',{headers:{accept:'application/json',Authorization:`Bearer ${localStorage.getItem('pointsToken')??''}`}});
+    const body=await response.json().catch(()=>null) as {units?:unknown}|null;
+    return response.ok&&typeof body?.units==='string'?body.units:null;
+   });
+   if(units===null)throw new Error(`could not read the ${who} USDC balance`);
+   const packages=await panel.locator('input[name="usdc-amount"]').evaluateAll(inputs=>inputs.map(i=>Number((i as HTMLInputElement).value)));
+   const pick=usdcPackage(BigInt(units),need,packages);
+   if(pick===null)break;
+   if(purchases>=3)throw new Error(`the ${who} still has ${usdc(BigInt(units))} after 3 card purchases, needs ${usdc(need)}`);
+   test.info().annotations.push({type:'top-up',description:`${who}: bought ${pick} USDC by card in Balance`});
+   console.log(`[live] the ${who} has ${usdc(BigInt(units))} and needs ${usdc(need)}: buying ${pick} USDC by card`);
+   await panel.getByRole('radio',{name:`${pick} USDC`}).check();
+   await panel.getByRole('button',{name:`Buy ${pick} USDC by card`}).click();
+   const sheet=page.getByRole('dialog',{name:'Pay by card'}),alert=panel.getByRole('alert');
+   await expect(sheet.or(alert).first()).toBeVisible({timeout:30_000});
+   if(await alert.isVisible())throw new Error(`the ${who} USDC purchase failed: ${(await alert.innerText()).trim()}`);
+   await payByTestCard(page,{done:panel.getByText(/^Your .+ USDC arrived\.$/),email:emailOf(accounts,role)??'',ms:10*60_000,screenshot:test.info().outputPath(`checkout-${who}.png`),who});
+  }
+  await page.goto(`${base}/app`);
  });
 }
 
 async function seeMarketOpen(title:string,{page,who}:Bettor=asViewer()){
  await step(`${who} sees the market open`,async()=>{
-  await expect(async()=>{await page.reload();await expect(cardOf(page,title).getByRole('button',{name:/^Sí/})).toBeEnabled({timeout:15_000});}).toPass({timeout:90_000});
+  // The wallet session can end while Plot's stays, and then Sí stays disabled: sign back in before waiting for it.
+  await readyToBet(page,cardOf(page,title).getByRole('button',{name:/^Sí/}),()=>ensureSession(page));
  });
 }
 
@@ -60,7 +120,7 @@ async function untilSigned(done:Locator,what:string,ms:number,{page,who}:Bettor=
   if(await failure.count())throw new Error(`${what} failed: ${(await failure.first().innerText()).trim()}`);
   if(await done.count())return;
   if(await page.getByText("Confirm it's you").count()){
-   if(!asked){asked=true;console.log(`[live] new device: Crossmint asks for an emailed code${otpFile?` (write it to ${otpFile})`:` (type it in the ${who} window)`}`);}
+   if(!asked){asked=true;console.log(`[live] new device: Crossmint asks the ${who} for an emailed code`);test.info().annotations.push({type:'new-device',description:`${who}: Crossmint asked for an emailed code`});}
    await answerCodePrompt(page);
   }
   await page.waitForTimeout(1000);
@@ -84,11 +144,22 @@ async function addBounty(market:LiveMarket,title:string):Promise<bigint|null>{
  return step('viewer adds a USDC bounty to Sí',async()=>{
   if(!market.incentives?.canAdd){test.info().annotations.push({type:'bounty',description:'skipped: the market takes no bounties (PLOT_BYTE_INCENTIVES off, or an operator market)'});return null;}
   const yes=optionOf(market,'Sí'),card=viewerCard(title),before=bountyOf(viewerApp.market(title)??market,yes.id);
-  await card.getByRole('button',{name:'Add USDC bounty to Sí'}).click({timeout:60_000});
   const sheet=viewer.getByRole('dialog',{name:'Add bounty'}),limits=sheet.locator('.phone-incentive-limits');
-  await expect(limits).toBeVisible({timeout:30_000});
-  const {min,max}=parseLimits(await limits.innerText()),added=cfg.bounty?units(cfg.bounty,USDC.decimals):min;
-  if(added<min||added>max)throw new Error(`PLOT_LIVE_BYTE_BOUNTY ${usdc(added)} is outside the bounty limits (Min ${usdc(min)} · Max ${usdc(max)})`);
+  // Byte caps a side's bounties at volume ÷ options and counts a new bet seconds after it lands (Max 0 until then): reopen the sheet for a new quote.
+  const quote=async()=>{
+   await card.getByRole('button',{name:'Add USDC bounty to Sí'}).click({timeout:60_000});
+   await expect(limits).toBeVisible({timeout:30_000});
+   const {min,max}=parseLimits(await limits.innerText());
+   return {min,max,added:cfg.bounty?units(cfg.bounty,USDC.decimals):min};
+  };
+  let limit=await quote();
+  for(const deadline=Date.now()+120_000;limit.added<limit.min||limit.added>limit.max;limit=await quote()){
+   if(limit.max===0n&&Date.now()>=deadline)throw new Error(`Byte still quotes Max 0 USDC for a Sí bounty after 120 s: it has not counted the bets on this market (no volume), so it takes no bounty`);
+   if(limit.added<limit.min||Date.now()>=deadline)throw new Error(cfg.bounty?`PLOT_LIVE_BYTE_BOUNTY ${usdc(limit.added)} is outside the bounty limits (Min ${usdc(limit.min)} · Max ${usdc(limit.max)})`:`Byte's bounty limits leave no room for the minimum (Min ${usdc(limit.min)} · Max ${usdc(limit.max)})`);
+   await sheet.getByRole('button',{name:'Close'}).click({timeout:10_000});
+   await viewer.waitForTimeout(5000);
+  }
+  const added=limit.added;
   await sheet.getByLabel('USDC to add').fill(decimalAmount(added,USDC.decimals));
   const submit=sheet.locator('button[type="submit"]');
   await readyToSubmit(sheet,submit,'the bounty');
@@ -117,12 +188,12 @@ async function betOn(market:LiveMarket,title:string,o:{option:'Sí'|'No';amount:
   const delivered=await step(`${who} tops up USDC if needed`,async()=>{
    if(!/^Add .+ USDC by card$/.test((await submit.innerText()).trim()))return 0n;
    await submit.click({timeout:10_000});
-   console.log(`[live] the ${who} needs USDC: finish the Crossmint card checkout in the ${who} window`);
-   test.info().annotations.push({type:'top-up',description:`${who}: Crossmint card checkout`});
+   console.log(`[live] the ${who} needs USDC for the bet: paying the card top-up with the staging test card`);
+   test.info().annotations.push({type:'top-up',description:`${who}: Crossmint card checkout in the bet sheet`});
    const topUp=page.getByRole('dialog',{name:'Pay by card'});
    const units=topUpUnits(await topUp.getByText(/^You need .+ more USDC/).innerText({timeout:30_000}));
-   await expect(topUp.getByText('Your USDC arrived.')).toBeVisible({timeout:Math.max(1,msUntilClose(market,Date.now(),0))})
-    .catch(()=>{throw new Error(`the ${who} USDC top-up did not arrive before the market closed`);});
+   await payByTestCard(page,{done:topUp.getByText('Your USDC arrived.'),email:emailOf(accounts,bettor.role)??'',ms:Math.max(1,msUntilClose(market,Date.now(),0)),screenshot:test.info().outputPath(`top-up-${who}.png`),who})
+    .catch((error:Error)=>{throw new Error(`the ${who} USDC top-up did not arrive before the market closed: ${error.message}`);});
    await topUp.getByRole('button',{name:/^Confirm bet/}).click({timeout:10_000});
    return units;
   });
@@ -152,9 +223,11 @@ test(`byte market resolves and pays: create, bounty, bet ${cfg.amount} USDC, res
  test.setTimeout(25*60_000);
  const skip=counterSkip(cfg);test.skip(skip!==null,skip??'');
  // Opened before the market, so a CDP approval prompt does not eat into the betting window.
- const counter:Bettor={page:await step('the counterparty browser opens',openCounter),who:'counterparty'};
- const title=`Live byte ${new Date().toISOString().slice(0,19)} resolve`;
- const market=await createByteMarket(title);
+ const counter:Bettor={page:await step('the counterparty browser opens',openCounter),role:'counter',who:'counterparty'};
+ counterPage=counter.page;
+ await ensureUsdc(asViewer(),needs.viewer);
+ await ensureUsdc(counter,needs.counter);
+ const {market,title}=await createByteMarket('resolve');
  await seeMarketOpen(title);
  // Byte caps a side's bounties at volume ÷ options, so the bet goes first.
  await betOn(market,title,{option:'Sí',amount:cfg.amount});
@@ -204,8 +277,8 @@ test(`byte market resolves and pays: create, bounty, bet ${cfg.amount} USDC, res
 
 test(`byte market voids and refunds: create, bounty, bet ${cfg.amount} USDC, void, refund`,async()=>{
  test.setTimeout(25*60_000);
- const title=`Live byte ${new Date().toISOString().slice(0,19)} void`;
- const market=await createByteMarket(title);
+ await ensureUsdc(asViewer(),needs.viewer);
+ const {market,title}=await createByteMarket('void');
  await seeMarketOpen(title);
  const before=await step('viewer notes the USDC balance',async()=>{
   if(viewerApp.usdcBalance()===undefined)await openMyBets();

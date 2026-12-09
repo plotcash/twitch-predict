@@ -147,3 +147,21 @@ test('Byte voids a market but its transaction fails on-chain: no claim is sent, 
   assert.ok(paid.payouts_settled_at);
   assert.equal(h.usdc(viewer),1_000_000n);
 }));
+
+test('a market account the RPC fails to read at the close never makes Plot cancel a market Byte reports empty',sqlOptions,()=>withDatabase(async database=>{
+  const h=await harness(database,{lagIndex:'stuck'});
+  const m=await h.market('rpc-down');
+  await h.bet(Keypair.generate(),m.chain.market,0,1_000_000n);
+  await h.bet(Keypair.generate(),m.chain.market,1,500_000n);
+  const read=h.fixture.connection.getAccountInfo;
+  h.fixture.connection.getAccountInfo=async()=>{throw new Error('429 Too Many Requests');};
+  h.clock.now=m.closeMs+4_000;
+  await assert.rejects(h.cycle('rpc-down'),/429/);
+  assert.equal(h.calls(`/${m.id}/invalidate`),0);
+  assert.deepEqual((await h.provider.marketView('b1','rpc-down')).options.map(option=>option.stake),['0','0'],'a view still shows what Byte reports');
+  h.fixture.connection.getAccountInfo=read;
+  await database.query("UPDATE plot_private.plot_twitch_markets SET phase='resolved',winner='o2' WHERE namespace=$1 AND broadcaster=$2 AND prediction=$3",h.key('rpc-down'));
+  assert.equal(await h.cycle('rpc-down'),'submitted');
+  assert.equal(h.calls(`/${m.id}/resolve`),1);
+  assert.equal(h.calls(`/${m.id}/invalidate`),0);
+}));

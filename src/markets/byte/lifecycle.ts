@@ -41,13 +41,14 @@ export async function assertUsdcMarket(connection:Pick<Connection,'getAccountInf
 /**
  * The stake per option, never below what the market account holds on-chain. Byte's pools come from its own index, which
  * counts a bet late, or never while its RPC is rate limited (#175). Once Byte settled the market on-chain its account is swept,
- * so Byte's pools stand alone; they also stand when the account cannot be read or decoded.
+ * so Byte's pools stand alone; they also stand when the account does not decode. A failed read leaves Byte's pools for a view,
+ * but `strict` throws instead: a decision such as canceling an empty market waits for a read that answered.
  */
-export async function observedPools(connection:Pick<Connection,'getAccountInfo'>,market:ByteMarket):Promise<{pools:bigint[];total:bigint}>{
+export async function observedPools(connection:Pick<Connection,'getAccountInfo'>,market:ByteMarket,o:{strict?:boolean}={}):Promise<{pools:bigint[];total:bigint}>{
   let onChain=null;
   if(!market.chain.settled){
     try{onChain=decodeByteMarketAccount(await connection.getAccountInfo(new PublicKey(market.chain.market),'confirmed'),market.pools.length);}
-    catch{/* Byte's pools stand. */}
+    catch(error){if(o.strict)throw error;}
   }
   const pools=market.pools.map((pool,i)=>onChain&&onChain.pools[i]>pool?onChain.pools[i]:pool);
   return {pools,total:pools.reduce((sum,pool)=>sum+pool,0n)};
@@ -156,7 +157,7 @@ export function byteLifecycle(d:ByteLifecycleDeps):ReconciledPlotMarketChain&{bi
       const bound=await binding(broadcaster,prediction);
       if(!bound)throw new ProviderError('Market not created',409);
       const {market,outcomes}=bound,phase=bytePhase(market,now());
-      const {pools,total:pool}=await observedPools(d.connection,market),sides=pools.filter(stake=>stake>0n).length;
+      const {pools,total:pool}=await observedPools(d.connection,market,{strict:true}),sides=pools.filter(stake=>stake>0n).length;
       if(phase==='resolved')return {phase,...(market.winner===null?{}:{winner:outcomes[market.winner]}),pool,sides};
       return {phase,pool,sides};
     },

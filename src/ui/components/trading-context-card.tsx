@@ -86,7 +86,7 @@ function Phrases({phrases}:{phrases:ContextPhrase[]}){
 }
 
 function Attribution({onchain}:{onchain:boolean}){
- return <p className="trading-ctx-attribution">Data provided by <a href="https://www.coingecko.com" target="_blank" rel="noopener noreferrer">CoinGecko</a>{onchain&&<> · On-chain data provided by <a href="https://www.geckoterminal.com" target="_blank" rel="noopener noreferrer">GeckoTerminal</a></>}</p>;
+ return <p className="trading-ctx-attribution"><span>Data provided by</span><a href="https://www.coingecko.com" target="_blank" rel="noopener noreferrer">CoinGecko</a>{onchain&&<><span aria-hidden="true">·</span><span>On-chain data provided by</span><a href="https://www.geckoterminal.com" target="_blank" rel="noopener noreferrer">GeckoTerminal</a></>}</p>;
 }
 
 const DAY=24*3_600_000;
@@ -109,7 +109,7 @@ function Detail({context,displayName,onClose}:{context:TradingContext;displayNam
  add('24 h volume',context.volume24hUsd!==null?formatCompactUsd(context.volume24hUsd):null);
  add('Market cap',context.marketCapUsd!==null?`${formatCompactUsd(context.marketCapUsd)}${context.marketCapRank?` (rank #${context.marketCapRank})`:''}`:null);
  if(onchain){
-  add('Pool liquidity',`${formatCompactUsd(onchain.poolReserveUsd)} en ${onchain.poolName}${onchain.dex?` (${onchain.dex})`:''}`);
+  add('Pool liquidity',`${formatCompactUsd(onchain.poolReserveUsd)} in ${onchain.poolName}${onchain.dex?` (${onchain.dex})`:''}`);
   add('Total token liquidity',onchain.totalReserveUsd!==null?formatCompactUsd(onchain.totalReserveUsd):null);
   add('Pool age',age(onchain.poolCreatedAt,Date.parse(context.fetchedAt)));
   add('Last hour',`${onchain.buys1h} buys · ${onchain.sells1h} sells · ${onchain.uniqueTraders1h} distinct traders`);
@@ -119,7 +119,7 @@ function Detail({context,displayName,onClose}:{context:TradingContext;displayNam
   add('Holders',onchain.holders!==null?onchain.holders.toLocaleString('en-US'):null);
   add('Top 10 wallets',onchain.top10HoldersPct!==null?`${onchain.top10HoldersPct.toFixed(1)}% of the tokens`:null);
  }
- const updated=new Date(context.fetchedAt).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'});
+ const updated=new Date(context.fetchedAt).toLocaleTimeString('en-US',{hour:'2-digit',minute:'2-digit'});
  return <Sheet label={`Details of ${asset.symbol}`} title={`${asset.name} (${asset.symbol})`} onClose={onClose}>
   <div className="trading-ctx-sheet">
    <p className="trading-ctx-sheet-lead">What {displayName} is watching, explained simply.</p>

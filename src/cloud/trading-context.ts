@@ -100,7 +100,7 @@ export function pressurePhrase(input: { buys: number; sells: number } | { change
     if (total < MIN_PRESSURE_TRADES) return { id: 'pressure', tone: 'neutral', direction: 'quiet', text: `Last hour: almost no trades (${plural(total, 'trade', 'trades')})` };
     if (buys / total >= PRESSURE_SHARE) return { id: 'pressure', tone: 'neutral', direction: 'buys', text: `Last hour: more buys than sells (${buys} vs ${sells})` };
     if (sells / total >= PRESSURE_SHARE) return { id: 'pressure', tone: 'neutral', direction: 'sells', text: `Last hour: more sells than buys (${sells} vs ${buys})` };
-    return { id: 'pressure', tone: 'neutral', direction: 'balanced', text: `Last hour: buys and sells are even (${buys} and ${sells})` };
+    return { id: 'pressure', tone: 'neutral', direction: 'balanced', text: `Last hour: buys and sells are roughly even (${buys} and ${sells})` };
   }
   const change = input.change1hPct;
   if (change === null) return { id: 'pressure', tone: 'neutral', direction: 'quiet', text: 'Last hour: no price data' };
@@ -122,17 +122,17 @@ export function tokenSafetyChecks(input: SafetyInput): ContextPhrase[] {
   const created = input.poolCreatedAt ? Date.parse(input.poolCreatedAt) : NaN;
   if (Number.isFinite(created) && input.now - created < NEW_POOL_MS) {
     const hours = Math.max(1, Math.floor((input.now - created) / HOUR_MS));
-    add('warn', `Watch out: the pool is only ${plural(hours, 'hour', 'hours')} old, so the token is very new`);
+    add('warn', `Watch out: this pool is very new (${plural(hours, 'hour', 'hours')} old)`);
   }
   if (input.mintAuthority === 'unknown') add('neutral', 'Could not confirm whether the creator can mint more tokens');
   if (input.freezeAuthority === 'unknown') add('neutral', 'Could not confirm whether the creator can freeze accounts');
-  if (!checks.length) add('good', 'No red flags: the creator can no longer mint more tokens or freeze accounts');
+  if (!checks.length) add('good', 'No issues found in these checks: the creator can no longer mint more tokens or freeze accounts');
   const order: ContextTone[] = ['danger', 'warn', 'neutral', 'good'];
   return checks.sort((a, b) => order.indexOf(a.tone) - order.indexOf(b.tone));
 }
 
 export function coinSafetyPhrase(rank: number | null): ContextPhrase {
-  if (rank === null) return { id: 'safety', tone: 'warn', text: 'Watch out: not in the CoinGecko ranking, so it is a very small or new coin' };
+  if (rank === null) return { id: 'safety', tone: 'warn', text: 'Watch out: not ranked by market cap on CoinGecko' };
   if (rank <= COIN_RANK.big) return { id: 'safety', tone: 'good', text: `Large coin: ranked #${rank} by market cap` };
   if (rank <= COIN_RANK.medium) return { id: 'safety', tone: 'neutral', text: `Mid-size coin: ranked #${rank} by market cap` };
   return { id: 'safety', tone: 'warn', text: `Watch out: small coin, ranked #${rank} by market cap. The price can swing a lot` };
@@ -172,7 +172,7 @@ const failure = (result: Extract<CoinGeckoResult<unknown>, { ok: false }>) => ne
 const orNull = <T>(result: CoinGeckoResult<T>) => (result.ok ? result.data : null);
 const coinLink = (id: string) => `https://www.coingecko.com/en/coins/${encodeURIComponent(id)}`;
 
-export type TradingContextOptions = { now?: () => number; ttlMs?: number; staleMs?: number; maxEntries?: number };
+export type TradingContextOptions = { now?: () => number; ttlMs?: number; staleMs?: number; maxEntries?: number; failureBackoffMs?: number };
 
 /**
  * What the viewer sees on the channel page: the data of the asset a channel is watching, in plain words.
@@ -184,6 +184,9 @@ export class TradingContextService {
   private readonly ttlMs: number;
   private readonly staleMs: number;
   private readonly maxEntries: number;
+  private readonly failureBackoffMs: number;
+  /** Assets whose last attempt failed: nothing is asked of CoinGecko for them until `until`. */
+  private readonly failures = new Map<string, { until: number; error: TradingDataUnavailable }>();
   private readonly entries = new Map<string, { at: number; context: TradingContext }>();
   private readonly inflight = new Map<string, Promise<TradingContext>>();
 
@@ -192,12 +195,15 @@ export class TradingContextService {
     this.ttlMs = options.ttlMs ?? 45_000;
     this.staleMs = options.staleMs ?? 10 * 60_000;
     this.maxEntries = options.maxEntries ?? 200;
+    this.failureBackoffMs = options.failureBackoffMs ?? 20_000;
   }
 
   async get(asset: TradingAsset): Promise<TradingContext> {
     const key = asset.kind === 'coin' ? `coin:${asset.coingeckoId}` : `token:${asset.mint}:${asset.pool}`;
     const hit = this.entries.get(key);
     if (hit && this.now() - hit.at < this.ttlMs) return structuredClone(hit.context);
+    const failed = this.failures.get(key);
+    if (failed && this.now() < failed.until) return this.fallback(hit, new TradingDataUnavailable(failed.error.reason, failed.until - this.now()));
     let pending = this.inflight.get(key);
     if (!pending) {
       pending = this.build(asset).finally(() => this.inflight.delete(key));
@@ -205,12 +211,21 @@ export class TradingContextService {
     }
     try {
       const context = await pending;
+      this.failures.delete(key);
       this.remember(key, context);
       return structuredClone(context);
     } catch (error) {
-      if (hit && this.now() - hit.at < this.staleMs) return { ...structuredClone(hit.context), stale: true };
-      throw error;
+      const failure = error instanceof TradingDataUnavailable ? error : new TradingDataUnavailable('upstream');
+      const wait = failure.retryAfterMs ?? this.failureBackoffMs;
+      if (!failed || this.now() >= failed.until) this.failures.set(key, { until: this.now() + wait, error: failure });
+      return this.fallback(hit, new TradingDataUnavailable(failure.reason, wait));
     }
+  }
+
+  /** The last good answer while it is young enough, marked stale; otherwise the failure. */
+  private fallback(hit: { at: number; context: TradingContext } | undefined, failure: TradingDataUnavailable): TradingContext {
+    if (hit && this.now() - hit.at < this.staleMs) return { ...structuredClone(hit.context), stale: true };
+    throw failure;
   }
 
   private remember(key: string, context: TradingContext) {

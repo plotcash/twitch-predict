@@ -1,0 +1,7 @@
+# Public HTTPS for the preview when it has its own subdomain (compose profile `domain`).
+{$PREVIEW_DOMAIN} {
+  encode zstd gzip
+  reverse_proxy plot-web:8080 {
+    flush_interval -1
+  }
+}

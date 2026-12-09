@@ -1,0 +1,92 @@
+# CoinGecko hackathon preview: the `coingecko` branch on our own VPS, isolated from plot.cash.
+# Started by preview-deploy.sh with PREVIEW_SHA set; secrets come from /etc/plot-preview (mode 600, outside Git).
+# The service names match deploy/Caddyfile, which the web image uses to reach plot-api.
+name: plot-preview
+x-app: &app
+  image: plot-preview:${PREVIEW_SHA:?PREVIEW_SHA is required}
+  restart: unless-stopped
+  env_file: [/etc/plot-preview/preview.env]
+  depends_on:
+    postgres: {condition: service_healthy}
+  cap_drop: [ALL]
+  security_opt: ['no-new-privileges:true']
+  pids_limit: 256
+  networks: [preview]
+x-env: &env
+  NODE_ENV: production
+  PLOT_NAMESPACE: coingecko-preview
+  PLOT_MARKET_PROVIDER: solana-devnet
+  PLOT_TRADING_ENABLED: 'true'
+  PLOT_ONCHAIN_ENABLED: 'true'
+  PLOT_TEST_NETWORK: devnet
+  # Never Byte in the preview: its key and quota are shared with production.
+  PLOT_BYTE_API_KEY: ''
+  BYTE_API_KEY: ''
+services:
+  postgres:
+    image: postgres:18
+    restart: unless-stopped
+    env_file: [/etc/plot-preview/postgres.env]
+    environment:
+      POSTGRES_USER: plot
+      POSTGRES_DB: plot_preview
+    volumes:
+      - pgdata:/var/lib/postgresql
+      - ./postgres-init.sql:/docker-entrypoint-initdb.d/10-sponsor.sql:ro
+    healthcheck:
+      test: [CMD-SHELL, pg_isready -U plot -d plot_preview]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+    networks: [preview]
+  plot-api:
+    <<: *app
+    environment:
+      <<: *env
+      PLOT_PROCESS: server
+      PORT: '3000'
+    healthcheck:
+      test: [CMD, node, -e, "fetch('http://127.0.0.1:3000/api/health').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"]
+      interval: 10s
+      timeout: 5s
+      retries: 18
+      start_period: 20s
+  plot-worker:
+    <<: *app
+    environment:
+      <<: *env
+      PLOT_PROCESS: worker
+      PLOT_ONCHAIN_WORKER_ENABLED: 'true'
+  plot-web:
+    image: plot-preview-web:${PREVIEW_SHA:?PREVIEW_SHA is required}
+    restart: unless-stopped
+    depends_on:
+      plot-api: {condition: service_healthy}
+    cap_drop: [ALL]
+    security_opt: ['no-new-privileges:true']
+    # Loopback only: Tailscale Funnel or the caddy service below publish it with HTTPS.
+    ports: ['127.0.0.1:${PREVIEW_PORT:-8380}:8080']
+    healthcheck:
+      test: [CMD, wget, -qO-, http://127.0.0.1:8080/release.json]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+    networks: [preview]
+  # With a public subdomain pointed at the VPS: PREVIEW_DOMAIN=<host> and --profile domain. Caddy gets the certificate.
+  caddy:
+    profiles: [domain]
+    image: caddy:2.11.9-alpine
+    restart: unless-stopped
+    environment:
+      PREVIEW_DOMAIN: ${PREVIEW_DOMAIN:-}
+    ports: ['80:80', '443:443']
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy:/data
+    depends_on: [plot-web]
+    networks: [preview]
+volumes:
+  pgdata:
+  caddy:
+networks:
+  preview:

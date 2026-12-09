@@ -9,7 +9,7 @@ import {Database} from '../../src/cloud/database.js';
 import {registerOperatorMarket} from '../../src/cloud/create-market.js';
 import {TwitchProjection} from '../../src/cloud/plot/twitch.js';
 import {twitchMarketHash} from '../../src/cloud/plot/identity.js';
-import {TOKEN_2022} from '../../src/cloud/plot/solana.js';
+import {TOKEN_2022,createToken2022AtaInstruction} from '../../src/cloud/plot/solana.js';
 import {ATA_PROGRAM} from '../../src/markets/byte/program.js';
 
 const DEVNET_GENESIS='EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG';
@@ -64,8 +64,9 @@ try{
  Object.assign(receipt.wallets,{alice:alice.publicKey.toBase58(),bob:bob.publicKey.toBase58(),streamer:streamer.publicKey.toBase58()});
  const packages=(await call('/api/plot/v1/packages')).packages as {id:string;plot:string;lamports:number|null}[];
  const pack=packages.find(p=>p.plot==='1000'&&p.lamports);if(!pack)throw new Error('No SOL package for 1000 PLOT');
- const fund=new Transaction().add(...[alice,bob].map(k=>SystemProgram.transfer({fromPubkey:funder.publicKey,toPubkey:k.publicKey,lamports:Number(pack.lamports)+0.01*LAMPORTS_PER_SOL})));
- step('fund-test-wallets',await sendAndConfirmTransaction(connection,fund,[funder],{commitment:'finalized'}));
+ // resolve_market pays the streamer's fee into its existing token account, so the operator creates it up front.
+ const fund=new Transaction().add(...[alice,bob].map(k=>SystemProgram.transfer({fromPubkey:funder.publicKey,toPubkey:k.publicKey,lamports:Number(pack.lamports)+0.01*LAMPORTS_PER_SOL})),createToken2022AtaInstruction(funder.publicKey,streamer.publicKey,mint));
+ step('fund-test-wallets-and-streamer-token-account',await sendAndConfirmTransaction(connection,fund,[funder],{commitment:'finalized'}));
  const tokens={alice:await login(alice),bob:await login(bob)};
  await buy('alice',alice,tokens.alice,pack.id);await buy('bob',bob,tokens.bob,pack.id);
 

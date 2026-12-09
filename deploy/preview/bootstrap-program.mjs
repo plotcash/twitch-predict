@@ -59,6 +59,12 @@ async function main() {
   for (const [field, role] of [['paymentAuthority', 'payment'], ['resolver', 'resolver'], ['treasury', 'treasury']])
     if (!state[field].equals(k[role].publicKey)) throw new Error(`Config ${field} mismatch`);
 
+  // resolve_market pays the fees into existing token accounts: the treasury's must exist before any market resolves.
+  const treasuryAta = spl.getAssociatedTokenAddressSync(k.mint.publicKey, k.treasury.publicKey, false, spl.TOKEN_2022_PROGRAM_ID);
+  if (!await connection.getAccountInfo(treasuryAta)) {
+    const tx = new web3.Transaction().add(spl.createAssociatedTokenAccountIdempotentInstruction(k.admin.publicKey, treasuryAta, k.treasury.publicKey, k.mint.publicKey, spl.TOKEN_2022_PROGRAM_ID));
+    out.signatures.push({stage: 'treasury-token-account', tx: explorer('tx', await web3.sendAndConfirmTransaction(connection, tx, [k.admin]))});
+  }
   for (const [role, target] of Object.entries(FUNDING)) {
     const balance = await connection.getBalance(k[role].publicKey);
     if (balance >= target / 2) continue;

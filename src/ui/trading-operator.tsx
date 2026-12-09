@@ -45,6 +45,7 @@ function Operator(){
   search:query=>request(`/search?q=${encodeURIComponent(query)}`),
   setAsset:ref=>request(`/channels/${encodeURIComponent(login!)}/asset`,{ref}),
   saveSettings:(settings,revision)=>request(`/channels/${encodeURIComponent(login!)}/settings`,{settings,revision}),
+  reload:()=>request(`/channels/${encodeURIComponent(login!)}`),
  };
  const updated=(next:TradingChannel)=>{setChannel(next);void loadChannels().catch(()=>{});};
  return <main className="lol-page trading-page">

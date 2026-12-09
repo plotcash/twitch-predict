@@ -264,7 +264,8 @@ export class TradingChannels {
   /** The Twitch id and name behind a login the operator typed. */
   async operatorIdentity(login: string): Promise<TradingChannelIdentity> {
     if (!LOGIN.test(login)) throw new TradingInputError('Invalid Twitch username.');
-    const info = await this.sources.stream.info(login);
+    // Twitch says why in Spanish (no such channel, Twitch down); the operator only needs to know it could not be checked.
+    const info = await this.sources.stream.info(login).catch(() => { throw new TradingInputError(`Could not verify the Twitch channel @${login}.`); });
     if (info.login !== login || !info.id || !/^[0-9]{1,40}$/.test(info.id)) throw new TradingInputError(`Could not verify the Twitch channel @${login}.`);
     return { login, twitchId: info.id, displayName: info.displayName?.trim().slice(0, 80) || login };
   }

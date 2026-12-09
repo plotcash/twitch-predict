@@ -33,7 +33,7 @@ test('a streamer and the operator set the asset a trading channel is watching, w
   await accounts.linkTwitch(streamer.token,{id:'123',login:'streamer',displayName:'Streamer',linkedAt:new Date().toISOString()});
   const profile=await accounts.me(streamer.token);
   await database.query('INSERT INTO plot_private.identity_roles(namespace,account_id,is_streamer) VALUES($1,$2,true)',[database.namespace,profile.id]);
-  const {sources,calls}=fixtureTradingSources();
+  const {sources,calls}=fixtureTradingSources({unlisted:true,secondPool:true});
   const server=createServer();
   await new Promise<void>(resolve=>server.listen(0,'127.0.0.1',resolve));
   const base=`http://127.0.0.1:${(server.address() as AddressInfo).port}`;

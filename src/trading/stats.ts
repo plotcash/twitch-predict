@@ -18,15 +18,18 @@ export type ReferencePoolOptions = {
 
 export const REFERENCE_POOL_DEFAULTS: ReferencePoolOptions = { maxDeviation: 0.01, minTrades1h: 30, minUniqueTraders1h: 10, minVolumeUsd1h: 10_000 };
 
-export type PoolRejection = 'no_price' | 'price_deviation' | 'few_trades' | 'few_traders' | 'low_volume';
+export type PoolRejection = 'no_price' | 'price_deviation' | 'few_trades' | 'few_traders' | 'low_volume' | 'unconfirmed_price';
 
 export type ReferencePoolResult =
-  | { ok: true; pool: PoolStats; rejected: { address: string; reason: PoolRejection }[] }
+  | { ok: true; pool: PoolStats; rejected: { address: string; reason: PoolRejection }[]; confirmedBy?: string; confirmed?: string[] }
   | { ok: false; reason: 'no_reference_pool'; rejected: { address: string; reason: PoolRejection }[] };
 
-function rejection(pool: PoolStats, price: number, options: ReferencePoolOptions): PoolRejection | null {
-  if (pool.priceUsd === null || !Number.isFinite(pool.priceUsd) || pool.priceUsd <= 0) return 'no_price';
-  if (Math.abs(pool.priceUsd - price) / price > options.maxDeviation) return 'price_deviation';
+const hasPrice = (pool: PoolStats): pool is PoolStats & { priceUsd: number } =>
+  pool.priceUsd !== null && Number.isFinite(pool.priceUsd) && pool.priceUsd > 0;
+
+function rejection(pool: PoolStats, price: number | null, options: ReferencePoolOptions): PoolRejection | null {
+  if (!hasPrice(pool)) return 'no_price';
+  if (price !== null && Math.abs(pool.priceUsd - price) / price > options.maxDeviation) return 'price_deviation';
   const h1 = pool.transactions.h1;
   if (h1.buys + h1.sells < options.minTrades1h) return 'few_trades';
   if (h1.uniqueTraders < options.minUniqueTraders1h) return 'few_traders';
@@ -50,15 +53,47 @@ export function pickReferencePool(pools: PoolStats[], coingeckoPrice: number, op
     if (reason) rejected.push({ address: pool.address, reason });
     else eligible.push(pool);
   }
+  const best = bestPool(eligible);
+  return best ? { ok: true, pool: best, rejected } : { ok: false, reason: 'no_reference_pool', rejected };
+}
+
+/**
+ * The reference pool of a token CoinGecko does not list. There is no independent price to compare
+ * against (GeckoTerminal's token price comes from its top pool, the one spam inflates), so a pool
+ * that trades enough counts only when another such pool, on a different DEX or against a different
+ * quote token, agrees with it within 1%. Without that confirmation the token cannot be priced.
+ */
+export function pickConfirmedPool(pools: PoolStats[], options: Partial<ReferencePoolOptions> = {}): ReferencePoolResult {
+  const rules = { ...REFERENCE_POOL_DEFAULTS, ...options };
+  const rejected: { address: string; reason: PoolRejection }[] = [];
+  const active: (PoolStats & { priceUsd: number })[] = [];
+  for (const pool of pools) {
+    const reason = rejection(pool, null, rules);
+    if (reason) rejected.push({ address: pool.address, reason });
+    else if (hasPrice(pool)) active.push(pool);
+  }
+  const peer = (pool: PoolStats & { priceUsd: number }) => active.find(other => other.address !== pool.address
+    && (other.dex !== pool.dex || other.quoteToken !== pool.quoteToken)
+    && Math.abs(other.priceUsd - pool.priceUsd) / Math.min(other.priceUsd, pool.priceUsd) <= rules.maxDeviation);
+  const confirmed: PoolStats[] = [];
+  for (const pool of active) {
+    if (peer(pool)) confirmed.push(pool);
+    else rejected.push({ address: pool.address, reason: 'unconfirmed_price' });
+  }
+  const best = bestPool(confirmed);
+  if (!best) return { ok: false, reason: 'no_reference_pool', rejected };
+  return { ok: true, pool: best, rejected, confirmedBy: peer(best as PoolStats & { priceUsd: number })!.address, confirmed: confirmed.map(pool => pool.address) };
+}
+
+function bestPool(eligible: PoolStats[]) {
   const rank = (value: (pool: PoolStats) => number) => {
     const sorted = [...eligible].sort((a, b) => value(b) - value(a));
     return new Map(sorted.map((pool, index) => [pool.address, index]));
   };
   const byTraders = rank(pool => pool.transactions.h1.uniqueTraders), byVolume = rank(pool => pool.volumeUsd.h1);
   const score = (pool: PoolStats) => byTraders.get(pool.address)! + byVolume.get(pool.address)!;
-  const best = [...eligible].sort((a, b) =>
+  return [...eligible].sort((a, b) =>
     score(a) - score(b) || b.volumeUsd.h1 - a.volumeUsd.h1 || b.transactions.h1.uniqueTraders - a.transactions.h1.uniqueTraders || a.address.localeCompare(b.address))[0];
-  return best ? { ok: true, pool: best, rejected } : { ok: false, reason: 'no_reference_pool', rejected };
 }
 
 /** The point at exactly `timestamp` (epoch ms). A neighbouring point is never used instead. */

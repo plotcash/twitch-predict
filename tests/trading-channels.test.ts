@@ -21,7 +21,7 @@ test('settings default to manual markets and reject out-of-range rules',()=>{
 });
 
 test('a name search lists coins with their aggregated price and Solana tokens with a checked reference pool',async()=>{
- const {sources:s,calls}=sources();
+ const {sources:s,calls}=sources({unlisted:true,secondPool:true});
  const {candidates,partial}=await new TradingChannels(fakeDatabase,s).search('SOL');
  assert.equal(partial,false);
  assert.ok(candidates.length<=5);
@@ -41,17 +41,37 @@ test('a name search lists coins with their aggregated price and Solana tokens wi
 });
 
 test('a token whose pools all fail the checks cannot be picked and says why',async()=>{
- const {sources:s}=sources({spam:true});
+ const {sources:s}=sources({unlisted:true,spam:true});
  const {candidates}=await new TradingChannels(fakeDatabase,s).search(SOL);
  assert.equal(candidates.length,1);
  const [token]=candidates;
  assert.equal(token.asset,null);
- assert.deepEqual(token.unavailable,{reason:'no_reference_pool',rejected:{few_trades:4,price_deviation:1}});
+ assert.deepEqual(token.unavailable,{reason:'no_reference_pool',rejected:{few_trades:5}});
  await assert.rejects(new TradingChannels(fakeDatabase,s).setTradingAsset({login:'streamer',twitchId:'123',displayName:'Streamer'},token,'operator'),TradingInputError);
 });
 
+test('an unlisted token needs a second active pool on another DEX or quote that agrees within 1%',async()=>{
+ // Orca is the only active SOL pool in the recording: its price matches GeckoTerminal's token price, which comes from Orca itself.
+ const {candidates:[alone]}=await new TradingChannels(fakeDatabase,sources({unlisted:true}).sources).search(SOL);
+ assert.deepEqual([alone.asset,alone.unavailable],[null,{reason:'no_reference_pool',rejected:{few_trades:5,unconfirmed_price:1}}]);
+ const {candidates:[confirmed]}=await new TradingChannels(fakeDatabase,sources({unlisted:true,secondPool:true}).sources).search(SOL);
+ assert.deepEqual(confirmed.asset,{kind:'solana_token',mint:SOL,pool:ORCA,symbol:'SOL',name:'Wrapped SOL'});
+});
+
+test('a mint CoinGecko lists comes back as its coin, priced and resolved with the aggregated price',async()=>{
+ const {sources:s,calls}=sources();
+ const channels=new TradingChannels(fakeDatabase,s);
+ const {candidates}=await channels.search(SOL);
+ assert.deepEqual(candidates.map(candidate=>[candidate.asset,candidate.priceUsd,candidate.source]),[[{kind:'coin',coingeckoId:'wrapped-solana',symbol:'SOL',name:'Wrapped SOL'},59.55,'coingecko']]);
+ assert.equal(calls.filter(url=>url.pathname.endsWith('/pools')).length<=1,true);
+ assert.deepEqual((await channels.resolve({kind:'solana_token',mint:SOL}))?.asset,{kind:'coin',coingeckoId:'wrapped-solana',symbol:'SOL',name:'Wrapped SOL'});
+ // In a name search a listed token only shows up as its coin; Wrapped SOL is not among the top 3 coins for "SOL".
+ const byName=await channels.search('SOL');
+ assert.equal(byName.candidates.some(candidate=>candidate.ref.kind==='solana_token'),false);
+});
+
 test('a mint search returns that token; resolve looks a pick up again',async()=>{
- const {sources:s}=sources();
+ const {sources:s}=sources({unlisted:true,secondPool:true});
  const channels=new TradingChannels(fakeDatabase,s);
  const {candidates}=await channels.search(`  ${SOL} `);
  assert.deepEqual(candidates.map(candidate=>candidate.asset?.kind),['solana_token']);
@@ -125,7 +145,7 @@ test('the trading API: public read, streamer for their own channel, operator wit
   const profile=await accounts.me(streamer.token);
   await database.query('INSERT INTO plot_private.identity_roles(namespace,account_id,is_streamer) VALUES($1,$2,true)',[database.namespace,profile.id]);
   const viewer=await accounts.walletLogin('viewer-wallet');
-  const {sources:s}=sources();
+  const {sources:s}=sources({unlisted:true,secondPool:true});
   await withServer(cloudApp(database,env({PLOT_TRADING_ENABLED:'true',PLOT_LOL_OPERATOR_PASSWORD:'fixture-password'}),undefined,{tradingSources:s}),async base=>{
    const call=(path:string,init:{token?:string;cookie?:string;body?:unknown;method?:string}={})=>fetch(base+path,{method:init.method??(init.body===undefined?'GET':'POST'),
     headers:{...(init.token?{authorization:`Bearer ${init.token}`}:{}),...(init.cookie?{cookie:init.cookie}:{}),...(init.body===undefined?{}:{'content-type':'application/json'})},

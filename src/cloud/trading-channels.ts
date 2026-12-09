@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { CoinGeckoClient, type CoinGeckoErrorReason, type CoinGeckoResult } from '../coingecko/client.js';
 import type { CoinMarket, CoinSearchHit } from '../coingecko/schemas.js';
-import { pickReferencePool, type PoolRejection } from '../trading/stats.js';
+import { pickConfirmedPool, type PoolRejection } from '../trading/stats.js';
 import type { PoolStats, TradingAsset, TradingTemplate } from '../trading/types.js';
 import { TwitchStream } from '../twitch-stream.js';
 import type { Database } from './database.js';
@@ -170,22 +170,18 @@ export class TradingChannels {
   }
 
   /**
-   * Up to 5 candidates for a name, symbol or mint: CoinGecko coins first (resolved with their
-   * aggregated price), then Solana tokens with the reference pool `pickReferencePool` allows.
-   * A token listed on CoinGecko only shows up as its coin. `partial` is set when a source failed.
+   * Up to 5 candidates for a name, symbol or mint: CoinGecko coins first (validated and resolved with
+   * their aggregated price), then Solana tokens CoinGecko does not list, with the reference pool
+   * `pickConfirmedPool` allows. A mint CoinGecko lists comes back as its coin, never as a token: its
+   * markets resolve with the aggregated price. In a name search a listed token whose coin is not
+   * among the top coins is left out. `partial` is set when a source failed.
    */
   async search(input: string): Promise<{ candidates: TradingCandidate[]; partial: boolean }> {
     const query = tradingQuerySchema.parse(input);
     const cg = this.sources.coingecko;
     if (SOLANA_ADDRESS.test(query)) {
-      const token = await this.tokenCandidate(query);
-      if (token === null) return { candidates: [], partial: false };
-      if ('ok' in token) throw unavailable(token);
-      const coinId = token.coingeckoId;
-      if (!coinId) return { candidates: [token.candidate], partial: false };
-      const coin = await this.coinCandidates([{ id: coinId, name: '', symbol: '', marketCapRank: null }]);
-      if ('ok' in coin) return { candidates: [token.candidate], partial: true };
-      return { candidates: [...coin.candidates, token.candidate], partial: false };
+      const found = await this.resolve({ kind: 'solana_token', mint: query });
+      return { candidates: found ? [found] : [], partial: false };
     }
 
     const [coins, pools] = await Promise.all([cg.searchCoins(query), cg.searchPools(query)]);
@@ -201,7 +197,6 @@ export class TradingChannels {
       } else coinResults = found.candidates;
     }
 
-    const coinIds = new Set(coinResults.map(candidate => candidate.ref.kind === 'coin' ? candidate.ref.coingeckoId : ''));
     const mints = pools.ok ? [...new Set(pools.data.map(pool => pool.baseToken))].filter(mint => SOLANA_ADDRESS.test(mint)) : [];
     const room = Math.min(MAX_TOKENS, MAX_CANDIDATES - coinResults.length);
     const tokens = await Promise.all(mints.slice(0, room).map(mint => this.tokenCandidate(mint)));
@@ -209,7 +204,7 @@ export class TradingChannels {
     for (const token of tokens) {
       if (token === null) continue;
       if ('ok' in token) { partial = true; continue; }
-      if (token.coingeckoId && coinIds.has(token.coingeckoId)) continue;
+      if (token.listed) continue;
       tokenResults.push(token.candidate);
     }
     return { candidates: [...coinResults, ...tokenResults], partial };
@@ -226,7 +221,10 @@ export class TradingChannels {
     const token = await this.tokenCandidate(ref.mint);
     if (token === null) return null;
     if ('ok' in token) throw unavailable(token);
-    return token.candidate;
+    if (!token.listed) return token.candidate;
+    const found = await this.coinCandidates([token.listed]);
+    if ('ok' in found) throw unavailable(found);
+    return found.candidates[0] ?? null;
   }
 
   async getTradingChannel(login: string): Promise<TradingChannel | null> {
@@ -243,6 +241,13 @@ export class TradingChannels {
       login: identity.login, twitchId: identity.twitchId, displayName: identity.displayName,
       asset: null, assetSource: null, assetUpdatedAt: null, settings: DEFAULT_TRADING_SETTINGS, revision: saved?.revision ?? 0,
     };
+  }
+
+  /** Channels with automatic markets on, an asset and a known Twitch id: the trading creation worker's list. */
+  async autoOpenChannels(): Promise<TradingChannel[]> {
+    const { rows } = await this.database.query<Row>(`SELECT ${COLUMNS} FROM plot_private.trading_channels
+     WHERE namespace=$1 AND asset IS NOT NULL AND twitch_id IS NOT NULL AND settings->>'autoOpen'='true' ORDER BY login`, [this.database.namespace]);
+    return rows.map(toChannel).filter(channel => channel.asset !== null && channel.settings.autoOpen);
   }
 
   /** Every streamer channel plus every channel with a trading setup, for the operator's list. */
@@ -326,27 +331,31 @@ export class TradingChannels {
   }
 
   /**
-   * A Solana token priced by its reference pool. The pool must agree within 1% with the token's
-   * aggregated price (CoinGecko's on-chain price) and trade enough in the last hour.
+   * A Solana token. One CoinGecko lists comes back as `listed` (the caller offers its coin). One it
+   * does not list is priced by its reference pool, which another active pool must confirm within 1%:
+   * GeckoTerminal's own token price comes from its top pool, so comparing against it would be circular.
    */
-  private async tokenCandidate(mint: string): Promise<{ candidate: TradingCandidate; coingeckoId: string | null } | Failure | null> {
+  private async tokenCandidate(mint: string): Promise<{ candidate: TradingCandidate; listed: Pick<CoinSearchHit, 'id' | 'name' | 'symbol' | 'marketCapRank'> | null } | Failure | null> {
     const cg = this.sources.coingecko;
     const [token, pools] = await Promise.all([cg.token(mint), cg.tokenPools(mint)]);
     if (!token.ok) return token.reason === 'not_found' ? null : token;
     const { symbol: rawSymbol, name: rawName, priceUsd, coingeckoCoinId } = token.data;
     const symbol = rawSymbol.trim().slice(0, 80) || mint.slice(0, 6), name = rawName.trim().slice(0, 80) || symbol;
     const base = { ref: { kind: 'solana_token' as const, mint }, symbol, name, source: 'geckoterminal' as const, priceUsd, change24hPct: null, marketCapRank: null };
-    if (priceUsd === null || !(priceUsd > 0)) return { candidate: { ...base, liquidity: null, asset: null, unavailable: { reason: 'no_price' } }, coingeckoId: coingeckoCoinId };
-    if (!pools.ok) return pools.reason === 'not_found' ? { candidate: { ...base, liquidity: null, asset: null, unavailable: { reason: 'no_reference_pool', rejected: {} } }, coingeckoId: coingeckoCoinId } : pools;
-    const pick = pickReferencePool(pools.data, priceUsd);
+    const unpriced = (unavailable: TradingCandidate['unavailable']) => ({ candidate: { ...base, liquidity: null, asset: null, unavailable }, listed: null });
+    if (coingeckoCoinId && COIN_ID.test(coingeckoCoinId)) {
+      return { ...unpriced({ reason: 'no_price' }), listed: { id: coingeckoCoinId, name, symbol, marketCapRank: null } };
+    }
+    if (!pools.ok) return pools.reason === 'not_found' ? unpriced({ reason: 'no_reference_pool', rejected: {} }) : pools;
+    const pick = pickConfirmedPool(pools.data);
     if (!pick.ok) {
       const rejected: Partial<Record<PoolRejection, number>> = {};
       for (const entry of pick.rejected) rejected[entry.reason] = (rejected[entry.reason] ?? 0) + 1;
-      return { candidate: { ...base, liquidity: null, asset: null, unavailable: { reason: 'no_reference_pool', rejected } }, coingeckoId: coingeckoCoinId };
+      return unpriced({ reason: 'no_reference_pool', rejected });
     }
     return {
-      candidate: { ...base, liquidity: poolLiquidity(pick.pool), asset: { kind: 'solana_token', mint, pool: pick.pool.address, symbol, name }, unavailable: null },
-      coingeckoId: coingeckoCoinId,
+      candidate: { ...base, priceUsd: pick.pool.priceUsd, liquidity: poolLiquidity(pick.pool), asset: { kind: 'solana_token', mint, pool: pick.pool.address, symbol, name }, unavailable: null },
+      listed: null,
     };
   }
 }

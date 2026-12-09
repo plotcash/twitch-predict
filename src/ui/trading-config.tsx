@@ -23,6 +23,7 @@ const REJECTION_TEXT:Record<PoolRejection,string>={
  few_trades:'fewer than 30 trades in the last hour',
  few_traders:'fewer than 10 traders in the last hour',
  low_volume:'less than $10K traded in the last hour',
+ unconfirmed_price:'no second active pool within 1%',
 };
 const DEX_NAMES:Record<string,string>={orca:'Orca',raydium:'Raydium','raydium-clmm':'Raydium CLMM','raydium-cpmm':'Raydium CPMM',meteora:'Meteora','meteora-damm-v2':'Meteora DAMM',pumpswap:'PumpSwap',lifinity:'Lifinity',phoenix:'Phoenix'};
 

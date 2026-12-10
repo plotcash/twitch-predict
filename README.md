@@ -6,6 +6,78 @@ Plot convierte las predicciones de Twitch en una experiencia para la comunidad d
 - Código: [github.com/plotcash/twitch-predict](https://github.com/plotcash/twitch-predict)
 - Canal: `/s/twitch/:login`; enlace y QR: `/join/twitch/:login`; overlay: `/overlay/twitch/:login`.
 
+## CoinGecko hackathon: the trading streamer
+
+> Submission for **Long Tail: Consumer Apps with CoinGecko Data** (Superteam Earn, Solana). Live preview (Solana devnet, sample PLOT, no real money): **https://ovh-agents.tailfb789f.ts.net:8443/app**
+
+**What it is.** When a streamer charts a coin live on Twitch, most viewers do not know what they are looking at. The trading streamer turns that chart into something a newcomer can read and play with from their phone: a plain-language card that explains what the streamer is watching, short yes/no prediction markets on the price ("Will SOL close above its 15:20 UTC price at 15:35 UTC?") paid in PLOT on Solana devnet, and a resolution that shows both prices, their source and the viewer's net result. It also adds a `!coin` chat command and an OBS ticker.
+
+**Built since December 1.** Plot (Twitch predictions with PLOT on Solana) existed before; the trading streamer is a new, separate feature built for this hackathon on the [`coingecko`](https://github.com/plotcash/twitch-predict/tree/coingecko) branch, behind `PLOT_TRADING_ENABLED` (off by default, so plot.cash does not run it). It covers the CoinGecko client (#179), trading channels and asset search (#181), automatic markets with verifiable resolution (#182), the viewer context card (#183), market and resolution cards (#184), the chat bot and overlay ticker (#185) and the preview environment (#180).
+
+| What they're watching | A market and its odds | Resolution and your result | OBS ticker |
+| --- | --- | --- | --- |
+| ![Context card at 360 px](docs/hackathon/img/context-360.png) | ![Open market at 360 px](docs/hackathon/img/market-360.png) | ![Resolution at 360 px](docs/hackathon/img/resolution-360.png) | ![Overlay ticker at 360 px](docs/hackathon/img/overlay-360.png) |
+
+Screenshots use sample data (recorded CoinGecko fixtures); nothing is sent on-chain.
+
+### How CoinGecko API is used
+
+CoinGecko is the product's only data source: every number a viewer sees, every market threshold and every resolution comes from it. The client is [`src/coingecko/client.ts`](src/coingecko/client.ts) (schema validation, 30 s cache, request de-duplication, per-minute rate limit, `Retry-After` backoff, and the key kept out of logs and evidence).
+
+| Feature | What CoinGecko data does | Endpoints |
+| --- | --- | --- |
+| Asset search (streamer, operator and `!coin`) | Finds a coin or a Solana token by symbol, name, CoinGecko id or mint, ranks candidates by market cap and refuses tokens with no safe pool to price them | `/search`, `/coins/markets`, `/onchain/search/pools?network=solana`, `/onchain/networks/solana/tokens/{mint}`, `/onchain/networks/solana/tokens/{mint}/pools` |
+| "What they're watching" card | Price, 1 h and 24 h change, 24 h sparkline, how easy it is to trade, size; for Solana tokens also pool liquidity, buy/sell pressure and safety checks (GeckoTerminal score, mint and freeze authority, holder concentration), in plain words | Coins: `/coins/markets`, `/coins/{id}/market_chart/range`. Tokens: `/onchain/networks/solana/tokens/{mint}`, `…/tokens/{mint}/pools`, `…/tokens/{mint}/info`, `/onchain/networks/solana/pools/{pool}`, `…/pools/{pool}/ohlcv/minute?aggregate=5` |
+| Opening markets | Direction, movement and momentum markets; the movement threshold is the median 15-minute move of the last 24 h, so it sits near 50/50, and each market shows how often that move happened ("in 7 of every 10 windows. Past data, not advice.") | `/coins/{id}/market_chart/range` (5-minute points), `/onchain/networks/solana/pools/{pool}/ohlcv/minute?aggregate=5`; tokens re-check their pool with `…/tokens/{mint}` and `…/tokens/{mint}/pools` |
+| Resolution | Reads the start and end price by exact timestamp from the historical series after the window closes (never the "current" price, so stream delay gives no edge), stores the request and points as evidence, and cancels with a refund when a point is missing | `/coins/{id}/market_chart/range`, `/onchain/networks/solana/pools/{pool}/ohlcv/minute?aggregate=1&before_timestamp=…` |
+| Chat bot and OBS ticker | `!coin` answers the current price and 24 h change; market announcements and results quote both prices; the overlay shows symbol, price, 24 h change and the active market | Same context data as the card (`/coins/markets`, `/coins/{id}/market_chart/range` or the on-chain endpoints) |
+
+Anyone can repeat a resolution: `GET /api/plot/v1/markets` exposes `trading.evidence` with the endpoint, parameters (never the key) and the two points, and the resolution card links to the series. Details: [docs/hackathon/trading-markets.md](docs/hackathon/trading-markets.md).
+
+**Attribution.** Every screen that shows CoinGecko data says so next to the data, following the [CoinGecko attribution guide](https://brand.coingecko.com/resources/attribution-guide): "Data provided by CoinGecko" on the context card and the streamer's trading settings, "Price data provided by CoinGecko" on market and resolution cards, and "On-chain data provided by GeckoTerminal" wherever pool data is shown, each linking to coingecko.com or geckoterminal.com. The OBS ticker prints "Price data by CoinGecko" (plus "· GeckoTerminal" for tokens) and chat results end with "Data: CoinGecko." This project is not affiliated with or endorsed by CoinGecko.
+
+### How Solana is used
+
+- **PLOT program on devnet** ([`programs/plot/`](programs/plot/)): the preview runs its own deployment with its own program id, mint (a non-transferable Token-2022 token) and authorities. Markets, positions, settlement and payouts are on-chain.
+- **Wallets:** Phantom (deep link on mobile) or, where configured, a Crossmint smart wallet signed in with Google or email; viewers buy PLOT packs with devnet SOL.
+- **Bets and payouts:** a bet is a transaction to the PLOT program; when a trading market resolves, the existing workers settle it on-chain and pay the winners. A canceled market refunds every bet.
+- **Solana tokens via GeckoTerminal:** a streamer can watch any Solana token by mint. Plot prices it from a reference pool only if a second active pool (another DEX or quote token) agrees within 1%, and resolves it from that pool's 1-minute candles.
+
+### Run it
+
+**1. The live preview.** Open https://ovh-agents.tailfb789f.ts.net:8443/app on a phone. It serves the head of the `coingecko` branch with `PLOT_TRADING_ENABLED=true` on Solana devnet.
+
+**2. The trading flow with recorded data (no keys, no network).** Needs Node.js 22+ and PostgreSQL binaries (`initdb`) on the `PATH`:
+
+```sh
+git clone -b coingecko https://github.com/plotcash/twitch-predict.git && cd twitch-predict
+npm ci && npm run build
+npx playwright install chromium
+bash scripts/with-postgres.sh npx playwright test tests/trading-*.e2e.ts tests/coingecko-client.e2e.ts
+bash scripts/with-postgres.sh npx tsx --test tests/coingecko-client.test.ts tests/trading-*.test.ts
+```
+
+The E2E tests start the real app against a disposable database and a CoinGecko stub that answers from [`tests/fixtures/coingecko/`](tests/fixtures/coingecko/), and save 360 px and 320 px screenshots under `test-results/`.
+
+**3. Your own instance with live CoinGecko data.** Copy [`.env.example`](.env.example) to `.env` (it has no real keys) and set:
+
+```sh
+PLOT_TRADING_ENABLED=true
+COINGECKO_API_PLAN=public   # or demo / pro
+COINGECKO_API_KEY=          # required for demo and pro, ignored by public
+PLOT_LOL_OPERATOR_PASSWORD= # signs in to /operador/trading, where trading channels are registered
+```
+
+| `COINGECKO_API_PLAN` | Key | Base URL | Notes |
+| --- | --- | --- | --- |
+| `demo` | Demo key in `COINGECKO_API_KEY` (header `x-cg-demo-api-key`) | `https://api.coingecko.com/api/v3` | Free key from coingecko.com/en/api/pricing |
+| `pro` | Paid key, including the hackathon Analyst key (header `x-cg-pro-api-key`) | `https://pro-api.coingecko.com/api/v3` | What the preview uses |
+| `public` | none | `https://api.coingecko.com/api/v3`; on-chain calls go to `https://api.geckoterminal.com/api/v2` | Shared anonymous limit; defaults to 10 calls per minute |
+
+With no key and no `public`, every CoinGecko call reports `not_configured`. `COINGECKO_RPM` caps calls per minute (default 30). Markets, bets and payouts also need PostgreSQL (`DATABASE_URL`), the API and worker processes and a PLOT deployment on devnet: follow the [on-chain guide](docs/plot-onchain-integration.md), or the [preview kit](docs/hackathon/preview.md) ([`deploy/preview/`](deploy/preview/)), which builds the same stack with Docker Compose. Keys live only in the server environment, never in the repo.
+
+More: [automatic markets](docs/hackathon/trading-markets.md), [chat bot and overlay](docs/hackathon/chat-bot.md), [preview](docs/hackathon/preview.md), [demo video script](docs/hackathon/video-script.md).
+
 ## Cómo funciona
 
 1. El espectador abre la app o el enlace de un streamer e inicia sesión con Phantom o con Google/email mediante Crossmint, cuando la integración está configurada.

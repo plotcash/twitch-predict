@@ -14,7 +14,7 @@ test.describe('public streamer web',()=>{
     await page.goto(`${base}/overlay/twitch/${channel}`);
     await expect(page.getByRole('heading',{name:`@${channel}`,exact:true})).toBeVisible();
     await expect(page.locator('.streamer-qr canvas')).toBeVisible();
-    await expect(page.getByText('Escaneá el QR y participá',{exact:false})).toBeVisible();
+    await expect(page.getByText('Scan the QR to predict',{exact:false})).toBeVisible();
     await expect(page.getByText('sin dinero real')).toHaveCount(0);
   });
 

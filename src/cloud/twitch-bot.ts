@@ -4,8 +4,10 @@ import {joinPath} from '../public-paths.js';
 import {Accounts,tokenHash} from './accounts.js';
 import {OAuthFlows} from './oauth-flows.js';
 import type {Database} from './database.js';
+import type {ChatAnnouncement,TradingChat} from './trading-chat.js';
 type Origin=string|(()=>string);
-type Config={clientId:string;clientSecret:string;origin:Origin;webhookOrigin?:Origin;login?:string};
+/** `trading`: the `!coin` command and trading announcements (#185), only while PLOT_TRADING_ENABLED is on. */
+type Config={clientId:string;clientSecret:string;origin:Origin;webhookOrigin?:Origin;login?:string;trading?:TradingChat};
 type Channel={id:string;login:string;epoch:string};
 type Bot={id:string;login:string;clientId:string};
 type Subscription={id:string;status:string;type:string;condition:{broadcaster_user_id?:string;user_id?:string};transport:{method:string;callback?:string}};
@@ -16,7 +18,7 @@ const tidy=(value:string)=>value.replace(/[\r\n\t]/g,' ').replace(/\s+/g,' ').tr
 const botScopes=['user:read:chat','user:write:chat','user:bot'];
 export class CloudTwitchBot {
  private accounts:Accounts;private flows:OAuthFlows;
- private appToken?:{value:string;expires:number};private discovery?:Promise<void>;private nextDiscovery=0;
+ private appToken?:{value:string;expires:number};private discovery?:Promise<void>;private nextDiscovery=0;private commands=new Set<Promise<void>>();
  constructor(private database:Database,private config:Config,private request:typeof fetch=fetch,private now=Date.now){this.accounts=new Accounts(database);this.flows=new OAuthFlows(database,'twitch-bot');}
  private channelUrl(login:string){return `${this.resolve(this.config.origin)}${joinPath('twitch',login)}`;}
  private get namespace(){return this.database.namespace;}
@@ -86,16 +88,33 @@ export class CloudTwitchBot {
  }
  private async channelStatus(id:string,phase:string,error:string|null=null){await this.database.query(`INSERT INTO plot_private.bot_channels(namespace,channel_id,phase,error) VALUES($1,$2,$3,$4) ON CONFLICT(namespace,channel_id) DO UPDATE SET phase=excluded.phase,error=excluded.error,checked_at=now()`,[this.namespace,id,phase,error]);}
  private async enqueue(channel:Channel,id:string,message:string){await this.database.query('INSERT INTO plot_private.bot_deliveries(namespace,id,channel_id,epoch,message) VALUES($1,$2,$3,$4,$5) ON CONFLICT DO NOTHING',[this.namespace,id,channel.id,channel.epoch,[...tidy(message)].slice(0,500).join('')]);}
+ /** Builds the message only when its id was never queued, so an announcement already sent costs no CoinGecko call. */
+ private async enqueueOnce(channel:Channel,announcement:ChatAnnouncement){
+  const {rowCount}=await this.database.query('SELECT 1 FROM plot_private.bot_deliveries WHERE namespace=$1 AND id=$2',[this.namespace,announcement.id]);
+  if(!rowCount)await this.enqueue(channel,announcement.id,await announcement.message());
+ }
+ /** `!coin` answers after the webhook returned: a search can take several CoinGecko calls and Twitch wants a reply within seconds. */
+ private track(work:Promise<void>){const run=work.catch(()=>{console.error('twitch chat command failed');}).finally(()=>{this.commands.delete(run);});this.commands.add(run);}
+ /** Resolves once every chat command in flight has answered (tests and shutdown). */
+ async idle(){while(this.commands.size)await Promise.allSettled([...this.commands]);}
  async webhook(headers:Record<string,string>,body:Buffer){
   if(!this.verify(headers,body))return {status:403,body:'Invalid signature'};
   const data=JSON.parse(body.toString('utf8')),type=headers['twitch-eventsub-message-type'];
   if(type==='webhook_callback_verification')return {status:200,body:z.string().max(1000).parse(data.challenge)};
   if(type==='revocation'){const id=data.subscription?.condition?.broadcaster_user_id;if(typeof id==='string')await this.channelStatus(id,'error','Twitch withdrew the bot permission. Authorize it again.');return {status:204,body:''};}
   if(type!=='notification'||data.subscription?.type!=='channel.chat.message')return {status:204,body:''};
-  const event=z.object({broadcaster_user_id:z.string(),chatter_user_id:z.string(),message:z.object({text:z.string().max(2000)})}).parse(data.event);
+  const event=z.object({broadcaster_user_id:z.string(),broadcaster_user_name:z.string().max(80).optional(),chatter_user_id:z.string(),badges:z.array(z.object({set_id:z.string(),id:z.string().optional()})).max(50).optional(),message:z.object({text:z.string().max(2000)})}).parse(data.event);
   const bot=await this.savedBot(),channel=(await this.accounts.enabledBotChannels()).find(item=>item.id===event.broadcaster_user_id);
   if(!channel||!bot||bot.clientId!==this.config.clientId||data.subscription.condition?.user_id!==bot.id||data.subscription.condition?.broadcaster_user_id!==channel.id||event.chatter_user_id===bot.id)return {status:204,body:''};
-  if(/^!plot(?:\s|$)|^!(yes|no|[1-6])\s*$/i.test(event.message.text.trim()))await this.enqueue(channel,`chat:${headers['twitch-eventsub-message-id']}`,`Para operar con PLOT ingresá a ${this.resolve(this.config.origin)}/app`);
+  const messageId=headers['twitch-eventsub-message-id'];
+  if(/^!plot(?:\s|$)|^!(yes|no|[1-6])\s*$/i.test(event.message.text.trim()))await this.enqueue(channel,`chat:${messageId}`,`Predict with PLOT at ${this.resolve(this.config.origin)}/app`);
+  else if(this.config.trading&&/^!coin(?:\s|$)/i.test(event.message.text.trim())){
+   const trading=this.config.trading,displayName=event.broadcaster_user_name?.trim()||channel.login;
+   this.track((async()=>{
+    const answer=await trading.command({id:channel.id,login:channel.login,displayName},{chatterId:event.chatter_user_id,broadcasterId:event.broadcaster_user_id,badges:event.badges??[]},event.message.text);
+    if(answer)await this.enqueue(channel,answer.limited?`coin-limit:${channel.id}:${Math.floor(this.now()/60000)}`:`chat:${messageId}`,answer.reply);
+   })());
+  }
   return {status:204,body:''};
  }
  private async accessToken(){
@@ -124,8 +143,10 @@ export class CloudTwitchBot {
     const phase=found?.status==='enabled'?'connected':'connecting';await this.channelStatus(channel.id,phase);
     if(phase==='connected'){
      const url=this.channelUrl(channel.login);
-     await this.enqueue(channel,`welcome:${channel.epoch}`,`Plot conectado a @${channel.login}. Escribí !plot para ver las predicciones. ${url}`);
-     for(const market of await snapshot(channel.id))await this.enqueue(channel,`prediction:${channel.id}:${market.id}`,`Nueva predicción: ${market.title}. ${url}`);
+     await this.enqueue(channel,`welcome:${channel.epoch}`,`Plot is connected to @${channel.login}. Type !plot to see the predictions. ${url}`);
+     // Trading markets first: their announcement takes the market's id, so the generic one below skips it.
+     if(this.config.trading)try{for(const announcement of await this.config.trading.announcements(channel.id,url))await this.enqueueOnce(channel,announcement);}catch{console.error('trading chat announcements unavailable');}
+     for(const market of await snapshot(channel.id))await this.enqueue(channel,`prediction:${channel.id}:${market.id}`,`New prediction: ${market.title}. ${url}`);
     }
    }catch{await this.channelStatus(channel.id,'error','Could not connect chat. Reauthorize if Twitch withdrew permission.');}
   }

@@ -10,7 +10,7 @@ import type {ManagedWalletClient} from '../plot/managed-wallet.js';
 import {accountFinalized,intentPending,marketPastClose} from '../plot/plot-action-guards.js';
 import {PlotMarketCard} from './components/plot-market-card.js';
 import {PlotResolutionCard} from './components/plot-resolution-card.js';
-import {TradingContextCard} from './components/trading-context-card.js';
+import {LazyTradingContextCard} from './components/trading-details.js';
 import {PhoneGlass as Glass} from './components/phone-glass.js';
 import {Button} from './components/button.js';
 import {BetSheet} from './components/bet-sheet.js';
@@ -354,7 +354,7 @@ export function PlotMarketExperience({wallet,canBet,managed,onAccount,initialQue
  const ownPositions=Object.entries(snapshot.accounts).flatMap(([lane,account])=>(account?.positions??[]).map(position=>({lane,account,position}))).sort((a,b)=>(marketDates.get(b.position.marketId)??0)-(marketDates.get(a.position.marketId)??0));
  return <>
   <div className="phone-search-wrap"><Glass className="phone-search"><Search size={18}/><input aria-label="Search streamers or games" placeholder="Search streamers or games" value={query} onChange={e=>setQuery(e.target.value)}/></Glass></div>
-  {channelContext&&<TradingContextCard login={channelContext}/>}
+  {channelContext&&<LazyTradingContextCard login={channelContext}/>}
   <div className="phone-feed-tabs" role="group" aria-label="View bets">
    <span className="phone-feed-indicator" aria-hidden="true" style={{left:tab==='active'?4:'50%',width:'calc(50% - 4px)'}}/>
    <button type="button" aria-pressed={tab==='active'} onClick={()=>setTab('active')}>Active</button>

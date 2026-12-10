@@ -56,3 +56,24 @@
 .trading-ctx-links a{display:flex;align-items:center;justify-content:center;gap:8px;min-height:48px;padding:0 16px;border:1px solid #ffffff1c;border-radius:999px;background:#ffffff10;color:#f4f0ed;text-decoration:none;font-size:14px}
 @media (max-width:22rem){.trading-ctx-top{grid-template-columns:1fr}.trading-ctx-spark svg{height:40px}.trading-ctx-facts>div{grid-template-columns:1fr;gap:2px}.trading-ctx-facts dd{text-align:left}.trading-ctx-price{font-size:26px}}
 @media (min-width:40rem){.trading-ctx-links{grid-template-columns:1fr 1fr}}
+/* Trading markets (#184): badge, rule and price evidence. Prices are USD with the source beside them; direction is words and an arrow, never only color. */
+.trading-badge{--trading-glow:120 200 255;position:relative;flex:none;display:grid;place-items:center;align-content:center;gap:2px;width:52px;height:52px;border-radius:16px;overflow:hidden;background:radial-gradient(120% 90% at 50% 110%,rgb(var(--trading-glow) / .3),transparent 70%),linear-gradient(160deg,#ffffff1f,#ffffff05 55%);border:1px solid rgb(var(--trading-glow) / .35);box-shadow:inset 0 1px #ffffff33,0 6px 18px #0007,0 0 18px rgb(var(--trading-glow) / .16)}
+.trading-badge[data-template=move]{--trading-glow:255 200 110}.trading-badge[data-template=momentum]{--trading-glow:255 120 150}
+.trading-badge-symbol{max-width:46px;overflow:hidden;font:700 13px/1 'Space Grotesk',Inter,system-ui,sans-serif;letter-spacing:-.02em;color:#fff;text-overflow:clip;white-space:nowrap}
+.trading-badge-icon{color:rgb(var(--trading-glow))}
+.trading-info,.trading-evidence{display:grid;gap:10px;margin-block:4px 14px;font-size:13px;line-height:1.45;min-width:0}
+.trading-info p,.trading-evidence p{margin:0}
+.trading-info-question{color:#f4eee9;font-size:14px;overflow-wrap:anywhere}
+.trading-info-pending,.trading-evidence-cancel{display:flex;align-items:flex-start;gap:8px;color:#ffd08a}
+.trading-info-pending svg,.trading-evidence-cancel svg{flex:none;margin-top:2px}
+.trading-facts{display:grid;gap:8px;margin:0;font-variant-numeric:tabular-nums}
+.trading-facts>div{display:grid;grid-template-columns:minmax(0,auto) minmax(0,1fr);gap:4px 12px;align-items:baseline}
+.trading-facts dt{color:#b8aca4}.trading-facts dd{margin:0;text-align:right;color:#f4eee9;overflow-wrap:anywhere}
+.trading-facts small{display:block;font-size:11px;color:#98908a}
+.trading-change{display:inline-flex;align-items:center;gap:4px}
+.trading-facts dd[data-direction=up] svg{color:#91e9bd}.trading-facts dd[data-direction=down] svg{color:#ff9aa8}
+.trading-info-history{color:#b8aca4}
+.trading-series-link{display:inline-flex;align-items:center;gap:6px;min-height:44px;color:#ffb089;text-decoration:underline;text-underline-offset:3px}
+.trading-series-link:focus-visible,.trading-attribution a:focus-visible{outline:2px solid #ff9c78;outline-offset:2px;border-radius:6px}
+.trading-attribution{font-size:11px;color:#98908a}.trading-attribution a{display:inline-block;padding-block:16px;margin-block:-16px;color:inherit;text-decoration:underline;text-underline-offset:2px}
+.plot-resolution .trading-evidence{margin-top:12px}

@@ -33,7 +33,7 @@ async function checkLayout(page:Page,width:number){
  expect(box!.x).toBeGreaterThanOrEqual(0);expect(box!.x+box!.width).toBeLessThanOrEqual(width);
 }
 
-test('the overlay shows the channel asset, its 24 h change in words and the trading market, and hides with trading off',async({page})=>{
+test('the overlay shows the channel asset, its 24 h change in words and the trading market, and hides with trading off',async({page,browser})=>{
  test.skip(!testDatabaseUrl,'Requires disposable PostgreSQL');
  test.setTimeout(90_000);
  mkdirSync(SHOTS,{recursive:true});
@@ -76,16 +76,18 @@ test('the overlay shows the channel asset, its 24 h change in words and the trad
    await expect(page.locator('.overlay-ticker')).toHaveCount(0);
   }finally{await on.close();}
 
+  // /api/plot/v1/config is cached by the browser for 5 minutes, so the flag-off phase needs a fresh context.
+  const offPage=await (await browser.newContext()).newPage();
   const off=await serve(database,false,sources);
   try{
    const contextReads:string[]=[];
-   page.on('request',request=>{if(new URL(request.url()).pathname.startsWith('/api/trading/'))contextReads.push(request.url());});
-   await page.goto(`${off.base}/overlay/twitch/streamer`);
-   await expect(page.getByRole('heading',{name:'@streamer'})).toBeVisible();
-   await expect(page.locator('.phone-feed article, .phone-feed > *').first()).toBeVisible();
-   await expect(page.locator('.overlay-ticker')).toHaveCount(0);
+   offPage.on('request',request=>{if(new URL(request.url()).pathname.startsWith('/api/trading/'))contextReads.push(request.url());});
+   await offPage.goto(`${off.base}/overlay/twitch/streamer`);
+   await expect(offPage.getByRole('heading',{name:'@streamer'})).toBeVisible();
+   await expect(offPage.locator('.phone-feed article, .phone-feed > *').first()).toBeVisible();
+   await expect(offPage.locator('.overlay-ticker')).toHaveCount(0);
    expect(contextReads,'with the flag off the overlay asks nothing about trading').toEqual([]);
-  }finally{await off.close();}
+  }finally{await off.close();await offPage.context().close();}
   expect(errors).toEqual([]);
  });
 });

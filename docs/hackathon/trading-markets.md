@@ -8,8 +8,7 @@ Con `PLOT_TRADING_ENABLED=true`, el worker abre y resuelve mercados binarios sob
 - Como máximo un mercado de trading abierto (`open` o `locked`) por canal, y el siguiente recién una cadencia (`cadenceMinutes`) después de la última apertura.
 - La apuesta queda abierta `betSeconds`. La observación empieza en el primer múltiplo de 5 min UTC que esté al menos un minuto después de `closes_at` y dura `windowMinutes`. Así ningún precio que decide el mercado se conoce con la apuesta abierta.
 - Mercado de operador (`registerOperatorMarket`, wallet `PLOT_LOL_MARKET_WALLET` o `PLOT_SOL_RECIPIENT`) con el provider actual e `intentId` `trading:<canal>:<window_start>:<template>`: reintentar la misma ventana devuelve el mismo mercado.
-- Plantillas, con títulos en español, hora UTC y unidades:
-  Los títulos y las opciones están en inglés, como el resto de la app (DESIGN.md, sección 9), con punto decimal.
+- Plantillas, con títulos y opciones en inglés, como el resto de la app (DESIGN.md, sección 9), con hora UTC, unidades y punto decimal:
   - **Dirección:** "Will SOL close above its 15:20 UTC price at 15:35 UTC?", con "Yes, higher" / "No, same or lower". Sí = el precio final es estrictamente mayor.
   - **Movimiento:** "Will SOL move 0.21% or more (up or down) between 15:20 and 15:35 UTC?", con "Yes, 0.21% or more" / "No, less than 0.21%". El umbral es la mediana de |Δ%| de ventanas de la misma duración en las últimas 24 h (`moveStats`), redondeada a 2 decimales. Sí = |Δ| ≥ umbral, con el Δ exacto (el redondeado de la evidencia es solo para leer).
   - **Momentum:** se dispara cuando el último |Δ5m|, o el volumen de 5 min de un pool, supera `PLOT_TRADING_MOMENTUM_MULTIPLE` (3 por defecto) veces su media de 24 h. "SOL rose 2.90% in 5 min. Will it close above its 15:20 UTC price at 15:35 UTC?" (o "fell … Will it close below …?", con "Yes, lower" / "No, same or higher").

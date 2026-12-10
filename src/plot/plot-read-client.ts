@@ -1,4 +1,5 @@
 import type {Asset,MarketIncentive} from '../markets/provider.js';
+import type {PricePoint,TradingAsset,TradingDataSource,TradingEvidence,TradingRule,TradingTemplate} from '../trading/types.js';
 /** The game that decided an automatic LoL market. */
 export type PlotMatch = { url: string; champion: string; result: string; kills: number; deaths: number; assists: number; startedAt: string };
 /** Public Twitch projection. Chain fields are deliberately nullable until reconciled. */
@@ -10,10 +11,20 @@ export type PlotReadMarket = {
   twitchStatus: 'open' | 'locked' | 'resolved' | 'canceled';
   treasuryBps: number | null; streamerBps: number | null; winnerId: string | null; chainStatus: 'open' | 'locked' | 'resolved' | 'canceled' | null; streamerFee: string | null; treasuryFee: string | null;
   closesAt: string; timeoutAt: string; match?: PlotMatch | null;
+  /** What an automatic trading market bets on and, once decided, the prices that decided it. */
+  trading?: PlotTrading | null;
   /** Who runs the market; absent means the default (PLOT) provider. */
   providerId?: string; asset?: Asset | null; venue?: PlotVenue | null;
   /** Bounties the venue reports; null or absent shows none. */
   incentives?: PlotIncentives | null;
+};
+/**
+ * The rule and window of a trading market (#182). `evidence` arrives once the market is decided; `reference`, the start
+ * price, only when the server already has it.
+ */
+export type PlotTrading = {
+  asset: TradingAsset; template: TradingTemplate; rule: TradingRule; windowStart: string; windowEnd: string;
+  thresholdPct: number | null; source: TradingDataSource; evidence: TradingEvidence | null; reference?: PricePoint | null;
 };
 /** `canAdd`: the provider takes bounties and the market has a backable option, `backedOutcomeId`. Amounts in base units of the market asset. */
 export type PlotIncentives = { canAdd: boolean; backedOutcomeId: string | null; options: MarketIncentive[] };
@@ -40,6 +51,27 @@ function parseVenue(v: unknown): PlotVenue | null {
 function parseMatch(v: unknown): PlotMatch | null {
   return record(v) && typeof v.url === 'string' && v.url.startsWith('https://op.gg/lol/') && [v.champion, v.result, v.startedAt].every(x => typeof x === 'string') && [v.kills, v.deaths, v.assists].every(count) ? v as PlotMatch : null;
 }
+const oneOf = <T extends string>(v: unknown, values: readonly T[]): v is T => typeof v === 'string' && (values as readonly string[]).includes(v);
+const base58 = (v: unknown) => typeof v === 'string' && /^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(v);
+const instant = (v: unknown) => typeof v === 'string' && Number.isFinite(Date.parse(v));
+const point = (v: unknown): v is PricePoint => record(v) && Number.isFinite(v.at) && typeof v.price === 'number' && Number.isFinite(v.price) && v.price > 0;
+function parseTradingAsset(v: unknown): TradingAsset | null {
+  if (!record(v) || !text(v.symbol) || typeof v.name !== 'string') return null;
+  if (v.kind === 'coin' && typeof v.coingeckoId === 'string' && /^[a-z0-9-]{1,100}$/.test(v.coingeckoId)) return { kind: 'coin', coingeckoId: v.coingeckoId, symbol: v.symbol as string, name: v.name };
+  if (v.kind === 'solana_token' && base58(v.mint) && base58(v.pool)) return { kind: 'solana_token', mint: v.mint as string, pool: v.pool as string, symbol: v.symbol as string, name: v.name };
+  return null;
+}
+/** Extra information only: anything unexpected hides the trading details (or just the evidence), never the market. */
+function parseTrading(v: unknown): PlotTrading | null {
+  const asset = record(v) ? parseTradingAsset(v.asset) : null;
+  if (!record(v) || !asset || !oneOf(v.template, ['direction', 'move', 'momentum'] as const) || !oneOf(v.rule, ['close_above_open', 'close_below_open', 'abs_change_at_least_threshold'] as const)
+    || !instant(v.windowStart) || !instant(v.windowEnd) || !(v.thresholdPct === null || (typeof v.thresholdPct === 'number' && Number.isFinite(v.thresholdPct) && v.thresholdPct > 0))
+    || !oneOf(v.source, ['coingecko_market_chart', 'onchain_pool_ohlcv'] as const)) return null;
+  const e = v.evidence;
+  const evidence = record(e) && Array.isArray(e.points) && e.points.every(point) && instant(e.decidedAt) && (e.changePct === undefined || Number.isFinite(e.changePct))
+    && (e.side === undefined || oneOf(e.side, ['yes', 'no'] as const)) && (e.cancelReason === undefined || oneOf(e.cancelReason, ['missing_point', 'data_unavailable', 'invalid_window'] as const)) ? e as TradingEvidence : null;
+  return { asset, template: v.template, rule: v.rule, windowStart: v.windowStart as string, windowEnd: v.windowEnd as string, thresholdPct: v.thresholdPct as number | null, source: v.source, evidence, reference: point(v.reference) ? v.reference : null };
+}
 /** Extra information only: anything unexpected hides the bounty, never the market. */
 function parseIncentives(v: unknown, optionIds: string[]): PlotIncentives | null {
   if (!record(v) || typeof v.canAdd !== 'boolean' || !(v.backedOutcomeId === null || (typeof v.backedOutcomeId === 'string' && optionIds.includes(v.backedOutcomeId))) || !Array.isArray(v.options)) return null;
@@ -59,7 +91,7 @@ export function parsePlotMarkets(body: unknown): PlotReadMarket[] {
     const { providerId, asset, venue, incentives, ...rest } = value;
     const provider = { ...(optional(providerId) ? {} : { providerId }), ...(asset === undefined ? {} : { asset: parseAsset(asset) }), ...(venue === undefined ? {} : { venue: parseVenue(venue) }),
       ...(incentives === undefined ? {} : { incentives: parseIncentives(incentives, (value.options as { id: string }[]).map(o => o.id)) }) };
-    const market = {...rest, ...provider, ...game, broadcasterLogin: value.broadcasterLogin ?? null, broadcasterName: value.broadcasterName ?? null, match: parseMatch(value.match)} as PlotReadMarket;
+    const market = {...rest, ...provider, ...game, broadcasterLogin: value.broadcasterLogin ?? null, broadcasterName: value.broadcasterName ?? null, match: parseMatch(value.match), ...(value.trading === undefined ? {} : { trading: parseTrading(value.trading) })} as PlotReadMarket;
     if (market.chainStatus === null && (market.options.some(o => o.stake !== null || o.optionIndex !== null) || market.streamerFee !== null || market.treasuryFee !== null || market.streamerBps !== null || market.treasuryBps !== null)) throw new Error('Inconsistent chain state.');
     if (market.chainStatus !== null && (market.options.some(o => o.stake === null || o.optionIndex === null) || new Set(market.options.map(o => o.optionIndex)).size !== market.options.length || market.options.some(o => o.optionIndex! >= market.options.length))) throw new Error('Incomplete chain options.');
     return market;

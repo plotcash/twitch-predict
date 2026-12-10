@@ -8,6 +8,8 @@ import type {Asset} from '../../markets/provider.js';
 import {MatchEvidence} from './match-evidence.js';
 import {StreamerAvatar} from './market-head.js';
 import {LolBadge} from './lol-badge.js';
+import {TradingBadge} from './trading-badge.js';
+import {TradingEvidence,utcTime} from './trading-evidence.js';
 import {lolMarketKind} from '../lib/lol-market.js';
 import {IncentiveResult} from './optimistic-incentive.js';
 
@@ -56,7 +58,8 @@ export function PlotResolutionCard({
 
  const channel=<span className="resolution-channel"><StreamerAvatar channel={plotChannelLabel(market)} login={market.broadcasterLogin}/>@{plotChannelLabel(market)}</span>;
  const lolKind=lolMarketKind(market.title);
- const heading=lolKind?<div className="resolution-title-row"><LolBadge kind={lolKind} champion={market.match?.champion}/><h3>{title}</h3></div>:<h3>{title}</h3>;
+ const heading=lolKind?<div className="resolution-title-row"><LolBadge kind={lolKind} champion={market.match?.champion}/><h3>{title}</h3></div>
+  :market.trading?<div className="resolution-title-row"><TradingBadge symbol={market.trading.asset.symbol} template={market.trading.template}/><h3>{title}</h3></div>:<h3>{title}</h3>;
  if(!ended){
   return <div className="phone-position-receipt" role="group" aria-label={`Your bet on ${title}`}>
    <div className="resolution-meta">{channel}</div>
@@ -64,6 +67,7 @@ export function PlotResolutionCard({
    <dl className="phone-receipt">
     <div><dt>Your choice</dt><dd>{chosenLabel}</dd></div>
     <div><dt>Bet</dt><dd>{format(position.stake)} {asset.symbol}</dd></div>
+    {market.trading&&<div><dt>Decided after</dt><dd>{utcTime(market.trading.windowEnd)}</dd></div>}
     <div><dt>Status</dt><dd>{position.pending?'Confirming your bet':market.chainStatus==='open'?'Open · awaiting close':'Awaiting resolution'}</dd></div>
    </dl>
   </div>;
@@ -106,6 +110,7 @@ export function PlotResolutionCard({
    </div>
    {winner&&!canceled&&<p className="resolution-result" style={{marginTop:10}}>Official result: <strong>{winner.label??winner.id}</strong>{losers?` · lost ${losers}`:''}</p>}
    {market.match&&<MatchEvidence match={market.match}/>}
+   {market.trading&&<TradingEvidence trading={market.trading} login={market.broadcasterLogin} canceled={canceled}/>}
    {bounties.length>0&&<section className="resolution-bounty" aria-label="Bounty result">
     {bounties.map(({option,incentive})=><IncentiveResult key={option.id} incentive={incentive} outcomeTitle={option.label??option.id} paidBy={market.venue?.by??'Byte'} winnerId={market.winnerId} canceled={canceled} asset={asset}/>)}
    </section>}

@@ -2,7 +2,7 @@ export declare const READY: 'agent:ready';
 export declare const SKIP_LABELS: string[];
 export declare const MARKER: string;
 type Issue = {number?: number; state?: string; state_reason?: string | null; closed_at?: string | null; pull_request?: unknown; labels?: (string | {name: string})[]};
-export type Api = {get(path: string): Promise<any>; list(path: string): Promise<any[]>; post(path: string, body: unknown): Promise<any>; delete(path: string): Promise<void>};
+export type Api = {get(path: string): Promise<unknown>; list(path: string): Promise<unknown[]>; post(path: string, body: unknown): Promise<unknown>; delete(path: string): Promise<void>};
 export declare function commentBody(last: number): string;
 export declare function skipReason(issue: Issue): string | null;
 export declare function processBlocked(api: Api, number: number, last: number, log?: (line: string) => void): Promise<'skipped' | 'blocked' | 'labeled'>;

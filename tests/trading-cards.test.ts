@@ -18,6 +18,8 @@ const pool:PlotTrading={...direction,asset:{kind:'solana_token',mint:'DezXAZ8z7P
 const market:PlotReadMarket={id:'b:plot-1',broadcasterId:'b',broadcasterLogin:null,broadcasterName:'Trader',predictionId:'plot-1',marketIdentity:'ab'.repeat(32),title:'Will SOL close above its 15:20 UTC price at 15:35 UTC?',
  options:[{id:'0',label:'Yes, higher',optionIndex:0,stake:'300'},{id:'1',label:'No, same or lower',optionIndex:1,stake:'200'}],twitchStatus:'open',chainStatus:'open',winnerId:null,treasuryBps:200,streamerBps:200,streamerFee:null,treasuryFee:null,closesAt:'2026-12-13T15:18:00Z',timeoutAt:'2026-12-14T15:18:00Z',trading:direction};
 const text=(html:string)=>html.replace(/<[^>]+>/g,' ').replace(/&#x27;/g,"'").replace(/\s+/g,' ').trim();
+// The card loads the trading details on demand: the first render starts loading them, the second shows them.
+const loaded=async(element:Parameters<typeof renderToStaticMarkup>[0])=>{renderToStaticMarkup(element);await import('../src/ui/components/trading-evidence.js');await new Promise(resolve=>setImmediate(resolve));return renderToStaticMarkup(element);};
 const account=(payout:string|null):PlotAccount=>({wallet:'w',balance:'0',readStatus:'finalized',positions:[{marketId:market.id,optionId:'1',stake:'100',payout,claimed:true,chainStatus:'resolved'}]} as unknown as PlotAccount);
 
 test('the badge names the asset and the kind of question in text, not only color',()=>{
@@ -80,24 +82,24 @@ test('a canceled market says why and that every bet was refunded',()=>{
  assert.doesNotMatch(plain,/Change/);
 });
 
-test('the feed card carries the badge and the rule while open, the evidence once resolved',()=>{
- const open=renderToStaticMarkup(createElement(PlotMarketCard,{market,onChoose:()=>{}}));
+test('the feed card carries the badge and the rule while open, the evidence once resolved',async()=>{
+ const open=await loaded(createElement(PlotMarketCard,{market,onChoose:()=>{}}));
  assert.match(open,/trading-badge/);assert.match(open,/trading-info/);assert.doesNotMatch(open,/trading-evidence/);
- const resolved=text(renderToStaticMarkup(createElement(PlotMarketCard,{market:{...market,twitchStatus:'resolved',chainStatus:'resolved',winnerId:'1',trading:decided()},onChoose:()=>{}})));
+ const resolved=text(await loaded(createElement(PlotMarketCard,{market:{...market,twitchStatus:'resolved',chainStatus:'resolved',winnerId:'1',trading:decided()},onChoose:()=>{}})));
  assert.match(resolved,/Market result: winner No, same or lower · lost Yes, higher/);
  assert.match(resolved,/Start price 15:20 UTC \$59\.55 USD CoinGecko/);
  const lol=renderToStaticMarkup(createElement(PlotMarketCard,{market:{...market,trading:undefined},onChoose:()=>{}}));
  assert.doesNotMatch(lol,/trading-/);
 });
 
-test('the resolution card keeps the market result apart from the personal result, with bet, total payout and net in PLOT',()=>{
+test('the resolution card keeps the market result apart from the personal result, with bet, total payout and net in PLOT',async()=>{
  const resolved={...market,twitchStatus:'resolved' as const,chainStatus:'resolved' as const,winnerId:'1',trading:decided()};
- const plain=text(renderToStaticMarkup(createElement(PlotResolutionCard,{market:resolved,account:account('166'),position:{marketId:market.id,optionId:'1',stake:'100',payout:'166',claimed:true,chainStatus:'resolved'} as never})));
+ const plain=text(await loaded(createElement(PlotResolutionCard,{market:resolved,account:account('166'),position:{marketId:market.id,optionId:'1',stake:'100',payout:'166',claimed:true,chainStatus:'resolved'} as never})));
  assert.match(plain,/No, same or lower Won/);assert.match(plain,/Yes, higher Lost/);
  assert.match(plain,/Start price 15:20 UTC \$59\.55 USD CoinGecko End price 15:35 UTC \$59\.42 USD CoinGecko/);
  assert.match(plain,/Your net profit \+66 PLOT/);
  assert.match(plain,/Your bet 100 PLOT Total payout \(includes stake\) 166 PLOT Net \+66 PLOT/);
- const canceled=text(renderToStaticMarkup(createElement(PlotResolutionCard,{market:{...resolved,twitchStatus:'canceled',chainStatus:'canceled',winnerId:null,trading:decided({cancelReason:'data_unavailable'})},account:account('100'),position:{marketId:market.id,optionId:'1',stake:'100',payout:'100',claimed:true,chainStatus:'canceled'} as never})));
+ const canceled=text(await loaded(createElement(PlotResolutionCard,{market:{...resolved,twitchStatus:'canceled',chainStatus:'canceled',winnerId:null,trading:decided({cancelReason:'data_unavailable'})},account:account('100'),position:{marketId:market.id,optionId:'1',stake:'100',payout:'100',claimed:true,chainStatus:'canceled'} as never})));
  assert.match(canceled,/Canceled because the price source kept failing for 2 hours\. Every bet was refunded\./);
  assert.match(canceled,/Total payout \(refund\) 100 PLOT Net 0 PLOT/);
 });

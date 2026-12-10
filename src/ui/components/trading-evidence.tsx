@@ -29,7 +29,7 @@ export function useChannelContext(login:string|null|undefined){
 }
 
 /** "15:20 UTC". */
-export const utcTime=(iso:string|number)=>`${new Date(iso).toISOString().slice(11,16)} UTC`;
+export const utcTime=(at:string|number)=>`${new Date(at).toISOString().slice(11,16)} UTC`;
 const localTime=(iso:string)=>new Date(iso).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit',hourCycle:'h23'});
 const titleCase=(value:string)=>value.replace(/[-_]+/g,' ').replace(/\b\p{L}/gu,letter=>letter.toUpperCase());
 const shortAddress=(value:string)=>`${value.slice(0,4)}…${value.slice(-4)}`;
@@ -116,4 +116,11 @@ export function TradingEvidence({trading,login,canceled}:{trading:PlotTrading;lo
   {link&&<a className="trading-series-link" href={link.href} target="_blank" rel="noopener noreferrer">{link.label}<ExternalLink size={14} aria-hidden="true"/><span className="phone-sr-only"> (opens in a new tab)</span></a>}
   <Attribution onchain={trading.source==='onchain_pool_ohlcv'}/>
  </section>;
+}
+
+export {TradingContextCard} from './trading-context-card.js';
+
+/** Loaded on demand by trading-details.tsx, which also loads the styles: the rule while the market is live, the evidence once it is decided. */
+export function TradingDetails({trading,login,decided,canceled}:{trading:PlotTrading;login?:string|null;decided:boolean;canceled:boolean}){
+ return decided||trading.evidence?<TradingEvidence trading={trading} login={login} canceled={canceled}/>:<TradingMarketInfo trading={trading} login={login}/>;
 }

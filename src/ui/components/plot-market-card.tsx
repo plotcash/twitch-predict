@@ -9,7 +9,7 @@ import {MatchEvidence} from './match-evidence.js';
 import {MarketHead} from './market-head.js';
 import {LolBadge} from './lol-badge.js';
 import {TradingBadge} from './trading-badge.js';
-import {TradingEvidence,TradingMarketInfo} from './trading-evidence.js';
+import {TradingDetails} from './trading-details.js';
 import {lolMarketKind} from '../lib/lol-market.js';
 import {PhoneGlass as Glass} from './phone-glass.js';
 import {IncentiveResult,shownIncentives} from './optimistic-incentive.js';
@@ -77,9 +77,7 @@ export function PlotMarketCard({
   {market.chainStatus==='canceled'&&<p className="phone-result phone-result-refund">Market canceled · Bets refunded</p>}
   {winner&&market.chainStatus!=='canceled'&&<p className="phone-result">Market result: winner {winner.label??winner.id}{losers?` · lost ${losers}`:''}</p>}
   {market.match&&<MatchEvidence match={market.match}/>}
-  {market.trading&&(settled||market.trading.evidence
-   ?<TradingEvidence trading={market.trading} login={market.broadcasterLogin} canceled={market.chainStatus==='canceled'||market.twitchStatus==='canceled'}/>
-   :<TradingMarketInfo trading={market.trading} login={market.broadcasterLogin}/>)}
+  {market.trading&&<TradingDetails trading={market.trading} login={market.broadcasterLogin} decided={settled} canceled={market.chainStatus==='canceled'||market.twitchStatus==='canceled'}/>}
   <div className="phone-outcomes">
    {market.options.map((option,index)=>{
     const label=option.label??option.id;

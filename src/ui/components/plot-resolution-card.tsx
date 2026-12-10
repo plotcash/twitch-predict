@@ -8,8 +8,8 @@ import type {Asset} from '../../markets/provider.js';
 import {MatchEvidence} from './match-evidence.js';
 import {StreamerAvatar} from './market-head.js';
 import {LolBadge} from './lol-badge.js';
-import {TradingBadge} from './trading-badge.js';
-import {TradingEvidence,utcTime} from './trading-evidence.js';
+import {TradingBadge,utcTime} from './trading-badge.js';
+import {TradingDetails} from './trading-details.js';
 import {lolMarketKind} from '../lib/lol-market.js';
 import {IncentiveResult} from './optimistic-incentive.js';
 
@@ -110,7 +110,7 @@ export function PlotResolutionCard({
    </div>
    {winner&&!canceled&&<p className="resolution-result" style={{marginTop:10}}>Official result: <strong>{winner.label??winner.id}</strong>{losers?` · lost ${losers}`:''}</p>}
    {market.match&&<MatchEvidence match={market.match}/>}
-   {market.trading&&<TradingEvidence trading={market.trading} login={market.broadcasterLogin} canceled={canceled}/>}
+   {market.trading&&<TradingDetails trading={market.trading} login={market.broadcasterLogin} decided canceled={canceled}/>}
    {bounties.length>0&&<section className="resolution-bounty" aria-label="Bounty result">
     {bounties.map(({option,incentive})=><IncentiveResult key={option.id} incentive={incentive} outcomeTitle={option.label??option.id} paidBy={market.venue?.by??'Byte'} winnerId={market.winnerId} canceled={canceled} asset={asset}/>)}
    </section>}

@@ -8,8 +8,7 @@ import {Trophy,X} from 'lucide-react';
 import {formatPlot} from '../plot/ui-bridge.js';
 import type {Asset} from '../markets/provider.js';
 import type {PlotTrading} from '../plot/plot-read-client.js';
-import {TradingBadge} from './components/trading-badge.js';
-import {tradingSourceLabel,utcTime} from './components/trading-evidence.js';
+import {TradingBadge,utcTime} from './components/trading-badge.js';
 import {formatAssetAmount} from '../markets/amount.js';
 import {apiRequest as request} from './lib/session.js';
 import {poll} from './lib/poll.js';
@@ -44,7 +43,7 @@ function ManagedMarket({market:m,channel,busy,winner,onWinner,onAction,readOnly}
  return <PhoneGlass className="phone-market phone-manager-chain-market" data-stage={stage.badge}><article aria-label={`${title}: ${stage.badge}`}>
   <MarketHead channel={channel} status={stage.badge} avatar={false}/>
   {m.trading?<div className="phone-market-title-row"><TradingBadge symbol={m.trading.asset.symbol} template={m.trading.template}/><h2>{title}</h2></div>:<h2>{title}</h2>}
-  {stage.pending?<BusyNote className="phone-manager-stage">{stage.note}</BusyNote>:<p className="phone-manager-stage">{!canManage&&m.chainStatus==='locked'&&m.twitchStatus==='locked'?(m.trading?`Bets closed. Plot decides it from ${tradingSourceLabel(m.trading)} prices after ${utcTime(m.trading.windowEnd)}.`:'Bets closed.'):stage.note}</p>}
+  {stage.pending?<BusyNote className="phone-manager-stage">{stage.note}</BusyNote>:<p className="phone-manager-stage">{!canManage&&m.chainStatus==='locked'&&m.twitchStatus==='locked'?(m.trading?`Bets closed. Plot decides it from ${m.trading.source==='onchain_pool_ohlcv'?'GeckoTerminal':'CoinGecko'} prices after ${utcTime(m.trading.windowEnd)}.`:'Bets closed.'):stage.note}</p>}
   <div className="phone-manager-chain-options" role={choosing?'radiogroup':'list'} aria-label={choosing?'Pick the winning result':settled?'Market result':'Market options'}>{m.options.map(o=>{
    const label=o.label??o.id,stake=optionStakeLabel(o.stake??null,m.asset);
    if(choosing)return <label key={o.id} className="phone-manager-chain-option"><input type="radio" name={m.id} value={o.id} checked={winner===o.id} onChange={()=>onWinner(o.id)}/><span>{label}</span>{stake&&<small>{stake}</small>}</label>;

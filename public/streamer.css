@@ -94,3 +94,21 @@ body:has(.overlay-page){background:transparent}
 .public-points.phone-app::before,.public-points.phone-app::after{display:none}
 .public-points .phone-feed{padding:0}
 .public-points .streamer-avatar{width:28px;height:28px;border-radius:50%;font:inherit;margin:0}
+
+/* OBS overlay ticker (#185): legible over any video, state in words and arrows, never only in colour. */
+.overlay-ticker{display:grid;gap:8px;margin:0 0 16px;padding:14px 16px;border-radius:20px;background:rgba(8,8,8,.88);color:#fff;border:1px solid rgba(255,255,255,.14);box-shadow:0 6px 24px rgba(0,0,0,.45);max-width:100%;min-width:0}
+.overlay-ticker p{margin:0}
+.overlay-ticker-quote{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 12px;min-width:0}
+.overlay-ticker-symbol{font-size:22px;font-weight:700;letter-spacing:.01em;overflow-wrap:anywhere}
+.overlay-ticker-price{font-family:'Space Grotesk',Inter,system-ui,sans-serif;font-size:26px;font-weight:700;font-variant-numeric:tabular-nums;line-height:1.1}
+.overlay-ticker-change{display:inline-flex;align-items:center;gap:4px;font-size:16px;font-weight:600;padding:2px 10px 2px 6px;border-radius:999px;background:rgba(255,255,255,.1)}
+.overlay-ticker-change small{font-size:12px;font-weight:500;color:#d8d3cf}
+.overlay-ticker-change[data-direction=up]{color:#91e9bd}
+.overlay-ticker-change[data-direction=down]{color:#ff9aa8}
+.overlay-ticker-note{font-size:12px;color:#d8d3cf}
+.overlay-ticker-market{display:grid;gap:4px;padding-top:8px;border-top:1px solid rgba(255,255,255,.14)}
+.overlay-ticker-title{font-size:15px;font-weight:600;line-height:1.35;overflow-wrap:anywhere}
+.overlay-ticker-state{font-size:14px;color:#ece8e4}
+.overlay-ticker-state b{font-variant-numeric:tabular-nums}
+.overlay-ticker-attribution{font-size:11px;color:#bdb7b2}
+@media(max-width:340px){.overlay-ticker{padding:12px}.overlay-ticker-symbol{font-size:19px}.overlay-ticker-price{font-size:22px}}

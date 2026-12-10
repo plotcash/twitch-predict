@@ -26,7 +26,10 @@ import {createMarketInput,registerMarket} from './create-market.js';
 import type {LolCreationSources} from './lol-creation.js';
 import {lolOperatorRouter} from './lol-operator-router.js';
 import {tradingRouter} from './trading-router.js';
-import type {TradingSources} from './trading-channels.js';
+import {TradingChannels,type TradingSources} from './trading-channels.js';
+import {TradingChat} from './trading-chat.js';
+import {TradingContextService} from './trading-context.js';
+import {CoinGeckoClient} from '../coingecko/client.js';
 import {Analytics,marketFact,reportMarketCreated} from './analytics.js';
 import {requestLimits,type RequestLimits} from './request-limits.js';
 import {cacheConfig} from './config-cache.js';
@@ -61,7 +64,12 @@ export function cloudApp(documents:Database,env:NodeJS.ProcessEnv=process.env,ma
  };
  const serveWeb=env.PLOT_SERVE_WEB==='true';
  const webRoot=resolve(env.PLOT_WEB_ROOT??(existsSync(resolve('dist/web/app.html'))?'dist/web':'public'));
- const bot=new CloudTwitchBot(documents,{clientId:env.TWITCH_CLIENT_ID??'',clientSecret:env.TWITCH_CLIENT_SECRET??'',origin:activeOrigin,webhookOrigin:env.TWITCH_BOT_WEBHOOK_ORIGIN??activeOrigin});
+ // Trading channels (#181) are hackathon work: with the flag off nothing is mounted, every path answers 404 and the config says nothing.
+ const tradingEnabled=env.PLOT_TRADING_ENABLED==='true';
+ // One CoinGecko client for the trading routes and the chat bot's !coin (#185), so they share its rate limit.
+ const tradingSources=tradingEnabled?{...options.tradingSources,coingecko:options.tradingSources?.coingecko??new CoinGeckoClient()}:undefined;
+ const tradingChat=tradingSources&&new TradingChat(documents,{channels:new TradingChannels(documents,tradingSources),context:new TradingContextService(tradingSources.coingecko)});
+ const bot=new CloudTwitchBot(documents,{clientId:env.TWITCH_CLIENT_ID??'',clientSecret:env.TWITCH_CLIENT_SECRET??'',origin:activeOrigin,webhookOrigin:env.TWITCH_BOT_WEBHOOK_ORIGIN??activeOrigin,trading:tradingChat});
  app.use((req,res,next)=>{
   const rawHost=(req.get('x-forwarded-host')??req.get('host')??'').split(',')[0].trim().toLowerCase();
   if((req.method==='GET'||req.method==='HEAD')&&rawHost.startsWith('www.')){
@@ -136,8 +144,6 @@ export function cloudApp(documents:Database,env:NodeJS.ProcessEnv=process.env,ma
   const decision=limits.take(path.startsWith('/api/auth/')||path.startsWith('/auth/')?'auth':'public');
   if(!decision.allowed){tooMany(res,decision.retryAfter,'Too many requests. Try again in a minute.');return;}next();
  });
- // Trading channels (#181) are hackathon work: with the flag off nothing is mounted, every path answers 404 and the config says nothing.
- const tradingEnabled=env.PLOT_TRADING_ENABLED==='true';
  if(providers)app.use('/api/plot/v1',providerRouter(providers,documents,accounts,{marketStreams:options.marketStreams,trading:tradingEnabled}));
  const context=(_res:express.Response)=>({points:accounts,auth,twitch,google});
  /** Records the first sign-in of an account; linking a provider to an existing one is not a new account. */
@@ -260,7 +266,7 @@ export function cloudApp(documents:Database,env:NodeJS.ProcessEnv=process.env,ma
  if(plot&&env.PLOT_LOL_CREATION_ENABLED==='true'&&env.PLOT_LOL_OPERATOR_PASSWORD){
   app.use('/api/lol',lolOperatorRouter(documents,env.PLOT_LOL_OPERATOR_PASSWORD,options.lolSources,new URL(config.origin).protocol==='https:',env,plot.config.id,analytics));
  }
- if(tradingEnabled)app.use('/api/trading',tradingRouter(documents,accounts,{operatorPassword:env.PLOT_LOL_OPERATOR_PASSWORD,secure:new URL(config.origin).protocol==='https:',sources:options.tradingSources}));
+ if(tradingEnabled)app.use('/api/trading',tradingRouter(documents,accounts,{operatorPassword:env.PLOT_LOL_OPERATOR_PASSWORD,secure:new URL(config.origin).protocol==='https:',sources:tradingSources}));
  app.get('/api/channels',route(async(_req,res)=>res.json({channels:await accounts.channels(),details:[],sourceError:null})));
  app.post('/api/channels',route(async(req,res)=>{await accounts.me(bearer(req));const channel=z.string().regex(/^[a-zA-Z0-9_]{1,40}$/).parse(req.body.channel);res.json({channels:await accounts.watch(channel)});}));
  if(serveWeb){

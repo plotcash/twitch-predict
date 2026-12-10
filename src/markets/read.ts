@@ -13,7 +13,7 @@ export async function readMarkets(database:Database,providers:MarketProviders,sc
   ['AND (market.broadcaster,market.prediction) IN (SELECT * FROM unnest($2::text[],$3::text[]))',[scope.ids.map(id=>id.broadcaster),scope.ids.map(id=>id.prediction)]];
  // The 100 kept put markets still open for bets first, then the other live ones (a live market never drops out of the feed); the list keeps the usual order.
  const {rows}=await database.query(`SELECT * FROM (SELECT market.*,game.name AS game_name,COALESCE(market.broadcaster_login,label.login) AS channel_login,CASE WHEN market.source='lol' THEN lol.evidence END AS lol_evidence,views.view AS chain_view,
- CASE WHEN trading.prediction IS NOT NULL THEN jsonb_build_object('asset',trading.asset,'template',trading.template,'rule',trading.rule,'windowStart',trading.window_start,'windowEnd',trading.window_end,'thresholdPct',trading.threshold,'source',trading.data_source,'evidence',CASE WHEN market.source='trading' THEN trading.evidence END) END AS trading_market
+ CASE WHEN trading.prediction IS NOT NULL THEN jsonb_build_object('asset',trading.asset,'template',trading.template,'rule',trading.rule,'windowStart',trading.window_start,'windowEnd',trading.window_end,'thresholdPct',trading.threshold,'source',trading.data_source,'evidence',CASE WHEN market.source='trading' THEN trading.evidence END,'reference',trading.reference) END AS trading_market
  FROM plot_private.plot_twitch_markets market
  LEFT JOIN plot_private.games game ON game.id=market.game_id
  LEFT JOIN plot_private.lol_market_resolution lol USING(namespace,broadcaster,prediction)

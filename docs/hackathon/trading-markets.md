@@ -20,6 +20,12 @@ Con `PLOT_TRADING_ENABLED=true`, el worker abre y resuelve mercados binarios sob
 - **Token Solana que CoinGecko no lista:** velas de 1 minuto del pool de referencia, en el precio del mint (`token=<mint>`). El close de la vela que termina en un timestamp es el precio en ese timestamp. El pool se acepta solo si otro pool activo (30 trades, 10 traders y USD 10K en la última hora), en otro DEX o contra otro token, coincide dentro del 1%; se vuelve a comprobar antes de cada mercado.
 - **Un mint que CoinGecko lista** se ofrece y se resuelve como su coin, con el precio agregado. Si un canal tiene guardado un token que después se listó, no se abren mercados hasta que se vuelva a elegir.
 
+## Reference price during the window (#202)
+
+- From `window_start` plus the data delay (6 min for CoinGecko, 2 min for candles) until the resolution takes over at `window_end` plus the delay, the resolution worker reads the point at exactly `window_start` once a minute, with the same request the resolution makes (`fetchWindowSeries`, `pointAt`), and stores it once in `plot_private.trading_market_resolution.reference`. It never decides a market and a failure never counts against the source: the next pass tries again.
+- `GET /api/plot/v1/markets` returns it in `trading.reference`: `at` (epoch ms, UTC), `price` (USD), `source`, `request` (endpoint, params, `url` without the key, `plan`) and `fetchedAt`, the same format as `trading.evidence`. Before the point exists it is `null`. Once the market is decided, the reference is the start point of `trading.evidence`.
+- Only the worker writes it, so with `PLOT_TRADING_ENABLED` off it stays `null`.
+
 ## Resolución (`trading-resolution-worker`, [src/cloud/trading-resolution.ts](../../src/cloud/trading-resolution.ts))
 
 - Nunca antes de `window_end` más el retraso del dato (6 min para CoinGecko, 2 min para velas). Lee la serie histórica y toma los puntos de `window_start` y `window_end` por timestamp exacto (`pointAt`): nunca un vecino, y una vela faltante no se rellena.

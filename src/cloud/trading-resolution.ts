@@ -1,7 +1,7 @@
 import { CoinGeckoClient, type CoinGeckoRequest } from '../coingecko/client.js';
 import { FIVE_MINUTES_MS, pointAt } from '../trading/stats.js';
 import type {
-  PricePoint, TradingAsset, TradingCancelReason, TradingDataSource, TradingDecision, TradingEvidence, TradingRule, TradingSide, TradingTemplate,
+  PricePoint, TradingAsset, TradingCancelReason, TradingDataSource, TradingDecision, TradingEvidence, TradingReference, TradingRule, TradingSide, TradingTemplate,
 } from '../trading/types.js';
 import { describeError } from './lol-creation.js';
 import type { Database } from './database.js';
@@ -93,6 +93,13 @@ export function decideTradingMarket(market: TradingMarketRule, series: TradingSe
   return { phase: 'resolved', winner: side, evidence: { ...base, ...observed, changePct: roundChange(start.price, end.price), side } };
 }
 
+/** The start price of a window from a series, in the evidence's format, or null while the source has not published it. */
+export function referenceOf(series: TradingSeries, windowStart: number): TradingReference | null {
+  if (!series.ok) return null;
+  const point = pointAt(series.points, windowStart);
+  return usable(point) ? { ...point, request: series.request, fetchedAt: series.fetchedAt } : null;
+}
+
 export type TradingResolutionSources = { coingecko: Pick<CoinGeckoClient, 'marketChartRange' | 'poolOhlcvMinute' | 'requestUrl' | 'plan'> };
 
 type Fetched = Awaited<ReturnType<CoinGeckoClient['marketChartRange']>>;
@@ -117,6 +124,9 @@ export async function fetchWindowSeries(sources: TradingResolutionSources, asset
   const result = await sources.coingecko.poolOhlcvMinute(asset.pool, { aggregate: 1, beforeTimestamp: windowEnd / 1000 + 60, limit: minutes + 10, token: asset.mint });
   return seriesOf(sources, result, () => (result.ok ? result.data.map(candle => ({ at: candle.at + MINUTE_MS, price: candle.close, source: 'onchain_pool_ohlcv' as const })) : []));
 }
+
+type ReferenceRow = { broadcaster: string; prediction: string; asset: TradingAsset; window_start: Date; window_end: Date; data_source: TradingDataSource; closes_at: Date };
+const MIN_DATA_DELAY_MS = Math.min(...Object.values(DATA_DELAY_MS)), MAX_DATA_DELAY_MS = Math.max(...Object.values(DATA_DELAY_MS));
 
 type PendingRow = {
   broadcaster: string; prediction: string; login: string; asset: TradingAsset; template: TradingTemplate; rule: TradingRule;
@@ -143,6 +153,7 @@ export class TradingResolution {
   async tick(canRun: () => Promise<boolean>) {
     if (this.now() - this.lastPoll < POLL_MS) return;
     this.lastPoll = this.now();
+    await this.recordReferences(canRun);
     await this.resolvePending(canRun);
   }
 
@@ -180,6 +191,40 @@ export class TradingResolution {
     return decisions;
   }
 
+  /**
+   * Reads the start price of each running window once the source can have published it (from `window_start`
+   * plus the data delay until the resolution takes over at `window_end` plus the delay), with the resolution's
+   * own request, and stores it once so the API shows it during the window. It never decides a market and a
+   * failure never counts against the source: the next pass just tries again.
+   */
+  async recordReferences(canRun: () => Promise<boolean> = async () => true) {
+    const now = this.now();
+    const { rows } = await this.database.query<ReferenceRow>(`SELECT r.broadcaster,r.prediction,r.asset,r.window_start,r.window_end,r.data_source,m.closes_at
+     FROM plot_private.trading_market_resolution r JOIN plot_private.plot_twitch_markets m USING(namespace,broadcaster,prediction)
+     WHERE r.namespace=$1 AND r.reference IS NULL AND r.evidence IS NULL AND r.window_start<=$2 AND r.window_end>$3 AND m.phase IN ('open','locked') AND m.chain_settled_at IS NULL
+     ORDER BY r.window_start LIMIT ${MAX_PER_TICK}`, [this.database.namespace, new Date(now - MIN_DATA_DELAY_MS), new Date(now - MAX_DATA_DELAY_MS)]);
+    const fetched = new Map<string, Promise<TradingSeries>>();
+    const recorded: { prediction: string; reference: TradingReference }[] = [];
+    for (const market of rows) {
+      const windowStart = market.window_start.getTime(), delay = DATA_DELAY_MS[market.data_source];
+      if (now < windowStart + delay || now >= market.window_end.getTime() + delay || windowStart <= market.closes_at.getTime()) continue;
+      if (!await canRun()) return recorded;
+      try {
+        const key = JSON.stringify([market.asset, windowStart]);
+        const series = fetched.get(key) ?? fetchWindowSeries(this.sources, market.asset, windowStart, windowStart);
+        fetched.set(key, series);
+        const reference = referenceOf(await series, windowStart);
+        if (!reference) continue;
+        const updated = await this.database.query('UPDATE plot_private.trading_market_resolution SET reference=$4::jsonb WHERE namespace=$1 AND broadcaster=$2 AND prediction=$3 AND reference IS NULL AND evidence IS NULL',
+          [this.database.namespace, market.broadcaster, market.prediction, JSON.stringify(reference)]);
+        if (updated.rowCount) recorded.push({ prediction: market.prediction, reference });
+      } catch (error) {
+        console.error(JSON.stringify({ event: 'trading_reference_failed', prediction: market.prediction, ...describeError(error) }));
+      }
+    }
+    return recorded;
+  }
+
   private async recordFailure(market: PendingRow) {
     const { rows } = await this.database.query<{ source_failures: number; first_source_failure_at: Date }>(`UPDATE plot_private.trading_market_resolution
      SET source_failures=source_failures+1,first_source_failure_at=COALESCE(first_source_failure_at,$4)
@@ -215,18 +260,22 @@ export class TradingResolution {
 
 type StoredTrading = {
   asset: TradingAsset; template: TradingTemplate; rule: TradingRule; windowStart: string; windowEnd: string;
-  thresholdPct: number | null; source: TradingDataSource; evidence: TradingEvidence | null;
+  thresholdPct: number | null; source: TradingDataSource; evidence: TradingEvidence | null; reference?: TradingReference | null;
 };
 
 /**
  * What the public market API shows about a trading market: the question's rule and window while it is open,
- * and the evidence (request without key, both points with their timestamps, fetchedAt, rule) once decided.
+ * the reference (start) price once the source published it, and the evidence (request without key, both points
+ * with their timestamps, fetchedAt, rule) once decided. A decided market takes its reference from the evidence.
  */
 export function publicTrading(stored: StoredTrading) {
+  const windowStart = new Date(stored.windowStart).getTime();
+  const decidedStart = stored.evidence?.points.find(point => point.at === windowStart);
+  const reference = decidedStart && stored.evidence?.fetchedAt ? { ...decidedStart, request: stored.evidence.request, fetchedAt: stored.evidence.fetchedAt } : stored.reference ?? null;
   return {
     asset: stored.asset, template: stored.template, rule: stored.rule,
     windowStart: new Date(stored.windowStart).toISOString(), windowEnd: new Date(stored.windowEnd).toISOString(),
-    thresholdPct: stored.thresholdPct === null ? null : Number(stored.thresholdPct), source: stored.source, evidence: stored.evidence,
+    thresholdPct: stored.thresholdPct === null ? null : Number(stored.thresholdPct), source: stored.source, evidence: stored.evidence, reference,
   };
 }
 

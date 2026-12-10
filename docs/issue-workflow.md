@@ -124,4 +124,14 @@ Lo que las skills de rstack leen de este repo. Las claves están en `rstack/skil
 | prohibido | `npm run test:live` (gasta fondos de devnet) · pushear cambios en `.github/workflows/` (la máquina de los agentes no puede: es un bloqueo) · producción y secretos |
 | riesgo alto | Dinero, permisos, seguridad, contrato on-chain y migraciones (tienen que funcionar con el código anterior) |
 
+### Desbloqueo automático (`agent:ready`)
+
+Las dependencias entre issues usan las nativas de GitHub (*Blocked by* / *Blocking*). Cuando un issue se cierra como **completado**, `.github/workflows/auto-ready.yml` (reglas en `scripts/auto-ready.mjs`, tests en `tests/auto-ready.test.ts`) revisa cada issue que bloqueaba y, si todos sus bloqueantes están cerrados, le pone `agent:ready` y comenta una sola vez: "Unblocked: all blockers closed (last: #N). Labeled agent:ready automatically."
+
+- Cerrar como *not planned* no desbloquea nada (queda en el log del run).
+- No toca PRs, issues cerrados ni issues que ya tienen `agent:ready`, `agent:running`, `agent:review`, `agent:question`, `agent:failed`, `stretch` o `no-auto-ready`. Para que un issue bloqueado no arranque solo, poné `stretch` o `no-auto-ready`.
+- Es idempotente: re-correrlo no duplica label ni comentario. Re-corrida manual: *Actions → Auto ready → Run workflow* con el número del issue cerrado; vacío revisa todos los issues abiertos con bloqueantes cerrados.
+- Solo usa `GITHUB_TOKEN` (`issues: write`, `contents: read`). El dispatcher lee los labels, así que no importa que ese token no dispare otros workflows.
+- Los issues `hackathon:coingecko` siguen apuntando a la branch `coingecko`, no a `main`: el label no cambia la base de la PR.
+
 El repo es público: los issues no llevan secretos, datos de usuarios, IPs ni detalles explotables de una vulnerabilidad abierta. Un problema de seguridad explotable se resuelve en la sesión, no en un issue.

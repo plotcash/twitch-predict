@@ -1,0 +1,11 @@
+export declare const READY: 'agent:ready';
+export declare const SKIP_LABELS: string[];
+export declare const MARKER: string;
+type Issue = {number?: number; state?: string; state_reason?: string | null; closed_at?: string | null; pull_request?: unknown; labels?: (string | {name: string})[]};
+export type Api = {get(path: string): Promise<unknown>; list(path: string): Promise<unknown[]>; post(path: string, body: unknown): Promise<unknown>; delete(path: string): Promise<void>};
+export declare function commentBody(last: number): string;
+export declare function skipReason(issue: Issue): string | null;
+export declare function processBlocked(api: Api, number: number, last: number, log?: (line: string) => void): Promise<'skipped' | 'blocked' | 'labeled'>;
+export declare function onClosed(api: Api, number: number, log?: (line: string) => void): Promise<Record<number, 'skipped' | 'blocked' | 'labeled'>>;
+export declare function sweep(api: Api, log?: (line: string) => void): Promise<Record<number, 'skipped' | 'blocked' | 'labeled'>>;
+export declare function githubApi(options: {token?: string; repo?: string; base?: string; fetch?: (url: string, init: {method?: string; headers: Record<string, string>; body?: string}) => Promise<Response>}): Api;

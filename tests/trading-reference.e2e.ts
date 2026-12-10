@@ -1,5 +1,6 @@
 import {test,expect,type Page} from '@playwright/test';
 import {createServer} from 'node:http';
+import {createHash} from 'node:crypto';
 import type {AddressInfo} from 'node:net';
 import {mkdirSync,writeFileSync} from 'node:fs';
 import {build} from 'esbuild';
@@ -41,10 +42,14 @@ test('an open trading market shows its reference price as soon as the window sta
   const coingecko=new CoinGeckoClient({config:{apiKey:KEY,plan:'demo',baseUrl:`http://127.0.0.1:${(stub.address() as AddressInfo).port}/api/v3`,keyHeader:'x-cg-demo-api-key',rpm:30},ttlMs:0});
   const {sources}=fixtureTradingSources();
   const live={info:async(login:string)=>({login,id:'456',displayName:'Other',live:true})};
+  const provider=fixtureProvider();
   const app=createServer(cloudApp(database,{AUTH_ORIGIN:'https://plot.example',DATABASE_URL:testDatabaseUrl!,PLOT_TRADING_ENABLED:'true',PLOT_LOL_OPERATOR_PASSWORD:'fixture-master-password'},
-   fixtureProvider({config:{...fixtureProvider().config,id:'solana-devnet'}}),{tradingSources:sources}));
+   fixtureProvider({config:{...provider.config,id:'solana-devnet'},marketIdentity:(broadcaster:string,prediction:string)=>createHash('sha256').update(`${broadcaster}:${prediction}`).digest('hex')}),{tradingSources:sources}));
+  const offApp=createServer(cloudApp(database,{AUTH_ORIGIN:'https://plot.example',DATABASE_URL:testDatabaseUrl!,PLOT_TRADING_ENABLED:'false',PLOT_LOL_OPERATOR_PASSWORD:'fixture-master-password'},
+   fixtureProvider({config:{...provider.config,id:'solana-devnet'}}),{tradingSources:sources}));
   await new Promise<void>(resolve=>app.listen(0,'127.0.0.1',resolve));
-  const base=`http://127.0.0.1:${(app.address() as AddressInfo).port}`;
+  await new Promise<void>(resolve=>offApp.listen(0,'127.0.0.1',resolve));
+  const base=`http://127.0.0.1:${(app.address() as AddressInfo).port}`,offBase=`http://127.0.0.1:${(offApp.address() as AddressInfo).port}`;
   try{
    const login=await fetch(base+'/api/trading/operator/session',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({password:'fixture-master-password'})});
    const cookie=login.headers.get('set-cookie')!.split(';')[0];
@@ -55,15 +60,19 @@ test('an open trading market shows its reference price as soon as the window sta
    const marketsOf=async()=>(await (await fetch(base+'/api/plot/v1/markets?plotBroadcaster=456')).json()).markets;
    expect((await marketsOf())[0].trading.reference).toBeNull();
 
-   const resolution=new TradingResolution(database,{coingecko},{now:()=>clock});
+   const resolution=new TradingResolution(database,{coingecko},{now:()=>clock,coinGecko:coingecko});
    clock=windowStart+DATA_DELAY_MS.coingecko_market_chart;
-   expect((await resolution.recordReferences()).length).toBe(1);
+   const recorded=await resolution.recordReferences();
+   expect(recorded.length).toBe(1);
    await new Promise(resolve=>setTimeout(resolve,1100));
    const [market]=await marketsOf();
    expect(market.twitchStatus).toBe('open');
    expect(market.trading.evidence).toBeNull();
    expect(market.trading.reference).toMatchObject({at:windowStart,price:59.55,source:'coingecko_market_chart',request:{endpoint:'/coins/solana/market_chart/range',plan:'demo'}});
    expect(market.trading.reference.request.url).not.toContain(KEY);
+   // Flag off: the stored reference is not published.
+   const offMarket=(await (await fetch(offBase+'/api/plot/v1/markets?plotBroadcaster=456')).json()).markets[0];
+   expect([offMarket.trading.reference,offMarket.trading.evidence]).toEqual([null,null]);
    expect(JSON.stringify(market)).not.toContain(KEY);
    writeFileSync(`${OUT}/open-market-reference.json`,JSON.stringify(market.trading,null,1));
 
@@ -92,6 +101,7 @@ test('an open trading market shows its reference price as soon as the window sta
    expect(errors).toEqual([]);
   }finally{
    await new Promise<void>(resolve=>app.close(()=>resolve()));
+   await new Promise<void>(resolve=>offApp.close(()=>resolve()));
    await new Promise<void>(resolve=>stub.close(()=>resolve()));
   }
  });

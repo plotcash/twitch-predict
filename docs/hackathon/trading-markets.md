@@ -22,9 +22,11 @@ Con `PLOT_TRADING_ENABLED=true`, el worker abre y resuelve mercados binarios sob
 
 ## Reference price during the window (#202)
 
-- From `window_start` plus the data delay (6 min for CoinGecko, 2 min for candles) until the resolution takes over at `window_end` plus the delay, the resolution worker reads the point at exactly `window_start` once a minute, with the same request the resolution makes (`fetchWindowSeries`, `pointAt`), and stores it once in `plot_private.trading_market_resolution.reference`. It never decides a market and a failure never counts against the source: the next pass tries again.
-- `GET /api/plot/v1/markets` returns it in `trading.reference`: `at` (epoch ms, UTC), `price` (USD), `source`, `request` (endpoint, params, `url` without the key, `plan`) and `fetchedAt`, the same format as `trading.evidence`. Before the point exists it is `null`. Once the market is decided, the reference is the start point of `trading.evidence`.
-- Only the worker writes it, so with `PLOT_TRADING_ENABLED` off it stays `null`.
+- Cada tick resuelve primero (`resolvePending`) y recién después lee las referencias: una lectura opcional nunca ocupa una llamada ni espera un 429, el límite local o el backoff de la resolución.
+- La referencia usa su propio cliente (misma key, plan y endpoints), con tope de 5 pedidos por pasada y un reintento cada 30 s por ventana. Con el flag apagado no se construye nada y no se pide nada.
+- Desde `window_start` + delay del dato (6 min CoinGecko, 2 min velas) hasta `window_end` + delay, hace el mismo pedido que la resolución para la misma ventana (`fetchWindowSeries(asset, window_start, window_end)`), comparte el pedido por activo y ventana y guarda solo el punto exacto de `window_start` (`pointAt`, nunca un vecino). No decide nada y sus fallas no cuentan contra la fuente.
+- `GET /api/plot/v1/markets` lo devuelve en `trading.reference`: `at` (epoch ms, UTC), `price` (USD), `source`, `request` (endpoint y params de la ventana, sin la key) y `fetchedAt`, el mismo formato que `trading.evidence`. Antes del punto es `null`. Una vez decidido, sale del punto de inicio de la evidencia.
+- Con `PLOT_TRADING_ENABLED` apagado la API devuelve `reference: null` aunque la fila tenga el dato guardado; la evidencia histórica de un mercado ya decidido se sigue mostrando igual.
 
 ## Resolución (`trading-resolution-worker`, [src/cloud/trading-resolution.ts](../../src/cloud/trading-resolution.ts))
 

@@ -26,6 +26,7 @@ export type CoinGeckoClientOptions = {
   maxCacheEntries?: number;
   serverErrorBackoffMs?: number;
   log?: (message: string) => void;
+  quota?: readonly [() => boolean];
 };
 
 type Failure = Extract<CoinGeckoResult<never>, { ok: false }>;
@@ -49,6 +50,7 @@ export class CoinGeckoClient {
   private readonly maxCacheEntries: number;
   private readonly serverErrorBackoffMs: number;
   private readonly log: (message: string) => void;
+  private readonly quota: (() => boolean) | undefined;
   private readonly cache = new Map<string, { expires: number; result: Success<unknown> }>();
   private readonly inflight = new Map<string, Promise<CoinGeckoResult<unknown>>>();
   private readonly calls: number[] = [];
@@ -64,6 +66,7 @@ export class CoinGeckoClient {
     this.maxCacheEntries = options.maxCacheEntries ?? 500;
     this.serverErrorBackoffMs = options.serverErrorBackoffMs ?? DEFAULT_SERVER_ERROR_BACKOFF_MS;
     this.log = options.log ?? (() => {});
+    this.quota = options.quota?.[0];
   }
 
   get plan() {
@@ -223,6 +226,9 @@ export class CoinGeckoClient {
     while (this.calls.length && this.calls[0] <= now - MINUTE_MS) this.calls.shift();
     if (this.calls.length >= this.config.rpm) {
       return this.fail(request, 'rate_limited', `local limit of ${this.config.rpm} calls per minute`, { retryAfterMs: this.calls[0] + MINUTE_MS - now, local: true });
+    }
+    if (this.quota && !this.quota()) {
+      return this.fail(request, 'rate_limited', 'the shared trading budget is full', { retryAfterMs: MINUTE_MS - (now % MINUTE_MS), local: true });
     }
     this.calls.push(now);
 

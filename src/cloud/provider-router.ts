@@ -17,7 +17,7 @@ export function providerRouter(providers:MarketProviders,database:Database,accou
  const plot=providers.plot??provider;
  const router=Router(),projection=new TwitchProjection(database.pool,database.namespace,provider.config.id);
  const marketCache=new Map<string,{expires:number;value:Promise<Awaited<ReturnType<typeof readMarkets>>>}>();
- const cachedMarkets=(key:string,scope:MarketScope)=>{const previous=marketCache.get(key);if(previous&&previous.expires>Date.now())return previous.value;const value=readMarkets(database,providers,scope).catch(error=>{marketCache.delete(key);throw error;});if(marketCache.size>=100)marketCache.delete(marketCache.keys().next().value!);marketCache.set(key,{expires:Date.now()+1000,value});return value;};
+ const cachedMarkets=(key:string,scope:MarketScope)=>{const previous=marketCache.get(key);if(previous&&previous.expires>Date.now())return previous.value;const value=readMarkets(database,providers,scope,{trading:o.trading??true}).catch(error=>{marketCache.delete(key);throw error;});if(marketCache.size>=100)marketCache.delete(marketCache.keys().next().value!);marketCache.set(key,{expires:Date.now()+1000,value});return value;};
  // ?ids= lists up to 100 markets as broadcaster:prediction (split at the first ':'), deduplicated; never with plotBroadcaster.
  const marketIds=z.string().transform(value=>value.split(',')).pipe(z.array(z.string().regex(/^[^:,\s]{1,128}:[^,\s]{1,128}$/)).min(1).max(100)).transform(ids=>[...new Set(ids)].sort());
  const marketsQuery=z.object({plotBroadcaster:z.string().regex(/^\d{1,40}$/).optional(),ids:marketIds.optional()}).refine(query=>query.plotBroadcaster===undefined||query.ids===undefined);

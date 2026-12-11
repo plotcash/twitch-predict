@@ -6,7 +6,7 @@ import { registerOperatorMarket } from './create-market.js';
 import type { Database } from './database.js';
 import { describeError, lolMarketWallet } from './lol-creation.js';
 import { TradingChannels, type TradingChannel } from './trading-channels.js';
-import { TradingResolution, roundChange } from './trading-resolution.js';
+import { DATA_DELAY_MS, TradingResolution, roundChange } from './trading-resolution.js';
 import type { TradingBudget } from './trading-budget.js';
 
 const MINUTE_MS = 60_000;
@@ -225,10 +225,12 @@ export class TradingCreation {
       if (again.status || again.latest.opened_at?.getTime() !== gate.latest.opened_at?.getTime()) return { status: again.status ?? 'changed' };
       const input = { title: plan.title, options: plan.options, durationSeconds: settings.betSeconds, intentId: `trading:${login}:${plan.window.start}:${plan.template}` };
       const prediction = await registerOperatorMarket(this.database, owner, wallet, input, now, this.options.providerId ?? 'solana-devnet');
-      await this.database.query(`INSERT INTO plot_private.trading_market_resolution(namespace,broadcaster,prediction,login,asset,template,rule,window_start,window_end,threshold,data_source,context,opened_at)
-       VALUES($1,$2,$3,$4,$5::jsonb,$6,$7,$8,$9,$10,$11,$12::jsonb,$13) ON CONFLICT DO NOTHING`,
+      // The reference is due once the source can have the window's start point: the first pass after that reads it.
+      const dataDelay = DATA_DELAY_MS[dataSourceOf(asset)];
+      await this.database.query(`INSERT INTO plot_private.trading_market_resolution(namespace,broadcaster,prediction,login,asset,template,rule,window_start,window_end,threshold,data_source,context,opened_at,reference_due_at)
+       VALUES($1,$2,$3,$4,$5::jsonb,$6,$7,$8,$9,$10,$11,$12::jsonb,$13,$14) ON CONFLICT DO NOTHING`,
       [this.database.namespace, twitchId, prediction, login, JSON.stringify(asset), plan.template, plan.rule, new Date(plan.window.start), new Date(plan.window.end), plan.threshold,
-        dataSourceOf(asset), JSON.stringify({ ...plan.context, ...reference, series: { request: series.request, fetchedAt: series.fetchedAt, lastPointAt: lastPoint } }), new Date(now)]);
+        dataSourceOf(asset), JSON.stringify({ ...plan.context, ...reference, series: { request: series.request, fetchedAt: series.fetchedAt, lastPointAt: lastPoint } }), new Date(now), new Date(plan.window.start + dataDelay)]);
       return { status: 'pending_chain' as const, prediction };
     });
   }

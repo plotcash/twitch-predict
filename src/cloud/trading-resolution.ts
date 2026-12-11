@@ -1,6 +1,6 @@
-import { CoinGeckoClient, type CoinGeckoRequest } from '../coingecko/client.js';
+import { CoinGeckoClient, type CoinGeckoRequest, type QuotaPort } from '../coingecko/client.js';
 import { coingeckoConfig } from '../coingecko/config.js';
-import { tradingBudget, type TradingBudget } from './trading-budget.js';
+import { tradingBudget, type TradingBudget, type TradingPlace } from './trading-budget.js';
 import { FIVE_MINUTES_MS, pointAt } from '../trading/stats.js';
 import type {
   PricePoint, TradingAsset, TradingCancelReason, TradingDataSource, TradingDecision, TradingEvidence, TradingReference, TradingRule, TradingSide, TradingTemplate,
@@ -25,7 +25,10 @@ const POLL_MS = MINUTE_MS;
 /** A window without data is tried again after this long, and every later attempt doubles it up to the maximum. */
 export const REFERENCE_RETRY_MS = 30_000;
 const REFERENCE_MAX_RETRY_MS = 8 * MINUTE_MS;
-const MAX_REFERENCE_REQUESTS = 5;
+export const MAX_REFERENCE_REQUESTS = 5;
+/** The reference queue is walked in pages of this many rows, so windows past the first page still get their turn. */
+export const REFERENCE_PAGE_SIZE = 50;
+const MAX_REFERENCE_PAGES = 10;
 const MAX_PER_TICK = 50;
 
 /** What `decideTradingMarket` needs to know about a market; `threshold` is a percent, only for 'move'. */
@@ -145,7 +148,20 @@ const referenceKey = (market: { asset: TradingAsset; window_start: Date; window_
   JSON.stringify([market.asset, market.window_start.getTime(), market.window_end.getTime(), market.data_source]);
 
 type ReferenceRow = { broadcaster: string; prediction: string; asset: TradingAsset; window_start: Date; window_end: Date; data_source: TradingDataSource; closes_at: Date };
-const MIN_DATA_DELAY_MS = Math.min(...Object.values(DATA_DELAY_MS)), MAX_DATA_DELAY_MS = Math.max(...Object.values(DATA_DELAY_MS));
+type ReferenceQueueRow = ReferenceRow & { reference_due_at: Date };
+const MAX_DATA_DELAY_MS = Math.max(...Object.values(DATA_DELAY_MS));
+
+/** The budget as a CoinGecko client asks it: a place per call, a call that reached the source keeps it, a local refusal gives it back. */
+export function quotaPort(budget: TradingBudget, kind?: 'resolve' | 'main' | 'optional'): QuotaPort {
+  return {
+    take: tier => budget.take(kind ?? tier),
+    release: (place, outcome) => {
+      budget.release(place as TradingPlace, { sent: outcome.sent });
+    },
+    limited: retryAfterMs => budget.limited(retryAfterMs),
+    failing: backoffMs => budget.failing(backoffMs),
+  };
+}
 
 type PendingRow = {
   broadcaster: string; prediction: string; login: string; asset: TradingAsset; template: TradingTemplate; rule: TradingRule;
@@ -163,28 +179,20 @@ export class TradingResolution {
   private readonly sources: TradingResolutionSources;
   private readonly references: TradingResolutionSources;
   private readonly now: () => number;
-  private readonly referenceTried = new Map<string, number>();
   private readonly referenceAttempts = new Map<string, number>();
-  private pendingResolutionCount: number | null = null;
-  /** Striped: a due market resolved as soon as it is queried takes its place on the spot, whether or not the reference went first. */
-  private resolvedAt = -Infinity;
   private readonly budget: TradingBudget;
-  private readonly budgetSize: number;
   private readonly logged = new Map<string, string>();
 
   /**
-   * `references` reads the optional start price through its own client, so its calls never take one of the
-   * resolution's calls or inherit a waiting period it caused. It keeps the same key, plan and endpoint. Pass an
+   * `references` reads the optional start price through its own client, in the budget's optional tier, so its
+   * calls never take a place the creation, chat or resolution work needs. Same key, plan and endpoints. Pass an
    * explicit `coinGecko` to keep the resolution's stub as the one client for both (tests).
    */
-  constructor(private readonly database: Database, sources: Partial<TradingResolutionSources> = {}, options: { now?: () => number; coinGecko?: CoinGeckoClient; budget?: TradingBudget; budgetSize?: number } = {}) {
+  constructor(private readonly database: Database, sources: Partial<TradingResolutionSources> = {}, options: { now?: () => number; coinGecko?: CoinGeckoClient; budget?: TradingBudget } = {}) {
     this.now = options.now ?? Date.now;
     this.budget = options.budget ?? tradingBudget({ rpm: coingeckoConfig(process.env).rpm, now: this.now });
-    this.budgetSize = options.budgetSize ?? coingeckoConfig(process.env).rpm;
-    // With a budget, both clients keep their own limit and also ask it for a place; the reference client only
-    // sends when it answers yes, so a full minute or a limit never reaches CoinGecko from it.
-    this.sources = { coingecko: sources.coingecko ?? new CoinGeckoClient({ ...(options.budget ? { quota: [() => options.budget!.take('main')], settled: [answer => options.budget!.settled(answer)] } : {}) }) };
-    this.references = { coingecko: options.coinGecko ?? new CoinGeckoClient({ config: coingeckoConfig(process.env), ...(options.now ? { now: options.now } : {}), quota: [() => this.budget.take('optional')], settled: [answer => this.budget.settled(answer)] }) };
+    this.sources = { coingecko: sources.coingecko ?? new CoinGeckoClient({ ...(options.budget ? { quota: [quotaPort(options.budget)] } : {}) }) };
+    this.references = { coingecko: options.coinGecko ?? new CoinGeckoClient({ config: coingeckoConfig(process.env), ...(options.now ? { now: options.now } : {}), quota: [quotaPort(this.budget, 'optional')] }) };
   }
 
   async tick(canRun: () => Promise<boolean>) {
@@ -193,7 +201,6 @@ export class TradingResolution {
     // Resolution first, always: it takes the places it needs before the optional read sees the minute.
     await this.resolvePending(canRun);
     await this.recordReferences().catch(error => this.referenceError(error));
-    this.pendingResolutionCount = null;
   }
 
   /** One pass over every market whose window is over; the worker calls it through `tick`, once a minute. */
@@ -203,8 +210,6 @@ export class TradingResolution {
      FROM plot_private.trading_market_resolution r JOIN plot_private.plot_twitch_markets m USING(namespace,broadcaster,prediction)
      WHERE r.namespace=$1 AND r.evidence IS NULL AND r.window_end<=$2 AND m.phase IN ('open','locked') AND m.chain_settled_at IS NULL AND m.timeout_at>$2
      ORDER BY r.window_end LIMIT ${MAX_PER_TICK}`, [this.database.namespace, new Date(now)]);
-    // The optional work knows how many resolution requests can still land inside the budget's minute.
-    this.pendingResolutionCount = rows.filter(market => now >= market.window_end.getTime() + DATA_DELAY_MS[market.data_source] && market.window_start.getTime() > market.closes_at.getTime()).length;
     // Markets of the same asset, both ends and source share one request: what one market's evidence asked for.
     const fetched = new Map<string, Promise<TradingSeries>>();
     const decisions: { market: PendingRow; decision: TradingDecision }[] = [];
@@ -223,7 +228,6 @@ export class TradingResolution {
         if (decision.phase === 'pending') continue;
         if (await canRun() && await this.save(market, decision)) {
           decisions.push({ market, decision });
-          this.resolvedAt = this.now();
         }
         this.logged.delete(market.prediction);
       } catch (error) {
@@ -239,58 +243,36 @@ export class TradingResolution {
    * Reads the start price of each running window once the source can have published it (from `window_start`
    * plus the data delay until the resolution takes over at `window_end` plus the delay), with exactly the
    * request the resolution makes for that window, and stores it once so the API shows it during the window.
-   * It only runs while the shared budget has a place to spare beyond the ones the windows ending this minute
-   * need (at least one): a full minute, a rate limit or a backoff skips it, never delays a decision. A window
-   * without data backs off (30 s, then 1, 2, 4 and at most 8 min) and rotates to the end of the list, so it
-   * never keeps the ones behind it waiting.
+   * The shared budget decides whether a read may go out at all: creation, chat and resolution first, the
+   * optional tier only with the places left over, and none while a limit or a server error is waited out.
+   * A window without data backs off (30 s, then 1, 2, 4 and at most 8 min) in its own row, so it moves to the
+   * back of the persisted queue and never keeps the ones behind it waiting; the queue is walked in pages, so
+   * the windows past the first page still get their turn.
    */
   async recordReferences() {
-    const now = this.now();
-    // Without a resolution pass this minute (it only runs once a minute), one place is always kept.
-    const pending = this.pendingResolutionCount ?? 0;
-    // Window ends are on 5-minute marks: every window about to resolve sends within this minute, so its place is
-    // kept, plus at least one for a market that becomes due now.
-    // Resolution always keeps a reserve of at least one place. A due market resolved as soon as it is queried takes
-    // its place on the spot, so after that one the minute only has to keep this window's own.
-    const canSend = () => this.budget.sent() < this.budgetSize - Math.max(0, Math.max(1, pending) - (this.resolvedAt >= now - POLL_MS ? 1 : 0));
-    const { rows } = await this.database.query<ReferenceRow>(`SELECT r.broadcaster,r.prediction,r.asset,r.window_start,r.window_end,r.data_source,m.closes_at
-     FROM plot_private.trading_market_resolution r JOIN plot_private.plot_twitch_markets m USING(namespace,broadcaster,prediction)
-     WHERE r.namespace=$1 AND r.reference IS NULL AND r.evidence IS NULL AND r.window_start<=$2 AND r.window_end>$3 AND m.phase IN ('open','locked') AND m.chain_settled_at IS NULL
-     ORDER BY r.window_start LIMIT ${MAX_PER_TICK}`, [this.database.namespace, new Date(now - MIN_DATA_DELAY_MS), new Date(now - MAX_DATA_DELAY_MS)]);
-    const fetched = new Map<string, Promise<TradingSeries>>();
     const recorded: { prediction: string; reference: TradingReference }[] = [];
-    const eligible = rows.filter(market => {
-      const windowStart = market.window_start.getTime(), delay = DATA_DELAY_MS[market.data_source];
-      if (now < windowStart + delay || now >= market.window_end.getTime() + delay || windowStart <= market.closes_at.getTime()) return false;
-      const backoff = this.referenceTried.get(referenceKey(market));
-      return backoff === undefined || now >= backoff;
-    });
-    // The windows tried longest ago come first: one without data never keeps the rest waiting.
-    eligible.sort((a, b) => this.referenceTried.get(referenceKey(a)) !== undefined && this.referenceTried.get(referenceKey(b)) !== undefined
-      ? this.referenceTried.get(referenceKey(a))! - this.referenceTried.get(referenceKey(b))!
-      : this.referenceTried.has(referenceKey(a)) === this.referenceTried.has(referenceKey(b)) ? 0 : this.referenceTried.has(referenceKey(a)) ? 1 : -1);
+    if (this.budget.free() === 0) return recorded;
+    const fetched = new Map<string, Promise<TradingSeries>>();
     let requests = 0;
-    for (const market of eligible) {
-      const windowStart = market.window_start.getTime(), key = referenceKey(market);
-      if (requests >= MAX_REFERENCE_REQUESTS || !canSend()) break;
+    for await (const market of this.referenceQueue(this.now())) {
+      if (requests >= MAX_REFERENCE_REQUESTS || this.budget.free() === 0) break;
+      const key = referenceKey(market);
       try {
         if (!fetched.has(key)) {
           requests++;
-          const sent = this.budget.sent();
-          fetched.set(key, fetchWindowSeries(this.references, market.asset, windowStart, market.window_end.getTime()));
-          // Refused by the reserve: no request went out, so the next window may still get a place.
-          if (this.budget.sent() === sent) requests--;
+          fetched.set(key, fetchWindowSeries(this.references, market.asset, market.window_start.getTime(), market.window_end.getTime()));
         }
         const answered = await fetched.get(key)!;
-        const reference = referenceOf(answered, windowStart, windowRequest(answered));
+        const reference = referenceOf(answered, market.window_start.getTime(), windowRequest(answered));
         if (!reference) {
-          this.referenceBackoff(key);
+          // A budget refusal is a local rate limit: no request went out, so nothing is recorded and the next
+          // window may still get a place. Any other miss waits its backoff before it is asked again.
+          if (!(answered.ok === false && answered.reason === 'rate_limited' && answered.counts === false)) await this.referenceBackoff(market);
           continue;
         }
-        const updated = await this.database.query('UPDATE plot_private.trading_market_resolution SET reference=$4::jsonb WHERE namespace=$1 AND broadcaster=$2 AND prediction=$3 AND reference IS NULL AND evidence IS NULL',
+        const updated = await this.database.query('UPDATE plot_private.trading_market_resolution SET reference=$4::jsonb,reference_due_at=NULL WHERE namespace=$1 AND broadcaster=$2 AND prediction=$3 AND reference IS NULL AND evidence IS NULL',
           [this.database.namespace, market.broadcaster, market.prediction, JSON.stringify(reference)]);
         if (updated.rowCount) recorded.push({ prediction: market.prediction, reference });
-        this.referenceTried.delete(key);
       } catch (error) {
         this.referenceError(error);
       }
@@ -298,12 +280,36 @@ export class TradingResolution {
     return recorded;
   }
 
-  /** A window that had no point yet waits 30 s, then 1, 2, 4 and at most 8 minutes. */
-  private referenceBackoff(key: string) {
+  /**
+   * Every window whose start point may be read now, in the persisted order (the row's own due time, earliest
+   * first), walked in pages so a window that is not in the first page still gets its turn.
+   */
+  private async *referenceQueue(now: number) {
+    let after: { due: string; broadcaster: string; prediction: string } | null = null;
+    for (let page = 0; page < MAX_REFERENCE_PAGES; page++) {
+      const { rows }: { rows: ReferenceQueueRow[] } = await this.database.query<ReferenceQueueRow>(`SELECT r.broadcaster,r.prediction,r.asset,r.window_start,r.window_end,r.data_source,m.closes_at,r.reference_due_at
+       FROM plot_private.trading_market_resolution r JOIN plot_private.plot_twitch_markets m USING(namespace,broadcaster,prediction)
+       WHERE r.namespace=$1 AND r.reference IS NULL AND r.evidence IS NULL AND r.reference_due_at<=$2 AND r.window_end>$3 AND m.phase IN ('open','locked') AND m.chain_settled_at IS NULL
+        AND ($4::text IS NULL OR (r.reference_due_at,r.broadcaster,r.prediction)>($4::timestamptz,$5,$6))
+       ORDER BY r.reference_due_at,r.broadcaster,r.prediction LIMIT ${REFERENCE_PAGE_SIZE}`,
+      [this.database.namespace, new Date(now), new Date(now - MAX_DATA_DELAY_MS), after ? after.due : null, after ? after.broadcaster : '', after ? after.prediction : '']);
+      for (const row of rows) {
+        after = { due: row.reference_due_at.toISOString(), broadcaster: row.broadcaster, prediction: row.prediction };
+        yield row;
+      }
+      if (rows.length < REFERENCE_PAGE_SIZE) return;
+    }
+  }
+
+  /** A window that had no point yet waits 30 s, then 1, 2, 4 and at most 8 minutes, and its place in the queue moves to the back. */
+  private async referenceBackoff(market: ReferenceQueueRow) {
+    const key = referenceKey(market);
     const tries = (this.referenceAttempts.get(key) ?? 0) + 1;
     this.referenceAttempts.set(key, tries);
-    this.referenceTried.set(key, this.now() + Math.min(REFERENCE_RETRY_MS * 2 ** (tries - 1), REFERENCE_MAX_RETRY_MS));
-    if (this.referenceAttempts.size > MAX_PER_TICK * 4) this.referenceAttempts.delete(this.referenceAttempts.keys().next().value!);
+    if (this.referenceAttempts.size > REFERENCE_PAGE_SIZE * 4) this.referenceAttempts.delete(this.referenceAttempts.keys().next().value!);
+    const delay = Math.min(REFERENCE_RETRY_MS * 2 ** (tries - 1), REFERENCE_MAX_RETRY_MS);
+    await this.database.query('UPDATE plot_private.trading_market_resolution SET reference_due_at=$4 WHERE namespace=$1 AND broadcaster=$2 AND prediction=$3 AND reference IS NULL',
+      [this.database.namespace, market.broadcaster, market.prediction, new Date(this.now() + delay)]);
   }
 
   private referenceError(error: unknown) {

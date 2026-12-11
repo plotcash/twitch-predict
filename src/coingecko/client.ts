@@ -26,9 +26,23 @@ export type CoinGeckoClientOptions = {
   maxCacheEntries?: number;
   serverErrorBackoffMs?: number;
   log?: (message: string) => void;
-  quota?: readonly [() => boolean];
-  /** Called once the transport answered, with the outcome, for a shared quota that also counts what the source sent. */
-  settled?: readonly [(result: { ok: boolean; reason?: string; local?: true; retryAfterMs?: number; status?: number }) => void];
+  /**
+   * A quota shared with other clients of the same key, asked before each call: `take` returns the call's handle or
+   * null when no place may be taken, `release` gives the place back when the call never reached CoinGecko, and
+   * `limited`/`failing` hear about a 429 or a 5xx so the other clients can wait too. See `trading-budget.ts`.
+   */
+  quota?: readonly [QuotaPort];
+  /** The tier this client's calls take from the shared quota (default `main`). */
+  quotaKind?: QuotaCall['kind'];
+};
+
+export type QuotaCall = { kind: 'resolve' | 'main' | 'optional' };
+export type QuotaPort = {
+  take: (kind: QuotaCall['kind']) => unknown | null;
+  /** `sent`: the call reached CoinGecko; otherwise it was refused locally and its place is free again. */
+  release: (place: unknown, outcome: { sent: boolean; status?: number; retryAfterMs?: number }) => void;
+  limited: (retryAfterMs: number) => void;
+  failing: (backoffMs: number) => void;
 };
 
 type Failure = Extract<CoinGeckoResult<never>, { ok: false }>;
@@ -52,8 +66,8 @@ export class CoinGeckoClient {
   private readonly maxCacheEntries: number;
   private readonly serverErrorBackoffMs: number;
   private readonly log: (message: string) => void;
-  private readonly quota: (() => boolean) | undefined;
-  private readonly settled: ((result: { ok: boolean; reason?: string; local?: true; retryAfterMs?: number; status?: number }) => void) | undefined;
+  private readonly quota: QuotaPort | undefined;
+  private readonly quotaKind: QuotaCall['kind'];
   private readonly cache = new Map<string, { expires: number; result: Success<unknown> }>();
   private readonly inflight = new Map<string, Promise<CoinGeckoResult<unknown>>>();
   private readonly calls: number[] = [];
@@ -70,7 +84,7 @@ export class CoinGeckoClient {
     this.serverErrorBackoffMs = options.serverErrorBackoffMs ?? DEFAULT_SERVER_ERROR_BACKOFF_MS;
     this.log = options.log ?? (() => {});
     this.quota = options.quota?.[0];
-    this.settled = options.settled?.[0];
+    this.quotaKind = options.quotaKind ?? 'main';
   }
 
   get plan() {
@@ -231,13 +245,15 @@ export class CoinGeckoClient {
     if (this.calls.length >= this.config.rpm) {
       return this.fail(request, 'rate_limited', `local limit of ${this.config.rpm} calls per minute`, { retryAfterMs: this.calls[0] + MINUTE_MS - now, local: true });
     }
-    if (this.quota && !this.quota()) {
+    // A place of the shared quota per call; a call refused here never took one, and one that went out keeps it.
+    const place = this.quota?.take(this.quotaKind) ?? null;
+    if (this.quota && place === null) {
       return this.fail(request, 'rate_limited', 'the shared trading budget is full', { retryAfterMs: MINUTE_MS - (now % MINUTE_MS), local: true });
     }
     this.calls.push(now);
 
-    const settle = <R extends CoinGeckoResult<unknown>>(result: R): R => {
-      this.settled?.(result);
+    const settle = <R extends CoinGeckoResult<unknown>>(result: R, sent: boolean): R => {
+      if (this.quota && place !== null) this.quota.release(place, { sent, ...(result.ok ? {} : { status: result.status, retryAfterMs: result.retryAfterMs }) });
       return result;
     };
     let response: Response;
@@ -250,7 +266,7 @@ export class CoinGeckoClient {
       text = await response.text();
     } catch (error) {
       const timedOut = error instanceof Error && (error.name === 'TimeoutError' || error.name === 'AbortError');
-      return settle(this.fail(request, 'upstream', timedOut ? `timed out after ${this.timeoutMs} ms` : `request failed: ${error instanceof Error ? error.message : String(error)}`));
+      return settle(this.fail(request, 'upstream', timedOut ? `timed out after ${this.timeoutMs} ms` : `request failed: ${error instanceof Error ? error.message : String(error)}`), false);
     }
 
     let body: unknown;
@@ -259,19 +275,24 @@ export class CoinGeckoClient {
     } catch {
       body = undefined;
     }
-    if (!response.ok) return settle(this.httpFailure(request, response, body));
+    if (!response.ok) {
+      const failure = this.httpFailure(request, response, body);
+      if (failure.reason === 'rate_limited') this.quota?.limited(failure.retryAfterMs ?? DEFAULT_BLOCK_MS);
+      if (response.status >= 500) this.quota?.failing(this.serverErrorBackoffMs);
+      return settle(failure, true);
+    }
 
     const parsed = schema.safeParse(body);
     if (!parsed.success) {
       const issue = parsed.error.issues[0];
-      return settle(this.fail(request, 'invalid_response', `unexpected response at ${issue?.path.join('.') || 'root'}: ${issue?.message ?? 'invalid'}`, { status: response.status }));
+      return settle(this.fail(request, 'invalid_response', `unexpected response at ${issue?.path.join('.') || 'root'}: ${issue?.message ?? 'invalid'}`, { status: response.status }), true);
     }
     const data = pick ? pick(parsed.data) : (parsed.data as T);
-    if (data === undefined) return settle(this.fail(request, 'not_found', 'no data for this asset', { status: response.status }));
+    if (data === undefined) return settle(this.fail(request, 'not_found', 'no data for this asset', { status: response.status }), true);
     const result: Success<T> = { ok: true, data, request, fetchedAt: new Date(this.now()).toISOString(), cached: false };
     if (this.cache.size >= this.maxCacheEntries) this.cache.delete(this.cache.keys().next().value!);
     this.cache.set(key, { expires: this.now() + this.ttlMs, result });
-    this.settled?.({ ok: true });
+    settle({ ok: true } as CoinGeckoResult<unknown>, true);
     return { ...result, data: structuredClone(data) };
   }
 

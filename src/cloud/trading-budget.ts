@@ -1,74 +1,83 @@
 /**
- * The trading worker's calls to CoinGecko share one quota per process: creation, context and resolution all
- * count against the same sliding minute, and a fixed share of it is reserved for resolving. Nothing optional
- * (the reference price of #202) is read while the minute is full, recovering from a rate limit or backing off,
- * or without a free place beyond that reservation.
+ * The trading worker's calls to CoinGecko share one quota per process: a sliding minute of `rpm` sent calls, and
+ * every attempt that reaches the network counts (a 429 or a 5xx uses the quota exactly like a 200). The minute is
+ * spent in three tiers:
  *
- * Only the worker uses this. The web app has its own client and its own quota, and no budget is shared between
- * processes: that would need CoinGecko to provide one, and it does not.
+ * - `resolve` (deciding a market whose window is over) and `main` (creation, context, chat) are required work;
+ * - `optional` (the reference price of #202) is read only with what is left of the minute, never from a place the
+ *   required work may need, and never while CoinGecko's limit or a server error is being waited out.
+ *
+ * A call refused locally (CoinGecko's own limit in the client, the budget's minute full, a wait) never reached the
+ * network and gives its place straight back. Every call is identified by the place it took, so a refusal never
+ * frees another call's place.
+ *
+ * Only the worker uses this. The web app has its own client and its own quota, and CoinGecko provides no shared
+ * counter, so no budget is promised across processes.
  */
+export type TradingCallKind = 'resolve' | 'main' | 'optional';
+
 export type TradingBudget = {
-  /** One place of the minute is taken (a call is about to go out); false when none may be. */
-  take: (kind: 'main' | 'optional') => boolean;
-  /** The source answered (or refused) the call that took a place: only what it accepted counts against the minute. */
-  settled: (answer: { ok: boolean; reason?: string; local?: true; retryAfterMs?: number; status?: number }) => void;
-  /** CoinGecko answered 429: nothing is sent for `retryAfterMs`. */
-  blocked: (retryAfterMs: number) => void;
-  /** A server error: nothing is sent for `backoffMs`. */
-  backoff: (backoffMs: number) => void;
-  /** The calls sent in the last minute. */
+  /** Takes one place of the minute; the handle identifies this call when it settles. False when none may be taken. */
+  take: (kind: TradingCallKind) => TradingPlace | null;
+  /** The call ended: only one that never reached CoinGecko gives its place back; a 429 or a 5xx keeps it. */
+  release: (place: TradingPlace, outcome: { sent: boolean }) => void;
+  /** CoinGecko answered 429: nothing optional is sent for `retryAfterMs`. */
+  limited: (retryAfterMs: number) => void;
+  /** CoinGecko answered 5xx: nothing optional is sent for `backoffMs`. */
+  failing: (backoffMs: number) => void;
+  /** Calls sent in the last minute, refused ones excluded. */
   sent: () => number;
+  /** Places the required work may still take right now (before a wait closes the minute). */
+  free: () => number;
 };
 
-const MINUTE_MS = 60_000;
-/** Announced by the resolution when the window ends, so the optional work knows how much it still needs. */
-export type PendingResolution = () => number;
+export type TradingPlace = { at: number; kind: TradingCallKind };
 
-/**
- * `rpm` places per rolling minute (the client's own limit). The resolution may use all of it; everything else
- * may use the places above a reserve of one, so a due market always has a place even after a busy minute.
- */
+const MINUTE_MS = 60_000;
+
 export function tradingBudget(options: { rpm: number; now?: () => number } = { rpm: 30 }): TradingBudget {
   const now = options.now ?? Date.now;
   const rpm = Math.max(1, Math.floor(options.rpm));
-  // One entry per call that took a place, removed again when the source refused it: the minute counts what it served.
-  const sent: { at: number; kind: 'main' | 'optional' }[] = [];
-  let inFlight: { at: number; kind: 'main' | 'optional' } | null = null;
-  let blockedUntil = 0;
-  let backoffUntil = 0;
+  const sent: TradingPlace[] = [];
+  let limitedUntil = 0;
+  let failingUntil = 0;
   const trim = (at: number) => {
     while (sent.length && sent[0].at <= at - MINUTE_MS) sent.shift();
   };
+  const waiting = (at: number) => at < limitedUntil || at < failingUntil;
   return {
     take(kind) {
       const at = now();
       trim(at);
-      if (kind === 'optional' && (at < blockedUntil || at < backoffUntil)) return false;
-      if (sent.length >= rpm) return false;
-      // One place of every minute is the resolution's whatever else is queued: the optional read never takes it.
-      if (kind === 'optional' && sent.length >= rpm - 1) return false;
+      // Required work keeps sending through a wait; its own client holds it back, and the minute is what counts.
+      if (kind === 'optional' && waiting(at)) return null;
+      if (sent.length >= rpm) return null;
+      // One place of every minute is the required work's: the optional tier never takes the last one.
+      if (kind === 'optional' && sent.length >= rpm - 1) return null;
       const place = { at, kind };
       sent.push(place);
-      inFlight = place;
-      return true;
+      return place;
     },
-    settled(answer) {
-      const refused = !answer.ok && (answer.local || answer.reason === 'rate_limited' || (answer.status ?? 0) >= 500);
-      if (refused && inFlight) {
-        const index = sent.indexOf(inFlight);
-        if (index >= 0) sent.splice(index, 1);
-      }
-      inFlight = null;
+    release(place, outcome) {
+      if (outcome.sent) return;
+      const index = sent.indexOf(place);
+      if (index >= 0) sent.splice(index, 1);
     },
-    blocked(retryAfterMs) {
-      blockedUntil = Math.max(blockedUntil, now() + Math.max(0, retryAfterMs));
+    limited(retryAfterMs) {
+      limitedUntil = Math.max(limitedUntil, now() + Math.max(0, retryAfterMs));
     },
-    backoff(backoffMs) {
-      backoffUntil = Math.max(backoffUntil, now() + Math.max(0, backoffMs));
+    failing(backoffMs) {
+      failingUntil = Math.max(failingUntil, now() + Math.max(0, backoffMs));
     },
     sent() {
       trim(now());
       return sent.length;
+    },
+    free() {
+      const at = now();
+      trim(at);
+      if (waiting(at)) return 0;
+      return rpm - sent.length;
     },
   };
 }

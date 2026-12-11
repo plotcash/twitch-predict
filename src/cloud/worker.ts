@@ -10,6 +10,7 @@ import {createMarketProviders} from '../markets/factory.js';
 import {chatMarkets} from '../markets/read.js';
 import {coingeckoConfig} from '../coingecko/config.js';
 import {tradingBudget} from './trading-budget.js';
+import {quotaPort} from './trading-resolution.js';
 import {marketViewRefresher} from '../markets/views.js';
 import {BYTE_PROVIDER_ID} from '../markets/byte/program.js';
 import {LolCreation,lolMarketWallet} from './lol-creation.js';
@@ -27,7 +28,7 @@ const providers=await createMarketProviders(database,process.env,analytics),proj
 // One quota per process for the trading loops: creation, chat and resolution count against the same minute and
 // the resolution keeps a reserve, so the optional reference read never leaves a due market without a call.
 const budget=process.env.PLOT_TRADING_ENABLED==='true'?tradingBudget({rpm:coingeckoConfig(process.env).rpm}):undefined;
-const tradingCoinGecko=budget?new CoinGeckoClient({quota:[()=>budget.take('main')],settled:[answer=>budget.settled(answer)]}):undefined;
+const tradingCoinGecko=budget?new CoinGeckoClient({quota:[quotaPort(budget,'main')],quotaKind:'main'}):undefined;
 const tradingChat=tradingCoinGecko&&new TradingChat(database,{channels:new TradingChannels(database,{coingecko:tradingCoinGecko}),context:new TradingContextService(tradingCoinGecko),providers});
 const bot=new CloudTwitchBot(database,{clientId:process.env.TWITCH_CLIENT_ID??'',clientSecret:process.env.TWITCH_CLIENT_SECRET??'',origin:config.origin,trading:tradingChat});
 let stopping=false,lastSubscriptionCheck=0;

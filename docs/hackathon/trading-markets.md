@@ -22,11 +22,12 @@ Con `PLOT_TRADING_ENABLED=true`, el worker abre y resuelve mercados binarios sob
 
 ## Reference price during the window (#202)
 
-- Cada tick resuelve primero (`resolvePending`) y recién después lee las referencias: una lectura opcional nunca ocupa una llamada ni espera un 429, el límite local o el backoff de la resolución.
-- La referencia usa su propio cliente (misma key, plan y endpoints), con tope de 5 pedidos por pasada y un reintento cada 30 s por ventana. Con el flag apagado no se construye nada y no se pide nada.
-- Desde `window_start` + delay del dato (6 min CoinGecko, 2 min velas) hasta `window_end` + delay, hace el mismo pedido que la resolución para la misma ventana (`fetchWindowSeries(asset, window_start, window_end)`), comparte el pedido por activo y ventana y guarda solo el punto exacto de `window_start` (`pointAt`, nunca un vecino). No decide nada y sus fallas no cuentan contra la fuente.
-- `GET /api/plot/v1/markets` lo devuelve en `trading.reference`: `at` (epoch ms, UTC), `price` (USD), `source`, `request` (endpoint y params de la ventana, sin la key) y `fetchedAt`, el mismo formato que `trading.evidence`. Antes del punto es `null`. Una vez decidido, sale del punto de inicio de la evidencia.
-- Con `PLOT_TRADING_ENABLED` apagado la API devuelve `reference: null` aunque la fila tenga el dato guardado; la evidencia histórica de un mercado ya decidido se sigue mostrando igual.
+- Each tick resolves pending markets first (`resolvePending`) and only then reads the optional reference, so an optional read never takes one of the resolution's calls or waits for its 429, local limit or backoff.
+- The reference uses its own CoinGecko client (same key, plan and endpoints) with one shared per-process budget across the trading loops (creation, context, resolution), sized to `COINGECKO_RPM`. The resolution always keeps a place; the optional read is skipped when the budget is full, rate limited or backing off, and is capped at 5 requests per pass, with a per-window retry that backs off 30 s, then 1/2/4/8 min and rotates to the end of the list. With the flag off nothing is built and nothing is requested.
+- From `window_start` plus the data delay (6 min CoinGecko, 2 min candles) until `window_end` plus the delay, it makes exactly the resolution's request for the same window (`fetchWindowSeries(asset, window_start, window_end)`), shares the request per asset and window, and stores only the exact `window_start` point (`pointAt`, never a neighbor). It decides nothing and its failures do not count against the source.
+- `GET /api/plot/v1/markets` returns it in `trading.reference`: `at` (epoch ms, UTC), `price` (USD), `source`, `request` (endpoint and window params, without the key) and `fetchedAt`, the same format as `trading.evidence`; `null` before the point. Once decided, it comes from the evidence's start point.
+- With `PLOT_TRADING_ENABLED` off the API returns `reference: null` even when the row has the stored value; the historical evidence of an already decided market is still shown unchanged.
+- No budget is shared between processes: the web app has its own client and its own quota, so no global guarantee across processes is promised.
 
 ## Resolución (`trading-resolution-worker`, [src/cloud/trading-resolution.ts](../../src/cloud/trading-resolution.ts))
 

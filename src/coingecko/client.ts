@@ -27,6 +27,8 @@ export type CoinGeckoClientOptions = {
   serverErrorBackoffMs?: number;
   log?: (message: string) => void;
   quota?: readonly [() => boolean];
+  /** Called once the transport answered, with the outcome, for a shared quota that also counts what the source sent. */
+  settled?: readonly [(result: { ok: boolean; reason?: string; local?: true; retryAfterMs?: number; status?: number }) => void];
 };
 
 type Failure = Extract<CoinGeckoResult<never>, { ok: false }>;
@@ -51,6 +53,7 @@ export class CoinGeckoClient {
   private readonly serverErrorBackoffMs: number;
   private readonly log: (message: string) => void;
   private readonly quota: (() => boolean) | undefined;
+  private readonly settled: ((result: { ok: boolean; reason?: string; local?: true; retryAfterMs?: number; status?: number }) => void) | undefined;
   private readonly cache = new Map<string, { expires: number; result: Success<unknown> }>();
   private readonly inflight = new Map<string, Promise<CoinGeckoResult<unknown>>>();
   private readonly calls: number[] = [];
@@ -67,6 +70,7 @@ export class CoinGeckoClient {
     this.serverErrorBackoffMs = options.serverErrorBackoffMs ?? DEFAULT_SERVER_ERROR_BACKOFF_MS;
     this.log = options.log ?? (() => {});
     this.quota = options.quota?.[0];
+    this.settled = options.settled?.[0];
   }
 
   get plan() {
@@ -232,6 +236,10 @@ export class CoinGeckoClient {
     }
     this.calls.push(now);
 
+    const settle = <R extends CoinGeckoResult<unknown>>(result: R): R => {
+      this.settled?.(result);
+      return result;
+    };
     let response: Response;
     let text: string;
     try {
@@ -242,7 +250,7 @@ export class CoinGeckoClient {
       text = await response.text();
     } catch (error) {
       const timedOut = error instanceof Error && (error.name === 'TimeoutError' || error.name === 'AbortError');
-      return this.fail(request, 'upstream', timedOut ? `timed out after ${this.timeoutMs} ms` : `request failed: ${error instanceof Error ? error.message : String(error)}`);
+      return settle(this.fail(request, 'upstream', timedOut ? `timed out after ${this.timeoutMs} ms` : `request failed: ${error instanceof Error ? error.message : String(error)}`));
     }
 
     let body: unknown;
@@ -251,18 +259,19 @@ export class CoinGeckoClient {
     } catch {
       body = undefined;
     }
-    if (!response.ok) return this.httpFailure(request, response, body);
+    if (!response.ok) return settle(this.httpFailure(request, response, body));
 
     const parsed = schema.safeParse(body);
     if (!parsed.success) {
       const issue = parsed.error.issues[0];
-      return this.fail(request, 'invalid_response', `unexpected response at ${issue?.path.join('.') || 'root'}: ${issue?.message ?? 'invalid'}`, { status: response.status });
+      return settle(this.fail(request, 'invalid_response', `unexpected response at ${issue?.path.join('.') || 'root'}: ${issue?.message ?? 'invalid'}`, { status: response.status }));
     }
     const data = pick ? pick(parsed.data) : (parsed.data as T);
-    if (data === undefined) return this.fail(request, 'not_found', 'no data for this asset', { status: response.status });
+    if (data === undefined) return settle(this.fail(request, 'not_found', 'no data for this asset', { status: response.status }));
     const result: Success<T> = { ok: true, data, request, fetchedAt: new Date(this.now()).toISOString(), cached: false };
     if (this.cache.size >= this.maxCacheEntries) this.cache.delete(this.cache.keys().next().value!);
     this.cache.set(key, { expires: this.now() + this.ttlMs, result });
+    this.settled?.({ ok: true });
     return { ...result, data: structuredClone(data) };
   }
 

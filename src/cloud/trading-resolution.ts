@@ -1,5 +1,6 @@
 import { CoinGeckoClient, type CoinGeckoRequest } from '../coingecko/client.js';
 import { coingeckoConfig } from '../coingecko/config.js';
+import { tradingBudget, type TradingBudget } from './trading-budget.js';
 import { FIVE_MINUTES_MS, pointAt } from '../trading/stats.js';
 import type {
   PricePoint, TradingAsset, TradingCancelReason, TradingDataSource, TradingDecision, TradingEvidence, TradingReference, TradingRule, TradingSide, TradingTemplate,
@@ -21,7 +22,9 @@ export const DATA_UNAVAILABLE_GRACE_MS = 2 * 60 * MINUTE_MS;
 export const MIN_SOURCE_FAILURES = 5;
 const POLL_MS = MINUTE_MS;
 /** The optional start price is tried at most once every 30 s per window, and a pass never makes more than 5 requests. */
-const REFERENCE_RETRY_MS = 30_000;
+/** A window without data is tried again after this long, and every later attempt doubles it up to the maximum. */
+export const REFERENCE_RETRY_MS = 30_000;
+const REFERENCE_MAX_RETRY_MS = 8 * MINUTE_MS;
 const MAX_REFERENCE_REQUESTS = 5;
 const MAX_PER_TICK = 50;
 
@@ -138,6 +141,9 @@ export async function fetchWindowSeries(sources: TradingResolutionSources, asset
   return seriesOf(sources, result, () => (result.ok ? result.data.map(candle => ({ at: candle.at + MINUTE_MS, price: candle.close, source: 'onchain_pool_ohlcv' as const })) : []));
 }
 
+const referenceKey = (market: { asset: TradingAsset; window_start: Date; window_end: Date; data_source: TradingDataSource }) =>
+  JSON.stringify([market.asset, market.window_start.getTime(), market.window_end.getTime(), market.data_source]);
+
 type ReferenceRow = { broadcaster: string; prediction: string; asset: TradingAsset; window_start: Date; window_end: Date; data_source: TradingDataSource; closes_at: Date };
 const MIN_DATA_DELAY_MS = Math.min(...Object.values(DATA_DELAY_MS)), MAX_DATA_DELAY_MS = Math.max(...Object.values(DATA_DELAY_MS));
 
@@ -158,6 +164,12 @@ export class TradingResolution {
   private readonly references: TradingResolutionSources;
   private readonly now: () => number;
   private readonly referenceTried = new Map<string, number>();
+  private readonly referenceAttempts = new Map<string, number>();
+  private pendingResolutionCount: number | null = null;
+  /** Striped: a due market resolved as soon as it is queried takes its place on the spot, whether or not the reference went first. */
+  private resolvedAt = -Infinity;
+  private readonly budget: TradingBudget;
+  private readonly budgetSize: number;
   private readonly logged = new Map<string, string>();
 
   /**
@@ -165,18 +177,23 @@ export class TradingResolution {
    * resolution's calls or inherit a waiting period it caused. It keeps the same key, plan and endpoint. Pass an
    * explicit `coinGecko` to keep the resolution's stub as the one client for both (tests).
    */
-  constructor(private readonly database: Database, sources: Partial<TradingResolutionSources> = {}, options: { now?: () => number; coinGecko?: CoinGeckoClient } = {}) {
-    this.sources = { coingecko: sources.coingecko ?? new CoinGeckoClient() };
-    this.references = { coingecko: options.coinGecko ?? new CoinGeckoClient({ config: coingeckoConfig(process.env), ...(options.now ? { now: options.now } : {}) }) };
+  constructor(private readonly database: Database, sources: Partial<TradingResolutionSources> = {}, options: { now?: () => number; coinGecko?: CoinGeckoClient; budget?: TradingBudget; budgetSize?: number } = {}) {
     this.now = options.now ?? Date.now;
+    this.budget = options.budget ?? tradingBudget({ rpm: coingeckoConfig(process.env).rpm, now: this.now });
+    this.budgetSize = options.budgetSize ?? coingeckoConfig(process.env).rpm;
+    // With a budget, both clients keep their own limit and also ask it for a place; the reference client only
+    // sends when it answers yes, so a full minute or a limit never reaches CoinGecko from it.
+    this.sources = { coingecko: sources.coingecko ?? new CoinGeckoClient({ ...(options.budget ? { quota: [() => options.budget!.take('main')], settled: [answer => options.budget!.settled(answer)] } : {}) }) };
+    this.references = { coingecko: options.coinGecko ?? new CoinGeckoClient({ config: coingeckoConfig(process.env), ...(options.now ? { now: options.now } : {}), quota: [() => this.budget.take('optional')], settled: [answer => this.budget.settled(answer)] }) };
   }
 
   async tick(canRun: () => Promise<boolean>) {
     if (this.now() - this.lastPoll < POLL_MS) return;
     this.lastPoll = this.now();
-    // Resolution first, always: the optional reference read never takes a call or a waiting period from it.
+    // Resolution first, always: it takes the places it needs before the optional read sees the minute.
     await this.resolvePending(canRun);
     await this.recordReferences().catch(error => this.referenceError(error));
+    this.pendingResolutionCount = null;
   }
 
   /** One pass over every market whose window is over; the worker calls it through `tick`, once a minute. */
@@ -186,7 +203,9 @@ export class TradingResolution {
      FROM plot_private.trading_market_resolution r JOIN plot_private.plot_twitch_markets m USING(namespace,broadcaster,prediction)
      WHERE r.namespace=$1 AND r.evidence IS NULL AND r.window_end<=$2 AND m.phase IN ('open','locked') AND m.chain_settled_at IS NULL AND m.timeout_at>$2
      ORDER BY r.window_end LIMIT ${MAX_PER_TICK}`, [this.database.namespace, new Date(now)]);
-    // Markets of the same asset and window share one request.
+    // The optional work knows how many resolution requests can still land inside the budget's minute.
+    this.pendingResolutionCount = rows.filter(market => now >= market.window_end.getTime() + DATA_DELAY_MS[market.data_source] && market.window_start.getTime() > market.closes_at.getTime()).length;
+    // Markets of the same asset, both ends and source share one request: what one market's evidence asked for.
     const fetched = new Map<string, Promise<TradingSeries>>();
     const decisions: { market: PendingRow; decision: TradingDecision }[] = [];
     for (const market of rows) {
@@ -194,7 +213,7 @@ export class TradingResolution {
       const rule = toRule(market);
       if (now < rule.windowEnd + DATA_DELAY_MS[rule.source] && rule.windowStart > rule.closesAt) continue;
       try {
-        const key = JSON.stringify([rule.asset, rule.windowStart, rule.windowEnd]);
+        const key = JSON.stringify([rule.asset, rule.windowStart, rule.windowEnd, rule.source]);
         const series = fetched.get(key) ?? fetchWindowSeries(this.sources, rule.asset, rule.windowStart, rule.windowEnd);
         fetched.set(key, series);
         const answer = await series;
@@ -202,7 +221,10 @@ export class TradingResolution {
         else if (answer.ok && rule.sourceFailures.count) rule.sourceFailures = await this.clearFailures(market);
         const decision = decideTradingMarket(rule, answer, this.now());
         if (decision.phase === 'pending') continue;
-        if (await canRun() && await this.save(market, decision)) decisions.push({ market, decision });
+        if (await canRun() && await this.save(market, decision)) {
+          decisions.push({ market, decision });
+          this.resolvedAt = this.now();
+        }
         this.logged.delete(market.prediction);
       } catch (error) {
         const cause = describeError(error), key = `${cause.errorType}:${cause.message}`;
@@ -215,44 +237,73 @@ export class TradingResolution {
 
   /**
    * Reads the start price of each running window once the source can have published it (from `window_start`
-   * plus the data delay until the resolution takes over at `window_end` plus the delay), with the resolution's
-   * own request, and stores it once so the API shows it during the window. It never decides a market and a
-   * failure never counts against the source: the next pass just tries again.
+   * plus the data delay until the resolution takes over at `window_end` plus the delay), with exactly the
+   * request the resolution makes for that window, and stores it once so the API shows it during the window.
+   * It only runs while the shared budget has a place to spare beyond the ones the windows ending this minute
+   * need (at least one): a full minute, a rate limit or a backoff skips it, never delays a decision. A window
+   * without data backs off (30 s, then 1, 2, 4 and at most 8 min) and rotates to the end of the list, so it
+   * never keeps the ones behind it waiting.
    */
   async recordReferences() {
     const now = this.now();
+    // Without a resolution pass this minute (it only runs once a minute), one place is always kept.
+    const pending = this.pendingResolutionCount ?? 0;
+    // Window ends are on 5-minute marks: every window about to resolve sends within this minute, so its place is
+    // kept, plus at least one for a market that becomes due now.
+    // Resolution always keeps a reserve of at least one place. A due market resolved as soon as it is queried takes
+    // its place on the spot, so after that one the minute only has to keep this window's own.
+    const canSend = () => this.budget.sent() < this.budgetSize - Math.max(0, Math.max(1, pending) - (this.resolvedAt >= now - POLL_MS ? 1 : 0));
     const { rows } = await this.database.query<ReferenceRow>(`SELECT r.broadcaster,r.prediction,r.asset,r.window_start,r.window_end,r.data_source,m.closes_at
      FROM plot_private.trading_market_resolution r JOIN plot_private.plot_twitch_markets m USING(namespace,broadcaster,prediction)
      WHERE r.namespace=$1 AND r.reference IS NULL AND r.evidence IS NULL AND r.window_start<=$2 AND r.window_end>$3 AND m.phase IN ('open','locked') AND m.chain_settled_at IS NULL
      ORDER BY r.window_start LIMIT ${MAX_PER_TICK}`, [this.database.namespace, new Date(now - MIN_DATA_DELAY_MS), new Date(now - MAX_DATA_DELAY_MS)]);
     const fetched = new Map<string, Promise<TradingSeries>>();
     const recorded: { prediction: string; reference: TradingReference }[] = [];
-    let requests = 0;
-    for (const market of rows) {
+    const eligible = rows.filter(market => {
       const windowStart = market.window_start.getTime(), delay = DATA_DELAY_MS[market.data_source];
-      if (now < windowStart + delay || now >= market.window_end.getTime() + delay || windowStart <= market.closes_at.getTime()) continue;
-      const window = JSON.stringify([market.asset, windowStart]);
-      if (this.referenceTried.has(window) && now - this.referenceTried.get(window)! < REFERENCE_RETRY_MS) continue;
-      if (requests >= MAX_REFERENCE_REQUESTS) break;
+      if (now < windowStart + delay || now >= market.window_end.getTime() + delay || windowStart <= market.closes_at.getTime()) return false;
+      const backoff = this.referenceTried.get(referenceKey(market));
+      return backoff === undefined || now >= backoff;
+    });
+    // The windows tried longest ago come first: one without data never keeps the rest waiting.
+    eligible.sort((a, b) => this.referenceTried.get(referenceKey(a)) !== undefined && this.referenceTried.get(referenceKey(b)) !== undefined
+      ? this.referenceTried.get(referenceKey(a))! - this.referenceTried.get(referenceKey(b))!
+      : this.referenceTried.has(referenceKey(a)) === this.referenceTried.has(referenceKey(b)) ? 0 : this.referenceTried.has(referenceKey(a)) ? 1 : -1);
+    let requests = 0;
+    for (const market of eligible) {
+      const windowStart = market.window_start.getTime(), key = referenceKey(market);
+      if (requests >= MAX_REFERENCE_REQUESTS || !canSend()) break;
       try {
-        const key = window;
-        if (!fetched.has(key)) requests++;
-        const series = fetched.get(key) ?? fetchWindowSeries(this.references, market.asset, windowStart, market.window_end.getTime());
-        fetched.set(key, series);
-        const answered = await series;
+        if (!fetched.has(key)) {
+          requests++;
+          const sent = this.budget.sent();
+          fetched.set(key, fetchWindowSeries(this.references, market.asset, windowStart, market.window_end.getTime()));
+          // Refused by the reserve: no request went out, so the next window may still get a place.
+          if (this.budget.sent() === sent) requests--;
+        }
+        const answered = await fetched.get(key)!;
         const reference = referenceOf(answered, windowStart, windowRequest(answered));
         if (!reference) {
-          this.referenceTried.set(window, now);
+          this.referenceBackoff(key);
           continue;
         }
         const updated = await this.database.query('UPDATE plot_private.trading_market_resolution SET reference=$4::jsonb WHERE namespace=$1 AND broadcaster=$2 AND prediction=$3 AND reference IS NULL AND evidence IS NULL',
           [this.database.namespace, market.broadcaster, market.prediction, JSON.stringify(reference)]);
         if (updated.rowCount) recorded.push({ prediction: market.prediction, reference });
+        this.referenceTried.delete(key);
       } catch (error) {
         this.referenceError(error);
       }
     }
     return recorded;
+  }
+
+  /** A window that had no point yet waits 30 s, then 1, 2, 4 and at most 8 minutes. */
+  private referenceBackoff(key: string) {
+    const tries = (this.referenceAttempts.get(key) ?? 0) + 1;
+    this.referenceAttempts.set(key, tries);
+    this.referenceTried.set(key, this.now() + Math.min(REFERENCE_RETRY_MS * 2 ** (tries - 1), REFERENCE_MAX_RETRY_MS));
+    if (this.referenceAttempts.size > MAX_PER_TICK * 4) this.referenceAttempts.delete(this.referenceAttempts.keys().next().value!);
   }
 
   private referenceError(error: unknown) {

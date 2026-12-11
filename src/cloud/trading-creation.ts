@@ -7,6 +7,7 @@ import type { Database } from './database.js';
 import { describeError, lolMarketWallet } from './lol-creation.js';
 import { TradingChannels, type TradingChannel } from './trading-channels.js';
 import { TradingResolution, roundChange } from './trading-resolution.js';
+import type { TradingBudget } from './trading-budget.js';
 
 const MINUTE_MS = 60_000;
 /** CoinGecko serves 5-minute points only for ranges inside the last day; 10 minutes of margin keep the series there. */
@@ -273,7 +274,7 @@ export class TradingCreation {
  * off nothing is constructed and CoinGecko is never called. Both loops share one CoinGecko client, so they
  * share its rate limit.
  */
-export function tradingWorkers(env: NodeJS.ProcessEnv, database: Database, options: { providerId: string; coingecko?: TradingCreationSources['coingecko']; stream?: TradingCreationSources['stream'] }) {
+export function tradingWorkers(env: NodeJS.ProcessEnv, database: Database, options: { providerId: string; coingecko?: TradingCreationSources['coingecko']; stream?: TradingCreationSources['stream']; budget?: TradingBudget }) {
   if (env.PLOT_TRADING_ENABLED !== 'true') return [];
   const coingecko = options.coingecko ?? new CoinGeckoClient();
   const multiple = Number(env.PLOT_TRADING_MOMENTUM_MULTIPLE);
@@ -281,7 +282,7 @@ export function tradingWorkers(env: NodeJS.ProcessEnv, database: Database, optio
     sources: { coingecko, ...(options.stream ? { stream: options.stream } : {}) }, operatorWallet: lolMarketWallet(env), providerId: options.providerId,
     momentumMultiple: Number.isFinite(multiple) && multiple > 1 ? multiple : DEFAULT_MOMENTUM_MULTIPLE,
   });
-  const resolution = new TradingResolution(database, { coingecko });
+  const resolution = new TradingResolution(database, { coingecko }, options.budget ? { budget: options.budget } : {});
   return [
     { name: 'trading-creation-worker', tick: (canRun: () => Promise<boolean>) => creation.tick(canRun) },
     { name: 'trading-resolution-worker', tick: (canRun: () => Promise<boolean>) => resolution.tick(canRun) },

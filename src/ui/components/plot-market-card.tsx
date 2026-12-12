@@ -23,8 +23,8 @@ export function PlotMarketCard({
  chosenPending=false,
  onChoose,
  enabled=true,
- onAddIncentive,
  tradingContext=true,
+ onAddIncentive,
  children,
 }:{
  market:PlotReadMarket;
@@ -35,10 +35,10 @@ export function PlotMarketCard({
  chosenPending?:boolean;
  onChoose:(id:string)=>void;
  enabled?:boolean;
- /** Opens the bounty sheet for the backable option. Without it there is no Add button. Bounties come from `market.incentives`. */
- onAddIncentive?:(outcomeId:string)=>void;
  /** Reads the channel's trading context for the trading details. Off where the server says trading is off. */
  tradingContext?:boolean;
+ /** Opens the bounty sheet for the backable option. Without it there is no Add button. Bounties come from `market.incentives`. */
+ onAddIncentive?:(outcomeId:string)=>void;
  children?:ReactNode;
 }){
  const [hovered,setHovered]=useState<string>(),[focused,setFocused]=useState<string>();

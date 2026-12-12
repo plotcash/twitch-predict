@@ -39,10 +39,29 @@ export function canChangeCoin(chatter: CoinChatter) {
 const signedPercent = (value: number) => value > 0 ? `+${formatPercent(value)}` : value < 0 ? `−${formatPercent(value)}` : '0.00%';
 const hhmm = (ms: number) => new Date(ms).toISOString().slice(11, 16);
 
+/** Twitch drops chat messages longer than this, in characters. */
+export const CHAT_MESSAGE_MAX = 500;
+
+/** Who the price data shown in a chat message comes from, as CoinGecko's attribution guidelines ask to credit it. */
+export const assetSourceName = (asset: Pick<TradingAsset, 'kind'>) => asset.kind === 'coin' ? 'CoinGecko' : 'GeckoTerminal';
+const candidateSourceName = (candidate: Pick<TradingCandidate, 'source'>) => candidate.source === 'coingecko' ? 'CoinGecko' : 'GeckoTerminal';
+
 /** "SOL $59.55 (−0.50% 24h)", or just the price when there is no 24 h change (a pool-priced token). */
 export function quoteText(symbol: string, priceUsd: number | null, change24hPct: number | null) {
   if (priceUsd === null || !Number.isFinite(priceUsd)) return symbol;
   return `${symbol} ${formatPriceUsd(priceUsd)}${change24hPct === null || !Number.isFinite(change24hPct) ? '' : ` (${signedPercent(change24hPct)} 24h)`}`;
+}
+
+/** The quote with its source credit ("SOL $59.55 (−0.50% 24h) via CoinGecko"), or just the symbol when there is no price to credit. */
+export function creditedQuote(symbol: string, priceUsd: number | null, change24hPct: number | null, source: string) {
+  const quote = quoteText(symbol, priceUsd, change24hPct);
+  return quote === symbol ? quote : `${quote} via ${source}`;
+}
+
+/** Shortens the title with "…" so the whole message, credit included, fits in one chat message. */
+export function fitTitle(title: string, rest: number) {
+  const chars = [...title.replace(/\s+/g, ' ').trim()], room = Math.max(1, CHAT_MESSAGE_MAX - rest);
+  return chars.length <= room ? chars.join('') : `${chars.slice(0, room - 1).join('').trimEnd()}…`;
 }
 
 export type CoinPick = { kind: 'pick'; candidate: TradingCandidate } | { kind: 'choose'; options: TradingCandidate[] } | { kind: 'none'; reason: string };
@@ -113,7 +132,7 @@ export class TradingChat {
   constructor(private readonly database: Database, private readonly options: TradingChatOptions) { this.now = options.now ?? Date.now; }
 
   private async quote(asset: TradingAsset) {
-    try { const context = await this.options.context.get(asset); return quoteText(asset.symbol, context.priceUsd, context.change24hPct); } catch { return null; }
+    try { return await this.options.context.get(asset); } catch { return null; }
   }
 
   /**
@@ -128,7 +147,8 @@ export class TradingChat {
       const saved = await this.options.channels.getTradingChannel(channel.login);
       const asset = saved && (!saved.twitchId || saved.twitchId === channel.id) ? saved.asset : null;
       if (!asset) return { reply: 'No coin set yet. The streamer or a mod can set one with !coin <symbol>.' };
-      return { reply: `Watching: ${await this.quote(asset) ?? asset.symbol}` };
+      const context = await this.quote(asset);
+      return { reply: `Watching: ${creditedQuote(asset.symbol, context?.priceUsd ?? null, context?.change24hPct ?? null, assetSourceName(asset))}` };
     }
     if (!canChangeCoin(chatter)) return null;
     const query = tradingQuerySchema.safeParse(parsed.query);
@@ -154,7 +174,7 @@ export class TradingChat {
       if (error instanceof TradingInputError) return { reply: `${error.message} Nothing changed.` };
       throw error;
     }
-    return { reply: `Now: ${quoteText(pick.candidate.symbol, pick.candidate.priceUsd, pick.candidate.change24hPct)}` };
+    return { reply: `Now: ${creditedQuote(pick.candidate.symbol, pick.candidate.priceUsd, pick.candidate.change24hPct, candidateSourceName(pick.candidate))}` };
   }
 
   /**
@@ -170,8 +190,10 @@ export class TradingChat {
       if (!trading) continue;
       if (!trading.evidence && market.chainStatus === 'open' && Date.parse(market.closesAt) > now) {
         list.push({ id: `prediction:${channelId}:${market.id}`, message: async () => {
-          const quote = await this.quote(trading.asset);
-          return `New market: ${market.title ?? 'Prediction'}${quote ? ` ${quote.replace(/ \((.*)\)$/, ', $1')}.` : ''} Predict: ${url}`;
+          const context = await this.quote(trading.asset);
+          const quote = creditedQuote(trading.asset.symbol, context?.priceUsd ?? null, context?.change24hPct ?? null, assetSourceName(trading.asset)).replace(/ \((.*)\)( via |$)/, ', $1$2');
+          const rest = `${context ? ` ${quote}.` : ''} Predict: ${url}`;
+          return `New market: ${fitTitle(market.title ?? 'Prediction', [...'New market: '].length + [...rest].length)}${rest}`;
         } });
       }
       const evidence = trading.evidence;

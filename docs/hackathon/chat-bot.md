@@ -4,7 +4,7 @@ Todo esto existe solo con `PLOT_TRADING_ENABLED=true`. Con el flag apagado el bo
 
 ## `!coin`
 
-- `!coin` sin argumentos: cualquiera. Responde el activo actual con precio y variación de 24 h ("Watching: SOL $59.55 (−0.50% 24h)").
+- `!coin` sin argumentos: cualquiera. Responde el activo actual con precio, variación de 24 h y la fuente ("Watching: SOL $59.55 (−0.50% 24h) via CoinGecko"; `via GeckoTerminal` cuando el precio viene de un pool).
 - `!coin <símbolo | nombre | id de CoinGecko | mint>`: solo el broadcaster (por su id o el badge `broadcaster`) o un mod (badges `moderator` o `lead_moderator` del evento `channel.chat.message`). A los demás el bot no les responde ni busca nada.
 - Usa `TradingChannels.search` y escribe solo con `setTradingAsset(..., 'chat')` (#181).
 - Elección ([src/cloud/trading-chat.ts](../../src/cloud/trading-chat.ts), `pickCoin`): si un solo candidato tiene precio, ese; si hay varios, el único que coincide exacto (símbolo, nombre, id o mint), o el líder por market cap entre los exactos cuando ningún otro rankeado está a menos de 5×. Si no, responde las opciones (`!coin <id>`) o el motivo, y no cambia nada.
@@ -14,7 +14,7 @@ Todo esto existe solo con `PLOT_TRADING_ENABLED=true`. Con el flag apagado el bo
 
 En el loop `twitch-chat-worker`, por cada canal conectado:
 
-- **Apertura:** "New market: <título> SOL $59.55, −0.60% 24h. Predict: <link>", con el id `prediction:<canal>:<mercado>`. Es el mismo id del anuncio genérico, así que un mercado nunca sale dos veces.
+- **Apertura:** "New market: <título> SOL $59.55, −0.60% 24h via CoinGecko. Predict: <link>". El título se recorta con "…" para que el mensaje entero, crédito incluido, entre en los 500 caracteres de Twitch. Con el id `prediction:<canal>:<mercado>`. Es el mismo id del anuncio genérico, así que un mercado nunca sale dos veces.
 - **Resolución:** "Result: <título> Winner: <opción>. SOL $59.52 at 15:20 UTC → $59.61 at 15:35 UTC (+0.15%). Data: CoinGecko." (o "Canceled: … every bet is refunded."), con id `trading-result:<canal>:<mercado>`, solo si se decidió hace menos de 30 min.
 - El mensaje se arma solo si su id no está en la cola, así que un anuncio ya encolado no vuelve a llamar a CoinGecko. Usa la cola con rate limit de siempre (`bot_deliveries`).
 

@@ -33,7 +33,7 @@ async function checkLayout(page:Page,width:number){
  expect(box!.x).toBeGreaterThanOrEqual(0);expect(box!.x+box!.width).toBeLessThanOrEqual(width);
 }
 
-test('the overlay shows the channel asset, its 24 h change in words and the trading market, and hides with trading off',async({page})=>{
+test('the overlay shows the channel asset, its 24 h change in words and the trading market, and hides with trading off',async({page,browser})=>{
  test.skip(!testDatabaseUrl,'Requires disposable PostgreSQL');
  test.setTimeout(90_000);
  mkdirSync(SHOTS,{recursive:true});
@@ -76,16 +76,25 @@ test('the overlay shows the channel asset, its 24 h change in words and the trad
    await expect(page.locator('.overlay-ticker')).toHaveCount(0);
   }finally{await on.close();}
 
+  // /api/plot/v1/config tells the overlay whether trading is on and is served cacheable, so the flag-off server gets a
+  // context of its own; only what this page asks counts.
+  const offContext=await browser.newContext(),offPage=await offContext.newPage();
   const off=await serve(database,false,sources);
   try{
    const contextReads:string[]=[];
-   page.on('request',request=>{if(new URL(request.url()).pathname.startsWith('/api/trading/'))contextReads.push(request.url());});
-   await page.goto(`${off.base}/overlay/twitch/streamer`);
-   await expect(page.getByRole('heading',{name:'@streamer'})).toBeVisible();
-   await expect(page.locator('.phone-feed article, .phone-feed > *').first()).toBeVisible();
-   await expect(page.locator('.overlay-ticker')).toHaveCount(0);
+   offPage.on('request',request=>{if(new URL(request.url()).pathname.startsWith('/api/trading/'))contextReads.push(request.url());});
+   offPage.on('pageerror',error=>errors.push(error.message));
+   await offPage.goto(`${off.base}/overlay/twitch/streamer`);
+   await expect(offPage.getByRole('heading',{name:'@streamer'})).toBeVisible();
+   await expect(offPage.locator('.phone-feed > *')).toHaveCount(1);
+   await expect(offPage.locator('.overlay-ticker')).toHaveCount(0);
+   // The details a card loads on demand are the only thing that asks for the channel context, and its title is an H2
+   // with children while the card's own title is one without: this proves that module already mounted and ran.
+   await expect(offPage.locator('.phone-feed h2',{hasText:'Will SOL close above its'}).first(),'the on-demand trading details are on screen')
+    .toHaveText(/^Will SOL close above its \d\d:\d\d UTC price at \d\d:\d\d UTC\?$/);
+   await expect(offPage.getByRole('region',{name:'How this market is decided'})).toBeVisible();
    expect(contextReads,'with the flag off the overlay asks nothing about trading').toEqual([]);
-  }finally{await off.close();}
+  }finally{await off.close();await offContext.close();}
   expect(errors).toEqual([]);
  });
 });

@@ -4,7 +4,7 @@ import {createHmac} from 'node:crypto';
 import type {Accounts} from '../src/cloud/accounts.js';
 import type {Database} from '../src/cloud/database.js';
 import {TradingChannels,DEFAULT_TRADING_SETTINGS,type TradingCandidate} from '../src/cloud/trading-channels.js';
-import {TradingChat,canChangeCoin,parseCoinCommand,pickCoin,quoteText,resultText} from '../src/cloud/trading-chat.js';
+import {CHAT_MESSAGE_MAX,TradingChat,assetSourceName,canChangeCoin,creditedQuote,fitTitle,parseCoinCommand,pickCoin,quoteText,resultText} from '../src/cloud/trading-chat.js';
 import {TradingContextService} from '../src/cloud/trading-context.js';
 import {TradingCreation} from '../src/cloud/trading-creation.js';
 import {DATA_DELAY_MS,TradingResolution} from '../src/cloud/trading-resolution.js';
@@ -59,6 +59,14 @@ test('chat texts carry units and signs: price in USD, change with + or −, both
  assert.equal(quoteText('SOL',59.55,-0.5044),'SOL $59.55 (−0.50% 24h)');
  assert.equal(quoteText('SOL',59.55,1.2),'SOL $59.55 (+1.20% 24h)');
  assert.equal(quoteText('BONK',0.00001234,null),'BONK $0.00001234');
+ assert.equal(creditedQuote('SOL',59.55,-0.5044,'CoinGecko'),'SOL $59.55 (−0.50% 24h) via CoinGecko');
+ assert.equal(creditedQuote('BONK',0.00001234,null,'GeckoTerminal'),'BONK $0.00001234 via GeckoTerminal');
+ assert.equal(creditedQuote('SOL',null,null,'CoinGecko'),'SOL','no price, nothing to credit');
+ assert.equal(assetSourceName(SOL),'CoinGecko');
+ assert.equal(assetSourceName({kind:'solana_token'}),'GeckoTerminal');
+ assert.equal(fitTitle('Short title',100),'Short title');
+ const long=fitTitle('x'.repeat(600),100);
+ assert.equal([...long].length,CHAT_MESSAGE_MAX-100);assert.ok(long.endsWith('…'));
  const at=Date.parse('2026-12-09T15:20:00Z');
  const market={title:'Will SOL close above its 15:20 UTC price at 15:35 UTC?',options:[{id:'0',label:'Yes, higher'},{id:'1',label:'No, same or lower'}],winnerId:'0'};
  const evidence={template:'direction' as const,rule:'close_above_open' as const,window:{start:at,end:at+15*MINUTE},source:'coingecko_market_chart' as const,asset:SOL,request:{endpoint:'/x',params:{}},
@@ -111,12 +119,12 @@ test('!coin from a mod sets the asset through setTradingAsset, viewers only read
 
  const mod=await chat(bot,'77','!coin sol',[{set_id:'moderator',id:'1'}]);
  assert.equal(mod.result.status,204,'the webhook answers before the search');await bot.idle();
- assert.equal(await delivery(database,`chat:${mod.id}`),'Now: SOL $59.55 (−0.50% 24h)');
+ assert.equal(await delivery(database,`chat:${mod.id}`),'Now: SOL $59.55 (−0.50% 24h) via CoinGecko');
  const saved=await channels.getTradingChannel('streamer');
  assert.deepEqual([saved?.asset,saved?.assetSource,saved?.twitchId],[SOL,'chat','123']);
 
  const show=await chat(bot,'99','!coin');await bot.idle();
- assert.equal(await delivery(database,`chat:${show.id}`),'Watching: SOL $59.55 (−0.50% 24h)');
+ assert.equal(await delivery(database,`chat:${show.id}`),'Watching: SOL $59.55 (−0.50% 24h) via CoinGecko');
 
  const none=await chat(bot,'123','!coin DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263');await bot.idle();
  assert.equal(await delivery(database,`chat:${none.id}`),'No coin or Solana token matches “DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263”. Nothing changed.');
@@ -152,7 +160,7 @@ test('the bot announces a trading market once when it opens and once with both p
 
  await bot.sync(snapshot);await bot.sync(snapshot);
  assert.equal(await delivery(database,`prediction:123:${marketId}`),
-  `New market: Will SOL close above its ${hhmm(windowStart)} UTC price at ${hhmm(windowEnd)} UTC? SOL $59.55, −0.60% 24h. Predict: ${url}`);
+  `New market: Will SOL close above its ${hhmm(windowStart)} UTC price at ${hhmm(windowEnd)} UTC? SOL $59.55, −0.60% 24h via CoinGecko. Predict: ${url}`);
  assert.equal(quotes,1,'an announced market asks CoinGecko nothing more');
  assert.equal((await database.query("SELECT 1 FROM plot_private.bot_deliveries WHERE namespace=$1 AND id LIKE 'prediction:%'",[database.namespace])).rowCount,1,'the generic announcement does not repeat it');
 

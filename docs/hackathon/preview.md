@@ -61,6 +61,7 @@ El preview funciona sin Twitch: los mercados se crean a mano (como el recibo) o 
 - OAuth Redirect URLs: `https://<preview>/auth/twitch/callback` y `https://<preview>/auth/twitch/bot/callback`.
 - Categoría: Website Integration. Client type: Confidential.
 - Variables en `preview.env`: `TWITCH_CLIENT_ID` y `TWITCH_CLIENT_SECRET`. `PLOT_TWITCH_EVENTSUB_SECRET` ya está generado en la VPS. EventSub llama a `https://<preview>/api/plot/v1/twitch/eventsub`.
+- Bot de chat: Twitch solo acepta webhooks de EventSub en el puerto 443, y el preview está en `:8443`. `TWITCH_BOT_WEBHOOK_ORIGIN` en `preview.env` le da al bot otro origen HTTPS en el 443 solo para `/api/twitch/bot/webhook`. En ovh-agents el 443 de Tailscale ya está ocupado, así que lo publica instabox-t3-agents: Funnel 443 sirve solo ese path y lo manda a un relay Caddy que escucha en loopback (contenedor `plot-webhook-relay`, config en `/etc/plot-webhook-relay/Caddyfile`), que a su vez reenvía a `https://ovh-agents.<tailnet>.ts.net:8443`. tailscaled no puede hacer de proxy directo hacia otro nodo de la tailnet: esa conexión se cuelga. Valor: `TWITCH_BOT_WEBHOOK_ORIGIN=https://instabox-t3-agents.<tailnet>.ts.net`. Apagar: `tailscale funnel --https=443 off` y `docker rm -f plot-webhook-relay` en instabox.
 
 ## CoinGecko
 

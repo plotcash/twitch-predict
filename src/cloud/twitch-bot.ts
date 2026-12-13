@@ -16,6 +16,8 @@ const nonce=()=>randomBytes(32).toString('hex');
 const equal=(left:string,right:string)=>{const first=Buffer.from(left),second=Buffer.from(right);return first.length===second.length&&timingSafeEqual(first,second);};
 const tidy=(value:string)=>value.replace(/[\r\n\t]/g,' ').replace(/\s+/g,' ').trim();
 const botScopes=['user:read:chat','user:write:chat','user:bot'];
+/** Helix error bodies carry only a status and a message (never a token), so the reason can be logged. */
+const twitchError=async(response:Response)=>{const message=await response.json().then(body=>typeof body?.message==='string'?tidy(body.message).slice(0,200):'',()=>'');return message?`: ${message}`:'';};
 export class CloudTwitchBot {
  private accounts:Accounts;private flows:OAuthFlows;
  private appToken?:{value:string;expires:number};private discovery?:Promise<void>;private nextDiscovery=0;private commands=new Set<Promise<void>>();
@@ -124,7 +126,7 @@ export class CloudTwitchBot {
  }
  private async api(path:string,init:RequestInit={}){
   const run=async()=>this.request(`https://api.twitch.tv/helix/${path}`,{...init,headers:{Authorization:`Bearer ${await this.accessToken()}`,'Client-Id':this.config.clientId,'Content-Type':'application/json'},signal:AbortSignal.timeout(10000)});
-  let response=await run();if(response.status===401){this.appToken=undefined;response=await run();}if(!response.ok)throw new Error(`Twitch API ${response.status}`);return response.status===204?{}:response.json();
+  let response=await run();if(response.status===401){this.appToken=undefined;response=await run();}if(!response.ok)throw new Error(`Twitch API ${response.status}${await twitchError(response)}`);return response.status===204?{}:response.json();
  }
  private async subscriptions(){const all:Subscription[]=[];let after='';do{
   const page=z.object({data:z.array(z.object({id:z.string(),status:z.string(),type:z.string(),condition:z.object({broadcaster_user_id:z.string().optional(),user_id:z.string().optional()}),transport:z.object({method:z.string(),callback:z.string().optional()})})),pagination:z.object({cursor:z.string().optional()}).optional()}).parse(await this.api(`eventsub/subscriptions?first=100${after?'&after='+encodeURIComponent(after):''}`));all.push(...page.data);after=page.pagination?.cursor??'';if(all.length>10000)throw new Error('Too many subscriptions');
@@ -148,7 +150,7 @@ export class CloudTwitchBot {
      if(this.config.trading)try{for(const announcement of await this.config.trading.announcements(channel.id,url))await this.enqueueOnce(channel,announcement);}catch{console.error('trading chat announcements unavailable');}
      for(const market of await snapshot(channel.id))await this.enqueue(channel,`prediction:${channel.id}:${market.id}`,`New prediction: ${market.title}. ${url}`);
     }
-   }catch{await this.channelStatus(channel.id,'error','Could not connect chat. Reauthorize if Twitch withdrew permission.');}
+   }catch(error){console.error(`twitch chat sync failed for channel ${channel.id}: ${error instanceof Error?error.message:'unknown error'}`);await this.channelStatus(channel.id,'error','Could not connect chat. Reauthorize if Twitch withdrew permission.');}
   }
   if(!await canRun())return;
   const job=await this.database.transaction(async()=>{

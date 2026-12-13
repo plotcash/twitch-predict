@@ -24,7 +24,7 @@ const providers=await createMarketProviders(database,process.env,analytics),proj
 // Trading (#182, #185): nothing is built, and CoinGecko is never called, unless PLOT_TRADING_ENABLED=true. The loops and the chat announcements share one client.
 const tradingCoinGecko=process.env.PLOT_TRADING_ENABLED==='true'?new CoinGeckoClient():undefined;
 const tradingChat=tradingCoinGecko&&new TradingChat(database,{channels:new TradingChannels(database,{coingecko:tradingCoinGecko}),context:new TradingContextService(tradingCoinGecko),providers});
-const bot=new CloudTwitchBot(database,{clientId:process.env.TWITCH_CLIENT_ID??'',clientSecret:process.env.TWITCH_CLIENT_SECRET??'',origin:config.origin,trading:tradingChat});
+const bot=new CloudTwitchBot(database,{clientId:process.env.TWITCH_CLIENT_ID??'',clientSecret:process.env.TWITCH_CLIENT_SECRET??'',origin:config.origin,webhookOrigin:config.botWebhookOrigin,trading:tradingChat});
 let stopping=false,lastSubscriptionCheck=0;
 process.on('SIGTERM',()=>{stopping=true;});process.on('SIGINT',()=>{stopping=true;});
 async function loop(name:string,work:(canRun:()=>Promise<boolean>)=>Promise<void>,pauseMs=5000){

@@ -69,7 +69,7 @@ export function cloudApp(documents:Database,env:NodeJS.ProcessEnv=process.env,ma
  // One CoinGecko client for the trading routes and the chat bot's !coin (#185), so they share its rate limit.
  const tradingSources=tradingEnabled?{...options.tradingSources,coingecko:options.tradingSources?.coingecko??new CoinGeckoClient()}:undefined;
  const tradingChat=tradingSources&&new TradingChat(documents,{channels:new TradingChannels(documents,tradingSources),context:new TradingContextService(tradingSources.coingecko)});
- const bot=new CloudTwitchBot(documents,{clientId:env.TWITCH_CLIENT_ID??'',clientSecret:env.TWITCH_CLIENT_SECRET??'',origin:activeOrigin,webhookOrigin:env.TWITCH_BOT_WEBHOOK_ORIGIN??activeOrigin,trading:tradingChat});
+ const bot=new CloudTwitchBot(documents,{clientId:env.TWITCH_CLIENT_ID??'',clientSecret:env.TWITCH_CLIENT_SECRET??'',origin:activeOrigin,webhookOrigin:config.botWebhookOrigin??activeOrigin,trading:tradingChat});
  app.use((req,res,next)=>{
   const rawHost=(req.get('x-forwarded-host')??req.get('host')??'').split(',')[0].trim().toLowerCase();
   if((req.method==='GET'||req.method==='HEAD')&&rawHost.startsWith('www.')){

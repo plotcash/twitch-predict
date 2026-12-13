@@ -33,7 +33,7 @@ The channel exists on the preview with SOL and a 15-minute window. Everything el
 | 15:00 | Rama goes live with a SOL chart (TradingView or similar) and the overlay ticker visible | OBS local recording (shot 1) |
 | ~15:01–15:02 | Plot sees the stream live and opens a market, e.g. "Will SOL close above its 15:05 UTC price at 15:20 UTC?". The bot posts "New market: … Predict: <link>" | OBS (chat visible), phone (shot 3) |
 | 15:02–15:04 | Viewer opens the link on the phone, reads the card and bets 100 PLOT; the overlay counts down the time left before bets close | Phone screen recording (shots 2, 4, 5) |
-| ~15:04–15:06 | Bets close two minutes after the market opened. The overlay reads "Bets closed · result after 15:20 UTC" | OBS (shot 6) |
+| ~15:04–15:06 | Bets close two minutes after the market opened (120 s, the demo target; the 180 s stored on the preview today makes it three). The overlay reads "Bets closed · result after 15:20 UTC" | OBS (shot 6) |
 | 15:06–15:15 | Rama keeps the chart up and talks over it; type `!coin` in chat once | OBS (shot 3b) |
 | ~15:15 | The stream can end here | |
 | 15:20 | Window ends | |

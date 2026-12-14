@@ -22,3 +22,11 @@ test('ALLOWED_ORIGINS validates multiple canonical HTTPS origins and DIRECT_DATA
  assert.throws(()=>cloudConfig({...env,ALLOWED_ORIGINS:'http://plot.ram4.dev'}));
  assert.throws(()=>cloudConfig({...env,DIRECT_DATABASE_URL:'https://not-postgres.example'}));
 });
+test('TWITCH_BOT_WEBHOOK_ORIGIN is optional and must be a canonical HTTPS origin',()=>{
+ const env={DATABASE_URL:'postgresql://localhost/test',AUTH_ORIGIN:'https://preview.example:8443'};
+ assert.equal(cloudConfig(env).botWebhookOrigin,undefined);
+ assert.equal(cloudConfig({...env,TWITCH_BOT_WEBHOOK_ORIGIN:' '}).botWebhookOrigin,undefined);
+ assert.equal(cloudConfig({...env,TWITCH_BOT_WEBHOOK_ORIGIN:'https://relay.example'}).botWebhookOrigin,'https://relay.example');
+ assert.throws(()=>cloudConfig({...env,TWITCH_BOT_WEBHOOK_ORIGIN:'http://relay.example'}));
+ assert.throws(()=>cloudConfig({...env,TWITCH_BOT_WEBHOOK_ORIGIN:'https://relay.example/hook'}));
+});

@@ -13,5 +13,8 @@ export function cloudConfig(env:NodeJS.ProcessEnv=process.env){
  if(!env.DATABASE_URL)throw new Error('Falta DATABASE_URL');
  const directDatabase=env.DIRECT_DATABASE_URL?.trim()||undefined;
  if(directDatabase){const u=new URL(directDatabase);if(!['postgres:','postgresql:'].includes(u.protocol))throw new Error('DIRECT_DATABASE_URL inválida');}
- return {origin:canonicalOrigin,origins,channels,environment:{...env,PLOT_CLOUD:'1'},database:env.DATABASE_URL,directDatabase,namespace:env.PLOT_NAMESPACE??'plot-staging'};
+ // Twitch EventSub only accepts webhooks on port 443: a deployment served on another port (the hackathon preview on :8443)
+ // receives them through a separate HTTPS origin. Both the API and the worker (which registers the subscriptions) use it.
+ const botWebhookOrigin=env.TWITCH_BOT_WEBHOOK_ORIGIN?.trim()?validateOrigin(env.TWITCH_BOT_WEBHOOK_ORIGIN.trim(),'TWITCH_BOT_WEBHOOK_ORIGIN'):undefined;
+ return {origin:canonicalOrigin,origins,botWebhookOrigin,channels,environment:{...env,PLOT_CLOUD:'1'},database:env.DATABASE_URL,directDatabase,namespace:env.PLOT_NAMESPACE??'plot-staging'};
 }

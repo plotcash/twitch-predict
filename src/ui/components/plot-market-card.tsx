@@ -8,6 +8,8 @@ import {Button} from './button.js';
 import {MatchEvidence} from './match-evidence.js';
 import {MarketHead} from './market-head.js';
 import {LolBadge} from './lol-badge.js';
+import {TradingBadge} from './trading-badge.js';
+import {TradingDetails} from './trading-details.js';
 import {lolMarketKind} from '../lib/lol-market.js';
 import {PhoneGlass as Glass} from './phone-glass.js';
 import {IncentiveResult,shownIncentives} from './optimistic-incentive.js';
@@ -21,6 +23,7 @@ export function PlotMarketCard({
  chosenPending=false,
  onChoose,
  enabled=true,
+ tradingContext=true,
  onAddIncentive,
  children,
 }:{
@@ -32,6 +35,8 @@ export function PlotMarketCard({
  chosenPending?:boolean;
  onChoose:(id:string)=>void;
  enabled?:boolean;
+ /** Reads the channel's trading context for the trading details. Off where the server says trading is off. */
+ tradingContext?:boolean;
  /** Opens the bounty sheet for the backable option. Without it there is no Add button. Bounties come from `market.incentives`. */
  onAddIncentive?:(outcomeId:string)=>void;
  children?:ReactNode;
@@ -62,7 +67,8 @@ export function PlotMarketCard({
  const describedBy=useId();
  return <Glass data-key={market.id} data-choice-tone={tone} data-chosen-outcome={chosenOutcome} className="phone-market phone-card-clickable phone-market-ember">
   <MarketHead channel={plotChannelLabel(market)} channelName={market.broadcasterName} status={status} live={ready} login={market.broadcasterLogin}/>
-  {lolKind?<div className="phone-market-title-row"><LolBadge kind={lolKind} champion={market.match?.champion}/><h2>{title}</h2></div>:<h2>{title}</h2>}
+  {lolKind?<div className="phone-market-title-row"><LolBadge kind={lolKind} champion={market.match?.champion}/><h2>{title}</h2></div>
+   :market.trading?<div className="phone-market-title-row"><TradingBadge symbol={market.trading.asset.symbol} template={market.trading.template}/><h2>{title}</h2></div>:<h2>{title}</h2>}
   <div className="phone-market-meta">
    <span>{total===null?'Confirming':formatAssetAmount(total,asset)} <small>{asset.symbol} at stake</small></span>
    {market.venue?<span>Fees included by {market.venue.by}</span>:market.streamerBps!==null&&market.treasuryBps!==null&&<span>Fee {((market.streamerBps+market.treasuryBps)/100).toFixed(0)}%</span>}
@@ -74,6 +80,7 @@ export function PlotMarketCard({
   {market.chainStatus==='canceled'&&<p className="phone-result phone-result-refund">Market canceled · Bets refunded</p>}
   {winner&&market.chainStatus!=='canceled'&&<p className="phone-result">Market result: winner {winner.label??winner.id}{losers?` · lost ${losers}`:''}</p>}
   {market.match&&<MatchEvidence match={market.match}/>}
+  {market.trading&&<TradingDetails trading={market.trading} login={tradingContext?market.broadcasterLogin:null} decided={settled} canceled={market.chainStatus==='canceled'||market.twitchStatus==='canceled'}/>}
   <div className="phone-outcomes">
    {market.options.map((option,index)=>{
     const label=option.label??option.id;

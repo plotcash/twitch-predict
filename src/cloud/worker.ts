@@ -12,11 +12,19 @@ import {marketViewRefresher} from '../markets/views.js';
 import {BYTE_PROVIDER_ID} from '../markets/byte/program.js';
 import {LolCreation,lolMarketWallet} from './lol-creation.js';
 import {LolResolution} from './lol-resolution.js';
+import {tradingWorkers} from './trading-creation.js';
+import {CoinGeckoClient} from '../coingecko/client.js';
+import {TradingChannels} from './trading-channels.js';
+import {TradingChat} from './trading-chat.js';
+import {TradingContextService} from './trading-context.js';
 const config=cloudConfig(),database=new Database(config.database,config.namespace,{directUrl:config.directDatabase}),owner=randomUUID(),analytics=analyticsFromEnv();
 await database.migrate();
 // Analytics too: the bounty worker reports `incentive_rejected` for registrations Byte refuses on a retry.
 const providers=await createMarketProviders(database,process.env,analytics),projection=new TwitchProjection(database.pool,database.namespace);
-const bot=new CloudTwitchBot(database,{clientId:process.env.TWITCH_CLIENT_ID??'',clientSecret:process.env.TWITCH_CLIENT_SECRET??'',origin:config.origin});
+// Trading (#182, #185): nothing is built, and CoinGecko is never called, unless PLOT_TRADING_ENABLED=true. The loops and the chat announcements share one client.
+const tradingCoinGecko=process.env.PLOT_TRADING_ENABLED==='true'?new CoinGeckoClient():undefined;
+const tradingChat=tradingCoinGecko&&new TradingChat(database,{channels:new TradingChannels(database,{coingecko:tradingCoinGecko}),context:new TradingContextService(tradingCoinGecko),providers});
+const bot=new CloudTwitchBot(database,{clientId:process.env.TWITCH_CLIENT_ID??'',clientSecret:process.env.TWITCH_CLIENT_SECRET??'',origin:config.origin,webhookOrigin:config.botWebhookOrigin,trading:tradingChat});
 let stopping=false,lastSubscriptionCheck=0;
 process.on('SIGTERM',()=>{stopping=true;});process.on('SIGINT',()=>{stopping=true;});
 async function loop(name:string,work:(canRun:()=>Promise<boolean>)=>Promise<void>,pauseMs=5000){
@@ -32,6 +40,8 @@ async function loop(name:string,work:(canRun:()=>Promise<boolean>)=>Promise<void
 }
 const lol=process.env.PLOT_LOL_CREATION_ENABLED==='true'?new LolCreation(database,undefined,undefined,lolMarketWallet(process.env),providers.current.config.id,analytics):undefined;
 const lolResolution=new LolResolution(database);
+// Automatic trading markets (#182): no loop unless PLOT_TRADING_ENABLED=true.
+const trading=tradingWorkers(process.env,database,{providerId:providers.current.config.id,coingecko:tradingCoinGecko});
 // Registers verified Byte bounties with Byte; only when the operator enabled them (PLOT_BYTE_INCENTIVES).
 const byte=(()=>{try{return providers.get(BYTE_PROVIDER_ID);}catch{return null;}})();
 // One instance: it remembers the reads still in flight and the providers that are down between cycles.
@@ -43,6 +53,7 @@ await Promise.all([
  // Its own loop: a market that was never created ends canceled at close+60 s even while the reconcile cycle is busy with a slow one.
  loop('never-created-worker',canRun=>sweepNeverCreatedMarkets(database.pool,database.namespace,id=>providers.get(id).lifecycle,Date.now(),canRun,(market,result)=>analytics.fact('market_settled',{...marketFact(market),result},{operation:`${market.broadcaster}:${market.prediction}`})),5000),
  loop('lol-resolution-worker',canRun=>lolResolution.tick(canRun)),
+ ...trading.map(worker=>loop(worker.name,canRun=>worker.tick(canRun))),
  // The chain view the feed shows: the API never reads the chain, so this loop always runs.
  loop('market-view-worker',canRun=>refreshViews(canRun),1000),
  ...(byte?.incentives?[loop('byte-incentive-worker',canRun=>byte.incentives!.registerPending(canRun))]:[]),

@@ -1,0 +1,41 @@
+{
+ "data": {
+  "id": "solana_So11111111111111111111111111111111111111112",
+  "type": "token",
+  "attributes": {
+   "address": "So11111111111111111111111111111111111111112",
+   "name": "Wrapped SOL",
+   "symbol": "SOL",
+   "decimals": 9,
+   "image_url": "https://coin-images.coingecko.com/coins/images/21629/large/solana.jpg?1696520989",
+   "coingecko_coin_id": "wrapped-solana",
+   "total_supply": "13864039717223614.0",
+   "normalized_total_supply": "13864039.7172236",
+   "price_usd": "59.5450191656",
+   "fdv_usd": "825534510.674284",
+   "total_reserve_in_usd": "16053454226.79213330417766221976231520269334509793431150218044171737297596665284164802699941829320613402714115348910257493129150644",
+   "volume_usd": {
+    "h24": "2296145457.23598"
+   },
+   "market_cap_usd": "825813848.007362"
+  },
+  "relationships": {
+   "top_pools": {
+    "data": [
+     {
+      "id": "solana_HWwd82pM8UbLybbBMfCnBKJNikThREAF8nHTh9Jp9g8c",
+      "type": "pool"
+     },
+     {
+      "id": "solana_4attA51Kz2DH9dZA9upJ1yWi5h12CdZaNJja1icNb7AY",
+      "type": "pool"
+     },
+     {
+      "id": "solana_E7g5wowF7tcqNgsdtBkrYxaR4vCKL1WpqUYtkskPRGya",
+      "type": "pool"
+     }
+    ]
+   }
+  }
+ }
+}

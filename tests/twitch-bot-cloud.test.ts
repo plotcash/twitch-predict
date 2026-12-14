@@ -53,3 +53,30 @@ test('bot OAuth binds cookie, account, channel and required scopes without stori
  assert.equal((await accounts.enabledBotChannels()).length,1);
  assert.equal((await db.query('SELECT 1 FROM plot_private.oauth_flows WHERE namespace=$1',[db.namespace])).rowCount,0);
 }));
+
+test('bot registers the webhook on its own origin and logs why Twitch refused it',sqlOptions,()=>withDatabase(async(db,accounts)=>{
+ const login=await accounts.walletLogin('wallet-a');await accounts.linkTwitch(login.token,{id:'123',login:'streamer',displayName:'Streamer',linkedAt:new Date().toISOString()});
+ await grantStreamer(accounts,login.token);await accounts.setBotEnabled(login.token,true);
+ const callbacks:string[]=[];let refuse=true;
+ const request:typeof fetch=async(input,init)=>{
+  const url=String(input);
+  if(url.endsWith('/token'))return Response.json({access_token:'fixture-token',expires_in:3600});
+  if(url.includes('/users?login='))return Response.json({data:[{id:'42',login:'plotfun'}]});
+  if(url.includes('/authorization/users?'))return Response.json({data:[{user_id:'42',has_authorized:true,scopes}]});
+  if(url.includes('/eventsub/subscriptions')&&init?.method==='POST'){
+   callbacks.push(JSON.parse(String(init.body)).transport.callback);
+   return refuse?Response.json({error:'Bad Request',status:400,message:'callback must provide valid https callback with standard port in creation request'},{status:400}):Response.json({data:[]},{status:202});
+  }
+  if(url.includes('/eventsub/subscriptions'))return Response.json({data:[]});
+  throw new Error('Unexpected Twitch URL');
+ };
+ const bot=new CloudTwitchBot(db,{...config,origin:'https://plot.example:8443',webhookOrigin:'https://relay.example'},request);
+ const logged:string[]=[],original=console.error;console.error=(...args:unknown[])=>{logged.push(args.join(' '));};
+ try{await bot.sync(async()=>[]);}finally{console.error=original;}
+ assert.deepEqual(callbacks,['https://relay.example/api/twitch/bot/webhook']);
+ assert.ok(logged.some(line=>line.includes('channel 123')&&line.includes('Twitch API 400: callback must provide valid https callback with standard port')),logged.join('\n'));
+ assert.ok(!logged.some(line=>line.includes('fixture-token')||line.includes(config.clientSecret)));
+ const phase=async()=>(await db.query('SELECT phase FROM plot_private.bot_channels WHERE namespace=$1 AND channel_id=$2',[db.namespace,'123'])).rows[0].phase;
+ assert.equal(await phase(),'error');
+ refuse=false;await bot.sync(async()=>[]);assert.equal(await phase(),'connecting');
+}));

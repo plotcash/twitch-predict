@@ -1,0 +1,54 @@
+{
+ "coins": [
+  {
+   "id": "solana",
+   "name": "Solana",
+   "api_symbol": "solana",
+   "symbol": "SOL",
+   "market_cap_rank": 7,
+   "thumb": "https://coin-images.coingecko.com/coins/images/4128/thumb/solana.png",
+   "large": "https://coin-images.coingecko.com/coins/images/4128/large/solana.png"
+  },
+  {
+   "id": "solana-name-service",
+   "name": "Solana Name Service",
+   "api_symbol": "solana-name-service",
+   "symbol": "SNS",
+   "market_cap_rank": 2737,
+   "thumb": "https://coin-images.coingecko.com/coins/images/55691/thumb/0cxkA759_400x400.jpg",
+   "large": "https://coin-images.coingecko.com/coins/images/55691/large/0cxkA759_400x400.jpg"
+  },
+  {
+   "id": "green-satoshi-token",
+   "name": "STEPN Green Satoshi Token on Solana",
+   "api_symbol": "green-satoshi-token",
+   "symbol": "GST-SOL",
+   "market_cap_rank": 3520,
+   "thumb": "https://coin-images.coingecko.com/coins/images/21841/thumb/gst.png",
+   "large": "https://coin-images.coingecko.com/coins/images/21841/large/gst.png"
+  },
+  {
+   "id": "pepecoin-on-solana",
+   "name": "PepeCoin on Solana",
+   "api_symbol": "pepecoin-on-solana",
+   "symbol": "PEPE",
+   "market_cap_rank": 3658,
+   "thumb": "https://coin-images.coingecko.com/coins/images/35507/thumb/pepeonsol200x200.png",
+   "large": "https://coin-images.coingecko.com/coins/images/35507/large/pepeonsol200x200.png"
+  },
+  {
+   "id": "npc-on-solana",
+   "name": "NPC On Solana",
+   "api_symbol": "npc-on-solana",
+   "symbol": "NPCS",
+   "market_cap_rank": 3934,
+   "thumb": "https://coin-images.coingecko.com/coins/images/38840/thumb/Untitled_design-62.png",
+   "large": "https://coin-images.coingecko.com/coins/images/38840/large/Untitled_design-62.png"
+  }
+ ],
+ "rwas": [],
+ "exchanges": [],
+ "icos": [],
+ "categories": [],
+ "nfts": []
+}

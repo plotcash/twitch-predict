@@ -1,0 +1,10 @@
+[Unit]
+Description=Deploy the newest commit of the coingecko branch to the hackathon preview
+After=docker.service network-online.target
+Wants=network-online.target
+[Service]
+Type=oneshot
+EnvironmentFile=-/etc/plot-preview/deploy.env
+ExecStart=/usr/local/bin/plot-preview-deploy.sh
+TimeoutStartSec=30min
+Nice=10

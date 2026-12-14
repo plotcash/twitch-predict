@@ -16,6 +16,7 @@ async function bundle(name:string,entry:string,options:Parameters<typeof build>[
 }
 // Crossmint's SDK imports Node's crypto on Node-only paths; browsers get a WebCrypto shim.
 await build({entryPoints:{'lol-operator':'src/ui/lol-operator.tsx'},outdir:'public',platform:'browser',format:'esm',bundle:true,minify:true,define:{'process.env.NODE_ENV':'"production"'}});
+await build({entryPoints:{'trading-operator':'src/ui/trading-operator.tsx'},outdir:'public',platform:'browser',format:'esm',bundle:true,minify:true,define:{'process.env.NODE_ENV':'"production"'}});
 await bundle('landing','src/ui/landing.tsx',{chunkNames:'chunks/[name]-[hash]',platform:'browser',alias:{crypto:'./src/ui/shims/node-crypto.ts'},format:'esm',bundle:true,minify:true,define:{'process.env.NODE_ENV':'"production"'}});
 await bundle('brand-ui','src/ui/static-brand.ts',{chunkNames:'chunks/[name]-[hash]',platform:'browser',alias:{crypto:'./src/ui/shims/node-crypto.ts'},format:'esm',bundle:true,minify:true});
 await bundle('streamer-ui','src/ui/streamer-app.tsx',{chunkNames:'chunks/[name]-[hash]',platform:'browser',alias:{crypto:'./src/ui/shims/node-crypto.ts'},format:'esm',bundle:true,minify:true,define:{'process.env.NODE_ENV':'"production"'}});

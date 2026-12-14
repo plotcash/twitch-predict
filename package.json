@@ -10,7 +10,7 @@
     "dev": "portless twitch-predict tsx src/server.ts",
     "start": "tsx src/server.ts",
     "typecheck": "tsc --noEmit",
-    "lint": "eslint src components lib tests scripts public/*.js --no-warn-ignored",
+    "lint": "eslint src components lib tests scripts deploy public/*.js --no-warn-ignored",
     "test": "tsx --test tests/*.test.ts",
     "test:e2e": "playwright test",
     "test:explore": "bash scripts/with-postgres.sh bash scripts/bombadil.sh",

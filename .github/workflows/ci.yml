@@ -1,7 +1,7 @@
 name: CI
 on:
   pull_request:
-    branches: [main]
+    branches: [main, coingecko]
   # GitHub's merge queue tests the commit main will become, with the PRs ahead of it.
   merge_group:
 permissions:

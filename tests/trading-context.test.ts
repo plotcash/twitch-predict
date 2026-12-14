@@ -104,6 +104,19 @@ test('a coin gets its price, market numbers, a sparkline and three sentences',as
  assert.equal(calls.length,2);
 });
 
+test('the chart of a coin is asked inside the last day, where CoinGecko answers 5-minute points',async()=>{
+ // CoinGecko's auto granularity: "1 day from current time = 5-minutely, 1 day from any other time = hourly",
+ // so a range of exactly 24 h comes back hourly and leaves no point near "one hour ago".
+ const now=Date.parse('2026-12-09T12:00:00Z'),second=1000,day=24*60*60*second;
+ const {sources,calls}=fixtureTradingSources();
+ await new TradingContextService(sources.coingecko,{now:()=>now}).get(COIN);
+ const chart=calls.find(url=>url.pathname.endsWith('/market_chart/range'))!;
+ const from=Number(chart.searchParams.get('from'))*second,to=Number(chart.searchParams.get('to'))*second;
+ assert.equal(to,now,'the series ends now');
+ assert.ok(to-from<day,`the range is shorter than a day: ${to-from} ms`);
+ assert.ok(day-(to-from)<=15*60*second,`and it is a day but for the margin: ${day-(to-from)} ms`);
+});
+
 test('a Solana token adds the pool, the trades of the last hour and the safety of the mint',async()=>{
  const {sources}=fixtureTradingSources();
  const context=await new TradingContextService(sources.coingecko).get(TOKEN);

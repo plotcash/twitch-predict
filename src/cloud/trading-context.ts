@@ -74,6 +74,8 @@ const MIN_MOVE_SPAN_MS = 3 * 3_600_000;
 const SPARKLINE_POINTS = 96;
 const HOUR_MS = 3_600_000;
 const DAY_MS = 24 * HOUR_MS;
+/** CoinGecko answers 5-minute points only for a range inside the last day: an exact day comes back hourly. */
+const CHART_MS = DAY_MS - 10 * 60_000;
 const POINT_TOLERANCE_MS = 10 * 60_000;
 
 const titleCase = (value: string) => value.replace(/[-_]+/g, ' ').replace(/\b\p{L}/gu, letter => letter.toUpperCase());
@@ -243,11 +245,11 @@ export class TradingContextService {
 
   private async coin(asset: Extract<TradingAsset, { kind: 'coin' }>): Promise<TradingContext> {
     const now = this.now();
-    const [market, chart] = await Promise.all([this.source.coinMarket(asset.coingeckoId), this.source.marketChartRange(asset.coingeckoId, now - DAY_MS, now)]);
+    const [market, chart] = await Promise.all([this.source.coinMarket(asset.coingeckoId), this.source.marketChartRange(asset.coingeckoId, now - CHART_MS, now)]);
     if (!market.ok) throw failure(market);
     const coin: CoinMarket = market.data, series = orNull(chart) ?? [];
     const priceUsd = coin.priceUsd, change1hPct = changeSince(series, priceUsd, HOUR_MS, now);
-    const change24hPct = coin.change24hPct ?? changeSince(series, priceUsd, DAY_MS, now);
+    const change24hPct = coin.change24hPct ?? changeSince(series, priceUsd, CHART_MS, now);
     return {
       asset, fetchedAt: new Date(now).toISOString(), stale: false,
       priceUsd, change1hPct, change24hPct,

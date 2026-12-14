@@ -15,9 +15,10 @@ export function isDefaultDownloadBehavior(message:unknown):message is {id:number
 
 const shims:Server[]=[];
 
-/** Starts a local proxy for `cdp` (http://host:port) and returns its http:// endpoint for connectOverCDP. */
+/** Starts a local proxy for `cdp` and returns its http:// endpoint for connectOverCDP. `cdp` is http://host:port, or the browser's
+ * ws:// endpoint for a browser that serves no /json/version (Aside: port and path in its DevToolsActivePort file). */
 export async function shimCdp(cdp:string):Promise<string>{
- const version=await (await fetch(`${cdp.replace(/\/$/,'')}/json/version`)).json() as {webSocketDebuggerUrl?:string};
+ const version:{webSocketDebuggerUrl?:string}=/^wss?:\/\//.test(cdp)?{webSocketDebuggerUrl:cdp}:await (await fetch(`${cdp.replace(/\/$/,'')}/json/version`)).json() as {webSocketDebuggerUrl?:string};
  const upstreamUrl=version.webSocketDebuggerUrl;
  if(!upstreamUrl)throw new Error(`${cdp} does not expose a browser websocket`);
  const server=createServer((req,res)=>{

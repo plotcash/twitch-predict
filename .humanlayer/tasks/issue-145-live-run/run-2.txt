@@ -1,0 +1,21 @@
+Running 2 tests using 1 worker
+
+[live] counter: signed out, signing in with the account email
+[live] counter: waiting for the emailed sign-in code in PLOT_LIVE_OTP_FILE
+[live] counter: signed in
+[live] the viewer has 0 USDC and needs 2 USDC: buying 5 USDC by card
+  ✘  1 tests/live/byte-live.live.ts:209:1 › byte market resolves and pays: create, bounty, bet 1 USDC, resolve, payout (10.4m)
+  -  2 tests/live/byte-live.live.ts:265:1 › byte market voids and refunds: create, bounty, bet 1 USDC, void, refund
+
+  1) tests/live/byte-live.live.ts:209:1 › byte market resolves and pays: create, bounty, bet 1 USDC, resolve, payout › viewer has 2 USDC
+
+    Error: the viewer card checkout did not finish in 600 s (filled: nothing). Checkout: staging.devicekey.store: (nothing visible); staging.crossmint.com: button[Argentina|button] button[Next|submit]; api.sandbox.sardine.ai: (nothing visible); pay.google.com: (nothing visible); js.stripe.com: (nothing visible)
+
+        at payByTestCard (tests/live/card-checkout.ts:100:8)
+        at tests/live/byte-live.live.ts:102:4
+        at step (tests/live/session.ts:144:34)
+        at ensureUsdc (tests/live/byte-live.live.ts:78:2)
+
+  1 failed
+  1 did not run
+exit 1

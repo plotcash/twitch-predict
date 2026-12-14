@@ -1,0 +1,30 @@
+
+Running 2 tests using 1 worker
+
+  ✘  1 tests/live/byte-live.live.ts:209:1 › byte market resolves and pays: create, bounty, bet 1 USDC, resolve, payout (1.0m)
+  -  2 tests/live/byte-live.live.ts:265:1 › byte market voids and refunds: create, bounty, bet 1 USDC, void, refund
+
+
+  1) tests/live/byte-live.live.ts:209:1 › byte market resolves and pays: create, bounty, bet 1 USDC, resolve, payout › viewer adds a USDC bounty to Sí 
+
+    Error: PLOT_LIVE_BYTE_BOUNTY 0.1 USDC is outside the bounty limits (Min 0.1 USDC · Max 0 USDC)
+
+      147 |   await expect(limits).toBeVisible({timeout:30_000});
+      148 |   const {min,max}=parseLimits(await limits.innerText()),added=cfg.bounty?units(cfg.bounty,USDC.decimals):min;
+    > 149 |   if(added<min||added>max)throw new Error(`PLOT_LIVE_BYTE_BOUNTY ${usdc(added)} is outside the bounty limits (Min ${usdc(min)} · Max ${usdc(max)})`);
+          |                                 ^
+      150 |   await sheet.getByLabel('USDC to add').fill(decimalAmount(added,USDC.decimals));
+      151 |   const submit=sheet.locator('button[type="submit"]');
+      152 |   await readyToSubmit(sheet,submit,'the bounty');
+        at tests/live/byte-live.live.ts:149:33
+        at step (tests/live/session.ts:144:34)
+        at tests/live/byte-live.live.ts:221:15
+
+    Error Context: test-results/byte-live.live.ts-byte-mar-8a88f-y-bet-1-USDC-resolve-payout/error-context.md
+
+    Error Context: test-results/byte-live.live.ts-byte-mar-8a88f-y-bet-1-USDC-resolve-payout/error-context.md
+
+  1 failed
+    tests/live/byte-live.live.ts:209:1 › byte market resolves and pays: create, bounty, bet 1 USDC, resolve, payout 
+  1 did not run
+exit 1

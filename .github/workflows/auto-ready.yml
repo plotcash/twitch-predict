@@ -1,0 +1,30 @@
+name: Auto ready
+# When an issue is closed as completed, labels agent:ready on each issue it blocked (native issue dependencies) once all
+# of that issue's blockers are closed. Rules: scripts/auto-ready.mjs. Docs: docs/issue-workflow.md, "Perfil rstack".
+# The dispatcher polls the labels, so it does not matter that GITHUB_TOKEN's label triggers no other workflow.
+on:
+  issues:
+    types: [closed]
+  workflow_dispatch:
+    inputs:
+      issue:
+        description: Closed issue to re-run. Empty checks every open issue whose blockers are all closed.
+        required: false
+        type: string
+permissions: {}
+jobs:
+  ready:
+    name: Label unblocked issues
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions: {issues: write, contents: read}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts/auto-ready.mjs
+          sparse-checkout-cone-mode: false
+      - env:
+          GITHUB_TOKEN: ${{ github.token }}
+          ISSUE: ${{ github.event.issue.number || inputs.issue }}
+        run: node scripts/auto-ready.mjs "$ISSUE"

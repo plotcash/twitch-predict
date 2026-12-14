@@ -1,0 +1,353 @@
+{
+  "config": {
+    "argv": [
+      "/opt/homebrew/Cellar/node/26.11.1_1/bin/node",
+      "node_modules/.bin/playwright",
+      "test",
+      "-c",
+      "playwright.live.config.ts",
+      "byte-live"
+    ],
+    "configFile": "playwright.live.config.ts",
+    "rootDir": "tests/live",
+    "failOnFlakyTests": false,
+    "forbidOnly": false,
+    "fullyParallel": false,
+    "globalSetup": null,
+    "globalTeardown": null,
+    "globalTimeout": 0,
+    "grep": {},
+    "grepInvert": null,
+    "maxFailures": 0,
+    "metadata": {
+      "actualWorkers": 1
+    },
+    "preserveOutput": "always",
+    "projects": [
+      {
+        "outputDir": "test-results",
+        "repeatEach": 1,
+        "retries": 0,
+        "metadata": {
+          "actualWorkers": 1
+        },
+        "id": "",
+        "name": "",
+        "testDir": "tests/live",
+        "testIgnore": [],
+        "testMatch": [
+          "*.live.ts"
+        ],
+        "timeout": 900000
+      }
+    ],
+    "filteredProjects": [
+      {
+        "grep": {},
+        "grepInvert": null,
+        "outputDir": "test-results",
+        "repeatEach": 1,
+        "retries": 0,
+        "metadata": {
+          "actualWorkers": 1
+        },
+        "name": "",
+        "testDir": "tests/live",
+        "snapshotDir": "tests/live",
+        "testIgnore": [],
+        "testMatch": "*.live.ts",
+        "timeout": 900000,
+        "use": {
+          "screenshot": "off",
+          "trace": "off",
+          "actionTimeout": 30000
+        },
+        "dependencies": [],
+        "ignoreSnapshots": false,
+        "__projectId": ""
+      }
+    ],
+    "quiet": false,
+    "reporter": [
+      [
+        "list",
+        null
+      ],
+      [
+        "json",
+        {
+          "outputFile": "test-results/plot-live.json"
+        }
+      ]
+    ],
+    "reportSlowTests": {
+      "max": 5,
+      "threshold": 300000
+    },
+    "shard": null,
+    "tags": [],
+    "updateSnapshots": "default",
+    "updateSourceMethod": "patch",
+    "version": "1.64.1",
+    "workers": 1,
+    "webServer": null
+  },
+  "suites": [
+    {
+      "title": "byte-live.live.ts",
+      "file": "byte-live.live.ts",
+      "column": 0,
+      "line": 0,
+      "specs": [
+        {
+          "title": "byte market resolves and pays: create, bounty, bet 1 USDC, resolve, payout",
+          "ok": true,
+          "tags": [],
+          "tests": [
+            {
+              "timeout": 1500000,
+              "annotations": [
+                {
+                  "type": "serial",
+                  "location": {
+                    "file": "tests/live/byte-live.live.ts",
+                    "line": 0,
+                    "column": 0
+                  }
+                },
+                {
+                  "type": "skip",
+                  "description": "Byte resolution skipped: no counterparty to bet on No (set emails.counter in the live accounts file, or PLOT_COUNTER_CDP)",
+                  "location": {
+                    "file": "tests/live/byte-live.live.ts",
+                    "line": 211,
+                    "column": 35
+                  }
+                }
+              ],
+              "expectedStatus": "skipped",
+              "projectId": "",
+              "projectName": "",
+              "results": [
+                {
+                  "workerIndex": 0,
+                  "parallelIndex": 0,
+                  "status": "skipped",
+                  "duration": 131,
+                  "errors": [],
+                  "stdout": [],
+                  "stderr": [],
+                  "retry": 0,
+                  "startTime": "2026-12-08T20:37:06.850Z",
+                  "annotations": [
+                    {
+                      "type": "serial",
+                      "location": {
+                        "file": "tests/live/byte-live.live.ts",
+                        "line": 0,
+                        "column": 0
+                      }
+                    },
+                    {
+                      "type": "skip",
+                      "description": "Byte resolution skipped: no counterparty to bet on No (set emails.counter in the live accounts file, or PLOT_COUNTER_CDP)",
+                      "location": {
+                        "file": "tests/live/byte-live.live.ts",
+                        "line": 211,
+                        "column": 35
+                      }
+                    }
+                  ],
+                  "attachments": []
+                }
+              ],
+              "status": "skipped"
+            }
+          ],
+          "id": "1c9e472ab33dd0a846ef-44a21ab35a3c66d8389b",
+          "file": "byte-live.live.ts",
+          "line": 209,
+          "column": 1
+        },
+        {
+          "title": "byte market voids and refunds: create, bounty, bet 1 USDC, void, refund",
+          "ok": false,
+          "tags": [],
+          "tests": [
+            {
+              "timeout": 1500000,
+              "annotations": [
+                {
+                  "type": "serial",
+                  "location": {
+                    "file": "tests/live/byte-live.live.ts",
+                    "line": 0,
+                    "column": 0
+                  }
+                },
+                {
+                  "type": "timing",
+                  "description": "viewer has 2 USDC: 1443 ms"
+                },
+                {
+                  "type": "timing",
+                  "description": "streamer creates the market: 5440 ms"
+                },
+                {
+                  "type": "timing",
+                  "description": "the market is linked to Byte: 90005 ms"
+                },
+                {
+                  "type": "byte-link-failure",
+                  "description": "\"Live byte 2026-12-08T20:37:31 void\" had no pm_… after 90 s (Byte did not link it)"
+                },
+                {
+                  "type": "timing",
+                  "description": "streamer creates the market: 5391 ms"
+                },
+                {
+                  "type": "timing",
+                  "description": "the market is linked to Byte: 90004 ms"
+                },
+                {
+                  "type": "byte-link-failure",
+                  "description": "\"Live byte 2026-12-08T20:39:07 void\" had no pm_… after 90 s (Byte did not link it)"
+                }
+              ],
+              "expectedStatus": "passed",
+              "projectId": "",
+              "projectName": "",
+              "results": [
+                {
+                  "workerIndex": 0,
+                  "parallelIndex": 0,
+                  "status": "failed",
+                  "duration": 192493,
+                  "error": {
+                    "message": "Error: the Byte market must be linked to a pm_… (venue is null), twice in a row",
+                    "stack": "Error: the Byte market must be linked to a pm_… (venue is null), twice in a row\n    at createByteMarket (tests/live/byte-live.live.ts:66:24)\n    at tests/live/byte-live.live.ts:268:23",
+                    "location": {
+                      "file": "tests/live/byte-live.live.ts",
+                      "column": 24,
+                      "line": 66
+                    },
+                    "snippet": "  64 |   if(!linked){\n  65 |    test.info().annotations.push({type:'byte-link-failure',description:`\"${title}\" had no pm_… after 90 s (Byte did not link it)`});\n> 66 |    if(attempt>=2)throw new Error('the Byte market must be linked to a pm_… (venue is null), twice in a row');\n     |                        ^\n  67 |    console.log('[live] Byte did not link the market in 90 s: creating another one');\n  68 |    continue;\n  69 |   }"
+                  },
+                  "errors": [
+                    {
+                      "location": {
+                        "file": "tests/live/byte-live.live.ts",
+                        "column": 24,
+                        "line": 66
+                      },
+                      "message": "Error: the Byte market must be linked to a pm_… (venue is null), twice in a row\n\n  64 |   if(!linked){\n  65 |    test.info().annotations.push({type:'byte-link-failure',description:`\"${title}\" had no pm_… after 90 s (Byte did not link it)`});\n> 66 |    if(attempt>=2)throw new Error('the Byte market must be linked to a pm_… (venue is null), twice in a row');\n     |                        ^\n  67 |    console.log('[live] Byte did not link the market in 90 s: creating another one');\n  68 |    continue;\n  69 |   }\n    at createByteMarket (tests/live/byte-live.live.ts:66:24)\n    at tests/live/byte-live.live.ts:268:23"
+                    }
+                  ],
+                  "stdout": [
+                    {
+                      "text": "[live] Byte did not link the market in 90 s: creating another one\n"
+                    }
+                  ],
+                  "stderr": [],
+                  "retry": 0,
+                  "steps": [
+                    {
+                      "title": "viewer has 2 USDC",
+                      "duration": 1442
+                    },
+                    {
+                      "title": "streamer creates the market",
+                      "duration": 5439
+                    },
+                    {
+                      "title": "the market is linked to Byte",
+                      "duration": 90005
+                    },
+                    {
+                      "title": "streamer creates the market",
+                      "duration": 5390
+                    },
+                    {
+                      "title": "the market is linked to Byte",
+                      "duration": 90004
+                    }
+                  ],
+                  "startTime": "2026-12-08T20:37:30.497Z",
+                  "annotations": [
+                    {
+                      "type": "serial",
+                      "location": {
+                        "file": "tests/live/byte-live.live.ts",
+                        "line": 0,
+                        "column": 0
+                      }
+                    },
+                    {
+                      "type": "timing",
+                      "description": "viewer has 2 USDC: 1443 ms"
+                    },
+                    {
+                      "type": "timing",
+                      "description": "streamer creates the market: 5440 ms"
+                    },
+                    {
+                      "type": "timing",
+                      "description": "the market is linked to Byte: 90005 ms"
+                    },
+                    {
+                      "type": "byte-link-failure",
+                      "description": "\"Live byte 2026-12-08T20:37:31 void\" had no pm_… after 90 s (Byte did not link it)"
+                    },
+                    {
+                      "type": "timing",
+                      "description": "streamer creates the market: 5391 ms"
+                    },
+                    {
+                      "type": "timing",
+                      "description": "the market is linked to Byte: 90004 ms"
+                    },
+                    {
+                      "type": "byte-link-failure",
+                      "description": "\"Live byte 2026-12-08T20:39:07 void\" had no pm_… after 90 s (Byte did not link it)"
+                    }
+                  ],
+                  "attachments": [
+                    {
+                      "name": "error-context",
+                      "contentType": "text/markdown",
+                      "path": "test-results/byte-live.live.ts-byte-mar-91289-unty-bet-1-USDC-void-refund/error-context.md"
+                    },
+                    {
+                      "name": "error-context",
+                      "contentType": "text/markdown",
+                      "path": "test-results/byte-live.live.ts-byte-mar-91289-unty-bet-1-USDC-void-refund/error-context.md"
+                    }
+                  ],
+                  "errorLocation": {
+                    "file": "tests/live/byte-live.live.ts",
+                    "column": 24,
+                    "line": 66
+                  }
+                }
+              ],
+              "status": "unexpected"
+            }
+          ],
+          "id": "1c9e472ab33dd0a846ef-bcdc419512266a7ffb69",
+          "file": "byte-live.live.ts",
+          "line": 265,
+          "column": 1
+        }
+      ]
+    }
+  ],
+  "errors": [],
+  "stats": {
+    "startTime": "2026-12-08T20:37:06.398Z",
+    "duration": 217119.24,
+    "expected": 0,
+    "skipped": 1,
+    "unexpected": 1,
+    "flaky": 0
+  }
+}

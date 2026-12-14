@@ -1,6 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {byteLiveConfig,counterSkip} from './live/byte-config.js';
+import {byteLiveConfig,counterSkip,usdcNeeds} from './live/byte-config.js';
+import {usdcPackage} from './live/card-checkout.js';
 
 const none={counterProfile:false};
 
@@ -28,7 +29,21 @@ test('the counterparty browser comes from PLOT_COUNTER_CDP first, then the count
 });
 
 test('without a counterparty account the resolution test is skipped with a clear message',()=>{
-  assert.equal(counterSkip(byteLiveConfig({},none)),'Byte resolution skipped: sign in a second Plot viewer account to bet on No (PLOT_COUNTER_CDP, or the counter profile of npm run test:live:login)');
+  assert.equal(counterSkip(byteLiveConfig({},none)),'Byte resolution skipped: no counterparty to bet on No (set emails.counter in the live accounts file, or PLOT_COUNTER_CDP)');
   assert.equal(counterSkip(byteLiveConfig({},{counterProfile:true})),null);
   assert.equal(counterSkip(byteLiveConfig({PLOT_COUNTER_CDP:'http://127.0.0.1:9403'},none)),null);
+});
+
+test('before a test the viewer needs its bet plus a bounty of at most the bet, the counterparty its bet',()=>{
+  assert.deepEqual(usdcNeeds(byteLiveConfig({},none)),{viewer:2_000_000n,counter:1_000_000n});
+  assert.deepEqual(usdcNeeds(byteLiveConfig({PLOT_LIVE_BYTE_AMOUNT:'2.5',PLOT_LIVE_BYTE_BOUNTY:'0.2',PLOT_LIVE_BYTE_COUNTER_AMOUNT:'0.1'},none)),{viewer:2_700_000n,counter:100_000n});
+});
+
+test('a bettor short of USDC buys the smallest Balance package that covers the gap',()=>{
+  const packages=[5,10,20,50];
+  assert.equal(usdcPackage(2_000_000n,2_000_000n,packages),null);
+  assert.equal(usdcPackage(0n,2_000_000n,packages),5);
+  assert.equal(usdcPackage(1_500_000n,7_000_000n,[50,20,10,5]),10);
+  assert.equal(usdcPackage(0n,80_000_000n,packages),50);
+  assert.throws(()=>usdcPackage(0n,1n,[]),{message:'the Buy USDC panel offers no amounts'});
 });

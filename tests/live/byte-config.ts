@@ -2,7 +2,8 @@ import {BYTE_MIN_BET} from '../../src/markets/byte/program.js';
 import {USDC,units} from './markets.js';
 
 // The Byte flow's options (tests/live/README.md), checked when the spec loads, even with --list.
-// The counterparty is a second Plot account: its browser comes from PLOT_COUNTER_CDP or the `counter` profile.
+// The counterparty is a second Plot account: its browser comes from PLOT_COUNTER_CDP or the `counter` profile,
+// which the suite creates and signs in itself when the live accounts file names its email.
 export type ByteLiveConfig={amount:string;counterAmount:string;bounty:string|null;window:string;
   counter:{cdp:string}|{profile:true}|null};
 
@@ -12,7 +13,7 @@ const usdcAmount=(env:Record<string,string|undefined>,name:string,fallback:strin
   return value;
 };
 
-/** Validates the variables or throws naming the variable and its rule. `counterProfile`: the `counter` profile exists. */
+/** Validates the variables or throws naming the variable and its rule. `counterProfile`: the `counter` profile exists or can sign in on its own. */
 export function byteLiveConfig(env:Record<string,string|undefined>,o:{counterProfile:boolean}):ByteLiveConfig{
   const amount=usdcAmount(env,'PLOT_LIVE_BYTE_AMOUNT','1'),counterAmount=usdcAmount(env,'PLOT_LIVE_BYTE_COUNTER_AMOUNT','1');
   const bounty=env.PLOT_LIVE_BYTE_BOUNTY?usdcAmount(env,'PLOT_LIVE_BYTE_BOUNTY',''):null;
@@ -24,5 +25,11 @@ export function byteLiveConfig(env:Record<string,string|undefined>,o:{counterPro
 
 /** null with a counterparty browser; otherwise why the resolution test is skipped. */
 export function counterSkip(c:ByteLiveConfig):string|null{
-  return c.counter?null:'Byte resolution skipped: sign in a second Plot viewer account to bet on No (PLOT_COUNTER_CDP, or the counter profile of npm run test:live:login)';
+  return c.counter?null:'Byte resolution skipped: no counterparty to bet on No (set emails.counter in the live accounts file, or PLOT_COUNTER_CDP)';
+}
+
+/** USDC units each bettor needs before a test: the viewer's bet plus its bounty (at most the bet: Byte caps a side's bounties at volume ÷ options), the counterparty's bet. */
+export function usdcNeeds(c:ByteLiveConfig):{viewer:bigint;counter:bigint}{
+  const amount=units(c.amount,USDC.decimals);
+  return {viewer:amount+(c.bounty?units(c.bounty,USDC.decimals):amount),counter:units(c.counterAmount,USDC.decimals)};
 }

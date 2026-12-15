@@ -67,8 +67,8 @@ test('exists()=false past close+60 s ends canceled, settled and paid, once',sqlO
   assert.equal(resolved.phase,'resolved');
   assert.ok(resolved.chain_settled_at&&resolved.payouts_settled_at);
   assert.deepEqual(settled,['expired:never_created','resolved-before:never_created']);
-  // The same row again emits nothing.
-  await run('expired');
+  // The same row again emits nothing and reports that it wrote nothing.
+  assert.equal(await run('expired'),'waiting');
   assert.deepEqual(settled,['expired:never_created','resolved-before:never_created']);
   // Neither the reconciler nor the payout reads them any more.
   let reads=0;
@@ -106,16 +106,16 @@ test('broadcaster and ids scopes show the real status',sqlOptions,()=>withDataba
   assert.deepEqual(shape(await readMarkets(database,providers,ids)),after);
 }));
 
-test('the sweep ends every never-created market past close+60 s while another market hangs the reconcile cycle',sqlOptions,()=>withDatabase(async database=>{
+test('the sweep ends every never-created market past close+60 s while a non-Solana market hangs the reconcile cycle',sqlOptions,()=>withDatabase(async database=>{
   const {settled,onSettled}=collect();
   for(let i=0;i<52;i++)await insert(database,`stale-${i}`,{closesIn:-(HOUR+i*60_000)});
   await insert(database,'within-margin',{closesIn:-30_000});
   await insert(database,'linked',{providerMarketId:'pm_x',closesIn:-5*HOUR});
-  await insert(database,'plot-hanging',{providerId:'solana-devnet',closesIn:-6*HOUR});
+  await insert(database,'plot-hanging',{providerId:'slow-provider',closesIn:-6*HOUR});
   await insert(database,'plot-unregistered',{providerId:'retired',closesIn:-HOUR});
   const hanging:ReconciledPlotMarketChain={...neverCreated(),exists:()=>new Promise<boolean>(()=>{})};
-  const chain=(id:string)=>id==='solana-devnet'?hanging:id==='byte-usdc-devnet'?neverCreated():unregistered();
-  // The oldest market never answers: the reconcile cycle would wait on it forever, the sweep gives up on it after its timeout.
+  const chain=(id:string)=>id==='slow-provider'?hanging:id==='byte-usdc-devnet'?neverCreated():unregistered();
+  // The oldest market (a non-Solana provider) never answers: the reconcile cycle would wait on it forever, the sweep gives up on it after its timeout.
   await assert.rejects(()=>sweepNeverCreatedMarkets(database.pool,database.namespace,chain,Date.now(),undefined,onSettled,50),/timed out/);
   for(let i=0;i<52;i++){
     const stale=await row(database,`stale-${i}`);
@@ -132,6 +132,48 @@ test('the sweep ends every never-created market past close+60 s while another ma
   // A second sweep tells nobody again.
   await assert.rejects(()=>sweepNeverCreatedMarkets(database.pool,database.namespace,chain,Date.now(),undefined,onSettled,50),/timed out/);
   assert.equal(settled.length,53);
+}));
+
+test('the sweep makes no read for an expired Solana market and still ends the Byte ones',sqlOptions,()=>withDatabase(async database=>{
+  const {settled,onSettled}=collect();
+  await insert(database,'solana-expired',{providerId:'solana-devnet',closesIn:-6*HOUR});
+  await insert(database,'byte-expired',{closesIn:-HOUR});
+  const calls:string[]=[];
+  const spy:ReconciledPlotMarketChain={...neverCreated(),exists:async()=>{calls.push('exists');throw new Error('RPC read');},read:async()=>{calls.push('read');throw new Error('RPC read');}};
+  const chain=(id:string)=>id==='solana-devnet'?spy:neverCreated();
+  await sweepNeverCreatedMarkets(database.pool,database.namespace,chain,Date.now(),undefined,onSettled);
+  assert.deepEqual(calls,[]);
+  const solana=await row(database,'solana-expired');
+  assert.equal(solana.phase,'open');
+  assert.equal(solana.chain_settled_at,null);
+  assert.equal((await row(database,'byte-expired')).phase,'canceled');
+  assert.deepEqual(settled,['byte-expired:never_created']);
+}));
+
+test('reconcileTwitchMarket reports settled only when it wrote the row',sqlOptions,()=>withDatabase(async database=>{
+  const {settled,onSettled}=collect();
+  const load=async(prediction:string)=>(await database.query('SELECT * FROM plot_private.plot_twitch_markets WHERE namespace=$1 AND broadcaster=$2 AND prediction=$3',[database.namespace,'123',prediction])).rows[0] as Parameters<typeof reconcileTwitchMarket>[3];
+  const reconcile=(chain:ReconciledPlotMarketChain,m:Parameters<typeof reconcileTwitchMarket>[3])=>reconcileTwitchMarket(database.pool,database.namespace,chain,m,Date.now(),onSettled);
+  // Never created: a second pass over the same stale row writes nothing.
+  await insert(database,'never');
+  const never=await load('never');
+  assert.equal(await reconcile(neverCreated(),never),'settled');
+  assert.equal(await reconcile(neverCreated(),never),'waiting');
+  // Never created, but linked to its provider after the row was read.
+  await insert(database,'raced');
+  const raced=await load('raced');
+  await database.query("UPDATE plot_private.plot_twitch_markets SET provider_market_id='pm_late' WHERE namespace=$1 AND prediction='raced'",[database.namespace]);
+  assert.equal(await reconcile(neverCreated(),raced),'waiting');
+  assert.equal((await row(database,'raced')).chain_settled_at,null);
+  // Resolved and canceled on-chain: the same.
+  for(const phase of ['resolved','canceled'] as const){
+    await insert(database,`chain-${phase}`,{providerMarketId:`pm_${phase}`,closesIn:-HOUR});
+    const m=await load(`chain-${phase}`);
+    const chain:ReconciledPlotMarketChain={...neverCreated(),exists:async()=>true,read:async()=>({phase})};
+    assert.equal(await reconcile(chain,m),'settled');
+    assert.equal(await reconcile(chain,m),'waiting');
+  }
+  assert.deepEqual(settled,['never:never_created','chain-resolved:resolved','chain-canceled:canceled']);
 }));
 
 test('a market linked to its provider just before the sweep keeps living',sqlOptions,()=>withDatabase(async database=>{
@@ -170,6 +212,7 @@ test('the sweep ends a settled-but-open market as canceled without rewriting its
   const {settled,onSettled}=collect();
   await legacy(database,'legacy-open');
   await legacy(database,'legacy-locked',{phase:'locked'});
+  // Solana is the reconcile cycle's, not the sweep's: it stays as it is here even with an empty final view.
   await legacy(database,'legacy-solana',{providerId:'solana-devnet'});
   // A settled market with a real view exists on the provider (Solana never stores provider_market_id): it is not touched.
   await legacy(database,'solana-real',{providerId:'solana-devnet',view:view('open')});
@@ -178,7 +221,7 @@ test('the sweep ends a settled-but-open market as canceled without rewriting its
   const before=await row(database,'legacy-open');
   assert.equal(before.phase,'open');
   await sweepNeverCreatedMarkets(database.pool,database.namespace,()=>neverCreated(),Date.now(),undefined,onSettled);
-  for(const prediction of ['legacy-open','legacy-locked','legacy-solana']){
+  for(const prediction of ['legacy-open','legacy-locked']){
     const fixed=await row(database,prediction);
     assert.equal(fixed.phase,'canceled');
     assert.ok(fixed.chain_settled_at&&fixed.payouts_settled_at);
@@ -186,7 +229,7 @@ test('the sweep ends a settled-but-open market as canceled without rewriting its
   const after=await row(database,'legacy-open');
   assert.equal(String(after.chain_settled_at),String(before.chain_settled_at));
   assert.equal(String(after.payouts_settled_at),String(before.payouts_settled_at));
-  for(const prediction of ['solana-real','linked','recent'])assert.equal((await row(database,prediction)).phase,'open');
+  for(const prediction of ['legacy-solana','solana-real','linked','recent'])assert.equal((await row(database,prediction)).phase,'open');
   assert.deepEqual(settled,[]);
 }));
 

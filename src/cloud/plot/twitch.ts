@@ -2,6 +2,7 @@ import {createHash} from 'node:crypto';
 import type {Pool,PoolClient} from 'pg';
 import type {TwitchGame} from '../../twitch-stream.js';
 import {ProviderError} from '../../markets/provider.js';
+import {PLOT_PROVIDER_ID} from './market-queries.js';
 
 export type TwitchEvent={id:string;broadcaster:string;prediction:string;kind:'lock'|'resolve'|'cancel';winner?:string;source:'eventsub'|'helix'|'streamer'};
 /** Implementations authenticate EventSub/OAuth or query Helix before returning events. */
@@ -81,7 +82,7 @@ async function send(pool:Pool,namespace:string,m:MarketRow,operation:string,subm
 /** A market that was never created is final this long after its close, so a create still finalizing is not cut short. */
 const NEVER_CREATED_GRACE_MS=60_000;
 /** The only write of a market's end of life, in one UPDATE. `onSettled` is told once, by the process that wrote it. */
-async function settleMarket(pool:Pool,namespace:string,m:MarketRow,result:Parameters<MarketSettled>[1],onSettled?:MarketSettled){
+async function settleMarket(pool:Pool,namespace:string,m:MarketRow,result:Parameters<MarketSettled>[1],onSettled?:MarketSettled):Promise<boolean>{
  // A market never created has no chain life and nobody to pay: it ends canceled and paid in the same write. One already resolved or canceled keeps its phase.
  // It also takes a market a release before #136 settled but left open or locked; that one keeps its settled and paid timestamps and is not told again.
  // One canceled on-chain ends canceled in the same write, so a crash between the two never leaves it settled but open.
@@ -92,13 +93,14 @@ async function settleMarket(pool:Pool,namespace:string,m:MarketRow,result:Parame
   :'UPDATE plot_private.plot_twitch_markets SET chain_settled_at=now() WHERE namespace=$1 AND broadcaster=$2 AND prediction=$3 AND chain_settled_at IS NULL';
  const {rowCount}=await pool.query(sql,[namespace,m.broadcaster,m.prediction]);
  if(rowCount&&!m.chain_settled_at)onSettled?.(m,result);
+ return !!rowCount;
 }
 /** Observes one market on-chain and submits at most its next operation. Shared by the API (right after a streamer acts) and the worker. */
 export async function reconcileTwitchMarket(pool:Pool,namespace:string,chain:ReconciledPlotMarketChain,m:MarketRow,now=Date.now(),onSettled?:MarketSettled):Promise<'settled'|'submitted'|'waiting'>{
  if(chain.exists&&chain.create&&!await chain.exists(m.broadcaster,m.prediction)){
   const close=Math.floor(new Date(m.closes_at).getTime()/1000),timeout=Math.floor(new Date(m.timeout_at).getTime()/1000);
   // Never created and already past its close (plus margin for a create still finalizing): nothing can happen to it any more.
-  if(now>=close*1000+NEVER_CREATED_GRACE_MS){await settleMarket(pool,namespace,m,'never_created',onSettled);return 'settled';}
+  if(now>=close*1000+NEVER_CREATED_GRACE_MS)return await settleMarket(pool,namespace,m,'never_created',onSettled)?'settled':'waiting';
   if(m.phase!=='open'||close<=Math.floor(now/1000)+15||timeout<=close)return 'waiting';
   if(!await claim(pool,namespace,chain,m,'create','create'))return 'waiting';
   await send(pool,namespace,m,'create',()=>chain.create!({broadcaster:m.broadcaster,prediction:m.prediction,outcomes:m.outcomes,close,timeout,wallet:m.wallet}));
@@ -109,8 +111,7 @@ export async function reconcileTwitchMarket(pool:Pool,namespace:string,chain:Rec
   // Keep the projection in step when the chain ended the market on its own (no bets, bets on one side only, timeout).
   if(state.phase==='canceled'&&(m.phase==='open'||m.phase==='locked'))await pool.query(`UPDATE plot_private.plot_twitch_markets SET phase='canceled',source='chain' WHERE namespace=$1 AND broadcaster=$2 AND prediction=$3 AND phase IN ('open','locked')`,[namespace,m.broadcaster,m.prediction]);
   // A settled market has no further chain operation, so the worker stops reading it. `payFinishedMarkets` takes it from here.
-  await settleMarket(pool,namespace,m,state.phase,onSettled);
-  return 'settled';
+  return await settleMarket(pool,namespace,m,state.phase,onSettled)?'settled':'waiting';
  }
  let operation:'lock'|'cancel'|'resolve'|null=null,decision='';
  // A market that closed without a single bet has nothing to resolve: cancel it at close instead of waiting for the timeout.
@@ -135,12 +136,12 @@ export async function advanceTwitchMarket(pool:Pool,namespace:string,chain:Marke
  return rows[0]?reconcileTwitchMarket(pool,namespace,lifecycleFor(chain,rows[0]),rows[0],now,onSettled):'settled';
 }
 const NEVER_CREATED_SWEEP_TIMEOUT_MS=15_000;
-/** Settles the markets past their close that the provider never created. It only asks `exists`, so it never waits on the lifecycle of another market. */
+/** Settles the markets past their close that the provider never created. It skips Solana, which has an on-chain account that the reconcile cycle reads. It only asks `exists`, so it never waits on the lifecycle of another market. */
 export async function sweepNeverCreatedMarkets(pool:Pool,namespace:string,chain:MarketLifecycle,now=Date.now(),canRun:()=>Promise<boolean>=async()=>true,onSettled?:MarketSettled,timeoutMs=NEVER_CREATED_SWEEP_TIMEOUT_MS){
  // Also the ones a release before #136 settled without ending: settled but still open or locked, with no stored chain view to say they ever existed.
- const {rows}=await pool.query<MarketRow>(`SELECT * FROM plot_private.plot_twitch_markets m WHERE namespace=$1 AND provider_market_id IS NULL AND closes_at<=$2
+ const {rows}=await pool.query<MarketRow>(`SELECT * FROM plot_private.plot_twitch_markets m WHERE namespace=$1 AND provider_id<>$3 AND provider_market_id IS NULL AND closes_at<=$2
   AND (chain_settled_at IS NULL OR (phase IN ('open','locked') AND NOT EXISTS (SELECT 1 FROM plot_private.plot_market_views v WHERE v.namespace=m.namespace AND v.broadcaster=m.broadcaster AND v.prediction=m.prediction AND v.view IS NOT NULL)))
-  ORDER BY closes_at`,[namespace,new Date(now-NEVER_CREATED_GRACE_MS)]);
+  ORDER BY closes_at`,[namespace,new Date(now-NEVER_CREATED_GRACE_MS),PLOT_PROVIDER_ID]);
  let failure:unknown;
  for(const m of rows){
   if(!await canRun())break;

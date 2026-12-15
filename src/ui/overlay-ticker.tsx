@@ -6,6 +6,7 @@ import type {PlotReadMarket} from '../plot/plot-read-client.js';
 import {poll} from './lib/poll.js';
 
 const REFRESH_MS=45_000;
+const MAX_BACKOFF_MS=10*60_000;
 type Ticker={context:TradingContext;outdated:boolean};
 /** The trading part of a market as the API sends it (#182); only what the overlay reads. */
 type MarketTrading={windowStart:string;windowEnd:string;evidence:unknown};
@@ -31,15 +32,17 @@ function useTicker(login:string,enabled:boolean){
   setTicker(null);
   if(!enabled)return;
   const controller=new AbortController();
+  let wait=REFRESH_MS;
   const stop=poll(async()=>{
    try{
     const response=await fetch(`/api/trading/${encodeURIComponent(login)}/context`,{signal:controller.signal,headers:{accept:'application/json'}});
-    if(response.status===404){setTicker(null);return;}
+    if(response.status===404){wait=Math.min(wait*2,MAX_BACKOFF_MS);setTicker(null);return;}
     if(!response.ok)throw new Error(String(response.status));
     const {context}=await response.json() as {context:TradingContext};
+    wait=REFRESH_MS;
     setTicker({context,outdated:false});
    }catch{if(!controller.signal.aborted)setTicker(current=>current&&{...current,outdated:true});}
-  },()=>REFRESH_MS);
+  },()=>wait);
   return()=>{controller.abort();stop();};
  },[login,enabled]);
  return ticker;

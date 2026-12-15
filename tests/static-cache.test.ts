@@ -27,11 +27,14 @@ test('the Caddyfile carries the same pattern and policies',()=>{
  assert.equal(new RegExp(pattern).test('/chunks/a-ABCDEFGH.js'),true);
 });
 
-test('security headers in the Caddyfile are unchanged',()=>{
- // sha256 of these lines in deploy/Caddyfile on main, before the cache policy was added.
+test('security headers in the Caddyfile stay pinned and allow Twitch avatars in img-src',()=>{
+ // sha256 of these lines in deploy/Caddyfile: any change to a security header has to be deliberate.
  const lines=caddyfile.split('\n').filter(line=>/X-Content-Type-Options|Referrer-Policy|Permissions-Policy|Content-Security-Policy/.test(line)).map(line=>line.trim());
  assert.equal(lines.length,6);
- assert.equal(createHash('sha256').update(lines.join('\n')+'\n').digest('hex'),'0dfdb07276a8525f838cdda45a3256f4dd2492d84c025aa2b422998a1e46933a');
+ assert.equal(createHash('sha256').update(lines.join('\n')+'\n').digest('hex'),'42c79a4b4a21bc64ebd8928b0bf756b6a39da92a345e3fb33b380f43dc614a6f');
+ const regular=lines.find(line=>line.startsWith('header @regular Content-Security-Policy'));
+ assert.ok(regular?.includes("img-src 'self' data: https://static-cdn.jtvnw.net "));
+ assert.ok(!regular!.replace(/img-src [^;]+/, '').includes('static-cdn.jtvnw.net'));
 });
 
 test('the Caddyfile has no encode',()=>{

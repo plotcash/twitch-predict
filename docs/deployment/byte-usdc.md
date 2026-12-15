@@ -54,7 +54,7 @@ Un bounty es un aporte en USDC al incentivo de una opción de un mercado Byte. S
 - **`PLOT_BYTE_INCENTIVES`:** va en la API y en el worker. Por defecto está apagada: el incentivo se ve pero no hay Add. Se habilita con `PLOT_BYTE_INCENTIVES=1` en ambos, después de la evidencia de abajo y con el OK del usuario.
 - **Apagar:** quitar `PLOT_BYTE_INCENTIVES` (o ponerla en `0`) en la API y en el worker y reiniciar. Las apuestas Byte no se afectan; los aportes `pending` dejan de reintentarse.
 - **Alerta `byte_incentive_rejected`:** el registro en Byte fue rechazado (el log trae `pm`, intención y motivo). Los fondos ya salieron de la wallet del usuario: verificar la firma en el explorador y la respuesta de Byte, y si la ruta partner no existe o cambió, apagar `PLOT_BYTE_INCENTIVES` y escalar a Byte. No reintentar a mano con otra firma.
-- **Alerta `byte_account_undecodable`:** una cuenta de mercado existente no decodifica con el layout observado. El log trae `broadcaster`, `prediction` y `pm`; `/api/health` lo expone en `byteAccountAlert` durante 10 minutos. El cierre y los pagos fallan cerrado mientras dure, así que hay que revisar si Byte cambió la cuenta antes de reintentar o pedirle que liquide.
+- **Alerta `byte_account_undecodable`:** una cuenta de mercado existente no decodifica con el layout observado. El log trae `broadcaster`, `prediction` y `pm`; `/api/health` lo expone en `byteAccountAlert` durante 10 minutos. El cierre y los pagos fallan cerrado mientras dure, así que hay que revisar si Byte cambió la cuenta antes de reintentar o pedirle que liquide. Una cuenta inexistente no dispara esta alerta: se usan los pools de Byte y deciden su índice y `timeout_at`.
 
 ## Checklist de evidencia
 

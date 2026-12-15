@@ -54,7 +54,7 @@ async function harness(database:Database,o:Options={}){
   /** The transactions Plot sent, in order, as the fixture recorded them. */
   const plotTransactions=()=>[...fixture.state.transactions.values()].map(tx=>tx.transaction.message as unknown as {accountKeys:PublicKey[];instructions:{programIdIndex:number;accounts:number[];data:string}[]})
     .filter(message=>message.accountKeys[0].equals(sponsor.publicKey));
-  return {fixture,clock,provider,sponsor,sent,market,bet,settle,payOut,open,plotTransactions,key};
+  return {fixture,connection,clock,provider,sponsor,sent,market,bet,settle,payOut,open,plotTransactions,key};
 }
 
 test('within 10 minutes of settlement it reports the open bets and sends nothing',sqlOptions,()=>withDatabase(async database=>{
@@ -136,4 +136,32 @@ test('a failed transaction does not stop the others',sqlOptions,()=>withDatabase
   assert.equal(h.sent.length,2);
   assert.equal([first,second].filter(h.open).length,1);
   assert.equal(await h.payOut('failure'),0);
+}));
+
+test('settle_pending is cleared when the market leaves that state and alerts again if it returns',sqlOptions,()=>withDatabase(async database=>{
+  const h=await harness(database);
+  const m=await h.market('reopen');
+  await h.bet(Keypair.generate(),m.chain.market,0,1_000_000n,0n);
+  Object.assign(m,{status:'invalid',chainStatus:'open'});
+  await h.settle('reopen',GRACE_MS+1);
+  const logged:string[]=[],originalLog=console.error,originalGet=h.connection.getAccountInfo;
+  console.error=(...args:unknown[])=>{logged.push(args.map(String).join(' '));};
+  const alerts=(event:string)=>logged.map(line=>JSON.parse(line) as {event:string}).filter(alert=>alert.event===event).length;
+  try{
+    assert.equal(await h.payOut('reopen'),1);
+    assert.equal(await h.payOut('reopen'),1);
+    assert.equal(alerts('byte_settle_pending'),1,'once while the market stays open on-chain');
+    h.connection.getAccountInfo=async(address:PublicKey|string,commitment?:unknown)=>{
+      const account=await originalGet(address,commitment);
+      if(account&&(typeof address==='string'?address:address.toBase58())===m.chain.market){
+        const data=Buffer.from(account.data);data[0]^=1;return {...account,data};
+      }
+      return account;
+    };
+    assert.equal(await h.payOut('reopen'),1);
+    assert.equal(alerts('byte_account_undecodable'),1);
+    h.connection.getAccountInfo=originalGet;
+    assert.equal(await h.payOut('reopen'),1);
+    assert.equal(alerts('byte_settle_pending'),2,'alerted again after leaving and returning to the state');
+  }finally{console.error=originalLog;}
 }));

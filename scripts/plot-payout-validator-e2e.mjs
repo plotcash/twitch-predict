@@ -37,7 +37,7 @@ try{
  const transport=await testRpcTransport({url:rpc,network:'localnet',expectedLocalGenesis:await connection.getGenesisHash(),payment,resolver});
  const binding=async(b,p)=>({identity:twitchMarketHash(b,p),optionHashes:Object.fromEntries(['yes','no'].map(id=>[id,twitchOutcomeHash(b,p,id)]))});
  const chain=new SolanaPlotAdapter(transport,{program:programId,mint:mint.publicKey,paymentAuthority:payment.publicKey,resolver:resolver.publicKey,binding});
- for(const k of [streamer,admin])await spl.getOrCreateAssociatedTokenAccount(connection,admin,mint.publicKey,k.publicKey,false,'confirmed',undefined,TOKEN_2022);
+ // Resolve creates the treasury and streamer token accounts itself, idempotently; neither exists yet.
  const finalized=async work=>{for(let i=0;i<120;i++){try{if(await work())return;}catch{/* not finalized yet */}await sleep(500);}throw new Error('Timed out');};
  const credit=async(k,amount,n)=>{const signature=await chain.submitCredit({key:n.toString(16).padStart(64,'0'),wallet:k.publicKey.toBase58(),amount});await connection.confirmTransaction(signature,'confirmed');};
  await finalized(async()=>{await chain.findPaymentReceipt('f'.repeat(64));return true;});
@@ -57,6 +57,8 @@ try{
  const unsettled=async()=>(await db.query('SELECT 1 FROM plot_private.plot_twitch_markets WHERE namespace=$1 AND chain_settled_at IS NULL',[db.namespace])).rowCount;
  while(await unsettled()){await reconcileTwitchMarkets(db.pool,db.namespace,chain).catch(()=>{});await sleep(1000);}
 
+ const tokenAmount=async key=>(await connection.getTokenAccountBalance(token2022Ata(key.publicKey,mint.publicKey),'confirmed')).value.amount;
+ for(const key of [streamer,admin])assert.equal(await tokenAmount(key),'18','resolve created the missing fee token account');
  const before=await connection.getBalance(resolver.publicKey,'confirmed'),settledAt=Date.now();
  const markets=async()=>(await db.query('SELECT prediction,payouts_settled_at IS NOT NULL AS paid,payouts_attempts AS attempts FROM plot_private.plot_twitch_markets WHERE namespace=$1 ORDER BY prediction DESC',[db.namespace])).rows;
  const due=()=>db.query('UPDATE plot_private.plot_twitch_markets SET payouts_retry_at=now() WHERE namespace=$1',[db.namespace]);

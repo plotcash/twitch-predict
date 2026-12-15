@@ -266,7 +266,14 @@ export class SolanaPlotAdapter implements PlotChain,ReconciledPlotMarketChain {
   const m=await this.market(broadcaster,prediction),expected=seed(m.binding.optionHashes[winner]??'');let option=-1;
   for(let i=0;i<m.count;i++)if(m.data.subarray(105+i*32,137+i*32).equals(expected)){option=i;break;}
   if(option<0)throw new Error('Winner mapping mismatch');
-  return this.transport.send(resolveInstruction({program:this.config.program,resolver:this.config.resolver,identity:m.binding.identity,mint:this.config.mint,treasury:new PublicKey(m.data.subarray(378,410)),streamer:new PublicKey(m.data.subarray(410,442)),winner:option}),'resolver');
+  const {sendMany}=this.transport;if(!sendMany)throw new Error('Atomic ATA and resolve transport required');
+  const treasury=new PublicKey(m.data.subarray(378,410)),streamer=new PublicKey(m.data.subarray(410,442)),mint=this.config.mint;
+  // The program pays the fees into existing token accounts: create both idempotently in the same transaction.
+  return sendMany([
+   createToken2022AtaInstruction(this.config.resolver,treasury,mint),
+   createToken2022AtaInstruction(this.config.resolver,streamer,mint),
+   resolveInstruction({program:this.config.program,resolver:this.config.resolver,identity:m.binding.identity,mint,treasury,streamer,winner:option}),
+  ],'resolver');
  }
 }
 /** Explicit opt-in. Local RPC must be loopback; devnet requires its genesis hash. */

@@ -1,7 +1,7 @@
 import {test} from 'node:test';
 import {strict as assert} from 'node:assert';
 import {createHash} from 'node:crypto';
-import {Keypair,PublicKey,type AccountInfo} from '@solana/web3.js';
+import {Keypair,PublicKey,type AccountInfo,type TransactionInstruction} from '@solana/web3.js';
 import {paymentReceiptKey} from '../src/cloud/plot/payment.js';
 import {twitchMarketHash,twitchOutcomeHash} from '../src/cloud/plot/identity.js';
 import {SolanaPlotAdapter,creditInstruction,changeMarketInstruction,resolveInstruction,plotAddresses,token2022Ata,TOKEN_2022,verifiedTestConnection,finalizedRpcTransport,type PlotSolanaTransport} from '../src/cloud/plot/solana.js';
@@ -27,10 +27,13 @@ test('reads verified receipt and finalized balances and settlement from program 
  const market=Buffer.alloc(449);tag('Market').copy(market);a.config.toBuffer().copy(market,8);market[40]=1;Buffer.from(identity,'hex').copy(market,41);Buffer.from(yes,'hex').copy(market,105);Buffer.from(no,'hex').copy(market,137);market[297]=2;market.writeBigUInt64LE(600n,314);market.writeBigUInt64LE(400n,322);market.writeBigUInt64LE(1000n,362);market.writeBigUInt64LE(960n,370);market.writeUInt16LE(200,442);market.writeUInt16LE(200,444);treasury.toBuffer().copy(market,378);streamer.toBuffer().copy(market,410);market[446]=2;market[447]=0;accounts.set(marketAddress.toBase58(),account(program,market));
  const position=Buffer.alloc(92);tag('Position').copy(position);position[8]=1;marketAddress.toBuffer().copy(position,9);owner.toBuffer().copy(position,41);position.writeBigUInt64LE(600n,74);accounts.set(a.position(marketAddress,owner).toBase58(),account(program,position));
  const token=Buffer.alloc(165);mint.toBuffer().copy(token);owner.toBuffer().copy(token,32);token.writeBigUInt64LE(100n,64);token[108]=1;accounts.set(token2022Ata(owner,mint).toBase58(),account(TOKEN_2022,token));
- const sent:string[]=[];const transport:PlotSolanaTransport={async account(address){return accounts.get(address.toBase58())??null;},async send(ix){sent.push(ix.data.toString('hex'));return 'test-signature';},async sendMany(ixs){assert.equal(ixs.length,2);assert.equal(ixs[0].data.toString('hex'),'01');sent.push(ixs[1].data.toString('hex'));return 'credit-signature';}};
+ const sendBatches:{authority:string;instructions:TransactionInstruction[]}[]=[];
+ const transport:PlotSolanaTransport={async account(address){return accounts.get(address.toBase58())??null;},async send(_ix){return `test-signature`;},async sendMany(ixs,authority){sendBatches.push({authority,instructions:ixs});return `batch-${sendBatches.length}`;}};
  const adapter=new SolanaPlotAdapter(transport,{program,mint,paymentAuthority:payment,resolver,binding:async()=>({identity,optionHashes:{yes,no}})});
  assert.deepEqual(await adapter.findPaymentReceipt(key),{key,wallet:owner.toBase58(),amount:'600',signature:null,finalized:true});
- assert.equal(await adapter.submitCredit({key,wallet:owner.toBase58(),amount:'600'}),'credit-signature');assert.equal(sent.shift()?.slice(0,16),'8c2b79f6b050a7b0');
+ assert.equal(await adapter.submitCredit({key,wallet:owner.toBase58(),amount:'600'}),'batch-1');
+ assert.equal(sendBatches[0].authority,'payment');assert.equal(sendBatches[0].instructions.length,2);
+ assert.equal(sendBatches[0].instructions[0].data.toString('hex'),'01');assert.equal(sendBatches[0].instructions[1].data.toString('hex').slice(0,16),'8c2b79f6b050a7b0');
  assert.deepEqual(await adapter.read('b','p'),{phase:'resolved',pool:1000n,sides:2,winner:'yes'});
  market.writeBigUInt64LE(0n,322);assert.equal((await adapter.read('b','p')).sides,1);market.writeBigUInt64LE(400n,322);
  assert.deepEqual(await adapter.marketView('b','p'),{chainStatus:'resolved',options:[{id:'yes',optionIndex:0,stake:'600'},{id:'no',optionIndex:1,stake:'400'}],treasuryBps:200,streamerBps:200,streamerFee:'20',treasuryFee:'20'});
@@ -38,7 +41,22 @@ test('reads verified receipt and finalized balances and settlement from program 
  accounts.delete(marketAddress.toBase58());const beforeCreation=await adapter.account(owner.toBase58(),[{broadcaster:'b',prediction:'p'}]);assert.equal(beforeCreation.balance,'100');assert.deepEqual(beforeCreation.positions,[]);accounts.set(marketAddress.toBase58(),account(program,market));
  market.writeUInt16LE(10001,442);await assert.rejects(adapter.marketView('b','p'));market.writeUInt16LE(200,442);
  market[446]=3;assert.equal((await adapter.account(owner.toBase58(),[{broadcaster:'b',prediction:'p'}])).positions[0].payout,'600');
- await adapter.resolve('b','p','yes');assert.equal(sent[0],'9b1750ad2e4a17ef00');
+ assert.equal(await adapter.resolve('b','p','yes'),'batch-2');
+ const resolveBatch=sendBatches[1];assert.equal(resolveBatch.authority,'resolver');assert.equal(resolveBatch.instructions.length,3);
+ const ataProgram=new PublicKey('ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL'),systemProgram=new PublicKey('11111111111111111111111111111111');
+ for(const [index,owner] of [[0,treasury],[1,streamer]] as [number,PublicKey][]){
+  const create=resolveBatch.instructions[index];
+  assert.equal(create.programId.toBase58(),ataProgram.toBase58());
+  assert.deepEqual(create.data,Buffer.from([1]),'idempotent creation');
+  assert.deepEqual(create.keys.map(key=>[key.pubkey.toBase58(),key.isSigner,key.isWritable]),[
+   [resolver.toBase58(),true,true],[token2022Ata(owner,mint).toBase58(),false,true],[owner.toBase58(),false,false],
+   [mint.toBase58(),false,false],[systemProgram.toBase58(),false,false],[TOKEN_2022.toBase58(),false,false],
+  ]);
+ }
+ const resolve=resolveBatch.instructions[2];assert.equal(resolve.data.toString('hex'),'9b1750ad2e4a17ef00');
+ assert.equal(resolve.keys[0].pubkey.toBase58(),resolver.toBase58());
+ assert.equal(resolve.keys[6].pubkey.toBase58(),token2022Ata(treasury,mint).toBase58());
+ assert.equal(resolve.keys[7].pubkey.toBase58(),token2022Ata(streamer,mint).toBase58());
  receipt[81]=0;await assert.rejects(adapter.findPaymentReceipt(key));
  // A batching transport serves the whole account (token, markets, positions) in one read.
  const batches:number[]=[];let singles=0;

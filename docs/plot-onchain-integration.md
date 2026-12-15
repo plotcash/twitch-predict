@@ -29,6 +29,10 @@ Con una sesión SIWS válida, la compra usa `POST /api/plot/v1/orders` con `{ "i
 
 `GET /api/plot/v1/markets` es público y devuelve identidad canónica, estado Twitch y datos de cadena sólo cuando fueron verificados. `treasuryBps` y `streamerBps` son enteros del snapshot de cadena o `null` cuando no está disponible. `GET /api/plot/v1/account` requiere `Authorization: Bearer <sesión>` y devuelve saldo, posiciones, secuencia e índices de la wallet vinculada. `POST /api/plot/v1/intents` y sus rutas de consulta, envío y conciliación requieren la misma sesión. Tras un envío ambiguo, consultar la misma intención; no crear una clave nueva. Las lecturas de cadena usan finalización, pero no forman una instantánea atómica entre cuentas.
 
+## Resolución y cuentas PLOT
+
+`resolve_market` paga las comisiones del streamer y de la tesorería a cuentas de token existentes. El resolver crea las dos cuentas asociadas PLOT de forma idempotente en la misma transacción que resuelve, así que un streamer de mercado de operador que nunca compró PLOT igual cobra su comisión. Si el envío no se puede completar, el worker reintenta con esperas crecientes hasta cuatro intentos, después alerta una vez (`plot_resolve_failed` en el log) y deja de intentar resolver ese mercado; al vencer el timeout el mercado se cancela y devuelve las apuestas.
+
 ## Pago automático
 
 Cuando un mercado queda resuelto o cancelado en la cadena, el `payout-worker` busca sus posiciones sin pagar y envía `settle_position` por tandas, firmado y pagado por el resolver. El usuario no firma ni abre la app. Un mercado se da por pagado (`payouts_settled_at`) cuando una lectura finalizada posterior no encuentra nada pendiente; hasta entonces se reintenta con esperas crecientes, de 20 segundos a 6 horas. Reenviar no paga dos veces, porque el programa marca cada posición. Si el usuario cerró su cuenta PLOT, se le paga cuando vuelve a tenerla.

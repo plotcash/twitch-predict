@@ -339,7 +339,7 @@ test('the sweep skips an expired Solana market without any lifecycle call and st
  });
 });
 
-test('desynced rows from #172 end in their chain state through migration 033 and the sweep',async()=>{
+test('desynced rows from #172 end in their chain state through migration 034 and the sweep',async()=>{
  test.skip(!testDatabaseUrl,'Requires disposable PostgreSQL');
  await withDatabase(async(database)=>{
   const seed=async(prediction:string,providerId:string,extra:{pm?:string|null;phase?:string;settled?:boolean;closes?:string;view?:MarketView|null;final?:boolean}={})=>{
@@ -355,7 +355,7 @@ test('desynced rows from #172 end in their chain state through migration 033 and
   await seed('plot-chain-canceled','solana-devnet',{phase:'resolved',view:view('canceled')});
   await seed('plot-byte-expired','byte-usdc-devnet',{settled:false});
   await seed('plot-unpaid','byte-usdc-devnet',{pm:'pm_unpaid'});
-  await database.query(readFileSync('migrations/033-market-state-cleanup.sql','utf8'));
+  await database.query(readFileSync('migrations/034-market-state-cleanup.sql','utf8'));
   const providers=new MarketProviders(fixtureProvider({config:plotConfig,marketIdentity:twitchMarketHash}));
   const server=createServer();
   await new Promise<void>(resolve=>server.listen(0,'127.0.0.1',resolve));

@@ -349,7 +349,7 @@ test('migration 030 cancels settled-but-open markets with an empty final view, a
   assert.ok(kept.chain_settled_at&&kept.payouts_settled_at);
 }));
 
-test('migration 033 cleans stale unsent commands, desynced phases, invalid Byte links, expired unlinked Byte markets and payout backoff, idempotently',sqlOptions,()=>withDatabase(async database=>{
+test('migration 034 cleans stale unsent commands, desynced phases, invalid Byte links, expired unlinked Byte markets and payout backoff, idempotently',sqlOptions,()=>withDatabase(async database=>{
   const insertCommand=async(prediction:string,operation:string,sentAt:string|null,submitted:string)=>database.query(
     `INSERT INTO plot_private.plot_chain_commands(namespace,broadcaster,prediction,operation,decision,signature,sent_at,submitted_at) VALUES($1,'123',$2,$3,'x',NULL,${sentAt},${submitted})`,
   [database.namespace,prediction,operation]);
@@ -366,7 +366,7 @@ test('migration 033 cleans stale unsent commands, desynced phases, invalid Byte 
   await database.query("UPDATE plot_private.plot_twitch_markets SET closes_at=now()-interval '3 hours',timeout_at=now()-interval '2 hours' WHERE namespace=$1 AND prediction='byte-linked-past'",[database.namespace]);
   await insert(database,'byte-unpaid',{providerMarketId:'pm_unpaid'});
   await database.query("UPDATE plot_private.plot_twitch_markets SET chain_settled_at=now()-interval '1 hour',payouts_attempts=4,payouts_retry_at=now()+interval '6 hours' WHERE namespace=$1 AND prediction='byte-unpaid'",[database.namespace]);
-  const migration=readFileSync('migrations/033-market-state-cleanup.sql','utf8');
+  const migration=readFileSync('migrations/034-market-state-cleanup.sql','utf8');
   await database.query(migration);
   await database.query(migration);
   const commands=(await database.query<{prediction:string}>('SELECT prediction FROM plot_private.plot_chain_commands WHERE namespace=$1 ORDER BY prediction',[database.namespace])).rows.map(r=>r.prediction);

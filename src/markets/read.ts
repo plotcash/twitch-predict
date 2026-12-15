@@ -4,14 +4,17 @@ import {publicTrading} from '../cloud/trading-resolution.js';
 import {twitchMarketHash} from '../cloud/plot/identity.js';
 import type {MarketProvider,MarketView} from './provider.js';
 import type {MarketProviders} from './registry.js';
-/** feed: every live market with a stored view and the ones settled within 2 h. broadcaster: a channel's PLOT markets. ids: these markets, whatever their age. */
+/** feed: every live market with a stored view (hiding past-timeout non-terminal ones) and the ones settled within 2 h. broadcaster: a channel's PLOT markets. ids: these markets, whatever their age. */
 export type MarketScope={kind:'feed'}|{kind:'broadcaster';id:string}|{kind:'ids';ids:{broadcaster:string;prediction:string}[]};
+const terminal="(market.phase IN ('resolved','canceled') OR views.view->>'chainStatus' IN ('resolved','canceled'))";
 /** One query: chain data comes from the view the market-view worker stored, never from the network. */
 export async function readMarkets(database:Database,providers:MarketProviders,scope:MarketScope={kind:'feed'}){
- const [filter,values]=scope.kind==='feed'?["AND views.view IS NOT NULL AND (market.chain_settled_at IS NULL OR market.closes_at>now()-interval '2 hours')",[]]:
-  scope.kind==='broadcaster'?["AND market.broadcaster=$2 AND market.prediction LIKE 'plot-%'",[scope.id]]:
+ // A market past its timeout is not shown as open while it waits for the worker to cancel and settle it. The console keeps
+ // showing unlinked expired markets as not created; ids keeps returning them so a wallet's positions and results still load.
+ const [filter,values]=scope.kind==='feed'?[`AND views.view IS NOT NULL AND ((market.chain_settled_at IS NULL AND market.timeout_at>now()) OR (market.chain_settled_at IS NOT NULL AND market.closes_at>now()-interval '2 hours' AND ${terminal}))`,[]]:
+  scope.kind==='broadcaster'?[`AND market.broadcaster=$2 AND market.prediction LIKE 'plot-%' AND (market.timeout_at>now() OR views.view IS NULL OR ${terminal})`,[scope.id]]:
   ['AND (market.broadcaster,market.prediction) IN (SELECT * FROM unnest($2::text[],$3::text[]))',[scope.ids.map(id=>id.broadcaster),scope.ids.map(id=>id.prediction)]];
- // The 100 kept put markets still open for bets first, then the other live ones (a live market never drops out of the feed); the list keeps the usual order.
+ // The 100 kept put markets still open for bets first, then the other live ones (an unexpired live market never drops out of the feed); the list keeps the usual order.
  const {rows}=await database.query(`SELECT * FROM (SELECT market.*,game.name AS game_name,COALESCE(market.broadcaster_login,label.login) AS channel_login,CASE WHEN market.source='lol' THEN lol.evidence END AS lol_evidence,views.view AS chain_view,
  CASE WHEN trading.prediction IS NOT NULL THEN jsonb_build_object('asset',trading.asset,'template',trading.template,'rule',trading.rule,'windowStart',trading.window_start,'windowEnd',trading.window_end,'thresholdPct',trading.threshold,'source',trading.data_source,'evidence',CASE WHEN market.source='trading' THEN trading.evidence END) END AS trading_market
  FROM plot_private.plot_twitch_markets market

@@ -41,7 +41,7 @@ test('readMarkets answers from the stored view and never calls a provider',sqlOp
 
 test('feed window: every live market and the settled ones of the last 2 h, newest first, at most 100',sqlOptions,()=>withDatabase(async database=>{
   const {provider}=offline(),providers=new MarketProviders(provider),now=Date.now();
-  await insert(database,'plot-old-live',{closesAt:new Date(now-3*DAY),createdAt:new Date(now-4*DAY)});await photo(database,'plot-old-live',view('open'));
+  await insert(database,'plot-old-live',{closesAt:new Date(now+HOUR),createdAt:new Date(now-4*DAY)});await photo(database,'plot-old-live',view('open'));
   await insert(database,'plot-recent',{closesAt:new Date(now-HOUR),settled:true,createdAt:new Date(now-2*HOUR)});await photo(database,'plot-recent',view('canceled'));
   await insert(database,'plot-stale',{closesAt:new Date(now-3*HOUR),settled:true,createdAt:new Date(now-4*HOUR)});await photo(database,'plot-stale',view('canceled'));
   assert.deepEqual((await readMarkets(database,providers)).map(m=>m.predictionId),['plot-recent','plot-old-live']);
@@ -53,6 +53,28 @@ test('feed window: every live market and the settled ones of the last 2 h, newes
   assert.equal(feed.length,100);
   assert.deepEqual(feed.slice(0,3).map(m=>m.predictionId),['plot-n1','plot-n2','plot-n3']);
   assert.ok(!feed.some(m=>m.predictionId==='plot-stale'));
+}));
+
+test('public lists leave out markets past their timeout until they are terminal, and ids still finds them',sqlOptions,()=>withDatabase(async database=>{
+  const {provider}=offline(),providers=new MarketProviders(provider),now=Date.now();
+  await insert(database,'plot-live',{closesAt:new Date(now+HOUR)});await photo(database,'plot-live',view('open'));
+  await insert(database,'plot-locked',{closesAt:new Date(now-30*60_000)});await photo(database,'plot-locked',view('locked'));
+  await insert(database,'plot-expired',{closesAt:new Date(now-90*60_000)});await photo(database,'plot-expired',view('open'));
+  await insert(database,'plot-settled-open',{closesAt:new Date(now-HOUR),settled:true});await photo(database,'plot-settled-open',view('open'));
+  await insert(database,'plot-settled',{closesAt:new Date(now-HOUR),settled:true});await photo(database,'plot-settled',view('canceled'));
+  await insert(database,'plot-unlinked',{closesAt:new Date(now-90*60_000)});
+  const feed=(await readMarkets(database,providers)).map(m=>m.predictionId).sort();
+  assert.deepEqual(feed,['plot-live','plot-locked','plot-settled']);
+  // The channel console still shows an unlinked expired market as not created, not an expired zombie with an open view.
+  const channel=(await readMarkets(database,providers,{kind:'broadcaster',id:'123'})).map(m=>m.predictionId).sort();
+  assert.deepEqual(channel,['plot-live','plot-locked','plot-settled','plot-unlinked']);
+  const ids=await readMarkets(database,providers,{kind:'ids',ids:[{broadcaster:'123',prediction:'plot-expired'}]});
+  assert.deepEqual(ids.map(m=>[m.predictionId,m.twitchStatus]),[['plot-expired','open']]);
+  // Reading again leaves the feed as it was; once the worker settles the expired market it shows as a recent result.
+  assert.deepEqual((await readMarkets(database,providers)).map(m=>m.predictionId).sort(),feed);
+  await database.query("UPDATE plot_private.plot_twitch_markets SET chain_settled_at=now(),phase='canceled' WHERE namespace=$1 AND prediction='plot-expired'",[database.namespace]);
+  await database.query("UPDATE plot_private.plot_market_views SET view=$2::jsonb WHERE namespace=$1 AND broadcaster='123' AND prediction='plot-expired'",[database.namespace,JSON.stringify(view('canceled'))]);
+  assert.ok((await readMarkets(database,providers)).some(m=>m.predictionId==='plot-expired'));
 }));
 
 test('a live market stays in the feed behind more than 100 newer settled ones, in the usual order',sqlOptions,()=>withDatabase(async database=>{

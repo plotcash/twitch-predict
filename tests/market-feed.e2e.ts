@@ -28,6 +28,7 @@ test('the feed is served from the stored view: 2 h window, no network in the req
     SELECT $1,'chan-'||(n%5),$3::text||'-'||n,'streamer-wallet','["yes","no"]'::jsonb,${closes},${closes}+interval '1 hour',$3::text||' market '||n,'{"yes":"Yes","no":"No"}'::jsonb,'solana-devnet',$4,$5,${settled},now()-n*interval '1 second'-$6::int*interval '1 hour'
     FROM generate_series(0,$2::int-1) n`,[database.namespace,count,prefix,phase,winner,rows]);
   await seed('0',"NULL",'open',null,"now()+interval '1 hour'",'live',17);
+  await seed('0',"NULL",'open',null,"now()-interval '2 hours'",'expired',1);
   await seed('0',"now()-interval '30 minutes'",'resolved','yes',"now()-interval '30 minutes'",'recent',1);
   await seed('24',"now()-interval '1 day'",'canceled',null,"now()-interval '1 day'",'old',82);
 
@@ -40,7 +41,7 @@ test('the feed is served from the stored view: 2 h window, no network in the req
    marketViews:async refs=>{
     calls.marketViews++;
     if(source==='down')return refs.map(():MarketViewRead=>({status:'unavailable'}));
-    return refs.map((ref):MarketViewRead=>({status:'view',view:ref.prediction.startsWith('live-')?view('open',stakes):ref.prediction.startsWith('recent-')?view('resolved',['150','50']):view('canceled',['0','0'])}));
+    return refs.map((ref):MarketViewRead=>({status:'view',view:ref.prediction.startsWith('live-')||ref.prediction.startsWith('expired-')?view('open',stakes):ref.prediction.startsWith('recent-')?view('resolved',['150','50']):view('canceled',['0','0'])}));
    },
   });
   const providers=new MarketProviders(provider);
@@ -63,12 +64,17 @@ test('the feed is served from the stored view: 2 h window, no network in the req
    const items=await feed();
    expect(items).toHaveLength(18);
    expect(items.filter(item=>item.id.includes(':old-'))).toHaveLength(0);
+   expect(items.filter(item=>item.id.includes(':expired-'))).toHaveLength(0);
    expect(items.filter(item=>item.chainStatus==='open')).toHaveLength(17);
    expect(items.find(item=>item.id.includes(':recent-'))?.chainStatus).toBe('resolved');
    // CA-13/CA-7: ?ids= brings an old market with no window.
    const old=await feed('?ids='+encodeURIComponent('chan-0:old-0'));
    expect(old).toHaveLength(1);
    expect(old[0]).toMatchObject({id:'chan-0:old-0',chainStatus:'canceled'});
+   // An expired open market is out of the public feed but still found by its id for the bet's result.
+   const expired=await feed('?ids='+encodeURIComponent('chan-0:expired-0'));
+   expect(expired).toHaveLength(1);
+   expect(expired[0]).toMatchObject({id:'chan-0:expired-0',chainStatus:'open'});
 
    // CA-1: p95 of 20 cold requests (more than the 1 s cache apart) under 300 ms.
    const times:number[]=[];

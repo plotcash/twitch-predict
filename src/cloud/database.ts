@@ -16,6 +16,7 @@ function poolConfig(url:string,namespace:string,max:number,env:NodeJS.ProcessEnv
  else if(mode==='require'||mode==='no-verify'||supabase)ssl={rejectUnauthorized:false};
  return {connectionString:parsed.toString(),ssl,max,connectionTimeoutMillis:15000,idleTimeoutMillis:30000,application_name:`plot-${namespace}`};
 }
+export type WorkerHeartbeat={heartbeat:Date;active:boolean;age_seconds:number};
 export class Database {
  readonly pool:Pool;readonly directPool:Pool;
  private context=new AsyncLocalStorage<PoolClient>();
@@ -59,7 +60,7 @@ export class Database {
  WHERE plot_private.leases.expires_at<clock_timestamp() OR plot_private.leases.owner=excluded.owner RETURNING owner`,[this.namespace,name,owner,seconds]);return !!result.rowCount;}
  async ownsLease(name:string,owner:string){const result=await this.query('SELECT 1 FROM plot_private.leases WHERE namespace=$1 AND name=$2 AND owner=$3 AND expires_at>clock_timestamp()',[this.namespace,name,owner]);return !!result.rowCount;}
  async release(name:string,owner:string){await this.query('DELETE FROM plot_private.leases WHERE namespace=$1 AND name=$2 AND owner=$3',[this.namespace,name,owner]);}
- async heartbeat(){const {rows}=await this.query("SELECT heartbeat,expires_at>now() AS active FROM plot_private.leases WHERE namespace=$1 AND name='twitch-worker'",[this.namespace]);return rows[0]??null;}
+ async heartbeat(){const {rows}=await this.query<WorkerHeartbeat>("SELECT heartbeat,expires_at>now() AS active,EXTRACT(EPOCH FROM now()-heartbeat)::double precision AS age_seconds FROM plot_private.leases WHERE namespace=$1 AND name='twitch-worker'",[this.namespace]);return rows[0]??null;}
  async workerStatus(error:string|null){await this.query(`INSERT INTO plot_private.worker_status(namespace,worker,source_error) VALUES($1,'markets',$2) ON CONFLICT(namespace,worker) DO UPDATE SET checked_at=now(),source_error=excluded.source_error`,[this.namespace,error]);}
  async close(){if(this.directPool!==this.pool)await this.directPool.end();await this.pool.end();}
 }

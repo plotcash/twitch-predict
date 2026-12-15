@@ -153,3 +153,59 @@ test('an undecodable Byte market account alerts in health and is never canceled 
     }finally{console.error=originalError;server.closeAllConnections();await new Promise(resolve=>server.close(resolve));}
   });
 });
+
+// #219: a missing market account falls back to Byte's pools without an alert, and a Twitch cancel advances with the RPC down.
+test('a missing Byte account falls back without alert and a Twitch cancel advances while the RPC is down',async()=>{
+  test.skip(!testDatabaseUrl,'Requires disposable PostgreSQL');
+  await withDatabase(async database=>{
+    await initializeManagedIntents(database.pool);
+    const fixture=byteFixture(),clock={now:Date.now()};
+    const byte=createByteUsdcProvider({database,key:fixture.key,env:{},fetch:fixture.fetch,now:()=>clock.now,runtime:{
+      connection:fixture.connection as unknown as Connection,sponsorPool:database.pool,genesis:DEVNET_GENESIS,sponsor:Keypair.generate(),
+      rentFunding:{payer:Keypair.generate(),policy:{maxRent:0n,maxPerUser:0n,maxGlobal:0n,maxAccountsPerUser:0,maxAccountsGlobal:0}},
+    }});
+    const providers=new MarketProviders(fixtureProvider({config:{...fixtureProvider().config,id:'solana-devnet',network:'devnet'}}),[byte]);
+    const close=new Date(clock.now+600_000);
+    const insert=async(prediction:string)=>{
+      await database.query(`INSERT INTO plot_private.plot_twitch_markets(namespace,broadcaster,prediction,wallet,outcomes,closes_at,timeout_at,title,outcome_labels,provider_id)
+        VALUES($1,'b1',$2,'streamer-wallet','["o1","o2"]',$3,$4,'Follow up','{"o1":"Sí","o2":"No"}'::jsonb,'byte-usdc-devnet')`,
+      [database.namespace,prediction,close,new Date(close.getTime()+3_600_000)]);
+      const pm=await byte.lifecycle.create!({broadcaster:'b1',prediction,outcomes:['o1','o2'],close:Math.floor(close.getTime()/1000),timeout:0,wallet:'streamer-wallet'});
+      const market=fixture.state.markets.find(entry=>entry.id===pm)!;
+      market.closeMs=close.getTime();
+      return market;
+    };
+    const missing=await insert('missing-account');
+    const bettor=Keypair.generate(),wallet=bettor.publicKey.toBase58();
+    const ix=buildPlaceBetToken({market:missing.chain.market,bettor:wallet,option:0,amount:1_000_000n,nonce:0n,minWeight:0n});
+    fixture.state.balances[associatedTokenAddress(wallet)]=1_000_000n;
+    const tx=new Transaction({feePayer:bettor.publicKey,...await fixture.connection.getLatestBlockhash()}).add(ix);
+    tx.sign(bettor);
+    await fixture.connection.sendRawTransaction(tx.serialize());
+    fixture.state.accounts.delete(missing.chain.market);
+    clock.now+=4_000;
+    const server=createServer();
+    await new Promise<void>(resolve=>server.listen(0,'127.0.0.1',resolve));
+    const base=`http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    server.on('request',cloudApp(database,{AUTH_ORIGIN:base,DATABASE_URL:testDatabaseUrl,PLOT_E2E_LOCAL_ORIGIN:'true',PLOT_TEST_NETWORK:'localnet'},providers));
+    const logged:string[]=[],originalError=console.error,originalGet=fixture.connection.getAccountInfo;
+    try{
+      console.error=(...args:unknown[])=>{logged.push(args.map(String).join(' '));};
+      expect(await byte.lifecycle.read('b1','missing-account')).toEqual({phase:'open',pool:1_000_000n,sides:1});
+      expect(logged).toEqual([]);
+      const health=await fetch(`${base}/api/health`).then(response=>response.json()) as {byteAccountAlert:unknown};
+      expect(health.byteAccountAlert).toBeNull();
+      console.error=originalError;
+
+      const canceled=await insert('twitch-canceled');
+      Object.assign(canceled,{pools:[300_000n,200_000n],total:500_000n});
+      await database.query("UPDATE plot_private.plot_twitch_markets SET phase='canceled' WHERE namespace=$1 AND broadcaster=$2 AND prediction=$3",[database.namespace,'b1','twitch-canceled']);
+      fixture.connection.getAccountInfo=async()=>{throw new Error('429 Too Many Requests');};
+      clock.now+=4_000;
+      const {rows}=await database.query('SELECT * FROM plot_private.plot_twitch_markets WHERE namespace=$1 AND prediction=$2',[database.namespace,'twitch-canceled']);
+      expect(clock.now).toBeLessThan(new Date(rows[0].timeout_at).getTime());
+      expect(await reconcileTwitchMarket(database.pool,database.namespace,byte.lifecycle,rows[0] as Parameters<typeof reconcileTwitchMarket>[3],clock.now)).toBe('submitted');
+      expect(fixture.state.calls).toContain(`POST /api/partner/markets/${canceled.id}/invalidate`);
+    }finally{console.error=originalError;fixture.connection.getAccountInfo=originalGet;server.closeAllConnections();await new Promise(resolve=>server.close(resolve));}
+  });
+});

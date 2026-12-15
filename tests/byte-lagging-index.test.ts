@@ -251,6 +251,32 @@ test('a resolved Byte market and a timeout cancel advance while the RPC is down'
   assert.equal(timed.calls(`/${timeout.id}/invalidate`),1);
 }));
 
+test('a missing market account is not an undecodable one and falls back to Byte\'s pools',sqlOptions,()=>withDatabase(async database=>{
+  const h=await harness(database,{});
+  const m=await h.market('missing-account');
+  await h.bet(Keypair.generate(),m.chain.market,0,1_000_000n);
+  h.fixture.state.accounts.delete(m.chain.market);
+  h.later();
+  const logged:string[]=[],previous=console.error;
+  console.error=(...args:unknown[])=>{logged.push(args.map(String).join(' '));};
+  try{
+    assert.deepEqual(await h.provider.lifecycle.read('b1','missing-account'),{phase:'open',pool:1_000_000n,sides:1});
+  }finally{console.error=previous;}
+  assert.deepEqual(logged,[],'a missing account is not undecodable');
+}));
+
+test('a market canceled on Twitch advances while the RPC is down, before its timeout',sqlOptions,()=>withDatabase(async database=>{
+  const h=await harness(database,{});
+  const m=await h.market('twitch-canceled');
+  Object.assign(m,{pools:[300_000n,200_000n],total:500_000n});
+  await database.query("UPDATE plot_private.plot_twitch_markets SET phase='canceled' WHERE namespace=$1 AND broadcaster=$2 AND prediction=$3",h.key('twitch-canceled'));
+  h.fixture.connection.getAccountInfo=async()=>{throw new Error('429 Too Many Requests');};
+  h.later();
+  assert.ok(h.clock.now<new Date((await h.row('twitch-canceled')).timeout_at).getTime(),'before timeout_at');
+  assert.equal(await h.cycle('twitch-canceled'),'submitted');
+  assert.equal(h.calls(`/${m.id}/invalidate`),1);
+}));
+
 test('the resync sends at most its cap per cycle, resumes where it stopped and respects the lease',sqlOptions,()=>withDatabase(async database=>{
   const h=await harness(database,{lagIndex:'stuck'});
   const m=await h.market('bounded');

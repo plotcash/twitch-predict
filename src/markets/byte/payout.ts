@@ -46,8 +46,9 @@ export function bytePayout(d:{database:Database;sponsorPool:Pool;connection:Pick
   return async(broadcaster,prediction,o)=>{
     const bound=await d.binding(broadcaster,prediction);
     if(!bound)return 0; // Never created on Byte: nothing to pay.
+    const key=`${bound.pm}:open`;
     const pending=await stillOpen(await placed(bound.market.chain.market));
-    if(!pending.length)return 0;
+    if(!pending.length){settlePending.delete(key);return 0;}
     const {rows}=await database.query<{chain_settled_at:Date|null}>(
       'SELECT chain_settled_at FROM plot_private.plot_twitch_markets WHERE namespace=$1 AND broadcaster=$2 AND prediction=$3 AND provider_id=$4',
       [database.namespace,broadcaster,prediction,BYTE_PROVIDER_ID]);
@@ -60,17 +61,18 @@ export function bytePayout(d:{database:Database;sponsorPool:Pool;connection:Pick
     const account=await connection.getAccountInfo(new PublicKey(bound.market.chain.market),'confirmed');
     const onChain=decodeByteMarketAccount(account,bound.market.pools.length,bound.pm);
     if(!onChain&&account){
+      settlePending.delete(key);
       await d.alert?.('account_undecodable',{broadcaster,prediction,detail:bound.pm});
       return pending.length;
     }
     if(onChain&&!onChain.settled){
-      const key=`${bound.pm}:open`;
       if(!settlePending.has(key)){
         settlePending.add(key);
         await d.alert?.('settle_pending',{broadcaster,prediction,detail:bound.pm});
       }
       return pending.length;
     }
+    settlePending.delete(key);
     const size=o.single?1:CLAIMS_PER_TRANSACTION;let failure:unknown;
     for(let i=0;i<pending.length;i+=size){
       if(!await o.canRun())break;

@@ -19,7 +19,7 @@ export type ByteBinding={pm:string;market:ByteMarket;outcomes:string[]};
 const MIN_WINDOW_SECS=60,MAX_WINDOW_SECS=604_800;
 const BYTE_MARKET_ID=/^pm_[A-Za-z0-9_-]{1,100}$/;
 type Row={title:string|null;outcomes:string[];outcome_labels:Record<string,string>|null;provider_market_id:string|null;
-  wallet:string;operator_managed:boolean;backed_outcome:string|null;timeout_at:Date};
+  wallet:string;operator_managed:boolean;backed_outcome:string|null;timeout_at:Date;phase:string};
 
 /**
  * Byte's answer must be a USDC market with exactly the options sent, held by the Byte program with a USDC token account.
@@ -42,9 +42,10 @@ export async function assertUsdcMarket(connection:Pick<Connection,'getAccountInf
 /**
  * The stake per option, never below what the market account holds on-chain. Byte's pools come from its own index, which
  * counts a bet late, or never while its RPC is rate limited (#175). Once Byte settled the market on-chain its account is swept,
- * so Byte's pools stand alone. When the account exists but does not decode, the operator is alerted and a view still falls back
- * to Byte's pools; `strict` throws instead, so a decision such as canceling an empty or one-sided market waits for a read that
- * decoded. An RPC error only keeps falling back for a view or a decision that does not need the stake.
+ * so Byte's pools stand alone. A missing account is not an undecodable one: it falls back to Byte's pools without an alert,
+ * relying on Byte's settled index and the timeout. When the account exists but does not decode, the operator is alerted and a
+ * view still falls back to Byte's pools; `strict` throws instead, so a decision such as canceling an empty or one-sided market
+ * waits for a read that decoded. An RPC error only keeps falling back for a view or a decision that does not need the stake.
  */
 export async function observedPools(connection:Pick<Connection,'getAccountInfo'>,market:ByteMarket,o:{strict?:boolean;onUndecodable?:()=>void|Promise<void>}={}):Promise<{pools:bigint[];total:bigint}>{
   let onChain=null;
@@ -52,7 +53,7 @@ export async function observedPools(connection:Pick<Connection,'getAccountInfo'>
     try{
       const account=await connection.getAccountInfo(new PublicKey(market.chain.market),'confirmed');
       onChain=decodeByteMarketAccount(account,market.pools.length,market.id);
-      if(!onChain){
+      if(account&&!onChain){
         await o.onUndecodable?.();
         if(o.strict)throw new Error('Byte market account could not be decoded.');
       }
@@ -86,7 +87,7 @@ export function createFailure(error:unknown,stage:'precheck'|'config'|'send'):{r
 export function byteLifecycle(d:ByteLifecycleDeps):ReconciledPlotMarketChain&{binding(broadcaster:string,prediction:string):Promise<ByteBinding|null>}{
   const {database,partner}=d,now=d.now??Date.now;
   const row=async(broadcaster:string,prediction:string)=>(await database.query<Row>(
-    'SELECT title,outcomes,outcome_labels,provider_market_id,wallet,operator_managed,backed_outcome,timeout_at FROM plot_private.plot_twitch_markets WHERE namespace=$1 AND broadcaster=$2 AND prediction=$3 AND provider_id=$4',
+    'SELECT title,outcomes,outcome_labels,provider_market_id,wallet,operator_managed,backed_outcome,timeout_at,phase FROM plot_private.plot_twitch_markets WHERE namespace=$1 AND broadcaster=$2 AND prediction=$3 AND provider_id=$4',
     [database.namespace,broadcaster,prediction,BYTE_PROVIDER_ID])).rows[0];
   const linked=async(broadcaster:string,prediction:string)=>{
     const market=await row(broadcaster,prediction);
@@ -96,7 +97,7 @@ export function byteLifecycle(d:ByteLifecycleDeps):ReconciledPlotMarketChain&{bi
   const boundRow=async(broadcaster:string,prediction:string)=>{
     const market=await row(broadcaster,prediction);
     if(!market?.provider_market_id||!BYTE_MARKET_ID.test(market.provider_market_id))return null;
-    return {pm:market.provider_market_id,market:await partner.market(market.provider_market_id),outcomes:market.outcomes,timeoutAt:market.timeout_at};
+    return {pm:market.provider_market_id,market:await partner.market(market.provider_market_id),outcomes:market.outcomes,timeoutAt:market.timeout_at,phase:market.phase};
   };
   const binding=async(broadcaster:string,prediction:string):Promise<ByteBinding|null>=>{
     const bound=await boundRow(broadcaster,prediction);
@@ -171,9 +172,9 @@ export function byteLifecycle(d:ByteLifecycleDeps):ReconciledPlotMarketChain&{bi
     async read(broadcaster,prediction):Promise<ChainMarketState>{
       const bound=await boundRow(broadcaster,prediction);
       if(!bound)throw new ProviderError('Market not created',409);
-      const {pm,market,outcomes,timeoutAt}=bound,phase=bytePhase(market,now());
-      // A market Byte already ended or a timeout cancel does not depend on the stake: an unreadable account must not hold it.
-      const strict=phase!=='resolved'&&phase!=='canceled'&&now()<timeoutAt.getTime();
+      const {pm,market,outcomes,timeoutAt,phase:plotPhase}=bound,phase=bytePhase(market,now());
+      // A market Byte already ended, a Twitch cancel or a timeout cancel does not depend on the stake: an unreadable account must not hold it.
+      const strict=phase!=='resolved'&&phase!=='canceled'&&plotPhase!=='canceled'&&now()<timeoutAt.getTime();
       const {pools,total:pool}=await observedPools(d.connection,market,{strict,onUndecodable:()=>d.alert('account_undecodable',{broadcaster,prediction,detail:pm})});
       const sides=pools.filter(stake=>stake>0n).length;
       if(phase==='resolved')return {phase,...(market.winner===null?{}:{winner:outcomes[market.winner]}),pool,sides};

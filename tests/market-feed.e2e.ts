@@ -318,3 +318,23 @@ test('markets the release before #136 settled but left open end canceled, throug
   }finally{await new Promise(resolve=>server.close(resolve));}
  });
 });
+
+test('the sweep skips an expired Solana market without any lifecycle call and still ends the Byte one',async()=>{
+ test.skip(!testDatabaseUrl,'Requires disposable PostgreSQL');
+ await withDatabase(async(database)=>{
+  const seed=(prediction:string,providerId:string)=>database.query(
+   `INSERT INTO plot_private.plot_twitch_markets(namespace,broadcaster,prediction,wallet,outcomes,closes_at,timeout_at,title,outcome_labels,provider_id,phase,created_at)
+    VALUES($1,'123',$2,'streamer-wallet','["yes","no"]'::jsonb,now()-interval '30 hours',now()-interval '29 hours',$2,'{"yes":"Yes","no":"No"}'::jsonb,$3,'open',now()-interval '31 hours')`,[database.namespace,prediction,providerId]);
+  await seed('plot-solana-expired','solana-devnet');
+  await seed('plot-byte-expired','byte-usdc-devnet');
+  const calls:string[]=[];
+  const spy=()=>({exists:async()=>{calls.push('exists');throw new Error('RPC read');},create:async()=>{calls.push('create');throw new Error('create');},read:async()=>{calls.push('read');throw new Error('RPC read');},lock:async()=>{},resolve:async()=>{},cancel:async()=>{}});
+  const neverCreated=()=>({exists:async()=>false,create:async()=>{throw new Error('create must not be sent');},read:async()=>{throw new Error('read must not be asked');},lock:async()=>{},resolve:async()=>{},cancel:async()=>{}});
+  const lifecycleIds:string[]=[];
+  await sweepNeverCreatedMarkets(database.pool,database.namespace,id=>{lifecycleIds.push(id);return id==='solana-devnet'?spy():neverCreated();});
+  expect(calls).toEqual([]);
+  expect(lifecycleIds).toEqual(['byte-usdc-devnet']);
+  const {rows}=await database.query<{prediction:string;phase:string;settled:boolean}>('SELECT prediction,phase,chain_settled_at IS NOT NULL AS settled FROM plot_private.plot_twitch_markets WHERE namespace=$1 ORDER BY prediction',[database.namespace]);
+  expect(rows).toEqual([{prediction:'plot-byte-expired',phase:'canceled',settled:true},{prediction:'plot-solana-expired',phase:'open',settled:false}]);
+ });
+});

@@ -35,15 +35,31 @@ import {requestLimits,type RequestLimits} from './request-limits.js';
 import {cacheConfig} from './config-cache.js';
 import {REVALIDATE,staticCacheControl} from './static-cache.js';
 import {anonymousIdSchema,parseIntentEvent,type FactEvents} from '../analytics/events.js';
-/** Worker status plus markets created 5 min to 24 h ago with no stored provider view. Always one row, so the worker row may be missing. */
+import {solDaysLeft} from './plot/sol-balance-alert.js';
+/** Worker status, markets created 5 min to 24 h ago with no stored provider view, and the latest SOL balance per wallet. Always one row. */
 const HEALTH_STATUS_SQL=`SELECT status.checked_at,status.source_error,
  (SELECT jsonb_build_object('error',alert.source_error,'checkedAt',alert.checked_at)
    FROM plot_private.worker_status alert
    WHERE alert.namespace=$1 AND alert.worker='byte_account' AND alert.checked_at>=now()-interval '10 minutes') AS byte_account_alert,
  (SELECT count(*)::int FROM plot_private.plot_twitch_markets market
    LEFT JOIN plot_private.plot_market_views views ON views.namespace=market.namespace AND views.broadcaster=market.broadcaster AND views.prediction=market.prediction
-   WHERE market.namespace=$1 AND market.created_at>=now()-interval '24 hours' AND market.created_at<now()-interval '5 minutes' AND views.view IS NULL) AS unlinked
+   WHERE market.namespace=$1 AND market.created_at>=now()-interval '24 hours' AND market.created_at<now()-interval '5 minutes' AND views.view IS NULL) AS unlinked,
+ COALESCE((SELECT jsonb_agg(jsonb_build_object('role',latest.wallet,'lamports',latest.lamports::text,'thresholdLamports',latest.threshold_lamports::text,
+   'burnLamportsPerDay',latest.burn_lamports_per_day::text,'low',latest.low,'checkedAt',latest.observed_at))
+  FROM (SELECT DISTINCT ON (wallet) wallet,lamports,threshold_lamports,burn_lamports_per_day,low,observed_at
+   FROM plot_private.plot_sol_balance_samples WHERE namespace=$1 ORDER BY wallet,observed_at DESC) latest),'[]'::jsonb) AS sol_balances
 FROM (SELECT 1) one LEFT JOIN plot_private.worker_status status ON status.namespace=$1 AND status.worker='markets'`;
+type SolBalanceHealthRow={role:'resolver'|'payment'|'sponsor';lamports:string;thresholdLamports:string;burnLamportsPerDay:string|null;low:boolean;checkedAt:string};
+function healthSolBalances(rows:SolBalanceHealthRow[]){
+ return Object.fromEntries(rows.map(row=>[row.role,{
+  lamports:row.lamports,
+  thresholdLamports:row.thresholdLamports,
+  burnLamportsPerDay:row.burnLamportsPerDay,
+  low:row.low,
+  daysLeft:solDaysLeft(BigInt(row.lamports),row.burnLamportsPerDay===null?null:BigInt(row.burnLamportsPerDay)),
+  checkedAt:new Date(row.checkedAt).toISOString(),
+ }]));
+}
 export function cloudApp(documents:Database,env:NodeJS.ProcessEnv=process.env,markets?:MarketProvider|MarketProviders,options:{lolSources?:LolCreationSources;tradingSources?:Partial<TradingSources>;stream?:Pick<TwitchStream,'game'>;analytics?:Analytics;requestLimits?:RequestLimits;/** The market streams, so the entrypoint can end them on shutdown. */marketStreams?:MarketStreamHub}={}){
  const analytics=options.analytics??new Analytics();
  const limits=options.requestLimits??requestLimits();
@@ -137,7 +153,11 @@ export function cloudApp(documents:Database,env:NodeJS.ProcessEnv=process.env,ma
   res.sendStatus(204);
  });
  app.get('/live',(_req,res)=>res.json({ok:true}));
- app.get('/api/health',route(async(_req,res)=>{const heartbeat=await documents.heartbeat(),{rows}=await documents.query(HEALTH_STATUS_SQL,[documents.namespace]);res.json({ok:true,service:'plot-mobile',marketMode:'plot',network:'devnet',protocol:'PLOT',worker:heartbeat?.active?'active':'idle',sourceError:rows[0]?.source_error??null,sourceCheckedAt:rows[0]?.checked_at??null,unlinkedMarkets:rows[0]?.unlinked??0,byteAccountAlert:rows[0]?.byte_account_alert??null});}));
+ app.get('/api/health',route(async(_req,res)=>{
+  const heartbeat=await documents.heartbeat(),{rows}=await documents.query(HEALTH_STATUS_SQL,[documents.namespace]);
+  const solBalances=healthSolBalances((rows[0]?.sol_balances??[]) as SolBalanceHealthRow[]);
+  res.json({ok:true,service:'plot-mobile',marketMode:'plot',network:'devnet',protocol:'PLOT',worker:heartbeat?.active?'active':'idle',sourceError:rows[0]?.source_error??null,sourceCheckedAt:rows[0]?.checked_at??null,unlinkedMarkets:rows[0]?.unlinked??0,byteAccountAlert:rows[0]?.byte_account_alert??null,solBalanceAlert:Object.values(solBalances).some(wallet=>wallet.low),solBalances});
+ }));
  const auth=new CloudAuth(accounts,documents,crossmintVerifier),twitch=new CloudTwitchAuth(accounts,documents,{clientId:env.TWITCH_CLIENT_ID??'',clientSecret:env.TWITCH_CLIENT_SECRET??'',origin:activeOrigin}),google=new CloudGoogleAuth(accounts,documents,{clientId:env.GOOGLE_CLIENT_ID??'',clientSecret:env.GOOGLE_CLIENT_SECRET,origin:activeOrigin});
  app.use((req,res,next)=>{
   // Express routes ignore case, so the limit must too: /API/... would otherwise skip it.

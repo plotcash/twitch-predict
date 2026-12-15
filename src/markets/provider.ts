@@ -2,6 +2,7 @@ import type {OnrampOrder} from '../cloud/plot/onramp.js';
 import type {AccountProfile} from '../identity.js';
 import type {PlotAccount} from '../plot/plot-account-client.js';
 import type {ReconciledPlotMarketChain} from '../cloud/plot/twitch.js';
+import type {SolWalletReading} from '../cloud/plot/sol-balance-alert.js';
 export type MarketActor=Pick<AccountProfile,'id'|'wallet'|'twitch'|'isStreamer'>;
 export type Asset={id:string;symbol:string;decimals:number};
 /** `current`: the provider new markets use, which sets the app's balance, purchase and labels. Absent: this one. */
@@ -62,6 +63,8 @@ export interface MarketProvider {
  buyUsdc?(wallet:string,receiptEmail:string,units:bigint):Promise<OnrampOrder>;
  /** Absent: the provider takes no bounties (PLOT, or Byte without PLOT_BYTE_INCENTIVES). */
  incentives?:IncentiveCapability;
+ /** Native SOL balances of the provider's authorities, for the worker's low-balance alert. Absent: nothing to watch. */
+ solWalletBalances?():Promise<SolWalletReading[]>;
  close():Promise<void>;
 }
 export class ProviderError extends Error {constructor(message:string,readonly status=400,readonly code='provider_error'){super(message);}}

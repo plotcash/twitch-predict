@@ -17,6 +17,7 @@ export type ByteLifecycleDeps={database:Database;partner:BytePartnerClient;
 export type ByteBinding={pm:string;market:ByteMarket;outcomes:string[]};
 
 const MIN_WINDOW_SECS=60,MAX_WINDOW_SECS=604_800;
+const BYTE_MARKET_ID=/^pm_[A-Za-z0-9_-]{1,100}$/;
 type Row={title:string|null;outcomes:string[];outcome_labels:Record<string,string>|null;provider_market_id:string|null;
   wallet:string;operator_managed:boolean;backed_outcome:string|null;timeout_at:Date};
 
@@ -89,12 +90,12 @@ export function byteLifecycle(d:ByteLifecycleDeps):ReconciledPlotMarketChain&{bi
     [database.namespace,broadcaster,prediction,BYTE_PROVIDER_ID])).rows[0];
   const linked=async(broadcaster:string,prediction:string)=>{
     const market=await row(broadcaster,prediction);
-    if(!market?.provider_market_id)throw new ProviderError('Market not created',409);
+    if(!market?.provider_market_id||!BYTE_MARKET_ID.test(market.provider_market_id))throw new ProviderError('Market not created',409);
     return {pm:market.provider_market_id,outcomes:market.outcomes};
   };
   const boundRow=async(broadcaster:string,prediction:string)=>{
     const market=await row(broadcaster,prediction);
-    if(!market?.provider_market_id)return null;
+    if(!market?.provider_market_id||!BYTE_MARKET_ID.test(market.provider_market_id))return null;
     return {pm:market.provider_market_id,market:await partner.market(market.provider_market_id),outcomes:market.outcomes,timeoutAt:market.timeout_at};
   };
   const binding=async(broadcaster:string,prediction:string):Promise<ByteBinding|null>=>{
@@ -103,7 +104,10 @@ export function byteLifecycle(d:ByteLifecycleDeps):ReconciledPlotMarketChain&{bi
   };
   return {
     binding,
-    async exists(broadcaster,prediction){return !!(await row(broadcaster,prediction))?.provider_market_id;},
+    async exists(broadcaster,prediction){
+      const pm=(await row(broadcaster,prediction))?.provider_market_id;
+      return !!pm&&BYTE_MARKET_ID.test(pm);
+    },
     async create(input){
       const {broadcaster,prediction}=input,who={broadcaster,prediction};
       const requestId=createHash('sha256').update(JSON.stringify([database.namespace,broadcaster,prediction])).digest('hex').slice(0,32);
@@ -152,7 +156,7 @@ export function byteLifecycle(d:ByteLifecycleDeps):ReconciledPlotMarketChain&{bi
       // Byte already created it: from here no error may leave the signature empty, or the reconciler would POST again.
       try{
         await assertUsdcMarket(d.connection,created,options,incentiveWallet);
-        const {rowCount}=await database.query('UPDATE plot_private.plot_twitch_markets SET provider_market_id=$5 WHERE namespace=$1 AND broadcaster=$2 AND prediction=$3 AND provider_id=$4 AND provider_market_id IS NULL',
+        const {rowCount}=await database.query("UPDATE plot_private.plot_twitch_markets SET provider_market_id=$5 WHERE namespace=$1 AND broadcaster=$2 AND prediction=$3 AND provider_id=$4 AND (provider_market_id IS NULL OR provider_market_id !~ '^pm_')",
           [database.namespace,broadcaster,prediction,BYTE_PROVIDER_ID,created.id]);
         return rowCount?created.id:await rejected();
       }catch(error){

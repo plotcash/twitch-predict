@@ -122,8 +122,34 @@ test('a command is sent again only with evidence that it can no longer land', {s
   await reconcileTwitchMarkets(d.pool,d.namespace,chain);assert.equal(locks,1); // Its signature executed: never resent.
   landed=false;await reconcileTwitchMarkets(d.pool,d.namespace,chain);assert.equal(locks,2); // Expired and never executed: dropped, send again.
   await age(`sent_at=NULL,signature=NULL,submitted_at=now()-interval '1 day'`);
-  await reconcileTwitchMarkets(d.pool,d.namespace,chain);assert.equal(locks,2); // Crash mid-send: no evidence, so it stays reserved.
+  await reconcileTwitchMarkets(d.pool,d.namespace,chain);assert.equal(locks,3); // A crash before sent_at was stamped is reclaimed once stale.
+  await age(`sent_at=NULL,signature=NULL,submitted_at=now()`);
+  await reconcileTwitchMarkets(d.pool,d.namespace,chain);assert.equal(locks,3); // A fresh unsent reservation stays held.
   const {rows}=await d.pool.query('SELECT signature FROM plot_private.plot_chain_commands WHERE namespace=$1',[d.namespace]);assert.deepEqual(rows,[{signature:null}]);
+ }finally{await d.pool.query('DELETE FROM plot_private.plot_chain_commands WHERE namespace=$1',[d.namespace]);await d.pool.query('DELETE FROM plot_private.plot_twitch_markets WHERE namespace=$1',[d.namespace]);await d.close();}
+});
+
+test('a cancel command left unsent by a crash is retried after it goes stale and the market ends canceled', {skip:!url},async()=>{
+ const {reconcileTwitchMarkets,STALE_COMMAND_SECONDS}=await import('../src/cloud/plot/twitch.js');const d=new Database(url!,`plot_test_${randomUUID()}`);await d.migrate();try{
+  const p=new TwitchProjection(d.pool,d.namespace);await p.register({wallet:'w',twitch:{id:'b'}},{broadcaster:'b',prediction:'p',outcomes:['yes','no'],closesAt:'2020-01-01T00:00:00Z',timeoutAt:'2021-01-01T00:00:00Z'});
+  await d.pool.query("INSERT INTO plot_private.plot_chain_commands(namespace,broadcaster,prediction,operation,decision,signature,sent_at,submitted_at) VALUES($1,'b','p','cancel','cancel',NULL,NULL,now()-interval '1 second')",[d.namespace]);
+  let phase:'open'|'canceled'='open',cancels=0;
+  const chain={async read(){return {phase,pool:5n};},async lock(){},async resolve(){},async cancel(){cancels++;phase='canceled';}};
+  await reconcileTwitchMarkets(d.pool,d.namespace,chain);assert.equal(cancels,0,'a fresh unsent cancel stays reserved');
+  await d.pool.query(`UPDATE plot_private.plot_chain_commands SET submitted_at=now()-interval '${STALE_COMMAND_SECONDS+1} seconds' WHERE namespace=$1`,[d.namespace]);
+  await reconcileTwitchMarkets(d.pool,d.namespace,chain);assert.equal(cancels,1,'a stale unsent cancel is sent');
+  await reconcileTwitchMarkets(d.pool,d.namespace,chain);
+  const {rows}=await d.pool.query("SELECT phase,chain_settled_at,source,winner FROM plot_private.plot_twitch_markets WHERE namespace=$1",[d.namespace]);
+  assert.equal(rows[0].phase,'canceled');assert.ok(rows[0].chain_settled_at);assert.deepEqual({source:rows[0].source,winner:rows[0].winner},{source:'chain',winner:null});
+ }finally{await d.pool.query('DELETE FROM plot_private.plot_chain_commands WHERE namespace=$1',[d.namespace]);await d.pool.query('DELETE FROM plot_private.plot_twitch_markets WHERE namespace=$1',[d.namespace]);await d.close();}
+});
+
+test('a create command left unsent by a crash is not reclaimed automatically', {skip:!url},async()=>{
+ const {reconcileTwitchMarkets}=await import('../src/cloud/plot/twitch.js');const d=new Database(url!,`plot_test_${randomUUID()}`);await d.migrate();try{
+  const p=new TwitchProjection(d.pool,d.namespace);await p.register({wallet:'w',twitch:{id:'b'}},{broadcaster:'b',prediction:'p',outcomes:['yes','no'],closesAt:'2030-01-01T00:00:00Z',timeoutAt:'2030-01-02T00:00:00Z'});
+  await d.pool.query("INSERT INTO plot_private.plot_chain_commands(namespace,broadcaster,prediction,operation,decision,signature,sent_at,submitted_at) VALUES($1,'b','p','create','create',NULL,NULL,now()-interval '1 day')",[d.namespace]);
+  let creates=0;const chain={async exists(){return false;},async create(){creates++;return 'sig';},async read(){return {phase:'open' as const};},async lock(){},async resolve(){},async cancel(){}};
+  await reconcileTwitchMarkets(d.pool,d.namespace,chain);assert.equal(creates,0);
  }finally{await d.pool.query('DELETE FROM plot_private.plot_chain_commands WHERE namespace=$1',[d.namespace]);await d.pool.query('DELETE FROM plot_private.plot_twitch_markets WHERE namespace=$1',[d.namespace]);await d.close();}
 });
 

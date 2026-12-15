@@ -51,6 +51,18 @@ async function harness(database:Database,initial:Setup={},wrap:(d:ByteLifecycleD
 }
 const later=(h:{clock:{now:number}},ms=4_000)=>{h.clock.now+=ms;}; // past the 3 s market cache
 
+test('a provider_market_id that is not a pm_ id is treated as unlinked and replaced by a real creation',sqlOptions,()=>withDatabase(async database=>{
+ const h=await harness(database);
+ await h.insert('bad-link');
+ await database.query("UPDATE plot_private.plot_twitch_markets SET provider_market_id='void' WHERE namespace=$1 AND broadcaster='b1' AND prediction='bad-link'",[database.namespace]);
+ assert.equal(await h.lifecycle.exists!('b1','bad-link'),false);
+ assert.equal(await h.cycle('bad-link'),'submitted');
+ assert.equal(h.posts(),1);
+ const row=await h.row('bad-link');
+ assert.match(row.provider_market_id,/^pm_/);
+ assert.equal(await h.lifecycle.exists!('b1','bad-link'),true);
+}));
+
 test('creates a USDC market and stores pm_',sqlOptions,()=>withDatabase(async database=>{
   const h=await harness(database);
   await h.insert('manual');

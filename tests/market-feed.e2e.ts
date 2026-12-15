@@ -291,7 +291,7 @@ test('markets the release before #136 settled but left open end canceled, throug
   // Left as the previous release wrote them: settled and paid, phase still open.
   await seed('legacy-byte','byte-usdc-devnet',null);
   await seed('legacy-solana','solana-devnet',null);await finalView('legacy-solana');
-  await seed('legacy-linked','byte-usdc-devnet','void');
+  await seed('legacy-linked','byte-usdc-devnet','pm_linked');
   const byte=fixtureProvider({config:{id:'byte-usdc-devnet',network:'devnet',asset:{id:'usdc',symbol:'USDC',decimals:6},execution:'server'}});
   const providers=new MarketProviders(fixtureProvider({config:plotConfig,marketIdentity:twitchMarketHash}),[byte]);
   const server=createServer();
@@ -336,5 +336,42 @@ test('the sweep skips an expired Solana market without any lifecycle call and st
   expect(lifecycleIds).toEqual(['byte-usdc-devnet']);
   const {rows}=await database.query<{prediction:string;phase:string;settled:boolean}>('SELECT prediction,phase,chain_settled_at IS NOT NULL AS settled FROM plot_private.plot_twitch_markets WHERE namespace=$1 ORDER BY prediction',[database.namespace]);
   expect(rows).toEqual([{prediction:'plot-byte-expired',phase:'canceled',settled:true},{prediction:'plot-solana-expired',phase:'open',settled:false}]);
+ });
+});
+
+test('desynced rows from #172 end in their chain state through migration 033 and the sweep',async()=>{
+ test.skip(!testDatabaseUrl,'Requires disposable PostgreSQL');
+ await withDatabase(async(database)=>{
+  const seed=async(prediction:string,providerId:string,extra:{pm?:string|null;phase?:string;settled?:boolean;closes?:string;view?:MarketView|null;final?:boolean}={})=>{
+   const phase=extra.phase??'open',settled=extra.settled===false?null:new Date();
+   await database.query(`INSERT INTO plot_private.plot_twitch_markets(namespace,broadcaster,prediction,wallet,outcomes,closes_at,timeout_at,title,outcome_labels,provider_id,provider_market_id,phase,chain_settled_at,payouts_settled_at,payouts_attempts,payouts_retry_at,created_at)
+    VALUES($1,'123',$2,'streamer-wallet','["yes","no"]'::jsonb,${extra.closes??"now()-interval '3 hours'"},now()-interval '2 hours',$2,'{"yes":"Yes","no":"No"}'::jsonb,$3,$4,$5,$6,$7,$8,$9,now()-interval '4 hours')`,
+   [database.namespace,prediction,providerId,extra.pm??null,phase,settled,null,extra.settled===false?0:4,extra.settled===false?null:new Date(Date.now()+6*3600_000)]);
+   if(extra.view)await database.query('INSERT INTO plot_private.plot_market_views(namespace,broadcaster,prediction,view,final) VALUES($1,$2,$3,$4,$5)',[database.namespace,'123',prediction,JSON.stringify(extra.view),extra.final??true]);
+  };
+  const view=(chainStatus:string):MarketView=>({chainStatus,options:[{id:'yes',optionIndex:0,stake:'5'},{id:'no',optionIndex:1,stake:'5'}],streamerBps:100,treasuryBps:200,streamerFee:null,treasuryFee:null});
+  await seed('plot-invalid-pm','byte-usdc-devnet',{pm:'void',view:view('locked')});
+  await seed('plot-chain-resolved','solana-devnet',{view:view('resolved')});
+  await seed('plot-chain-canceled','solana-devnet',{phase:'resolved',view:view('canceled')});
+  await seed('plot-byte-expired','byte-usdc-devnet',{settled:false});
+  await seed('plot-unpaid','byte-usdc-devnet',{pm:'pm_unpaid'});
+  await database.query(readFileSync('migrations/033-market-state-cleanup.sql','utf8'));
+  const providers=new MarketProviders(fixtureProvider({config:plotConfig,marketIdentity:twitchMarketHash}));
+  const server=createServer();
+  await new Promise<void>(resolve=>server.listen(0,'127.0.0.1',resolve));
+  const base=`http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  server.on('request',cloudApp(database,{AUTH_ORIGIN:base,DATABASE_URL:testDatabaseUrl,PLOT_E2E_LOCAL_ORIGIN:'true',PLOT_TEST_NETWORK:'localnet'},providers));
+  type Item={predictionId:string;twitchStatus:string;chainStatus:string|null;venue:unknown};
+  const feed=async()=>(await (await fetch(`${base}/api/plot/v1/markets?plotBroadcaster=123`)).json()).markets as Item[];
+  try{
+   const own=await feed();
+   const byId=Object.fromEntries(own.map(item=>[item.predictionId,item]));
+   expect(byId['plot-invalid-pm']).toMatchObject({twitchStatus:'canceled',chainStatus:null,venue:null});
+   expect(byId['plot-chain-resolved']).toMatchObject({twitchStatus:'resolved',chainStatus:'resolved'});
+   expect(byId['plot-chain-canceled']).toMatchObject({twitchStatus:'canceled',chainStatus:'canceled'});
+   expect(byId['plot-byte-expired']).toMatchObject({twitchStatus:'canceled',chainStatus:null});
+   const unpaid=(await database.query<{payouts_retry_at:Date|null}>("SELECT payouts_retry_at FROM plot_private.plot_twitch_markets WHERE namespace=$1 AND prediction='plot-unpaid'",[database.namespace])).rows[0];
+   expect(unpaid.payouts_retry_at).toBeNull();
+  }finally{await new Promise(resolve=>server.close(resolve));}
  });
 });

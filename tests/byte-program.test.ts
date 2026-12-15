@@ -169,19 +169,38 @@ test('swigExecution wraps the instruction as a direct Swig CPI the verifier can 
 // its on-chain transaction failed: the account is still open.
 const OBSERVED_MARKET='dbbed53700e3c69aff009b94ebfe9b07c16815fa493f78658cd61ac024775007e3c6fc79878064d250e900000000000000000000000000000000000000000000000000000000000000000d000000706d5f35306538393765656164000200c8a7186b00000000f3a8186b00000000000000000000000040420f0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000007a540e00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000040420f0000000000000000000000000000000000000000000000000000000000010000000000000040787d01000000000065cd1d000000003b442cb3912157f13a933d0134282d032b5ffecd01a2dbf1b7790608df002ea700000000000000000000000000000000000000';
 
+const OBSERVED_PM='pm_50e897eead';
+
 test('the market account gives its on-chain pools, total and whether Byte settled it',()=>{
   const data=Buffer.from(OBSERVED_MARKET,'hex');
-  assert.deepEqual(decodeByteMarketAccount({owner:BYTE_PROGRAM,data},2),{settled:false,pools:[1_000_000n,0n],total:1_000_000n});
+  assert.deepEqual(decodeByteMarketAccount({owner:BYTE_PROGRAM,data},2,OBSERVED_PM),{settled:false,pools:[1_000_000n,0n],total:1_000_000n});
   const resolved=Buffer.from(data);resolved[91]=1;
-  assert.equal(decodeByteMarketAccount({owner:program,data:resolved},2)?.settled,true);
-  assert.equal(decodeByteMarketAccount(null,2),null,'swept after settlement');
+  assert.equal(decodeByteMarketAccount({owner:program,data:resolved},2,OBSERVED_PM)?.settled,true);
+  assert.equal(decodeByteMarketAccount(null,2,OBSERVED_PM),null,'swept after settlement');
 });
 
 test('a market account that does not fit the observed layout is not read',()=>{
   const data=Buffer.from(OBSERVED_MARKET,'hex');
-  assert.equal(decodeByteMarketAccount({owner:SystemProgram.programId,data},2),null,'another owner');
-  assert.equal(decodeByteMarketAccount({owner:BYTE_PROGRAM,data:data.subarray(0,320)},2),null,'another size');
-  assert.equal(decodeByteMarketAccount({owner:BYTE_PROGRAM,data},3),null,'another option count');
+  assert.equal(decodeByteMarketAccount({owner:SystemProgram.programId,data},2,OBSERVED_PM),null,'another owner');
+  assert.equal(decodeByteMarketAccount({owner:BYTE_PROGRAM,data:data.subarray(0,320)},2,OBSERVED_PM),null,'another size');
+  assert.equal(decodeByteMarketAccount({owner:BYTE_PROGRAM,data},3,OBSERVED_PM),null,'another option count');
+  assert.equal(decodeByteMarketAccount({owner:BYTE_PROGRAM,data},2,'pm_another'),null,'another pm than the binding');
+  const discriminator=Buffer.from(data);discriminator[0]^=1;
+  assert.equal(decodeByteMarketAccount({owner:BYTE_PROGRAM,data:discriminator},2,OBSERVED_PM),null,'another discriminator');
+  const prefix=Buffer.from(data);prefix.writeUInt32LE(12,74);
+  assert.equal(decodeByteMarketAccount({owner:BYTE_PROGRAM,data:prefix},2,OBSERVED_PM),null,'length prefix disagrees with the pm');
   const unbalanced=Buffer.from(data);unbalanced.writeBigUInt64LE(2_000_000n,214);
-  assert.equal(decodeByteMarketAccount({owner:BYTE_PROGRAM,data:unbalanced},2),null,'pools that do not add up to the total');
+  assert.equal(decodeByteMarketAccount({owner:BYTE_PROGRAM,data:unbalanced},2,OBSERVED_PM),null,'pools that do not add up to the total');
+});
+
+test('the market account fields move with the length of the pm id',()=>{
+  const observed=Buffer.from(OBSERVED_MARKET,'hex'),pm='pm_66f4e2c7e6cbd726';
+  const base=78+pm.length,data=Buffer.alloc(base+230);
+  observed.subarray(0,8).copy(data,0);data.writeUInt32LE(pm.length,74);Buffer.from(pm,'utf8').copy(data,78);
+  observed.subarray(91).copy(data,base);
+  data[base+1]=2;data.writeBigUInt64LE(500_000n,base+27);data.writeBigUInt64LE(0n,base+27+8);
+  data.writeBigUInt64LE(500_000n,base+123);data[base]=2;
+  assert.deepEqual(decodeByteMarketAccount({owner:BYTE_PROGRAM,data},2,pm),{settled:true,pools:[500_000n,0n],total:500_000n});
+  assert.equal(decodeByteMarketAccount({owner:BYTE_PROGRAM,data},2,OBSERVED_PM),null,'a 13-character pm does not fit a 19-character account');
+  assert.equal(decodeByteMarketAccount({owner:BYTE_PROGRAM,data:data.subarray(0,321)},2,pm),null,'another size for that pm');
 });

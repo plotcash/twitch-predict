@@ -17,7 +17,7 @@ const GRACE_MS=600_000,CLAIMS_PER_TRANSACTION=4;
  */
 export function bytePayout(d:{database:Database;sponsorPool:Pool;connection:Pick<Connection,'getAccountInfo'|'getLatestBlockhash'|'sendRawTransaction'|'confirmTransaction'>;
   sponsor:Keypair;binding:(broadcaster:string,prediction:string)=>Promise<ByteBinding|null>;alert?:ByteLifecycleDeps['alert'];graceMs?:number;now?:()=>number}):BytePayout{
-  const {database,sponsorPool,connection,sponsor}=d,graceMs=d.graceMs??GRACE_MS,now=d.now??Date.now;
+  const {database,sponsorPool,connection,sponsor}=d,graceMs=d.graceMs??GRACE_MS,now=d.now??Date.now,settlePending=new Set<string>();
   const isOpen=async(address:string)=>!!await connection.getAccountInfo(new PublicKey(address),'confirmed');
   const stillOpen=async(bets:OpenBet[])=>(await Promise.all(bets.map(async bet=>await isOpen(bet.address)?bet:null))).filter(bet=>bet!==null);
 
@@ -55,10 +55,20 @@ export function bytePayout(d:{database:Database;sponsorPool:Pool;connection:Pick
     // Byte pays seconds after settling; Plot steps in only if its bets are still open after the grace period.
     if(!settledAt||now()-settledAt.getTime()<graceMs)return pending.length;
     // Byte answered the settlement but its on-chain transaction failed (#175: `chain.settled` false, RPC 429): the market is still
-    // open on-chain, so no claim can land. Only Byte's authority can settle it; the operator is told and Plot tries again later.
-    const onChain=decodeByteMarketAccount(await connection.getAccountInfo(new PublicKey(bound.market.chain.market),'confirmed'),bound.market.pools.length);
+    // open on-chain, so no claim can land. Only Byte's authority can settle it; the operator is told once per market and state
+    // and Plot tries again later. An account that exists but does not decode is alerted and fails closed the same way.
+    const account=await connection.getAccountInfo(new PublicKey(bound.market.chain.market),'confirmed');
+    const onChain=decodeByteMarketAccount(account,bound.market.pools.length,bound.pm);
+    if(!onChain&&account){
+      await d.alert?.('account_undecodable',{broadcaster,prediction,detail:bound.pm});
+      return pending.length;
+    }
     if(onChain&&!onChain.settled){
-      d.alert?.('settle_pending',{broadcaster,prediction,detail:bound.pm});
+      const key=`${bound.pm}:open`;
+      if(!settlePending.has(key)){
+        settlePending.add(key);
+        await d.alert?.('settle_pending',{broadcaster,prediction,detail:bound.pm});
+      }
       return pending.length;
     }
     const size=o.single?1:CLAIMS_PER_TRANSACTION;let failure:unknown;

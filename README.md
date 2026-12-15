@@ -115,7 +115,7 @@ Abrí la URL que imprime Portless. La portada está en `/` y la app en `/app`. L
 
 Para habilitar Crossmint se necesitan `CROSSMINT_CLIENT_API_KEY` y `CROSSMINT_SERVER_API_KEY` (staging, mismo proyecto) y autorizar los orígenes en la key cliente. Las compras on-chain requieren además una configuración de devnet, PostgreSQL y claves de servidor. Consultá la [guía de integración on-chain](docs/plot-onchain-integration.md) y la [guía de Crossmint](docs/crossmint-integration.md). Las claves privadas y credenciales deben inyectarse mediante `vault-env` o el gestor de secretos del entorno, sin versionarlas.
 
-El [modo Byte](BYTE_MARKETS.md) usa mercados en SOL devnet y administra su propia liquidación. Para iniciarlo en desarrollo se usa `npm run dev:byte` y su configuración específica. La [guía de financiación del ledger anterior](docs/points-funding.md) describe sus compras y retiros; no debe confundirse con el checkout PLOT on-chain.
+El [modo Byte](BYTE_MARKETS.md) usa mercados en USDC devnet sobre el programa de Byte y administra su propia liquidación. Para iniciarlo en desarrollo se usa `npm run dev:byte` y su configuración específica. La [guía de financiación del ledger anterior](docs/points-funding.md) describe sus compras y retiros; no debe confundirse con el checkout PLOT on-chain.
 
 ## Habilitar cuentas de streamer
 

@@ -21,7 +21,7 @@ async function harness(database:Database,initial:Setup={},wrap:(d:ByteLifecycleD
   const settled:string[]=[];
   const partner=new BytePartnerClient({key:fixture.key,fetch:fixture.fetch,now:()=>clock.now});
   const lifecycle=byteLifecycle(wrap({database,partner,connection:fixture.connection as unknown as ByteLifecycleDeps['connection'],
-    alert:(event,m)=>alerts.push({event,...m}),now:()=>clock.now}));
+    alert:(event,m)=>{alerts.push({event,...m});},now:()=>clock.now}));
   const key=(prediction:string)=>[database.namespace,'b1',prediction];
   const insert=async(prediction:string,o:{closeIn?:number;timeoutIn?:number;title?:string|null;labels?:Record<string,string>|null;backed?:string;operatorManaged?:boolean;wallet?:string}={})=>{
     const close=new Date(clock.now+(o.closeIn??600_000)),timeout=new Date(clock.now+(o.timeoutIn??(o.closeIn??600_000)+3_600_000));
@@ -200,7 +200,7 @@ test('a market address that is not a public key is rejected, never resent',sqlOp
       return Response.json(body,{status:response.status});
     }
     return response;
-  }) as typeof fetch}),connection:h.fixture.connection as unknown as ByteLifecycleDeps['connection'],alert:(event,m)=>h.alerts.push({event,...m})});
+  }) as typeof fetch}),connection:h.fixture.connection as unknown as ByteLifecycleDeps['connection'],alert:(event,m)=>{h.alerts.push({event,...m});}});
   await h.insert('address');
   const row=await h.row('address') as Parameters<typeof reconcileTwitchMarket>[3];
   assert.equal(await reconcileTwitchMarket(database.pool,database.namespace,lifecycle,row),'submitted');

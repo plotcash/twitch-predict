@@ -19,11 +19,15 @@ export function plotAddresses(program:PublicKey){
  const config=pda([Buffer.from('config')]);return {config,mintAuthority:pda([Buffer.from('mint_authority')]),payment:(key:string)=>pda([Buffer.from('payment'),config.toBuffer(),seed(key)]),position:(market:PublicKey,owner:PublicKey)=>pda([Buffer.from('position'),market.toBuffer(),owner.toBuffer()]),market:(identity:string)=>pda([Buffer.from('market'),config.toBuffer(),seed(identity)])};
 }
 export function token2022Ata(owner:PublicKey,mint:PublicKey){return PublicKey.findProgramAddressSync([owner.toBuffer(),TOKEN_2022.toBuffer(),mint.toBuffer()],ASSOCIATED_TOKEN)[0];}
-/** A simulation failure from the PLOT program itself cannot succeed on retry, unlike RPC or funding errors. */
-export function isDeterministicProgramRejection(error:unknown,program:PublicKey){
- if(!(error instanceof SendTransactionError))return false;
- const logs=Array.isArray(error.logs)?error.logs:[];
- return [error.message,...logs].some(line=>typeof line==='string'&&line.includes(`Program ${program.toBase58()} failed: custom program error: 0x`));
+/** Extracts the custom error code when the PLOT program itself rejected the transaction. */
+export function plotProgramErrorCode(error:unknown,program:PublicKey){
+ if(!(error instanceof SendTransactionError))return null;
+ const logs=Array.isArray(error.logs)?error.logs:[];const prefix=`Program ${program.toBase58()} failed: custom program error: `;
+ for(const line of [error.message,...logs])if(typeof line==='string'&&line.includes(prefix)){
+  const code=line.slice(line.indexOf(prefix)+prefix.length).split(/[^0-9a-fA-Fx]/)[0];
+  if(/^0x[0-9a-fA-F]+$/.test(code))return code;
+ }
+ return null;
 }
 /** Associated Token Program idempotent creation; payer covers the Token-2022 ATA rent. */
 export function createToken2022AtaInstruction(payer:PublicKey,owner:PublicKey,mint:PublicKey){
@@ -282,7 +286,8 @@ export class SolanaPlotAdapter implements PlotChain,ReconciledPlotMarketChain {
     resolveInstruction({program:this.config.program,resolver:this.config.resolver,identity:m.binding.identity,mint,treasury,streamer,winner:option}),
    ],'resolver');
   }catch(error){
-   if(isDeterministicProgramRejection(error,this.config.program))throw new ResolveRejectedError('resolve_market rejected by the program');
+   const code=plotProgramErrorCode(error,this.config.program);
+   if(code)throw new ResolveRejectedError(`resolve_market rejected by the program (${code})`,code);
    throw error;
   }
  }

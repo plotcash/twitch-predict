@@ -21,14 +21,14 @@ test('instructions follow Anchor f6bb39d account order and u64 encoding',()=>{
  assert.throws(()=>creditInstruction({program,authority,mint,owner,key,amount:'18446744073709551616'}));
 });
 
-test('resolve reports a deterministic PLOT program rejection as terminal but leaves transient send errors retryable',async()=>{
+test('resolve reports the PLOT program rejection code while leaving other send errors unclassified',async()=>{
  const program=k(),mint=k(),payment=k(),resolver=k(),treasury=k(),streamer=k(),identity=twitchMarketHash('b','p'),yes='11'.repeat(32),no='22'.repeat(32),a=plotAddresses(program),accounts=new Map<string,AccountInfo<Buffer>>();
  const config=Buffer.alloc(174);tag('Config').copy(config);config[8]=1;mint.toBuffer().copy(config,41);payment.toBuffer().copy(config,73);resolver.toBuffer().copy(config,105);accounts.set(a.config.toBase58(),account(program,config));
  const market=Buffer.alloc(449);tag('Market').copy(market);a.config.toBuffer().copy(market,8);market[40]=1;Buffer.from(identity,'hex').copy(market,41);Buffer.from(yes,'hex').copy(market,105);Buffer.from(no,'hex').copy(market,137);market[297]=2;
  treasury.toBuffer().copy(market,378);streamer.toBuffer().copy(market,410);market.writeUInt16LE(200,442);market.writeUInt16LE(200,444);market[446]=1;accounts.set(a.market(identity).toBase58(),account(program,market));
  const adapter=(error:unknown)=>new SolanaPlotAdapter({async account(address){return accounts.get(address.toBase58())??null;},async send(){throw new Error('unused');},async sendMany(){throw error;}},{program,mint,paymentAuthority:payment,resolver,binding:async()=>({identity,optionHashes:{yes,no}})});
  const rejection=new SendTransactionError({action:'simulate',signature:'',transactionMessage:'Transaction simulation failed',logs:[`Program ${program.toBase58()} failed: custom program error: 0x1776`]});
- await assert.rejects(adapter(rejection).resolve('b','p','yes'),error=>error instanceof ResolveRejectedError);
+ await assert.rejects(adapter(rejection).resolve('b','p','yes'),error=>error instanceof ResolveRejectedError&&error.code==='0x1776');
  const shortSol=new SendTransactionError({action:'send',signature:'',transactionMessage:'Insufficient funds',logs:['Transfer: insufficient lamports 1, need 2039280']});
  await assert.rejects(adapter(shortSol).resolve('b','p','yes'),error=>error===shortSol&&!(error instanceof ResolveRejectedError));
  const tokenFailure=new SendTransactionError({action:'simulate',signature:'',transactionMessage:'Token failed',logs:[`Program ${TOKEN_2022.toBase58()} failed: custom program error: 0x1`]});

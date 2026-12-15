@@ -17,10 +17,12 @@ import {CoinGeckoClient} from '../coingecko/client.js';
 import {TradingChannels} from './trading-channels.js';
 import {TradingChat} from './trading-chat.js';
 import {TradingContextService} from './trading-context.js';
+import {checkSolBalances,solBalanceAlertThreshold,SOL_BALANCE_CHECK_INTERVAL_MS} from './plot/sol-balance-alert.js';
 const config=cloudConfig(),database=new Database(config.database,config.namespace,{directUrl:config.directDatabase}),owner=randomUUID(),analytics=analyticsFromEnv();
 await database.migrate();
 // Analytics too: the bounty worker reports `incentive_rejected` for registrations Byte refuses on a retry.
 const providers=await createMarketProviders(database,process.env,analytics),projection=new TwitchProjection(database.pool,database.namespace);
+const solBalanceThreshold=solBalanceAlertThreshold(process.env);
 // Trading (#182, #185): nothing is built, and CoinGecko is never called, unless PLOT_TRADING_ENABLED=true. The loops and the chat announcements share one client.
 const tradingCoinGecko=process.env.PLOT_TRADING_ENABLED==='true'?new CoinGeckoClient():undefined;
 const tradingChat=tradingCoinGecko&&new TradingChat(database,{channels:new TradingChannels(database,{coingecko:tradingCoinGecko}),context:new TradingContextService(tradingCoinGecko),providers});
@@ -50,6 +52,13 @@ await Promise.all([
  ...(lol?[loop('lol-creation-worker',canRun=>lol.tick(canRun))]:[]),
  // Its own loop: paying a large market never delays closing or resolving another.
  loop('payout-worker',canRun=>payFinishedMarkets(database.pool,database.namespace,id=>providers.get(id).lifecycle,canRun,undefined,(market,attempts)=>analytics.fact('market_paid_out',{...marketFact(market),attempts},{operation:`${market.broadcaster}:${market.prediction}`}))),
+ // Its own loop: balance alerts never wait on market work, and PLOT stays watched even when Byte is the default provider.
+ ...(providers.plot?.solWalletBalances?[loop('sol-balance-worker',async canRun=>{
+  if(!await canRun())return;
+  const readings=await providers.plot!.solWalletBalances!();
+  if(!await canRun())return;
+  await checkSolBalances(database,readings,{thresholdLamports:solBalanceThreshold});
+ },SOL_BALANCE_CHECK_INTERVAL_MS)]:[]),
  // Its own loop: a market that was never created ends canceled at close+60 s even while the reconcile cycle is busy with a slow one.
  loop('never-created-worker',canRun=>sweepNeverCreatedMarkets(database.pool,database.namespace,id=>providers.get(id).lifecycle,Date.now(),canRun,(market,result)=>analytics.fact('market_settled',{...marketFact(market),result},{operation:`${market.broadcaster}:${market.prediction}`})),5000),
  loop('lol-resolution-worker',canRun=>lolResolution.tick(canRun)),

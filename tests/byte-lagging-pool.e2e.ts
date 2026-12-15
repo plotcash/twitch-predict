@@ -98,3 +98,58 @@ test('a bet Byte has not indexed yet shows in the pool and the market resolves i
     }finally{server.closeAllConnections();await new Promise(resolve=>server.close(resolve));}
   });
 });
+
+// #178: when Byte changes its market account layout, the log and /api/health alert and the close fails closed.
+test('an undecodable Byte market account alerts in health and is never canceled as empty',async()=>{
+  test.skip(!testDatabaseUrl,'Requires disposable PostgreSQL');
+  await withDatabase(async database=>{
+    await initializeManagedIntents(database.pool);
+    const fixture=byteFixture({lagIndex:'stuck'}),clock={now:Date.now()};
+    const byte=createByteUsdcProvider({database,key:fixture.key,env:{},fetch:fixture.fetch,now:()=>clock.now,runtime:{
+      connection:fixture.connection as unknown as Connection,sponsorPool:database.pool,genesis:DEVNET_GENESIS,sponsor:Keypair.generate(),
+      rentFunding:{payer:Keypair.generate(),policy:{maxRent:0n,maxPerUser:0n,maxGlobal:0n,maxAccountsPerUser:0,maxAccountsGlobal:0}},
+    }});
+    const providers=new MarketProviders(fixtureProvider({config:{...fixtureProvider().config,id:'solana-devnet',network:'devnet'}}),[byte]);
+    const prediction='undecodable-account',close=new Date(Date.now()+600_000);
+    await database.query(`INSERT INTO plot_private.plot_twitch_markets(namespace,broadcaster,prediction,wallet,outcomes,closes_at,timeout_at,title,outcome_labels,provider_id)
+      VALUES($1,'b1',$2,'streamer-wallet','["o1","o2"]',$3,$4,'Undecodable layout','{"o1":"Sí","o2":"No"}'::jsonb,'byte-usdc-devnet')`,
+    [database.namespace,prediction,close,new Date(close.getTime()+3_600_000)]);
+    const pm=await byte.lifecycle.create!({broadcaster:'b1',prediction,outcomes:['o1','o2'],close:Math.floor(close.getTime()/1000),timeout:0,wallet:'streamer-wallet'});
+    const market=fixture.state.markets.find(entry=>entry.id===pm)!;
+    market.closeMs=close.getTime();
+    const bettor=Keypair.generate(),wallet=bettor.publicKey.toBase58();
+    const ix=buildPlaceBetToken({market:market.chain.market,bettor:wallet,option:0,amount:1_000_000n,nonce:0n,minWeight:0n});
+    fixture.state.balances[associatedTokenAddress(wallet)]=1_000_000n;
+    const tx=new Transaction({feePayer:bettor.publicKey,...await fixture.connection.getLatestBlockhash()}).add(ix);
+    tx.sign(bettor);
+    const signature=await fixture.connection.sendRawTransaction(tx.serialize());
+    await database.pool.query(`INSERT INTO plot_managed_intents(id,user_id,idempotency_key,request_hash,wallet,operation,program_id,instruction,accounts,created_at,expires_at,status,signature)
+      VALUES($1,'user',$2,'hash',$3,'place_prediction',$4,$5,$6,now(),now()+interval '5 minutes','confirmed',$7)`,
+    [randomUUID(),randomUUID(),wallet,ix.programId.toBase58(),ix.data.toString('base64'),JSON.stringify(ix.keys.map(key=>({pubkey:key.pubkey.toBase58(),isSigner:key.isSigner,isWritable:key.isWritable}))),signature]);
+    const original=fixture.connection.getAccountInfo;
+    fixture.connection.getAccountInfo=async(address)=>{
+      const account=await original(address);
+      if(account&&(typeof address==='string'?address:address.toBase58())===market.chain.market){
+        const data=Buffer.from(account.data);data[0]^=1;return {...account,data};
+      }
+      return account;
+    };
+    const server=createServer();
+    await new Promise<void>(resolve=>server.listen(0,'127.0.0.1',resolve));
+    const base=`http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    server.on('request',cloudApp(database,{AUTH_ORIGIN:base,DATABASE_URL:testDatabaseUrl,PLOT_E2E_LOCAL_ORIGIN:'true',PLOT_TEST_NETWORK:'localnet'},providers));
+    const logged:string[]=[],originalError=console.error;
+    try{
+      const {rows}=await database.query('SELECT * FROM plot_private.plot_twitch_markets WHERE namespace=$1 AND prediction=$2',[database.namespace,prediction]);
+      clock.now=market.closeMs+4_000;
+      console.error=(...args:unknown[])=>{logged.push(args.map(String).join(' '));};
+      await expect(reconcileTwitchMarket(database.pool,database.namespace,byte.lifecycle,rows[0] as Parameters<typeof reconcileTwitchMarket>[3],clock.now)).rejects.toThrow('could not be decoded');
+      console.error=originalError;
+      expect(fixture.state.calls).not.toContain(`POST /api/partner/markets/${pm}/invalidate`);
+      expect(logged.map(line=>JSON.parse(line))).toEqual([{event:'byte_account_undecodable',broadcaster:'b1',prediction,pm}]);
+      const health=await fetch(`${base}/api/health`).then(response=>response.json()) as {byteAccountAlert:{error:string;checkedAt:string}|null};
+      expect(health.byteAccountAlert?.error).toBe('account_undecodable');
+      expect(JSON.stringify(health)).not.toContain(prediction);
+    }finally{console.error=originalError;server.closeAllConnections();await new Promise(resolve=>server.close(resolve));}
+  });
+});

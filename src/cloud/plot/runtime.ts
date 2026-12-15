@@ -49,7 +49,7 @@ export async function createPlotRuntime(documents:Database,options:RuntimeOption
  const usdc=options.usdcConfig?new UsdcPaymentProvider(documents.pool,documents.namespace,connection,options.usdcConfig.recipient,options.usdcConfig.prices,options.usdcConfig.mint):undefined;
  const usdcPayments=usdc?new PaymentReconciler(documents.pool,documents.namespace,usdc,chain,false):undefined;
  const dependencies={sol,payments:new PaymentReconciler(documents.pool,documents.namespace,sol??mock,chain,options.allowMockConfirmation),mock,usdc,usdcPayments,allowMockConfirmation:options.allowMockConfirmation};
- return {dependencies,chain,service:guardedService,rawService:service,managed,sponsorPool,connection,program,mint,rentFunding,managedRecovery,sponsor,genesis};
+ return {dependencies,chain,service:guardedService,rawService:service,managed,sponsorPool,connection,program,mint,rentFunding,managedRecovery,sponsor,genesis,wallets:{resolver:options.resolver.publicKey,payment:options.payment.publicKey,sponsor:options.sponsor.publicKey}};
 }
 const required=(env:NodeJS.ProcessEnv,key:string)=>{const value=env[key];if(!value)throw new Error(`Missing ${key}`);return value;};
 const limit=(env:NodeJS.ProcessEnv,key:string)=>{const value=required(env,key);if(!/^(0|[1-9][0-9]*)$/.test(value)||value.length>20)throw new Error(`Invalid ${key}`);return BigInt(value);};

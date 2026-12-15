@@ -21,7 +21,7 @@ async function harness(database:Database,initial:Setup={},wrap:(d:ByteLifecycleD
   const settled:string[]=[];
   const partner=new BytePartnerClient({key:fixture.key,fetch:fixture.fetch,now:()=>clock.now});
   const lifecycle=byteLifecycle(wrap({database,partner,connection:fixture.connection as unknown as ByteLifecycleDeps['connection'],
-    alert:(event,m)=>alerts.push({event,...m}),now:()=>clock.now}));
+    alert:(event,m)=>{alerts.push({event,...m});},now:()=>clock.now}));
   const key=(prediction:string)=>[database.namespace,'b1',prediction];
   const insert=async(prediction:string,o:{closeIn?:number;timeoutIn?:number;title?:string|null;labels?:Record<string,string>|null;backed?:string;operatorManaged?:boolean;wallet?:string}={})=>{
     const close=new Date(clock.now+(o.closeIn??600_000)),timeout=new Date(clock.now+(o.timeoutIn??(o.closeIn??600_000)+3_600_000));
@@ -50,6 +50,18 @@ async function harness(database:Database,initial:Setup={},wrap:(d:ByteLifecycleD
   return {fixture,clock,alerts,settled,lifecycle,insert,row,cycle,command,age,posts,market,created,setPhase};
 }
 const later=(h:{clock:{now:number}},ms=4_000)=>{h.clock.now+=ms;}; // past the 3 s market cache
+
+test('a provider_market_id that is not a pm_ id is treated as unlinked and replaced by a real creation',sqlOptions,()=>withDatabase(async database=>{
+ const h=await harness(database);
+ await h.insert('bad-link');
+ await database.query("UPDATE plot_private.plot_twitch_markets SET provider_market_id='void' WHERE namespace=$1 AND broadcaster='b1' AND prediction='bad-link'",[database.namespace]);
+ assert.equal(await h.lifecycle.exists!('b1','bad-link'),false);
+ assert.equal(await h.cycle('bad-link'),'submitted');
+ assert.equal(h.posts(),1);
+ const row=await h.row('bad-link');
+ assert.match(row.provider_market_id,/^pm_/);
+ assert.equal(await h.lifecycle.exists!('b1','bad-link'),true);
+}));
 
 test('creates a USDC market and stores pm_',sqlOptions,()=>withDatabase(async database=>{
   const h=await harness(database);
@@ -200,7 +212,7 @@ test('a market address that is not a public key is rejected, never resent',sqlOp
       return Response.json(body,{status:response.status});
     }
     return response;
-  }) as typeof fetch}),connection:h.fixture.connection as unknown as ByteLifecycleDeps['connection'],alert:(event,m)=>h.alerts.push({event,...m})});
+  }) as typeof fetch}),connection:h.fixture.connection as unknown as ByteLifecycleDeps['connection'],alert:(event,m)=>{h.alerts.push({event,...m});}});
   await h.insert('address');
   const row=await h.row('address') as Parameters<typeof reconcileTwitchMarket>[3];
   assert.equal(await reconcileTwitchMarket(database.pool,database.namespace,lifecycle,row),'submitted');

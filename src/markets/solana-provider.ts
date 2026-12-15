@@ -122,6 +122,11 @@ export function solanaProviderFromRuntime(database:Database,env:NodeJS.ProcessEn
   account:(wallet,only)=>chain.account(wallet,only),marketView:(broadcaster,prediction)=>chain.marketView(broadcaster,prediction),marketViews:(refs,o)=>chain.marketViews(refs,o?.commitment),marketIdentity:twitchMarketHash,lifecycle:chain,invoke,
   managedWalletConfig:()=>{if(!crossmint)throw new ProviderError('Crossmint is not configured',503);return {provider:'crossmint',clientApiKey:crossmint.clientApiKey,environment:crossmint.environment,chain:'solana',network:'devnet'};},
   paymentBalance:async wallet=>String(await usdcBalanceUnits(runtime.connection,wallet)),blockhash:()=>runtime.connection.getLatestBlockhash('confirmed'),
+  solWalletBalances:async()=>{
+   const wallets=[['resolver',runtime.wallets.resolver],['payment',runtime.wallets.payment],['sponsor',runtime.wallets.sponsor]] as const;
+   const accounts=await runtime.connection.getMultipleAccountsInfo(wallets.map(([,wallet])=>wallet),'confirmed');
+   return wallets.map(([role],index)=>({role,lamports:BigInt(accounts[index]?.lamports??0)}));
+  },
   topUpUsdc:async(wallet,receiptEmail,requiredUnits)=>{
    if(!crossmint)throw new ProviderError('Crossmint is not configured',503);
    return createUsdcTopUpOrder(crossmint,{wallet,receiptEmail,requiredUnits,balanceUnits:await usdcBalanceUnits(runtime.connection,wallet)});

@@ -35,7 +35,9 @@ test.describe('public streamer web',()=>{
     reads.length=0;
     await page.reload();
     await page.clock.runFor(5_000);
-    await expect.poll(feedReads).toBe(1);
+    // The first poll's result is on screen, so the next poll 10 s later is already scheduled before the clock moves again.
+    await expect(page.getByText('No predictions yet.')).toBeVisible();
+    expect(feedReads()).toBe(1);
     await page.clock.runFor(10_000);
     await expect.poll(feedReads).toBe(2);
     await expect(page.getByText('No predictions yet.')).toBeVisible();

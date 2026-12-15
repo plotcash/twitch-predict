@@ -61,6 +61,7 @@ export class Database {
  async ownsLease(name:string,owner:string){const result=await this.query('SELECT 1 FROM plot_private.leases WHERE namespace=$1 AND name=$2 AND owner=$3 AND expires_at>clock_timestamp()',[this.namespace,name,owner]);return !!result.rowCount;}
  async release(name:string,owner:string){await this.query('DELETE FROM plot_private.leases WHERE namespace=$1 AND name=$2 AND owner=$3',[this.namespace,name,owner]);}
  async heartbeat(){const {rows}=await this.query<WorkerHeartbeat>("SELECT heartbeat,expires_at>now() AS active,EXTRACT(EPOCH FROM now()-heartbeat)::double precision AS age_seconds FROM plot_private.leases WHERE namespace=$1 AND name='twitch-worker'",[this.namespace]);return rows[0]??null;}
- async workerStatus(error:string|null){await this.query(`INSERT INTO plot_private.worker_status(namespace,worker,source_error) VALUES($1,'markets',$2) ON CONFLICT(namespace,worker) DO UPDATE SET checked_at=now(),source_error=excluded.source_error`,[this.namespace,error]);}
+ async healthAlert(worker:string,error:string|null){await this.query(`INSERT INTO plot_private.worker_status(namespace,worker,source_error) VALUES($1,$2,$3) ON CONFLICT(namespace,worker) DO UPDATE SET checked_at=now(),source_error=excluded.source_error`,[this.namespace,worker,error]);}
+ async workerStatus(error:string|null){await this.healthAlert('markets',error);}
  async close(){if(this.directPool!==this.pool)await this.directPool.end();await this.pool.end();}
 }

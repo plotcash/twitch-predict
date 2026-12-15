@@ -49,7 +49,7 @@ test('health reports the worker stale when its heartbeat is older than the thres
   await age(database,120);
   const {status,body}=await worker(database);
   assert.equal(status,200);assert.equal(body.ok,true);assert.equal(body.worker,'stale');
-  assert.deepEqual(Object.keys(body).sort(),['marketMode','network','ok','protocol','service','sourceCheckedAt','sourceError','unlinkedMarkets','worker']);
+  assert.deepEqual(Object.keys(body).sort(),['byteAccountAlert','marketMode','network','ok','protocol','service','solBalanceAlert','solBalances','sourceCheckedAt','sourceError','unlinkedMarkets','worker']);
   const result=await workerHealth(database,{});
   assert.equal(result.ok,false);assert.equal(result.worker,'stale');
   await database.lease('twitch-worker','worker-1');

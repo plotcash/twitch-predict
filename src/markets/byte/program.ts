@@ -75,23 +75,35 @@ export function decodePlaceBetToken(ix:{programId:string;accounts:Account[];data
   return {market,bettor,option,amount,nonce,minWeight};
 }
 
-/** Size of Byte's market account. */
+/** Size of Byte's market account with the 13-character `pm_…` observed on devnet; the account grows with the id. */
 export const BYTE_MARKET_SIZE=321;
+/** Account discriminator observed on devnet; it tells Byte's market account apart from another layout. */
+export const BYTE_MARKET_DISCRIMINATOR=Buffer.from('dbbed53700e3c69a','hex');
 /** What the market account holds on-chain: `settled` once Byte resolved or voided it there; stakes in base units per option. */
 export type ByteChainMarket={settled:boolean;pools:bigint[];total:bigint};
 
+const BYTE_MARKET_PM_LENGTH_OFFSET=74,BYTE_MARKET_PM_OFFSET=78,BYTE_MARKET_TRAILING=230;
+const BYTE_MARKET_STATUS_OFFSET=0,BYTE_MARKET_OPTIONS_OFFSET=1,BYTE_MARKET_POOLS_OFFSET=27,BYTE_MARKET_TOTAL_OFFSET=123;
+
 /**
  * Byte publishes no layout for its market account. Observed on devnet (2026-12-09) and matched against Byte's API pools on 34
- * markets: status u8 at 91 (0 while open), option count u8 at 92, pools u64le[6] at 118 and total u64le at 214. Anything that
- * does not fit (another owner or size, another option count, pools that do not add up to the total) is not read: null.
+ * markets: discriminator 8 B at 0, u32le length of the `pm_…` at 74 followed by the id, then status u8 (0 while open),
+ * option count u8, pools u64le[6] and total u64le. All fields after the id move with its length. Anything that does not fit
+ * (another owner, discriminator, id, size or option count, or pools that do not add up to the total) is not read: null.
  */
-export function decodeByteMarketAccount(account:{owner:PublicKey|string;data:Uint8Array}|null,options:number):ByteChainMarket|null{
+export function decodeByteMarketAccount(account:{owner:PublicKey|string;data:Uint8Array}|null,options:number,pm:string):ByteChainMarket|null{
   if(!account)return null;
   const owner=typeof account.owner==='string'?account.owner:account.owner.toBase58(),data=account.data;
-  if(owner!==BYTE_PROGRAM||data.length!==BYTE_MARKET_SIZE||options<2||options>6||data[92]!==options)return null;
-  const pools=Array.from({length:options},(_,i)=>readU64(data,118+8*i)),total=readU64(data,214);
+  if(owner!==BYTE_PROGRAM||options<2||options>6||data.length<BYTE_MARKET_PM_OFFSET)return null;
+  if(!Buffer.from(data.subarray(0,BYTE_MARKET_DISCRIMINATOR.length)).equals(BYTE_MARKET_DISCRIMINATOR))return null;
+  const length=(data[BYTE_MARKET_PM_LENGTH_OFFSET]|(data[BYTE_MARKET_PM_LENGTH_OFFSET+1]<<8)|(data[BYTE_MARKET_PM_LENGTH_OFFSET+2]<<16)|(data[BYTE_MARKET_PM_LENGTH_OFFSET+3]<<24))>>>0;
+  const expected=Buffer.from(pm,'utf8'),base=BYTE_MARKET_PM_OFFSET+length;
+  if(length!==expected.length||data.length!==base+BYTE_MARKET_TRAILING)return null;
+  for(let i=0;i<length;i++)if(data[BYTE_MARKET_PM_OFFSET+i]!==expected[i])return null;
+  if(data[base+BYTE_MARKET_OPTIONS_OFFSET]!==options)return null;
+  const pools=Array.from({length:options},(_,i)=>readU64(data,base+BYTE_MARKET_POOLS_OFFSET+8*i)),total=readU64(data,base+BYTE_MARKET_TOTAL_OFFSET);
   if(pools.reduce((sum,pool)=>sum+pool,0n)!==total)return null;
-  return {settled:data[91]!==0,pools,total};
+  return {settled:data[base+BYTE_MARKET_STATUS_OFFSET]!==0,pools,total};
 }
 
 /**

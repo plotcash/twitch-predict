@@ -13,7 +13,7 @@ import type {PlotAccount} from '../plot/plot-account-client.js';
 import {buildBytePlaceBet,bytePlaceBetRequest} from './byte/bet-builder.js';
 import {byteIncentives} from './byte/incentives.js';
 import {byteLifecycle,bytePhase,observedPools,type ByteLifecycleDeps} from './byte/lifecycle.js';
-import {ByteError,BytePartnerClient} from './byte/partner-client.js';
+import {ByteError,BytePartnerClient,type ByteMarket} from './byte/partner-client.js';
 import {bytePayout} from './byte/payout.js';
 import {BYTE_MIN_BET,BYTE_PROGRAM,BYTE_PROVIDER_ID,BYTE_USDC_DECIMALS,BYTE_USDC_MINT,DEVNET_GENESIS,decodePlaceBetToken,type PlaceBet} from './byte/program.js';
 import {ProviderError,type MarketActor,type MarketProvider,type MarketReference,type MarketView,type MarketViewRead,type ProviderAction} from './provider.js';
@@ -41,6 +41,10 @@ const CLOCK_SKEW_MS=60_000;
 const ABANDONED_AFTER='3 minutes';
 /** How often a live market whose Byte pool misses Plot's confirmed bets is checked and synced again. */
 const RESYNC_MS=30_000;
+/** Most `chain-sync` calls one reconciler cycle sends, so a large market never holds the worker for long. */
+export const RESYNC_WALLETS_PER_CYCLE=10;
+/** How long a market view keeps the market account it read from the RPC. */
+const RPC_VIEW_CACHE_MS=3_000;
 const INTENT_ACTIONS:readonly ProviderAction[]=['intent.prepare','intent.get','intent.recover','intent.reconcile','intent.submit','intent.broadcast'];
 /** Each Byte bet opens its own `bet` account, so its rent top-up is scoped to the market and the nonce. */
 const rentScope=(parameters:unknown)=>{
@@ -57,11 +61,15 @@ export function createByteUsdcProvider(d:{database:Database;key:string;runtime:B
   if(runtime.genesis!==DEVNET_GENESIS)throw new Error('byte-usdc-devnet requires Solana devnet');
   const partner=new BytePartnerClient({key:d.key,base:d.env.BYTE_BASE_URL||undefined,fetch:d.fetch,now:d.now});
   // The operator sees which market needs attention and Byte's market id (`pm_…`, for byte-ambiguous.ts); never the key nor Byte's response.
-  const alert:ByteLifecycleDeps['alert']=(event,m)=>{
-    const pm=m.detail&&/^pm_[A-Za-z0-9_-]{1,64}$/.test(m.detail)?m.detail:undefined;
+  const alert:ByteLifecycleDeps['alert']=async(event,m)=>{
+    const pm=m.detail&&/^pm_[A-Za-z0-9_-]{1,100}$/.test(m.detail)?m.detail:undefined;
     console.error(JSON.stringify({event:`byte_${event}`,broadcaster:m.broadcaster,prediction:m.prediction,...(pm?{pm}:{}),
       ...(m.reason?{reason:m.reason}:{}),...(m.status===undefined?{}:{status:m.status})}));
     if(event==='create_ambiguous')analytics?.fact('market_create_ambiguous',marketFact(m));
+    // A market account whose layout no longer decodes is also visible in /api/health, not only in the log.
+    if(event==='account_undecodable'){
+      try{await database.healthAlert('byte_account','account_undecodable');}catch{/* The log line above still stands. */}
+    }
   };
   // Fallback claim after Byte's grace period: the sponsor only pays fees; funds go to each bet's bettor.
   const payout=bytePayout({database,sponsorPool,connection,sponsor:runtime.sponsor,binding:(broadcaster,prediction)=>lifecycle.binding(broadcaster,prediction),alert,now:d.now});
@@ -224,13 +232,15 @@ export function createByteUsdcProvider(d:{database:Database;key:string;runtime:B
    * until then it takes no bounty on that option. A live market whose Byte pool on some option is below the stake Plot confirmed
    * there is told again about each wallet that bet on it, at most every RESYNC_MS.
    */
-  const resynced=new Map<string,number>();
+  const resynced=new Map<string,number>(),resyncCursor=new Map<string,number>();
   const resync=async(canRun:()=>Promise<boolean>)=>{
     const {rows}=await database.query<{provider_market_id:string}>(
       "SELECT provider_market_id FROM plot_private.plot_twitch_markets WHERE namespace=$1 AND provider_id=$2 AND provider_market_id IS NOT NULL AND chain_settled_at IS NULL AND phase IN ('open','locked')",
       [database.namespace,BYTE_PROVIDER_ID]);
-    if(resynced.size>=1_000)resynced.clear();
+    if(resynced.size>=1_000){resynced.clear();resyncCursor.clear();}
+    let notified=0;
     for(const {provider_market_id:pm} of rows){
+      if(notified>=RESYNC_WALLETS_PER_CYCLE)return;
       if(clock()-(resynced.get(pm)??-Infinity)<RESYNC_MS)continue;
       if(!await canRun())return;
       resynced.set(pm,clock());
@@ -246,7 +256,17 @@ export function createByteUsdcProvider(d:{database:Database;key:string;runtime:B
           if(bet.option<staked.length)staked[bet.option]+=bet.amount;
         }
         if(staked.every((stake,i)=>market.pools[i]>=stake))continue;
-        for(const wallet of new Set(placed.map(row=>row.wallet)))await partner.chainSync(pm,wallet);
+        const wallets=[...new Set(placed.map(row=>row.wallet))].sort();
+        if(!wallets.length)continue;
+        let cursor=resyncCursor.get(pm)??0;
+        if(cursor>=wallets.length)cursor=0;
+        for(let visited=0;visited<wallets.length;visited++){
+          if(notified>=RESYNC_WALLETS_PER_CYCLE||!await canRun()){resyncCursor.set(pm,cursor);return;}
+          const wallet=wallets[cursor];cursor=(cursor+1)%wallets.length;
+          await partner.chainSync(pm,wallet);
+          notified++;
+        }
+        resyncCursor.delete(pm);
       }catch{/* Read again on the next pass. */}
     }
   };
@@ -272,13 +292,23 @@ export function createByteUsdcProvider(d:{database:Database;key:string;runtime:B
     }
   };
 
-  /** One row read, one Byte read (cached 3 s) and, until Byte settles it, one read of the market account; the phase comes from the Byte answer. */
+  // The market account is read once per market every few seconds, so a feed refresh does not multiply RPC calls.
+  const observedCache=new Map<string,{at:number;pools:bigint[];total:bigint}>();
+  const observedForView=async(broadcaster:string,prediction:string,market:ByteMarket)=>{
+    const hit=observedCache.get(market.chain.market);
+    if(hit&&clock()-hit.at<RPC_VIEW_CACHE_MS)return hit;
+    const result=await observedPools(connection,market,{onUndecodable:()=>alert('account_undecodable',{broadcaster,prediction,detail:market.id})});
+    if(observedCache.size>=1_000)observedCache.clear();
+    observedCache.set(market.chain.market,{at:clock(),...result});
+    return result;
+  };
+  /** One row read, one Byte read (cached 3 s) and, until Byte settles it, one cached read of the market account; the phase comes from the Byte answer. */
   const marketView=async(broadcaster:string,prediction:string):Promise<MarketView>=>{
     const bound=await lifecycle.binding(broadcaster,prediction);
     if(!bound)throw new ProviderError('Market not created',409);
     const {market,outcomes}=bound;
     if(market.pools.length!==outcomes.length)throw new ByteError('mismatch',null,'Option mapping mismatch');
-    const [config,{pools}]=await Promise.all([partner.config(),observedPools(connection,market)]);
+    const [config,{pools}]=await Promise.all([partner.config(),observedForView(broadcaster,prediction,market)]);
     return {chainStatus:bytePhase(market,clock()),options:outcomes.map((id,optionIndex)=>({id,optionIndex,stake:pools[optionIndex].toString()})),
       streamerBps:0,treasuryBps:0,streamerFee:null,treasuryFee:null,
       venue:{by:'Byte',account:market.chain.market,minBet:BYTE_MIN_BET.toString(),maxBet:config.maxBet.toString(),maxPool:config.maxPool.toString()},

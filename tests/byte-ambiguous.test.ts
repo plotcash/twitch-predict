@@ -17,7 +17,7 @@ async function harness(database:Database,initial:Setup={}){
   const partner=new BytePartnerClient({key:fixture.key,fetch:fixture.fetch,now:()=>clock.now});
   const connection=fixture.connection as unknown as ByteLifecycleDeps['connection'];
   const alerts:string[]=[];
-  const lifecycle=byteLifecycle({database,partner,connection,alert:event=>alerts.push(event),now:()=>clock.now});
+  const lifecycle=byteLifecycle({database,partner,connection,alert:event=>{alerts.push(event);},now:()=>clock.now});
   const deps:ByteAmbiguousDeps={database,partner,connection};
   const key=(prediction:string)=>[database.namespace,'b1',prediction];
   const insert=async(prediction:string)=>{

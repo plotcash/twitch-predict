@@ -69,6 +69,20 @@ test('Byte marketView reads the market row once and keeps the phase rules',sqlOp
   assert.deepEqual(await h.provider.lifecycle.read('b1','view'),{phase:'canceled',pool:300_000n,sides:1});
 }));
 
+test('Byte marketView caches the RPC market account read for a few seconds',sqlOptions,()=>withDatabase(async database=>{
+  const h=await harness(database);
+  const m=await h.market('cached-view');
+  const original=h.fixture.connection.getAccountInfo;let reads=0;
+  h.fixture.connection.getAccountInfo=async(address)=>{if((typeof address==='string'?address:address.toBase58())===m.chain.market)reads++;return original(address);};
+  h.later();
+  await h.provider.marketView('b1','cached-view');
+  await h.provider.marketView('b1','cached-view');
+  assert.equal(reads,1,'two views inside the window read the account once');
+  h.later();
+  await h.provider.marketView('b1','cached-view');
+  assert.equal(reads,2,'after the window the account is read again');
+}));
+
 test('Byte marketViews classifies each market: absent, ambiguous → unavailable, rejected/mismatch → invalid',sqlOptions,()=>withDatabase(async database=>{
   const h=await harness(database);
   const ok=await h.market('ok'),down=await h.market('down'),offline=await h.market('offline'),gone=await h.market('gone'),busy=await h.market('busy');

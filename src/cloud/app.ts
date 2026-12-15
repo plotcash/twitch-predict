@@ -37,6 +37,9 @@ import {REVALIDATE,staticCacheControl} from './static-cache.js';
 import {anonymousIdSchema,parseIntentEvent,type FactEvents} from '../analytics/events.js';
 /** Worker status plus markets created 5 min to 24 h ago with no stored provider view. Always one row, so the worker row may be missing. */
 const HEALTH_STATUS_SQL=`SELECT status.checked_at,status.source_error,
+ (SELECT jsonb_build_object('error',alert.source_error,'checkedAt',alert.checked_at)
+   FROM plot_private.worker_status alert
+   WHERE alert.namespace=$1 AND alert.worker='byte_account' AND alert.checked_at>=now()-interval '10 minutes') AS byte_account_alert,
  (SELECT count(*)::int FROM plot_private.plot_twitch_markets market
    LEFT JOIN plot_private.plot_market_views views ON views.namespace=market.namespace AND views.broadcaster=market.broadcaster AND views.prediction=market.prediction
    WHERE market.namespace=$1 AND market.created_at>=now()-interval '24 hours' AND market.created_at<now()-interval '5 minutes' AND views.view IS NULL) AS unlinked
@@ -134,7 +137,7 @@ export function cloudApp(documents:Database,env:NodeJS.ProcessEnv=process.env,ma
   res.sendStatus(204);
  });
  app.get('/live',(_req,res)=>res.json({ok:true}));
- app.get('/api/health',route(async(_req,res)=>{const heartbeat=await documents.heartbeat(),{rows}=await documents.query(HEALTH_STATUS_SQL,[documents.namespace]);res.json({ok:true,service:'plot-mobile',marketMode:'plot',network:'devnet',protocol:'PLOT',worker:heartbeat?.active?'active':'idle',sourceError:rows[0]?.source_error??null,sourceCheckedAt:rows[0]?.checked_at??null,unlinkedMarkets:rows[0]?.unlinked??0});}));
+ app.get('/api/health',route(async(_req,res)=>{const heartbeat=await documents.heartbeat(),{rows}=await documents.query(HEALTH_STATUS_SQL,[documents.namespace]);res.json({ok:true,service:'plot-mobile',marketMode:'plot',network:'devnet',protocol:'PLOT',worker:heartbeat?.active?'active':'idle',sourceError:rows[0]?.source_error??null,sourceCheckedAt:rows[0]?.checked_at??null,unlinkedMarkets:rows[0]?.unlinked??0,byteAccountAlert:rows[0]?.byte_account_alert??null});}));
  const auth=new CloudAuth(accounts,documents,crossmintVerifier),twitch=new CloudTwitchAuth(accounts,documents,{clientId:env.TWITCH_CLIENT_ID??'',clientSecret:env.TWITCH_CLIENT_SECRET??'',origin:activeOrigin}),google=new CloudGoogleAuth(accounts,documents,{clientId:env.GOOGLE_CLIENT_ID??'',clientSecret:env.GOOGLE_CLIENT_SECRET,origin:activeOrigin});
  app.use((req,res,next)=>{
   // Express routes ignore case, so the limit must too: /API/... would otherwise skip it.

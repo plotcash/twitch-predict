@@ -3,12 +3,15 @@ import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
 import {Keypair,Transaction,type Connection} from '@solana/web3.js';
 import type {Database} from '../src/cloud/database.js';
+import {cloudApp} from '../src/cloud/app.js';
 import {initializeManagedIntents} from '../src/cloud/plot/managed-intents.js';
 import {payFinishedMarkets,reconcileTwitchMarket} from '../src/cloud/plot/twitch.js';
-import {createByteUsdcProvider} from '../src/markets/byte-provider.js';
+import {RESYNC_WALLETS_PER_CYCLE,createByteUsdcProvider} from '../src/markets/byte-provider.js';
 import {DEVNET_GENESIS,associatedTokenAddress,buildPlaceBetToken} from '../src/markets/byte/program.js';
 import {byteFixture} from './fixtures/byte-transport.js';
-import {sqlOptions,withDatabase} from './fixtures/database.js';
+import {sqlOptions,testDatabaseUrl,withDatabase} from './fixtures/database.js';
+import {withServer} from './fixtures/http.js';
+import {fixtureProvider} from './fixtures/provider.js';
 
 // #175: Byte's pools come from its own index, which counts a confirmed bet late, or never while its RPC is rate limited.
 
@@ -133,11 +136,15 @@ test('Byte voids a market but its transaction fails on-chain: no claim is sent, 
   const logged:string[]=[],original=console.error,sent=h.fixture.state.transactions.size;
   console.error=(...args:unknown[])=>{logged.push(args.map(String).join(' '));};
   let first;
-  try{first=await h.pay('stuck');}finally{console.error=original;}
+  try{
+    first=await h.pay('stuck');
+    await database.query('UPDATE plot_private.plot_twitch_markets SET payouts_retry_at=NULL WHERE namespace=$1 AND broadcaster=$2 AND prediction=$3',h.key('stuck'));
+    await h.pay('stuck');
+  }finally{console.error=original;}
   assert.equal(first.payouts_settled_at,null,'still owed');
   assert.equal(first.payouts_attempts,1);
   assert.equal(h.fixture.state.transactions.size,sent,'no claim that could not land');
-  assert.deepEqual(logged.map(line=>JSON.parse(line)),[{event:'byte_settle_pending',broadcaster:'b1',prediction:'stuck',pm:m.id}]);
+  assert.deepEqual(logged.map(line=>JSON.parse(line)),[{event:'byte_settle_pending',broadcaster:'b1',prediction:'stuck',pm:m.id}],'logged once per market and state');
   assert.equal(h.usdc(viewer),0n);
 
   // Byte's authority settles it on-chain later.
@@ -175,4 +182,91 @@ test('a market account the RPC fails to read never hides a confirmed bet from My
   const account=await h.provider.account(viewer.publicKey.toBase58(),[{broadcaster:'b1',prediction:'rpc-account'}]);
   assert.equal(account.readStatus,'finalized');
   assert.deepEqual(account.positions,[{marketId:'b1:rpc-account',optionId:'o1',optionIndex:0,sequence:'1',stake:'1000000',payout:null,claimed:false,chainStatus:'open'}]);
+}));
+
+
+test('an undecodable market account alerts in the log and health and never cancels as empty',sqlOptions,()=>withDatabase(async database=>{
+  const h=await harness(database,{lagIndex:'stuck'});
+  const m=await h.market('failclosed');
+  await h.bet(Keypair.generate(),m.chain.market,0,1_000_000n);
+  const original=h.fixture.connection.getAccountInfo;
+  h.fixture.connection.getAccountInfo=async(address,...rest)=>{
+    const account=await original(address,...rest);
+    if(account&&(typeof address==='string'?address:address.toBase58())===m.chain.market){
+      const data=Buffer.from(account.data);data[0]^=1;return {...account,data};
+    }
+    return account;
+  };
+  h.clock.now=m.closeMs+4_000;
+  const logged:string[]=[],previous=console.error;
+  console.error=(...args:unknown[])=>{logged.push(args.map(String).join(' '));};
+  try{await assert.rejects(h.cycle('failclosed'),/could not be decoded/);}
+  finally{console.error=previous;}
+  assert.equal(h.calls(`/${m.id}/invalidate`),0,'never canceled as a market without bets');
+  assert.equal(h.calls(`/${m.id}/resolve`),0);
+  const healthLog=logged.map(line=>JSON.parse(line));
+  assert.deepEqual(healthLog,[{event:'byte_account_undecodable',broadcaster:'b1',prediction:'failclosed',pm:m.id}]);
+  assert.ok(!logged.join('').includes(h.fixture.key));
+  await withServer(cloudApp(database,{AUTH_ORIGIN:'https://plot.example',DATABASE_URL:testDatabaseUrl},fixtureProvider()),async base=>{
+    const body=await fetch(base+'/api/health').then(response=>response.json()) as {byteAccountAlert:{error:string;checkedAt:string}|null};
+    assert.equal(body.byteAccountAlert?.error,'account_undecodable');
+    assert.ok(body.byteAccountAlert?.checkedAt);
+    assert.doesNotMatch(JSON.stringify(body),/failclosed|b1/);
+  });
+}));
+
+test('an undecodable market account is never taken as a single option',sqlOptions,()=>withDatabase(async database=>{
+  const h=await harness(database,{});
+  const m=await h.market('one-sided-layout');
+  await h.bet(Keypair.generate(),m.chain.market,0,1_000_000n);
+  assert.deepEqual(await h.byteSays(m.id),[1_000_000,0]);
+  const original=h.fixture.connection.getAccountInfo;
+  h.fixture.connection.getAccountInfo=async(address,...rest)=>{
+    const account=await original(address,...rest);
+    if(account&&(typeof address==='string'?address:address.toBase58())===m.chain.market){
+      const data=Buffer.from(account.data);data[0]^=1;return {...account,data};
+    }
+    return account;
+  };
+  h.clock.now=m.closeMs+4_000;
+  await assert.rejects(h.cycle('one-sided-layout'),/could not be decoded/);
+  assert.equal(h.calls(`/${m.id}/invalidate`),0,'never canceled for a single side');
+}));
+
+test('a resolved Byte market and a timeout cancel advance while the RPC is down',sqlOptions,()=>withDatabase(async database=>{
+  const resolved=await harness(database,{failSettle:true});
+  const market=await resolved.market('resolved-rpc-down');
+  Object.assign(market,{status:'resolved',winner:0});
+  resolved.fixture.connection.getAccountInfo=async()=>{throw new Error('429 Too Many Requests');};
+  resolved.later();
+  assert.equal(await resolved.cycle('resolved-rpc-down'),'settled');
+  assert.ok((await resolved.row('resolved-rpc-down')).chain_settled_at);
+
+  const timed=await harness(database,{});
+  const timeout=await timed.market('timeout-rpc-down');
+  Object.assign(timeout,{pools:[300_000n,200_000n],total:500_000n});
+  timed.fixture.connection.getAccountInfo=async()=>{throw new Error('429 Too Many Requests');};
+  timed.clock.now=new Date((await timed.row('timeout-rpc-down')).timeout_at).getTime();
+  assert.equal(await timed.cycle('timeout-rpc-down'),'submitted');
+  assert.equal(timed.calls(`/${timeout.id}/invalidate`),1);
+}));
+
+test('the resync sends at most its cap per cycle, resumes where it stopped and respects the lease',sqlOptions,()=>withDatabase(async database=>{
+  const h=await harness(database,{lagIndex:'stuck'});
+  const m=await h.market('bounded');
+  const bettors=Array.from({length:RESYNC_WALLETS_PER_CYCLE+2},()=>Keypair.generate());
+  for(const bettor of bettors)await h.bet(bettor,m.chain.market,0,100_000n);
+  const syncs=()=>h.fixture.state.calls.filter(call=>call.includes(`/${m.id}/chain-sync?wallet=`));
+  await h.provider.reconcileSubmitted!(async()=>true);
+  assert.equal(syncs().length,RESYNC_WALLETS_PER_CYCLE,'capped per cycle');
+  const first=new Set(syncs().map(call=>call.split('wallet=')[1]));
+  assert.equal(first.size,RESYNC_WALLETS_PER_CYCLE);
+
+  h.later(30_000);
+  let allowed=3;
+  await h.provider.reconcileSubmitted!(async()=>allowed-->0);
+  const all=syncs();
+  assert.equal(all.length,RESYNC_WALLETS_PER_CYCLE+2,'stops as soon as the lease is gone');
+  const unique=new Set(all.map(call=>call.split('wallet=')[1]));
+  assert.equal(unique.size,RESYNC_WALLETS_PER_CYCLE+2,'the next cycle notified the wallets left behind, not the first ones again');
 }));

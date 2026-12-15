@@ -45,6 +45,7 @@ Ese cierre no depende del ciclo que reconcilia el resto de los mercados: el work
 - El último intento fallido queda en `plot_chain_commands.failure` (`{reason,status}`) hasta que un reintento lo reemplaza.
 - El panel `/operador/lol` muestra **Vinculación con Byte**: los mercados Byte de las últimas 24 h sin `pm_…`, con un alerta, el canal, el motivo del último intento y si todavía se reintenta, quedó `ambiguous:`, no coincide o se canceló. Se actualiza cada 30 s.
 - `GET /api/health` suma `unlinkedMarkets`: mercados creados hace entre 5 min y 24 h sin datos del provider. Si es mayor que 0 y no baja, revisá el panel, esos logs y el lease de `twitch-worker`.
+- `GET /api/health` suma `byteAccountAlert` (`{error, checkedAt}` o `null`): una cuenta de mercado Byte no decodificó en los últimos 10 minutos. El log usa `{"event":"byte_account_undecodable","broadcaster","prediction","pm"}`; revisá si Byte cambió su layout antes de tocar el decoder.
 
 El operador revisa los mercados del partner en Byte y resuelve con:
 
@@ -69,8 +70,9 @@ npx tsx scripts/byte-ambiguous.ts absent <broadcaster> <prediction>
 
 Los pools de la API de Byte salen de su propio índice, no de la cadena. Byte cuenta una apuesta confirmada recién cuando su índice la ve: puede tardar minutos, o no pasar nunca mientras su RPC responde 429 (#175). La wallet no importa: pasa igual con una keypair que con Swig.
 
-- El pozo que muestra Plot y el que usa para decidir al cierre (vacío o de una sola opción → anular) nunca es menor que el de la cuenta del mercado en cadena. Mientras Byte no la liquida, Plot la lee en cada vista y toma el mayor por opción. Ya liquidada, la cuenta se barre y valen los pools de Byte. Byte no publica el layout. El de `decodeByteMarketAccount` se observó en devnet y coincide con los pools de Byte en 34 mercados. Si la cuenta no encaja, se ignora y valen los pools de Byte.
-- Plot avisa a Byte de cada apuesta con `chain-sync` al registrarla. Si después el pool de Byte de una opción queda por debajo de lo que Plot confirmó ahí, el worker vuelve a llamar a `chain-sync` por cada wallet de ese mercado, como mucho cada 30 s y mientras siga abierto. Hasta que Byte la cuenta, no acepta bounties en esa opción.
+- El pozo que muestra Plot y el que usa para decidir al cierre (vacío o de una sola opción → anular) nunca es menor que el de la cuenta del mercado en cadena. Mientras Byte no la liquida, la vista la lee y la cachea 3 s, y toma el mayor por opción. Ya liquidada, la cuenta se barre y valen los pools de Byte. Byte no publica el layout. El de `decodeByteMarketAccount` se observó en devnet y coincide con los pools de Byte en 34 mercados: discriminador de 8 B, `pm_…` con prefijo de largo u32le (los campos siguientes se corren con el largo del id), estado, cantidad de opciones, pools u64le[6] y total. El decoder valida dueño, tamaño, discriminador, que el `pm` coincida con el binding, opciones y que los pools sumen el total.
+- Si la cuenta no decodifica, se alerta en el log (`byte_account_undecodable`) y en `/api/health` (`byteAccountAlert`), y el cierre falla cerrado: no anula por vacío ni por una sola opción, y los pagos no mandan `ClaimToken` a ciegas. La vista sigue mostrando los pools de Byte. Los mercados que Byte ya liquidó o anuló y la cancelación por `timeout_at` no dependen del pozo y avanzan aunque el RPC esté caído.
+- Plot avisa a Byte de cada apuesta con `chain-sync` al registrarla. Si después el pool de Byte de una opción queda por debajo de lo que Plot confirmó ahí, el worker vuelve a llamar a `chain-sync` por cada wallet de ese mercado, como mucho cada 30 s y mientras siga abierto, con un tope de 10 llamadas por ciclo que respeta el lease y rota las wallets pendientes. Hasta que Byte la cuenta, no acepta bounties en esa opción.
 
 ## Recarga (FIAT → USDC)
 
@@ -86,7 +88,7 @@ Los pools de la API de Byte salen de su propio índice, no de la cadena. Byte cu
 - Byte ejecuta `ClaimToken` solo, segundos después. Los fondos van siempre al ATA del apostador.
 - "My bets" separa el resultado del mercado del resultado personal. Muestra apuesta, cobro total y neto en `USDC`, y el estado de entrega observado en cadena: pendiente, pagado o devuelto.
 - Respaldo: si 10 min después de liquidar quedan cuentas `bet` de apuestas de Plot abiertas, el worker envía `ClaimToken` con el sponsor de Plot como pagador de la comisión. No hay botón de cobro.
-- Si Byte responde `/resolve` o `/invalidate` pero su transacción en cadena falla (`chain.settled:false` con `chain.error`, como el 429 de su RPC), la cuenta del mercado sigue abierta y ningún `ClaimToken` puede pagar. El worker no lo envía: registra `{"event":"byte_settle_pending",…,"pm":"pm_…"}` y reintenta con la espera creciente de los pagos. Solo la autoridad de Byte puede liquidarlo en cadena: el operador tiene que pedírselo a Byte.
+- Si Byte responde `/resolve` o `/invalidate` pero su transacción en cadena falla (`chain.settled:false` con `chain.error`, como el 429 de su RPC), la cuenta del mercado sigue abierta y ningún `ClaimToken` puede pagar. El worker no lo envía: registra `{"event":"byte_settle_pending",…,"pm":"pm_…"}` una sola vez por mercado y estado, y reintenta con la espera creciente de los pagos. Solo la autoridad de Byte puede liquidarlo en cadena: el operador tiene que pedírselo a Byte.
 
 ## Limitaciones
 

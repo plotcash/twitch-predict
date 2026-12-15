@@ -3,7 +3,7 @@ import {Buffer} from 'node:buffer';
 import bs58 from 'bs58';
 import {Keypair,PublicKey,SystemProgram,Transaction,type TransactionInstruction,type VersionedTransactionResponse} from '@solana/web3.js';
 import {
-  ATA_PROGRAM,BYTE_MIN_BET,BYTE_PROGRAM,BYTE_TOKEN_PROGRAM,BYTE_USDC_DECIMALS,BYTE_USDC_MINT,CLAIM_TOKEN,DEVNET_GENESIS,PLACE_BET_TOKEN,
+  ATA_PROGRAM,BYTE_MARKET_DISCRIMINATOR,BYTE_MIN_BET,BYTE_PROGRAM,BYTE_TOKEN_PROGRAM,BYTE_USDC_DECIMALS,BYTE_USDC_MINT,CLAIM_TOKEN,DEVNET_GENESIS,PLACE_BET_TOKEN,
 } from '../../src/markets/byte/program.js';
 import {SWIG_PROGRAM} from '../../src/cloud/plot/swig-execution.js';
 
@@ -75,12 +75,14 @@ const encodeBet=(b:{market:string;bettor:string;option:number;amount:bigint;nonc
 };
 const decodeBet=(data:Buffer)=>({market:new PublicKey(data.subarray(0,32)).toBase58(),bettor:new PublicKey(data.subarray(32,64)).toBase58(),option:data[64],amount:data.readBigUInt64LE(65),rentPayer:new PublicKey(data.subarray(81,113)).toBase58()});
 
-// Byte's market account, laid out as observed on devnet: status at 91, option count at 92, pools at 118, total at 214.
-const MARKET_SIZE=321,CHAIN_STATUS={open:0,resolved:1,invalid:2} as const;
+// Byte's market account, laid out as observed on devnet: discriminator, the length-prefixed pm_ id, then status, option count, pools and total.
+const CHAIN_STATUS={open:0,resolved:1,invalid:2} as const;
 const encodeMarket=(m:FixtureMarket)=>{
-  const data=Buffer.alloc(MARKET_SIZE);
-  data[91]=CHAIN_STATUS[m.chainStatus??m.status];data[92]=m.pools.length;
-  m.pools.forEach((pool,i)=>data.writeBigUInt64LE(pool,118+8*i));data.writeBigUInt64LE(m.total,214);
+  const pm=Buffer.from(m.id,'utf8'),base=78+pm.length;
+  const data=Buffer.alloc(base+230);
+  BYTE_MARKET_DISCRIMINATOR.copy(data,0);data.writeUInt32LE(pm.length,74);pm.copy(data,78);
+  data[base]=CHAIN_STATUS[m.chainStatus??m.status];data[base+1]=m.pools.length;
+  m.pools.forEach((pool,i)=>data.writeBigUInt64LE(pool,base+27+8*i));data.writeBigUInt64LE(m.total,base+123);
   return data;
 };
 

@@ -137,31 +137,71 @@ test('a send that failed is retried after its window, without a signature to che
  }finally{await d.pool.query('DELETE FROM plot_private.plot_chain_commands WHERE namespace=$1',[d.namespace]);await d.pool.query('DELETE FROM plot_private.plot_twitch_markets WHERE namespace=$1',[d.namespace]);await d.close();}
 });
 
-test('a resolve that keeps failing alerts once, backs off and stops retrying', {skip:!url},async()=>{
- const {reconcileTwitchMarkets,MAX_RESOLVE_ATTEMPTS}=await import('../src/cloud/plot/twitch.js');const d=new Database(url!,`plot_test_${randomUUID()}`);await d.migrate();
+test('a resolve that keeps failing transiently alerts once, backs off and keeps retrying until timeout', {skip:!url},async()=>{
+ const {reconcileTwitchMarkets,RESOLVE_MAX_RETRY_SECONDS}=await import('../src/cloud/plot/twitch.js');const d=new Database(url!,`plot_test_${randomUUID()}`);await d.migrate();
  const logged:string[]=[],original=console.error;console.error=(...args:unknown[])=>{logged.push(args.map(String).join(' '));};
  try{
   const p=new TwitchProjection(d.pool,d.namespace);await p.register({wallet:'w',twitch:{id:'b'}},{broadcaster:'b',prediction:'p',outcomes:['yes','no'],closesAt:'2020-01-01T00:00:00Z',timeoutAt:'2099-01-01T00:00:00Z'});
   await p.ingest({id:'end',broadcaster:'b',prediction:'p',kind:'resolve',winner:'yes',source:'helix'});
   let attempts=0,cancels=0;
-  const chain={async read(){return {phase:'locked' as const,pool:10n,sides:2};},async lock(){},async resolve(){attempts++;throw new Error('Transaction simulation failed');},async cancel(){cancels++;}};
-  const state=async()=>(await d.pool.query('SELECT resolve_attempts,resolve_retry_at,resolve_failed_at FROM plot_private.plot_twitch_markets WHERE namespace=$1',[d.namespace])).rows[0];
+  const chain={async read(){return {phase:'locked' as const,pool:10n,sides:2};},async lock(){},async resolve(){attempts++;throw new Error('fetch failed: 503');},async cancel(){cancels++;}};
+  const state=async()=>(await d.pool.query("SELECT resolve_attempts,extract(epoch FROM resolve_retry_at-now())::float8 AS wait,resolve_failed_at FROM plot_private.plot_twitch_markets WHERE namespace=$1",[d.namespace])).rows[0];
   const due=async()=>{
    await d.pool.query("UPDATE plot_private.plot_twitch_markets SET resolve_retry_at=now()-interval '1 second' WHERE namespace=$1",[d.namespace]);
    await d.pool.query("UPDATE plot_private.plot_chain_commands SET sent_at=now()-interval '121 seconds' WHERE namespace=$1",[d.namespace]);
   };
-  for(let i=1;i<=MAX_RESOLVE_ATTEMPTS;i++){
-   await assert.rejects(reconcileTwitchMarkets(d.pool,d.namespace,chain),/simulation failed/);assert.equal(attempts,i);
-   const row=await state();assert.equal(row.resolve_attempts,i);
-   if(i<MAX_RESOLVE_ATTEMPTS){assert.equal(row.resolve_failed_at,null);assert.ok(row.resolve_retry_at);}else assert.ok(row.resolve_failed_at);
-   assert.equal(logged.length,i<MAX_RESOLVE_ATTEMPTS?0:1);
+  for(let i=1;i<=8;i++){
+   await assert.rejects(reconcileTwitchMarkets(d.pool,d.namespace,chain),/503/);assert.equal(attempts,i);
+   const row=await state();assert.equal(row.resolve_attempts,i);assert.equal(row.resolve_failed_at,null);assert.ok(row.wait>0);assert.ok(row.wait<=RESOLVE_MAX_RETRY_SECONDS+1,'backoff is capped');
+   if(i>=5)assert.ok(row.wait>RESOLVE_MAX_RETRY_SECONDS-60,'backoff reaches the 30 min cap');
+   assert.equal(logged.length,1,'the operator is alerted once');
    await reconcileTwitchMarkets(d.pool,d.namespace,chain);assert.equal(attempts,i,'waits for the backoff');
    await due();
   }
-  assert.deepEqual(JSON.parse(logged[0]),{event:'plot_resolve_failed',broadcaster:'b',prediction:'p',attempts:MAX_RESOLVE_ATTEMPTS});
-  await reconcileTwitchMarkets(d.pool,d.namespace,chain);await due();await reconcileTwitchMarkets(d.pool,d.namespace,chain);
-  assert.equal(attempts,MAX_RESOLVE_ATTEMPTS,'a terminal resolve is not retried');assert.equal(logged.length,1,'the operator is alerted once');
-  // Once the timeout passes the market still cancels, so every bet is refunded instead of stuck.
+  assert.deepEqual(JSON.parse(logged[0]),{event:'plot_resolve_failed',broadcaster:'b',prediction:'p',stopped:false});
+  await reconcileTwitchMarkets(d.pool,d.namespace,chain,Date.parse('2100-01-01'));assert.equal(cancels,1,'timeout still cancels and refunds');
+ }finally{console.error=original;await d.pool.query('DELETE FROM plot_private.plot_chain_commands WHERE namespace=$1',[d.namespace]);await d.pool.query('DELETE FROM plot_private.plot_twitch_events WHERE namespace=$1',[d.namespace]);await d.pool.query('DELETE FROM plot_private.plot_twitch_markets WHERE namespace=$1',[d.namespace]);await d.close();}
+});
+
+test('a resolve that recovers after transient errors resolves instead of canceling at timeout', {skip:!url},async()=>{
+ const {reconcileTwitchMarkets}=await import('../src/cloud/plot/twitch.js');const d=new Database(url!,`plot_test_${randomUUID()}`);await d.migrate();
+ const logged:string[]=[],original=console.error;console.error=(...args:unknown[])=>{logged.push(args.map(String).join(' '));};
+ try{
+  const p=new TwitchProjection(d.pool,d.namespace);await p.register({wallet:'w',twitch:{id:'b'}},{broadcaster:'b',prediction:'p',outcomes:['yes','no'],closesAt:'2020-01-01T00:00:00Z',timeoutAt:'2099-01-01T00:00:00Z'});
+  await p.ingest({id:'end',broadcaster:'b',prediction:'p',kind:'resolve',winner:'yes',source:'helix'});
+  let resolves=0,cancels=0,phase:'locked'|'resolved'='locked';
+  const chain={async read(){return {phase,pool:10n,sides:2};},async lock(){},async resolve(){resolves++;if(resolves<=4)throw new Error('fetch failed: 503');phase='resolved';},async cancel(){cancels++;}};
+  const due=async()=>{
+   await d.pool.query("UPDATE plot_private.plot_twitch_markets SET resolve_retry_at=now()-interval '1 second' WHERE namespace=$1",[d.namespace]);
+   await d.pool.query("UPDATE plot_private.plot_chain_commands SET sent_at=now()-interval '121 seconds' WHERE namespace=$1",[d.namespace]);
+  };
+  const row=async()=>(await d.pool.query('SELECT resolve_attempts,resolve_retry_at,resolve_failed_at,chain_settled_at FROM plot_private.plot_twitch_markets WHERE namespace=$1',[d.namespace])).rows[0];
+  for(let i=1;i<=4;i++){await assert.rejects(reconcileTwitchMarkets(d.pool,d.namespace,chain),/503/);await due();}
+  await reconcileTwitchMarkets(d.pool,d.namespace,chain);assert.equal(resolves,5);
+  let state=await row();assert.equal(state.resolve_failed_at,null);
+  await reconcileTwitchMarkets(d.pool,d.namespace,chain);
+  state=await row();assert.ok(state.chain_settled_at,'the recovered resolve settled the market');
+  await reconcileTwitchMarkets(d.pool,d.namespace,chain,Date.parse('2100-01-01'));
+  assert.equal(resolves,5);assert.equal(cancels,0,'a resolved market is not canceled at timeout');
+  assert.equal(logged.length,1);assert.deepEqual(JSON.parse(logged[0]),{event:'plot_resolve_failed',broadcaster:'b',prediction:'p',stopped:false});
+ }finally{console.error=original;await d.pool.query('DELETE FROM plot_private.plot_chain_commands WHERE namespace=$1',[d.namespace]);await d.pool.query('DELETE FROM plot_private.plot_twitch_events WHERE namespace=$1',[d.namespace]);await d.pool.query('DELETE FROM plot_private.plot_twitch_markets WHERE namespace=$1',[d.namespace]);await d.close();}
+});
+
+test('a deterministic program rejection alerts once and stops retrying until timeout', {skip:!url},async()=>{
+ const {reconcileTwitchMarkets,ResolveRejectedError}=await import('../src/cloud/plot/twitch.js');const d=new Database(url!,`plot_test_${randomUUID()}`);await d.migrate();
+ const logged:string[]=[],original=console.error;console.error=(...args:unknown[])=>{logged.push(args.map(String).join(' '));};
+ try{
+  const p=new TwitchProjection(d.pool,d.namespace);await p.register({wallet:'w',twitch:{id:'b'}},{broadcaster:'b',prediction:'p',outcomes:['yes','no'],closesAt:'2020-01-01T00:00:00Z',timeoutAt:'2099-01-01T00:00:00Z'});
+  await p.ingest({id:'end',broadcaster:'b',prediction:'p',kind:'resolve',winner:'yes',source:'helix'});
+  let resolves=0,cancels=0;
+  const chain={async read(){return {phase:'locked' as const,pool:10n,sides:2};},async lock(){},async resolve(){resolves++;throw new ResolveRejectedError('resolve_market rejected by the program');},async cancel(){cancels++;}};
+  await assert.rejects(reconcileTwitchMarkets(d.pool,d.namespace,chain),ResolveRejectedError);
+  await d.pool.query("UPDATE plot_private.plot_twitch_markets SET resolve_retry_at=NULL WHERE namespace=$1",[d.namespace]);
+  await d.pool.query("UPDATE plot_private.plot_chain_commands SET sent_at=now()-interval '121 seconds' WHERE namespace=$1",[d.namespace]);
+  await reconcileTwitchMarkets(d.pool,d.namespace,chain);assert.equal(resolves,1);
+  const state=(await d.pool.query('SELECT resolve_attempts,resolve_retry_at,resolve_failed_at FROM plot_private.plot_twitch_markets WHERE namespace=$1',[d.namespace])).rows[0];
+  assert.equal(state.resolve_attempts,1);assert.ok(state.resolve_failed_at);assert.equal(state.resolve_retry_at,null);
+  assert.equal(logged.length,1);assert.deepEqual(JSON.parse(logged[0]),{event:'plot_resolve_failed',broadcaster:'b',prediction:'p',stopped:true});
   await reconcileTwitchMarkets(d.pool,d.namespace,chain,Date.parse('2100-01-01'));assert.equal(cancels,1);
  }finally{console.error=original;await d.pool.query('DELETE FROM plot_private.plot_chain_commands WHERE namespace=$1',[d.namespace]);await d.pool.query('DELETE FROM plot_private.plot_twitch_events WHERE namespace=$1',[d.namespace]);await d.pool.query('DELETE FROM plot_private.plot_twitch_markets WHERE namespace=$1',[d.namespace]);await d.close();}
 });

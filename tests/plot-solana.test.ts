@@ -1,9 +1,10 @@
 import {test} from 'node:test';
 import {strict as assert} from 'node:assert';
 import {createHash} from 'node:crypto';
-import {Keypair,PublicKey,type AccountInfo,type TransactionInstruction} from '@solana/web3.js';
+import {Keypair,PublicKey,SendTransactionError,type AccountInfo,type TransactionInstruction} from '@solana/web3.js';
 import {paymentReceiptKey} from '../src/cloud/plot/payment.js';
 import {twitchMarketHash,twitchOutcomeHash} from '../src/cloud/plot/identity.js';
+import {ResolveRejectedError} from '../src/cloud/plot/twitch.js';
 import {SolanaPlotAdapter,creditInstruction,changeMarketInstruction,resolveInstruction,plotAddresses,token2022Ata,TOKEN_2022,verifiedTestConnection,finalizedRpcTransport,type PlotSolanaTransport} from '../src/cloud/plot/solana.js';
 import type {Connection} from '@solana/web3.js';
 const tag=(name:string)=>createHash('sha256').update(`account:${name}`).digest().subarray(0,8);
@@ -18,6 +19,22 @@ test('instructions follow Anchor f6bb39d account order and u64 encoding',()=>{
  assert.equal(changeMarketInstruction({program,actor:authority,identity:key,operation:'lock_market'}).data.toString('hex'),'6b08b85bdf0db426');
  const resolve=resolveInstruction({program,resolver:authority,identity:key,mint,treasury,streamer,winner:1});assert.equal(resolve.data.toString('hex'),'9b1750ad2e4a17ef01');assert.equal(resolve.keys[6].pubkey.toBase58(),token2022Ata(treasury,mint).toBase58());
  assert.throws(()=>creditInstruction({program,authority,mint,owner,key,amount:'18446744073709551616'}));
+});
+
+test('resolve reports a deterministic PLOT program rejection as terminal but leaves transient send errors retryable',async()=>{
+ const program=k(),mint=k(),payment=k(),resolver=k(),treasury=k(),streamer=k(),identity=twitchMarketHash('b','p'),yes='11'.repeat(32),no='22'.repeat(32),a=plotAddresses(program),accounts=new Map<string,AccountInfo<Buffer>>();
+ const config=Buffer.alloc(174);tag('Config').copy(config);config[8]=1;mint.toBuffer().copy(config,41);payment.toBuffer().copy(config,73);resolver.toBuffer().copy(config,105);accounts.set(a.config.toBase58(),account(program,config));
+ const market=Buffer.alloc(449);tag('Market').copy(market);a.config.toBuffer().copy(market,8);market[40]=1;Buffer.from(identity,'hex').copy(market,41);Buffer.from(yes,'hex').copy(market,105);Buffer.from(no,'hex').copy(market,137);market[297]=2;
+ treasury.toBuffer().copy(market,378);streamer.toBuffer().copy(market,410);market.writeUInt16LE(200,442);market.writeUInt16LE(200,444);market[446]=1;accounts.set(a.market(identity).toBase58(),account(program,market));
+ const adapter=(error:unknown)=>new SolanaPlotAdapter({async account(address){return accounts.get(address.toBase58())??null;},async send(){throw new Error('unused');},async sendMany(){throw error;}},{program,mint,paymentAuthority:payment,resolver,binding:async()=>({identity,optionHashes:{yes,no}})});
+ const rejection=new SendTransactionError({action:'simulate',signature:'',transactionMessage:'Transaction simulation failed',logs:[`Program ${program.toBase58()} failed: custom program error: 0x1776`]});
+ await assert.rejects(adapter(rejection).resolve('b','p','yes'),error=>error instanceof ResolveRejectedError);
+ const shortSol=new SendTransactionError({action:'send',signature:'',transactionMessage:'Insufficient funds',logs:['Transfer: insufficient lamports 1, need 2039280']});
+ await assert.rejects(adapter(shortSol).resolve('b','p','yes'),error=>error===shortSol&&!(error instanceof ResolveRejectedError));
+ const tokenFailure=new SendTransactionError({action:'simulate',signature:'',transactionMessage:'Token failed',logs:[`Program ${TOKEN_2022.toBase58()} failed: custom program error: 0x1`]});
+ await assert.rejects(adapter(tokenFailure).resolve('b','p','yes'),error=>error===tokenFailure);
+ const network=new Error('fetch failed: 503');
+ await assert.rejects(adapter(network).resolve('b','p','yes'),error=>error===network);
 });
 
 test('reads verified receipt and finalized balances and settlement from program accounts',async()=>{

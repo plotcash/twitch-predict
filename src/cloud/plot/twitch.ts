@@ -47,15 +47,19 @@ export class TwitchProjection {
  }
 }
 
+/** The program rejected resolving deterministically; retrying the same resolve cannot succeed. */
+export class ResolveRejectedError extends Error {
+ constructor(message='Resolve rejected by the program'){super(message);this.name='ResolveRejectedError';}
+}
 /** `pool` is the total on-chain stake in base units and `sides` how many options have any of it, when the adapter can read them. */
 export type ChainMarketState={phase:'open'|'locked'|'resolved'|'canceled';winner?:string;pool?:bigint;sides?:number};
 export interface ReconciledPlotMarketChain extends PlotMarketChain { read(broadcaster:string,prediction:string):Promise<ChainMarketState>;exists?(broadcaster:string,prediction:string):Promise<boolean>;create?(input:{broadcaster:string;prediction:string;outcomes:string[];close:number;timeout:number;wallet:string}):Promise<string>;landed?(signature:string):Promise<boolean>;/** Pays a finished market and returns how many payouts were still owed. Providers that pay on their own omit it. */payOut?(broadcaster:string,prediction:string,options:{single:boolean;canRun:()=>Promise<boolean>}):Promise<number> }
 // A send fetches its blockhash right before signing, and `sent_at` is stamped once the send call returns or fails, so
 // the blockhash is older than `sent_at`. A finalized blockhash is valid for well under this window after that.
 export const STALE_COMMAND_SECONDS=120;
-/** A resolve that cannot be sent backs off and stops after this many attempts, alerting once when it gives up. */
-export const MAX_RESOLVE_ATTEMPTS=4;
-const RESOLVE_RETRY_SECONDS=120,RESOLVE_MAX_RETRY_SECONDS=3600;
+/** Failed resolves keep backing off up to this cap until the market resolves or its timeout cancels it. */
+export const RESOLVE_MAX_RETRY_SECONDS=1800;
+const RESOLVE_RETRY_SECONDS=120;
 type MarketRow={provider_id:string;provider_market_id?:string|null;broadcaster_login?:string|null;broadcaster:string;prediction:string;outcomes:string[];wallet:string;phase:string;winner:string|null;closes_at:Date;timeout_at:Date;chain_settled_at?:Date|null;resolve_attempts?:number;resolve_retry_at?:Date|string|null;resolve_failed_at?:Date|string|null};
 /** Told once per market, by the process that recorded the end of its chain life. Must not throw. */
 export type MarketSettled=(market:{broadcaster:string;prediction:string;broadcaster_login?:string|null},result:'resolved'|'canceled'|'never_created')=>void;
@@ -81,15 +85,16 @@ async function send(pool:Pool,namespace:string,m:MarketRow,operation:string,subm
  try{signature=await submit();}
  finally{await pool.query('UPDATE plot_private.plot_chain_commands SET signature=COALESCE($5,signature),sent_at=now() WHERE namespace=$1 AND broadcaster=$2 AND prediction=$3 AND operation=$4',[namespace,m.broadcaster,m.prediction,operation,signature??null]);}
 }
-/** Records a failed resolve, backs off, and on the last attempt stops retrying and alerts the operator once. */
-async function failedResolve(pool:Pool,namespace:string,m:MarketRow){
+/** Records a failed resolve: alerts once, backs transient errors off until timeout, and stops only a deterministic rejection. */
+async function failedResolve(pool:Pool,namespace:string,m:MarketRow,error:unknown){
+ const rejected=error instanceof ResolveRejectedError;
  const {rows}=await pool.query<{resolve_attempts:number;resolve_failed_at:Date|null}>(`UPDATE plot_private.plot_twitch_markets
   SET resolve_attempts=resolve_attempts+1,
-   resolve_retry_at=CASE WHEN resolve_attempts+1 >= $4 THEN NULL ELSE now()+LEAST($5::double precision,$6::double precision*power(2,LEAST(resolve_attempts,20)))*interval '1 second' END,
-   resolve_failed_at=CASE WHEN resolve_attempts+1 >= $4 THEN COALESCE(resolve_failed_at,now()) ELSE resolve_failed_at END
-  WHERE namespace=$1 AND broadcaster=$2 AND prediction=$3 AND resolve_failed_at IS NULL
-  RETURNING resolve_attempts,resolve_failed_at`,[namespace,m.broadcaster,m.prediction,MAX_RESOLVE_ATTEMPTS,RESOLVE_MAX_RETRY_SECONDS,RESOLVE_RETRY_SECONDS]);
- if(rows[0]?.resolve_failed_at)console.error(JSON.stringify({event:'plot_resolve_failed',broadcaster:m.broadcaster,prediction:m.prediction,attempts:rows[0].resolve_attempts}));
+   resolve_retry_at=CASE WHEN $4 THEN NULL ELSE now()+LEAST($5::double precision,$6::double precision*power(2,LEAST(resolve_attempts,20)))*interval '1 second' END,
+   resolve_failed_at=CASE WHEN $4 THEN COALESCE(resolve_failed_at,now()) ELSE NULL END
+  WHERE namespace=$1 AND broadcaster=$2 AND prediction=$3 AND chain_settled_at IS NULL AND resolve_failed_at IS NULL
+  RETURNING resolve_attempts,resolve_failed_at`,[namespace,m.broadcaster,m.prediction,rejected,RESOLVE_MAX_RETRY_SECONDS,RESOLVE_RETRY_SECONDS]);
+ if(rows[0]?.resolve_attempts===1)console.error(JSON.stringify({event:'plot_resolve_failed',broadcaster:m.broadcaster,prediction:m.prediction,stopped:!!rows[0].resolve_failed_at}));
 }
 /** A market that was never created is final this long after its close, so a create still finalizing is not cut short. */
 const NEVER_CREATED_GRACE_MS=60_000;
@@ -138,7 +143,7 @@ export async function reconcileTwitchMarket(pool:Pool,namespace:string,chain:Rec
  if(!operation||!await claim(pool,namespace,chain,m,operation,decision))return 'waiting';
  const op=operation;
  try{await send(pool,namespace,m,op,()=>op==='lock'?chain.lock(m.broadcaster,m.prediction):op==='cancel'?chain.cancel(m.broadcaster,m.prediction):chain.resolve(m.broadcaster,m.prediction,decision));}
- catch(error){if(op==='resolve')await failedResolve(pool,namespace,m);throw error;}
+ catch(error){if(op==='resolve')await failedResolve(pool,namespace,m,error);throw error;}
  return 'submitted';
 }
 type MarketLifecycle = ReconciledPlotMarketChain | ((providerId:string)=>ReconciledPlotMarketChain);

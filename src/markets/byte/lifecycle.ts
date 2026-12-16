@@ -112,9 +112,11 @@ export function byteLifecycle(d:ByteLifecycleDeps):ReconciledPlotMarketChain&{bi
       const {broadcaster,prediction}=input,who={broadcaster,prediction};
       const requestId=createHash('sha256').update(JSON.stringify([database.namespace,broadcaster,prediction])).digest('hex').slice(0,32);
       let created:ByteMarket,options:[string,string],incentiveWallet:string|undefined,stage:'precheck'|'config'|'send'='precheck';
-      // The last failed attempt stays on the command for the operator panel until the next claim replaces the row.
+      // The last failed attempt stays on the command for the operator panel; a retry keeps it visible until the new attempt answers.
       const record=(failure:ReturnType<typeof createFailure>)=>database.query("UPDATE plot_private.plot_chain_commands SET failure=$4::jsonb WHERE namespace=$1 AND broadcaster=$2 AND prediction=$3 AND operation='create'",
-        [database.namespace,broadcaster,prediction,JSON.stringify(failure)]).catch(()=>{});
+        [database.namespace,broadcaster,prediction,JSON.stringify(failure)]).catch(()=>{
+          console.error(JSON.stringify({event:'byte_failure_save_failed',broadcaster,prediction,reason:failure.reason,...(failure.status===undefined?{}:{status:failure.status})}));
+        });
       try{
         const market=await row(broadcaster,prediction);
         if(!market)throw new ProviderError('Market not found',404);

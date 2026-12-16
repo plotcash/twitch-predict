@@ -42,8 +42,9 @@ Ese cierre no depende del ciclo que reconcilia el resto de los mercados: el work
 
 - `byte_create_ambiguous` lleva `status` cuando Byte respondió con un código (5xx); sin `status` fue un timeout o un corte.
 - Cada create que falla sin ambigüedad escribe en stderr `{"event":"byte_create_failed","broadcaster","prediction","reason","status"}`, con `reason` en `rejected|invalid|window|config|unavailable` y `status` solo si hay código HTTP. Nunca lleva la key ni el texto de Byte.
-- El último intento fallido queda en `plot_chain_commands.failure` (`{reason,status}`) hasta que un reintento lo reemplaza.
-- El panel `/operador/lol` muestra **Vinculación con Byte**: los mercados Byte de las últimas 24 h sin `pm_…`, con un alerta, el canal, el motivo del último intento y si todavía se reintenta, quedó `ambiguous:`, no coincide o se canceló. Se actualiza cada 30 s.
+- Si no se puede guardar ese motivo en la base, queda en stderr `{"event":"byte_failure_save_failed","broadcaster","prediction","reason","status"}`, con los mismos campos cerrados y sin la key ni el texto del error.
+- El último intento fallido queda en `plot_chain_commands.failure` (`{reason,status}`); un reintento lo conserva mientras corre y lo reemplaza si vuelve a fallar.
+- El panel `/operador/lol` muestra **Vinculación con Byte**: los mercados Byte de las últimas 24 h sin `pm_…`, con un alerta, el canal, el motivo del último intento y si todavía se reintenta, quedó `ambiguous:`, no coincide o se canceló. El contador de cuántos todavía pueden vincularse excluye los que no coinciden y los cancelados. Si el refresco falla, muestra el error y oculta la lista anterior en lugar de presentarla como actual. Se actualiza cada 30 s.
 - `GET /api/health` suma `unlinkedMarkets`: mercados creados hace entre 5 min y 24 h sin datos del provider. Si es mayor que 0 y no baja, revisá el panel, esos logs y el lease de `twitch-worker`.
 - `GET /api/health` suma `byteAccountAlert` (`{error, checkedAt}` o `null`): una cuenta de mercado Byte no decodificó en los últimos 10 minutos. El log usa `{"event":"byte_account_undecodable","broadcaster","prediction","pm"}`; revisá si Byte cambió su layout antes de tocar el decoder.
 

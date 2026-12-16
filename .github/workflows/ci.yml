@@ -30,9 +30,15 @@ jobs:
       - run: npm run build
       - run: bash scripts/with-postgres.sh npm test
   e2e:
-    name: Playwright
+    # 254 tests take 8 min in one worker. They share the E2E server on port 1358 and its fixture
+    # files, so each shard gets its own runner, database and server instead of more workers.
+    name: Playwright ${{ matrix.shard }}/5
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4, 5]
     steps:
       - *checkout
       - *node
@@ -40,15 +46,31 @@ jobs:
       - run: npx playwright install --with-deps chromium
       - run: echo '127.0.0.1 twitch-predict.localhost' | sudo tee -a /etc/hosts
       - run: npm run build
-      - run: bash scripts/with-postgres.sh npx playwright test
+      - run: bash scripts/with-postgres.sh npx playwright test --shard ${{ matrix.shard }}/5
       - if: failure()
         uses: actions/upload-artifact@v4
-        with: {name: playwright, path: test-results, retention-days: 7}
+        with: {name: 'playwright-${{ matrix.shard }}', path: test-results, retention-days: 7}
+  playwright:
+    # The ruleset requires a check named "Playwright": this job keeps that name whatever the shards are.
+    name: Playwright
+    needs: e2e
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    steps:
+      - run: test "${{ needs.e2e.result }}" = success
   bombadil:
-    name: Bombadil
+    name: Bombadil ${{ matrix.target.name }}
     # Short property-based exploration (docs/bombadil.md); bombadil.yml explores longer every night.
+    # The app and the landing explore side by side, each against its own server.
     runs-on: ubuntu-24.04
     timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        target:
+          - {name: app, path: /app}
+          - {name: landing, path: /}
     env:
       # Hosted Ubuntu runners restrict the namespaces Chrome's sandbox needs.
       BOMBADIL_ARGS: --no-sandbox
@@ -59,14 +81,20 @@ jobs:
       - *install
       - run: echo '127.0.0.1 twitch-predict.localhost' | sudo tee -a /etc/hosts
       - run: npm run build
-      - name: Explore the signed-in app
-        run: CHROME="$(command -v google-chrome)" BOMBADIL_OUTPUT=bombadil-output/app.trace npm run test:explore
-      - name: Explore the landing
-        if: success() || failure()
-        run: CHROME="$(command -v google-chrome)" BOMBADIL_PATH=/ BOMBADIL_OUTPUT=bombadil-output/landing.trace npm run test:explore
+      - name: Explore the ${{ matrix.target.name }}
+        run: CHROME="$(command -v google-chrome)" BOMBADIL_PATH=${{ matrix.target.path }} BOMBADIL_OUTPUT=bombadil-output/${{ matrix.target.name }}.trace npm run test:explore
       - if: failure()
         uses: actions/upload-artifact@v4
-        with: {name: bombadil-output, path: bombadil-output, retention-days: 7}
+        with: {name: 'bombadil-output-${{ matrix.target.name }}', path: bombadil-output, retention-days: 7}
+  bombadil-gate:
+    # The ruleset requires a check named "Bombadil".
+    name: Bombadil
+    needs: bombadil
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    steps:
+      - run: test "${{ needs.bombadil.result }}" = success
   images:
     name: Release images
     runs-on: ubuntu-24.04

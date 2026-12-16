@@ -12,6 +12,7 @@ export function commentBody(last) {
 }
 
 const labelNames = issue => (issue.labels || []).map(label => (typeof label === 'string' ? label : label.name));
+const sameRepo = (item, repositoryUrl) => !item.repository_url || !repositoryUrl || item.repository_url.replace(/\/$/, '') === repositoryUrl.replace(/\/$/, '');
 
 // Why a blocked issue must be left alone, or null if it can be considered.
 export function skipReason(issue) {
@@ -25,7 +26,8 @@ export async function processBlocked(api, number, last, log = console.log) {
   const issue = await api.get(`issues/${number}`);
   const skip = skipReason(issue);
   if (skip) return log(`#${number}: skipped, ${skip}`), 'skipped';
-  const blockers = await api.list(`issues/${number}/dependencies/blocked_by`);
+  const blockers = (await api.list(`issues/${number}/dependencies/blocked_by`)).filter(blocker => sameRepo(blocker, issue.repository_url));
+  if (!blockers.length) return log(`#${number}: skipped, no blockers in this repo`), 'skipped';
   const open = blockers.filter(blocker => blocker.state !== 'closed').map(blocker => `#${blocker.number}`);
   if (open.length) return log(`#${number}: still blocked by ${open.join(', ')}`), 'blocked';
   const comments = await api.list(`issues/${number}/comments`);
@@ -49,8 +51,8 @@ export async function onClosed(api, number, log = console.log) {
   const issue = await api.get(`issues/${number}`);
   if (issue.state !== 'closed') return log(`#${number} is open: nothing to do`), {};
   if (issue.state_reason !== 'completed') return log(`#${number} closed as ${issue.state_reason || 'unknown'}: nothing to do`), {};
-  const blocked = await api.list(`issues/${number}/dependencies/blocking`);
-  if (!blocked.length) log(`#${number} blocks no issues`);
+  const blocked = (await api.list(`issues/${number}/dependencies/blocking`)).filter(item => sameRepo(item, issue.repository_url));
+  if (!blocked.length) log(`#${number} blocks no issues in this repo`);
   const results = {};
   for (const {number: b} of blocked) results[b] = await processBlocked(api, b, number, log);
   return results;
@@ -61,7 +63,7 @@ export async function sweep(api, log = console.log) {
   const results = {};
   for (const issue of await api.list('issues?state=open')) {
     if (skipReason(issue)) continue;
-    const blockers = await api.list(`issues/${issue.number}/dependencies/blocked_by`);
+    const blockers = (await api.list(`issues/${issue.number}/dependencies/blocked_by`)).filter(blocker => sameRepo(blocker, issue.repository_url));
     if (!blockers.length || blockers.some(blocker => blocker.state !== 'closed')) continue;
     const last = blockers.reduce((a, b) => (Date.parse(b.closed_at) > Date.parse(a.closed_at) ? b : a));
     if (last.state_reason !== 'completed') {

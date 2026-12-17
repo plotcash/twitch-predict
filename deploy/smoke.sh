@@ -33,14 +33,14 @@ head -1 <<<"$headers" | grep -q ' 404' || { echo "web: a missing hashed font is 
 grep -qi '^cache-control: no-store' <<<"$headers" || { echo "web: a missing hashed font is not no-store" >&2; exit 1; }
 docker run --rm "${limits[@]}" --memory 320m "$api" sh -c '
   set -e
-  for bundle in server worker; do node --check dist/cloud/$bundle.js; done
+  for bundle in server worker healthcheck; do node --check dist/cloud/$bundle.js; done
   test -n "$(ls migrations/*.sql)"
   ffmpeg -version >/dev/null
   # Every package the bundles leave external must be installed.
   node --input-type=module -e "
     import {readFileSync} from \"node:fs\";
     const names=new Set();
-    for(const bundle of [\"server\",\"worker\"])for(const [,name] of readFileSync(\"dist/cloud/\"+bundle+\".js\",\"utf8\").matchAll(/^(?:import|\\} from)\\b.*?\"([^\".][^\"]*)\";/gm))names.add(name);
+    for(const bundle of [\"server\",\"worker\",\"healthcheck\"])for(const [,name] of readFileSync(\"dist/cloud/\"+bundle+\".js\",\"utf8\").matchAll(/^(?:import|\\} from)\\b.*?\"([^\".][^\"]*)\";/gm))names.add(name);
     for(const name of names)import.meta.resolve(name);
     console.log(names.size+\" external imports resolve\");"'
 echo "Images start correctly"

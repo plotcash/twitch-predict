@@ -2,6 +2,7 @@ import {randomUUID} from 'node:crypto';
 import {setTimeout as delay} from 'node:timers/promises';
 import {cloudConfig} from './config.js';
 import {Database} from './database.js';
+import {onShutdown} from './worker-shutdown.js';
 import {CloudTwitchBot} from './twitch-bot.js';
 import {HelixPredictionSource,ensurePredictionSubscriptions} from './plot/twitch-adapter.js';
 import {TwitchProjection,payFinishedMarkets,reconcileTwitchMarkets,sweepNeverCreatedMarkets} from './plot/twitch.js';
@@ -28,7 +29,7 @@ const tradingCoinGecko=process.env.PLOT_TRADING_ENABLED==='true'?new CoinGeckoCl
 const tradingChat=tradingCoinGecko&&new TradingChat(database,{channels:new TradingChannels(database,{coingecko:tradingCoinGecko}),context:new TradingContextService(tradingCoinGecko),providers});
 const bot=new CloudTwitchBot(database,{clientId:process.env.TWITCH_CLIENT_ID??'',clientSecret:process.env.TWITCH_CLIENT_SECRET??'',origin:config.origin,webhookOrigin:config.botWebhookOrigin,trading:tradingChat});
 let stopping=false,lastSubscriptionCheck=0;
-process.on('SIGTERM',()=>{stopping=true;});process.on('SIGINT',()=>{stopping=true;});
+onShutdown(()=>{stopping=true;});
 async function loop(name:string,work:(canRun:()=>Promise<boolean>)=>Promise<void>,pauseMs=5000){
  while(!stopping){
   let lost=false;

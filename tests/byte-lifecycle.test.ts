@@ -5,6 +5,7 @@ import type {Database} from '../src/cloud/database.js';
 import {reconcileTwitchMarket,type MarketSettled} from '../src/cloud/plot/twitch.js';
 import {BytePartnerClient} from '../src/markets/byte/partner-client.js';
 import {byteLifecycle,type ByteLifecycleDeps} from '../src/markets/byte/lifecycle.js';
+import {unlinkedByteMarkets} from '../src/markets/byte/unlinked.js';
 import {ProviderError} from '../src/markets/provider.js';
 import {byteFixture,type FixtureMarket} from './fixtures/byte-transport.js';
 import {sqlOptions,withDatabase} from './fixtures/database.js';
@@ -253,6 +254,50 @@ test('a create refused by the partner quota keeps its 429 for the operator and l
   assert.equal(h.posts(),3);
   assert.match((await h.row('next')).provider_market_id,/^pm_/);
   assert.equal(h.alerts.length,1,'the retry is not a new failure');
+}));
+
+test('a retry keeps the last failure visible while the new attempt runs',sqlOptions,()=>withDatabase(async database=>{
+  let release!:()=>void,started!:()=>void,hold=false;
+  const gate=new Promise<void>(resolve=>{release=resolve;});
+  const waiting=new Promise<void>(resolve=>{started=resolve;});
+  const h=await harness(database,{failNext:{create:409}},d=>{
+    const partner=Object.create(d.partner) as ByteLifecycleDeps['partner'];
+    partner.config=async()=>{if(hold){started();await gate;}return d.partner.config();};
+    return {...d,partner};
+  });
+  await h.insert('retry',{title:'retry'});
+  await assert.rejects(h.cycle('retry'));
+  assert.deepEqual((await unlinkedByteMarkets(database)).find(m=>m.title==='retry')?.failure,{reason:'rejected',status:409});
+  await h.age('retry');
+  hold=true;
+  const retry=h.cycle('retry');
+  try{
+    await waiting;
+    assert.deepEqual((await unlinkedByteMarkets(database)).find(m=>m.title==='retry')?.failure,{reason:'rejected',status:409});
+  }finally{release();}
+  assert.equal(await retry,'submitted');
+  assert.match((await h.row('retry')).provider_market_id,/^pm_/);
+}));
+
+test('a failure saving the create reason is logged without secrets',sqlOptions,()=>withDatabase(async database=>{
+  const secret='connection terminated by the secret host';
+  const h=await harness(database,{failNext:{create:409}},d=>({
+    ...d,
+    database:Object.assign(Object.create(d.database) as Database,{
+      query:(sql:string,values?:unknown[])=>sql.startsWith('UPDATE plot_private.plot_chain_commands SET failure')
+        ?Promise.reject(new Error(secret)):d.database.query(sql,values)
+    })
+  }));
+  const logs:string[]=[];
+  const original=console.error;
+  console.error=(...args:unknown[])=>{logs.push(args.map(String).join(' '));};
+  try{
+    await h.insert('unsaved');
+    await assert.rejects(h.cycle('unsaved'),(error:Error&{status?:number})=>error.status===409);
+  }finally{console.error=original;}
+  assert.equal(logs.length,1);
+  assert.deepEqual(JSON.parse(logs[0]),{event:'byte_failure_save_failed',broadcaster:'b1',prediction:'unsaved',reason:'rejected',status:409});
+  assert.ok(!logs[0].includes(secret)&&!logs[0].includes(h.fixture.key),'the log carries no message nor key');
 }));
 
 test('a create still unconfirmed keeps its last status for the operator',sqlOptions,()=>withDatabase(async database=>{

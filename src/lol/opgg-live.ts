@@ -146,11 +146,13 @@ export class OpggLiveGame {
     if (!admission) throw new Error('OP.GG está en pausa tras fallas recientes.');
     try {
       const status = await this.request(player, region, admission === 'normal');
-      this.breaker = 'closed';
-      this.failures = 0;
+      this.reset();
       return status;
     } catch (error) {
-      if (admission === 'probe' || this.breaker === 'half-open') this.open();
+      if (this.breaker === 'half-open') {
+        if (countsAsFailure(error)) this.open();
+        else this.reset();
+      }
       throw error;
     }
   }
@@ -196,5 +198,10 @@ export class OpggLiveGame {
   private open() {
     this.breaker = 'open';
     this.openedAt = this.now();
+  }
+
+  private reset() {
+    this.breaker = 'closed';
+    this.failures = 0;
   }
 }

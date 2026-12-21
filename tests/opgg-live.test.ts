@@ -127,3 +127,26 @@ test('opens the breaker after repeated failures, fails fast, and recovers throug
   assert.equal((await live.status(player, 'EUW')).inGame, false);
   assert.equal(calls, 6, 'a successful probe closes the breaker');
 });
+
+test('a 4xx half-open probe closes the breaker instead of reopening it', async () => {
+  let now = 1_000;
+  let calls = 0;
+  let mode: 'down' | 'missing' | 'healthy' = 'down';
+  const live = new OpggLiveGame(async () => {
+    calls++;
+    if (mode === 'down') throw new Error('opgg timeout');
+    if (mode === 'missing') return new Response('missing', { status: 404 });
+    return htmlResponse();
+  }, { failureThreshold: 2, cooldownMs: 30_000, retryDelayMs: 0, now: () => now, sleep: async () => {} });
+  await assert.rejects(live.status(player, 'EUW'), /opgg timeout/);
+  assert.equal(calls, 2);
+  await assert.rejects(live.status(player, 'EUW'), /pausa/);
+  assert.equal(calls, 2);
+  now += 30_000;
+  mode = 'missing';
+  await assert.rejects(live.status(player, 'EUW'), /OP\.GG respondió HTTP 404/);
+  assert.equal(calls, 3, 'the probe makes a single attempt and is not retried');
+  mode = 'healthy';
+  assert.equal((await live.status(player, 'EUW')).inGame, false);
+  assert.equal(calls, 4, 'a 404 probe does not keep the breaker open');
+});

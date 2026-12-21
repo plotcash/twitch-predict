@@ -284,7 +284,7 @@ export class LolCreation {
   return result;
  }
 
- private readonly logged=new Map<string,{key:string;at:number;suppressed:number;summaryAt:number}>();
+ private readonly logged=new Map<string,{key:string;at:number;suppressed:number;summaryAt:number;writeSummary:(suppressed:number)=>void}>();
  private logOnce(channel:string,key:string,write:()=>void,writeSummary:(suppressed:number)=>void){
   const previous=this.logged.get(channel),now=Date.now();
   if(previous?.key===key&&now-previous.at<LOG_DEDUPE_MS){
@@ -295,8 +295,14 @@ export class LolCreation {
    writeSummary(suppressed);
    return;
   }
-  this.logged.set(channel,{key,at:now,suppressed:0,summaryAt:now});
+  if(previous?.suppressed)previous.writeSummary(previous.suppressed);
+  this.logged.set(channel,{key,at:now,suppressed:0,summaryAt:now,writeSummary});
   write();
+ }
+ private clearLog(channel:string){
+  const previous=this.logged.get(channel);
+  if(previous?.suppressed)previous.writeSummary(previous.suppressed);
+  this.logged.delete(channel);
  }
 
  async tick(canRun:()=>Promise<boolean>){
@@ -311,7 +317,7 @@ export class LolCreation {
       ()=>console.warn(JSON.stringify({event:'lol_market_creation_upstream_unavailable',channel,source,...cause})),
       suppressed=>console.warn(JSON.stringify({event:'lol_market_creation_upstream_unavailable_summary',channel,source,suppressed})));
     }
-    else this.logged.delete(channel);
+    else this.clearLog(channel);
    }catch(error){
     const cause=describeError(error);
     this.logOnce(channel,`${cause.errorType}:${cause.message}`,

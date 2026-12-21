@@ -2,6 +2,7 @@ import {test,afterEach} from 'node:test';
 import {strict as assert} from 'node:assert';
 import type {Database} from '../src/cloud/database.js';
 import {LolCreation,describeError,sanitizeErrorMessage,type LolCreationSources} from '../src/cloud/lol-creation.js';
+import {OpggLiveGame} from '../src/lol/opgg-live.js';
 
 const settings={accounts:[{riotId:'Jankos#EUW',region:'EUW'}],autoOpen:true,durationSeconds:60};
 const row=(channel:string)=>({channel,twitch_id:'42',display_name:channel,settings,revision:1,last_opened_at:null,last_closes_at:null,market_ids:[]});
@@ -84,4 +85,135 @@ test('one OP.GG account error returns upstream_unavailable instead of throwing',
  }}}));
  const result=await creation.create('a',true);
  assert.equal(result.status,'upstream_unavailable');assert.equal('source' in result&&result.source,'opgg');
+});
+
+test('an open OP.GG breaker stops paying timeouts for every channel in a tick',async()=>{
+ spy('warn');
+ let calls=0;
+ const opgg=new OpggLiveGame(async()=>{calls++;throw new Error('opgg hang');},{failureThreshold:3,retryDelayMs:0,sleep:async()=>{}});
+ const creation=new LolCreation(fakeDatabase(['a','b','c']),sources({live:opgg,stream:{info:async channel=>({...live(),login:channel}) as never}}));
+ await creation.tick(run);
+ assert.equal(calls,3);
+ await creation.tick(run);
+ assert.equal(calls,3);
+});
+
+test('deduped upstream warnings emit a periodic suppressed count',async(t)=>{
+ const warns=spy('warn');
+ t.mock.timers.enable({apis:['Date'],now:1_000_000_000_000});
+ const creation=new LolCreation(fakeDatabase(['a']),sources({live:{status:async()=>{
+  throw new Error('opgg down token=supersecret');
+ }}}));
+ await creation.tick(run);
+ assert.equal(warns.length,1);
+ const first=JSON.parse(warns[0]);
+ assert.equal(first.event,'lol_market_creation_upstream_unavailable');
+ assert.equal(first.source,'opgg');
+ assert.ok(!warns[0].includes('supersecret'));
+ t.mock.timers.tick(60_000);
+ await creation.tick(run);
+ assert.equal(warns.length,1,'a repeat inside the dedupe window is silent');
+ t.mock.timers.tick(4*60_000);
+ await creation.tick(run);
+ assert.equal(warns.length,2);
+ const summary=JSON.parse(warns[1]);
+ assert.equal(summary.event,'lol_market_creation_upstream_unavailable_summary');
+ assert.equal(summary.channel,'a');
+ assert.equal(summary.source,'opgg');
+ assert.equal(summary.suppressed,2);
+ assert.ok(!warns[1].includes('supersecret'));
+ t.mock.timers.tick(60_000);
+ await creation.tick(run);
+ assert.equal(warns.length,2);
+ t.mock.timers.tick(4*60_000);
+ await creation.tick(run);
+ assert.equal(warns.length,3);
+ assert.equal(JSON.parse(warns[2]).suppressed,2,'the summary count resets every period');
+ t.mock.timers.tick(30*60_000);
+ await creation.tick(run);
+ assert.equal(warns.length,4);
+ assert.equal(JSON.parse(warns[3]).event,'lol_market_creation_upstream_unavailable','the dedupe window expires');
+});
+
+test('deduped failures emit a periodic suppressed count without secrets',async(t)=>{
+ const errors=spy('error');
+ t.mock.timers.enable({apis:['Date'],now:1_000_000_000_000});
+ const creation=new LolCreation(fakeDatabase(['a']),sources());
+ (creation as unknown as {create:()=>Promise<unknown>}).create=async function(){
+  throw new RangeError('db down password=hunter2 token=zzz');
+ } as never;
+ await creation.tick(run);
+ assert.equal(errors.length,1);
+ t.mock.timers.tick(5*60_000);
+ await creation.tick(run);
+ assert.equal(errors.length,2);
+ const summary=JSON.parse(errors[1]);
+ assert.equal(summary.event,'lol_market_creation_failed_summary');
+ assert.equal(summary.channel,'a');
+ assert.equal(summary.errorType,'RangeError');
+ assert.equal(summary.suppressed,1);
+ assert.ok(!errors[1].includes('hunter2')&&!errors[1].includes('zzz'));
+});
+
+test('flushes a pending suppressed count when the dedupe window ends',async(t)=>{
+ const warns=spy('warn');
+ t.mock.timers.enable({apis:['Date'],now:1_000_000_000_000});
+ const creation=new LolCreation(fakeDatabase(['a']),sources({live:{status:async()=>{
+  throw new Error('opgg down');
+ }}}));
+ await creation.tick(run);
+ t.mock.timers.tick(60_000);
+ await creation.tick(run);
+ assert.equal(warns.length,1);
+ t.mock.timers.tick(30*60_000);
+ await creation.tick(run);
+ assert.equal(warns.length,3);
+ const summary=JSON.parse(warns[1]);
+ assert.equal(summary.event,'lol_market_creation_upstream_unavailable_summary');
+ assert.equal(summary.suppressed,1);
+ assert.equal(JSON.parse(warns[2]).event,'lol_market_creation_upstream_unavailable');
+});
+
+test('flushes a pending suppressed count when the error clears',async(t)=>{
+ const warns=spy('warn');
+ t.mock.timers.enable({apis:['Date'],now:1_000_000_000_000});
+ let failing=true;
+ const creation=new LolCreation(fakeDatabase(['a']),sources({
+  live:{status:async()=>{if(failing)throw new Error('opgg down');return {inGame:false,fetchedAt:new Date()};}},
+  stream:{info:async channel=>({...live(),login:channel,live:failing}) as never},
+ }));
+ await creation.tick(run);
+ t.mock.timers.tick(60_000);
+ await creation.tick(run);
+ assert.equal(warns.length,1);
+ failing=false;
+ await creation.tick(run);
+ assert.equal(warns.length,2);
+ const summary=JSON.parse(warns[1]);
+ assert.equal(summary.event,'lol_market_creation_upstream_unavailable_summary');
+ assert.equal(summary.channel,'a');
+ assert.equal(summary.source,'opgg');
+ assert.equal(summary.suppressed,1);
+});
+
+test('a 404 probe on one channel closes the breaker so the next channel reaches OP.GG',async()=>{
+ const warns=spy('warn'),errors=spy('error');
+ let now=1_000,calls=0,recovered=false;
+ const urls:string[]=[];
+ const opgg=new OpggLiveGame(async url=>{
+  calls++;urls.push(String(url));
+  if(!recovered)throw new Error('opgg timeout');
+  if(String(url).includes('/Renamed-OLD/'))return new Response('missing',{status:404});
+  return new Response(`<script>self.__next_f.push([1,${JSON.stringify(JSON.stringify({initialResult:{data:'$undefined',fetchedAt:1}}))}])</script>`,{status:200,headers:{'content-type':'text/html'}});
+ },{failureThreshold:2,cooldownMs:30_000,retryDelayMs:0,sleep:async()=>{},now:()=>now});
+ const config=(channel:string)=>({...row(channel),settings:{...settings,accounts:[{riotId:channel==='aaa'?'Renamed#OLD':'Jankos#EUW',region:'EUW'}]}});
+ const creation=new LolCreation(fakeDatabase(['aaa','bbb'],config),sources({live:opgg,stream:{info:async channel=>({...live(),login:channel}) as never}}));
+ await creation.tick(run);
+ assert.equal(calls,2,'the outage opens the breaker on the first channel');
+ recovered=true;now+=30_000;
+ await creation.tick(run);
+ assert.equal(calls,4,'the 404 probe closes the breaker and bbb reaches OP.GG');
+ assert.match(urls[2],/\/Renamed-OLD\/ingame$/);
+ assert.match(urls[3],/\/Jankos-EUW\/ingame$/);
+ assert.ok(warns.length>=1&&errors.length===0);
 });

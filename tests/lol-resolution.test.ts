@@ -8,6 +8,7 @@ import {reconcileTwitchMarkets,type ChainMarketState} from '../src/cloud/plot/tw
 import {readMarkets} from '../src/markets/read.js';
 import type {MarketProviders} from '../src/markets/registry.js';
 import type {LolMatch} from '../src/lol/opgg-mcp.js';
+import {OpggLiveGame} from '../src/lol/opgg-live.js';
 import {sqlOptions,withDatabase} from './fixtures/database.js';
 
 const minute=60_000,base=Date.parse('2026-12-04T16:07:10Z');
@@ -159,6 +160,52 @@ test('the age limit refunds even if OP.GG is down, but an available result still
   assert.ok((await rowsOf(d)).every(r=>r.phase===phase));
  });
 });
+test('resolves markets by the existing rules while the OP.GG breaker is open',sqlOptions,()=>withDatabase(async d=>{
+ await openMarkets(d);await age(d);
+ let calls=0;
+ const live=new OpggLiveGame(async()=>{calls++;throw new Error('opgg down');},{failureThreshold:2,cooldownMs:30_000,retryDelayMs:0,sleep:async()=>{},now:()=>1_000_000});
+ await assert.rejects(live.status({gameName:'Jankos',tagLine:'EUW'},'EUW'),/opgg down/);
+ assert.equal(calls,2);
+ const played=game('next',at(-58,Date.now()));
+ await new LolResolution(d,{recentMatches:async()=>[played]},live,onStream).tick(run);
+ assert.equal(calls,2,'an open breaker never reaches OP.GG');
+ assert.deepEqual((await rowsOf(d)).map(r=>[r.metric,r.phase,r.winner]),[['assists','resolved','0'],['deaths','resolved','1'],['kills','resolved','0'],['win','resolved','0']]);
+}));
+test('the age limit still cancels while the OP.GG breaker is open',sqlOptions,()=>withDatabase(async d=>{
+ await openMarkets(d);await age(d);await age(d);await age(d);
+ let calls=0;
+ const live=new OpggLiveGame(async()=>{calls++;throw new Error('opgg down');},{failureThreshold:2,cooldownMs:30_000,retryDelayMs:0,sleep:async()=>{},now:()=>1_000_000});
+ await assert.rejects(live.status({gameName:'Jankos',tagLine:'EUW'},'EUW'),/opgg down/);
+ assert.equal(calls,2);
+ await new LolResolution(d,{recentMatches:async()=>{throw new Error('down');}},live,onStream).tick(run);
+ assert.equal(calls,2,'an open breaker never reaches OP.GG');
+ assert.ok((await rowsOf(d)).every(r=>r.phase==='canceled'&&r.evidence.reason==='max_age'));
+}));
+test('live tracking resumes after the breaker half-opens and OP.GG answers again',sqlOptions,()=>withDatabase(async d=>{
+ await openMarkets(d);
+ const started=new Date(Date.now()+1000);
+ let now=1_000_000,calls=0,healthy=false;
+ const html=(data:object)=>`<script>self.__next_f.push([1,${JSON.stringify(JSON.stringify({initialResult:{data,fetchedAt:Date.now()}}))}])</script>`;
+ const live=new OpggLiveGame(async()=>{
+  calls++;
+  if(!healthy)throw new Error('opgg down');
+  return new Response(html({
+   game_id:'live',created_at:started.toISOString(),game_map:'Mapa',game_type:{game_type:'SOLORANKED'},
+   teamsData:{blue:{participants:[{game_name:'Jankos',tagline:'EUW',champion_name:'Viego',team_key:'blue'}]}},
+  }),{status:200,headers:{'content-type':'text/html'}});
+ },{failureThreshold:2,cooldownMs:30_000,retryDelayMs:0,sleep:async()=>{},now:()=>now});
+ await assert.rejects(live.status({gameName:'Jankos',tagLine:'EUW'},'EUW'),/opgg down/);
+ assert.equal(calls,2);
+ const history={recentMatches:async()=>[]};
+ const stored=async()=>(await d.query('SELECT live_game FROM plot_private.lol_market_resolution WHERE namespace=$1',[d.namespace])).rows;
+ await new LolResolution(d,history,live,onStream).tick(run);
+ assert.equal(calls,2,'the open breaker fails fast without calling OP.GG');
+ assert.ok((await stored()).every(r=>r.live_game===null));
+ now+=30_000;healthy=true;
+ await new LolResolution(d,history,live,onStream).tick(run);
+ assert.equal(calls,3,'the half-open probe reaches OP.GG again');
+ assert.ok((await stored()).every(r=>r.live_game.id==='live'&&r.live_game.riotId==='Jankos#EUW'));
+}));
 test('migration recovers markets created before automatic resolution',sqlOptions,()=>withDatabase(async d=>{
  await openMarkets(d);
  const before=(await rowsOf(d)).map(r=>[r.title,r.metric,r.threshold]);

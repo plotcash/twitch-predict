@@ -46,6 +46,7 @@ export function lolMarketWallet(env:NodeJS.ProcessEnv){
 }
 
 const LOG_DEDUPE_MS=30*60_000;
+const LOG_SUMMARY_MS=5*60_000;
 const MAX_LOG_MESSAGE=300;
 export function sanitizeErrorMessage(message:string){
  return message
@@ -89,9 +90,11 @@ export class LolCreation {
  private readonly accounts:Accounts;
  private readonly searchSource=new OpggSummonerSearch();
  private readonly pros=new Lolpros();
- constructor(private readonly database:Database, private readonly sources:LolCreationSources={
-  live:new OpggLiveGame(),history:new OpggMcpClient({clientApp:'plot-lol-cloud/1.0'}),stream:new TwitchStream(),
- },private readonly vision?:Pick<ChampionVision,'check'>,private readonly operatorWallet?:string,private readonly providerId='solana-devnet',private readonly analytics?:Analytics){this.accounts=new Accounts(database);}
+ private readonly sources:LolCreationSources;
+ constructor(private readonly database:Database, sources:Partial<LolCreationSources>={},private readonly vision?:Pick<ChampionVision,'check'>,private readonly operatorWallet?:string,private readonly providerId='solana-devnet',private readonly analytics?:Analytics){
+  this.accounts=new Accounts(database);
+  this.sources={live:new OpggLiveGame(),history:new OpggMcpClient({clientApp:'plot-lol-cloud/1.0'}),stream:new TwitchStream(),...sources};
+ }
 
  async channels(){
   const {rows}=await this.database.query<{login:string;display_name:string|null}>(`SELECT candidates.login,max(candidates.display_name) AS display_name FROM (
@@ -281,11 +284,18 @@ export class LolCreation {
   return result;
  }
 
- private readonly logged=new Map<string,{key:string;at:number}>();
- private logOnce(channel:string,key:string,write:()=>void){
+ private readonly logged=new Map<string,{key:string;at:number;suppressed:number;summaryAt:number}>();
+ private logOnce(channel:string,key:string,write:()=>void,writeSummary:(suppressed:number)=>void){
   const previous=this.logged.get(channel),now=Date.now();
-  if(previous?.key===key&&now-previous.at<LOG_DEDUPE_MS)return;
-  this.logged.set(channel,{key,at:now});
+  if(previous?.key===key&&now-previous.at<LOG_DEDUPE_MS){
+   previous.suppressed++;
+   if(now-previous.summaryAt<LOG_SUMMARY_MS)return;
+   const suppressed=previous.suppressed;
+   previous.suppressed=0;previous.summaryAt=now;
+   writeSummary(suppressed);
+   return;
+  }
+  this.logged.set(channel,{key,at:now,suppressed:0,summaryAt:now});
   write();
  }
 
@@ -297,12 +307,16 @@ export class LolCreation {
     const result=await this.create(channel,true,canRun);
     if(result.status==='upstream_unavailable'&&'source' in result){
      const {source,cause}=result;
-     this.logOnce(channel,`${result.status}:${source}`,()=>console.warn(JSON.stringify({event:'lol_market_creation_upstream_unavailable',channel,source,...cause})));
+     this.logOnce(channel,`${result.status}:${source}`,
+      ()=>console.warn(JSON.stringify({event:'lol_market_creation_upstream_unavailable',channel,source,...cause})),
+      suppressed=>console.warn(JSON.stringify({event:'lol_market_creation_upstream_unavailable_summary',channel,source,suppressed})));
     }
     else this.logged.delete(channel);
    }catch(error){
     const cause=describeError(error);
-    this.logOnce(channel,`${cause.errorType}:${cause.message}`,()=>console.error(JSON.stringify({event:'lol_market_creation_failed',channel,...cause})));
+    this.logOnce(channel,`${cause.errorType}:${cause.message}`,
+     ()=>console.error(JSON.stringify({event:'lol_market_creation_failed',channel,...cause})),
+     suppressed=>console.error(JSON.stringify({event:'lol_market_creation_failed_summary',channel,errorType:cause.errorType,suppressed})));
    }
   }
  }

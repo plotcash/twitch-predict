@@ -12,6 +12,7 @@ import {marketViewRefresher} from '../markets/views.js';
 import {BYTE_PROVIDER_ID} from '../markets/byte/program.js';
 import {LolCreation,lolMarketWallet} from './lol-creation.js';
 import {LolResolution} from './lol-resolution.js';
+import {OpggLiveGame} from '../lol/opgg-live.js';
 import {tradingWorkers} from './trading-creation.js';
 import {CoinGeckoClient} from '../coingecko/client.js';
 import {TradingChannels} from './trading-channels.js';
@@ -40,8 +41,9 @@ async function loop(name:string,work:(canRun:()=>Promise<boolean>)=>Promise<void
  }
  await database.release(name,owner).catch(()=>{});
 }
-const lol=process.env.PLOT_LOL_CREATION_ENABLED==='true'?new LolCreation(database,undefined,undefined,lolMarketWallet(process.env),providers.current.config.id,analytics):undefined;
-const lolResolution=new LolResolution(database);
+const lolLive=new OpggLiveGame();
+const lol=process.env.PLOT_LOL_CREATION_ENABLED==='true'?new LolCreation(database,{live:lolLive},undefined,lolMarketWallet(process.env),providers.current.config.id,analytics):undefined;
+const lolResolution=new LolResolution(database,undefined,lolLive);
 // Automatic trading markets (#182): no loop unless PLOT_TRADING_ENABLED=true.
 const trading=tradingWorkers(process.env,database,{providerId:providers.current.config.id,coingecko:tradingCoinGecko});
 // Registers verified Byte bounties with Byte; only when the operator enabled them (PLOT_BYTE_INCENTIVES).

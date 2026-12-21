@@ -81,11 +81,120 @@ export function rscFromHtml(html: string): string {
   return chunks.join('');
 }
 
+export const DEFAULT_OPGG_LIVE_TIMEOUT_MS = 9_000;
+const MIN_OPGG_LIVE_TIMEOUT_MS = 100;
+const MAX_OPGG_LIVE_TIMEOUT_MS = 120_000;
+const DEFAULT_FAILURE_THRESHOLD = 3;
+const DEFAULT_COOLDOWN_MS = 30_000;
+const DEFAULT_RETRY_DELAY_MS = 250;
+
+export function opggLiveTimeoutMs(env: NodeJS.ProcessEnv = process.env): number {
+  const raw = env.OPGG_LIVE_TIMEOUT_MS?.trim();
+  if (!raw || !/^\d+$/.test(raw)) return DEFAULT_OPGG_LIVE_TIMEOUT_MS;
+  const value = Number(raw);
+  return value >= MIN_OPGG_LIVE_TIMEOUT_MS && value <= MAX_OPGG_LIVE_TIMEOUT_MS ? value : DEFAULT_OPGG_LIVE_TIMEOUT_MS;
+}
+
+export type OpggLiveOptions = {
+  timeoutMs?: number;
+  failureThreshold?: number;
+  cooldownMs?: number;
+  retryDelayMs?: number;
+  now?: () => number;
+  random?: () => number;
+  sleep?: (ms: number) => Promise<void>;
+};
+
+type UpstreamError = Error & { retryable?: boolean; transient?: boolean };
+type BreakerState = 'closed' | 'open' | 'half-open';
+
+function httpError(status: number): UpstreamError {
+  const error = new Error(`OP.GG respondió HTTP ${status} a la partida en vivo.`) as UpstreamError;
+  const transient = status >= 500 || status === 429;
+  error.retryable = transient;
+  error.transient = transient;
+  return error;
+}
+const retryable = (error: unknown) => (error as UpstreamError | null)?.retryable !== false;
+const countsAsFailure = (error: unknown) => (error as UpstreamError | null)?.transient !== false;
+
 export class OpggLiveGame {
-  constructor(private readonly transport: typeof fetch = fetch, private readonly timeoutMs = 15000) {}
+  private readonly timeoutMs: number;
+  private readonly failureThreshold: number;
+  private readonly cooldownMs: number;
+  private readonly retryDelayMs: number;
+  private readonly now: () => number;
+  private readonly random: () => number;
+  private readonly sleep: (ms: number) => Promise<void>;
+  private breaker: BreakerState = 'closed';
+  private failures = 0;
+  private openedAt = 0;
+
+  constructor(private readonly transport: typeof fetch = fetch, options: OpggLiveOptions | number = {}) {
+    const config = typeof options === 'number' ? { timeoutMs: options } : options;
+    this.timeoutMs = config.timeoutMs ?? opggLiveTimeoutMs();
+    this.failureThreshold = Math.max(1, Math.trunc(config.failureThreshold ?? DEFAULT_FAILURE_THRESHOLD));
+    this.cooldownMs = Math.max(0, config.cooldownMs ?? DEFAULT_COOLDOWN_MS);
+    this.retryDelayMs = Math.max(0, config.retryDelayMs ?? DEFAULT_RETRY_DELAY_MS);
+    this.now = config.now ?? Date.now;
+    this.random = config.random ?? Math.random;
+    this.sleep = config.sleep ?? (ms => new Promise<void>(resolve => setTimeout(resolve, ms)));
+  }
+
   async status(player: RiotId, region: LolRegion): Promise<LiveStatus> {
+    const admission = this.admit();
+    if (!admission) throw new Error('OP.GG está en pausa tras fallas recientes.');
+    try {
+      const status = await this.request(player, region, admission === 'normal');
+      this.breaker = 'closed';
+      this.failures = 0;
+      return status;
+    } catch (error) {
+      if (admission === 'probe' || this.breaker === 'half-open') this.open();
+      throw error;
+    }
+  }
+
+  private admit(): 'normal' | 'probe' | undefined {
+    if (this.breaker === 'closed') return 'normal';
+    if (this.breaker === 'open' && this.now() - this.openedAt >= this.cooldownMs) {
+      this.breaker = 'half-open';
+      return 'probe';
+    }
+    return undefined;
+  }
+
+  private async request(player: RiotId, region: LolRegion, withRetry: boolean): Promise<LiveStatus> {
+    let lastError: unknown;
+    for (let attempt = 0; attempt < (withRetry ? 2 : 1); attempt++) {
+      if (attempt > 0) {
+        if (this.breaker !== 'closed') break;
+        await this.sleep(this.retryDelayMs * (0.5 + this.random()));
+        if (this.breaker !== 'closed') break;
+      }
+      try {
+        return await this.fetchOnce(player, region);
+      } catch (error) {
+        lastError = error;
+        if (countsAsFailure(error)) this.fail();
+        if (!retryable(error)) break;
+      }
+    }
+    throw lastError;
+  }
+
+  private async fetchOnce(player: RiotId, region: LolRegion): Promise<LiveStatus> {
     const response = await this.transport(liveGameUrl(player, region), { headers: { 'user-agent': USER_AGENT, accept: 'text/html', 'accept-encoding': 'gzip, br' }, signal: AbortSignal.timeout(this.timeoutMs) });
-    if (!response.ok) throw new Error(`OP.GG respondió HTTP ${response.status} a la partida en vivo.`);
+    if (!response.ok) throw httpError(response.status);
     return parseLiveGamePayload(rscFromHtml(await response.text()), player);
+  }
+
+  private fail() {
+    if (this.breaker === 'half-open' || ++this.failures >= this.failureThreshold) this.open();
+  }
+
+  private open() {
+    this.breaker = 'open';
+    this.openedAt = this.now();
   }
 }

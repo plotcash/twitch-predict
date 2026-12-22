@@ -76,7 +76,7 @@ DRY_RUN=1 node ~/.local/share/issue-factory/issue-factory.mjs run
 
 `main` tiene un ruleset con la merge queue nativa de GitHub. Los checks requeridos son los tres jobs de `ci.yml` y `PR demo`: ese CI es el que decide si algo entra, sin OK humano. Si no alcanza para confiar en un merge, se agrega al CI.
 
-- El agente encola la PR al abrirla con `gh pr merge <PR> --merge --auto` (si los checks siguen corriendo, entra cuando pasan). Vos también podés encolarla con *Merge when ready*, o frenarla sacándola de la cola.
+- El worker abre la PR en borrador y el Captain la encola cuando tiene el `PASS` del verifier, con `gh pr merge <PR> --merge --auto` (si los checks siguen corriendo, entra cuando pasan). Vos también podés encolarla con *Merge when ready*, o frenarla sacándola de la cola.
 - Hay que encolar con una cuenta de persona (la tuya, que usan los agentes), no con el `GITHUB_TOKEN` de un workflow: GitHub no corre workflows para lo que hace ese token, y la PR quedaría esperando checks hasta el timeout de 60 minutos.
 - La cola corre `ci.yml` y `pr-demo.yml` (evento `merge_group`) sobre el commit que va a quedar en `main`, mergea y `labels.yml` cierra los issues de su `Closes #N`.
 - Si falla, GitHub la saca de la cola y `labels.yml` avisa por qué. Un commit nuevo también la saca; con el auto-merge prendido, vuelve a entrar cuando pasan los checks.
@@ -119,8 +119,9 @@ Lo que las skills de rstack leen de este repo. Las claves están en `rstack/skil
 | verificar | `npm run typecheck && npm run lint && npm run build` · unitarios: `bash scripts/with-postgres.sh npm test` (un archivo: `bash scripts/with-postgres.sh npx tsx --test <archivo>`) · E2E: `bash scripts/with-postgres.sh npx playwright test`, en `tests/*.e2e.ts` |
 | UI | Primero 360 px y también 320 px; leer `AGENTS.md`, `DESIGN.md` y `.agents/skills/responsive-design/SKILL.md`; capturas en `test-results/issue/` |
 | probar la PR | `npm run try-pr -- <PR>` más los pasos en pantalla. La PR lista los **pasos manuales de despliegue** (variables nuevas, programa on-chain) o "ninguno". **Demostración obligatoria:** el cuerpo lleva capturas embebidas (`![…](…)` o `<img>`; antes y después si cambia la UI) o la PR agrega o modifica un `tests/**/*.e2e.ts`; si no, falla el check `PR demo` y la cola no la mergea (ver [Check PR demo](#check-pr-demo)). El label `no-demo` lo pone solo el dueño, nunca el agente |
-| merge | Al abrir la PR, sin esperar OK: `gh pr merge <PR> --merge --auto`. La merge queue corre todo el CI requerido sobre `main`, mergea y despliega en plot.cash. Si sale de la cola, arreglar la causa, pushear y volver a encolar. Excepción: si la PR tiene **pasos manuales de despliegue** (variables nuevas, programa on-chain), no la encoles; dejá `agent:review` y esperá a `ram4-dev` |
+| merge | Encola el Captain, sin esperar OK, con el `PASS` del verifier en el HEAD actual y la PR ya en lista: `gh pr merge <PR> --merge --auto`. La merge queue corre todo el CI requerido sobre `main`, mergea y despliega en plot.cash. Si sale de la cola, arreglar la causa, pushear y volver a encolar. Excepción: si la PR tiene **pasos manuales de despliegue** (variables nuevas, programa on-chain), no la encoles; dejá `agent:review` y esperá a `ram4-dev` |
 | checks a ignorar | `Vercel`, si aparece (cuenta bloqueada) |
+| checks solo en lista | `Gemini / review`: no corre en un borrador; arranca al pasar la PR a lista |
 | prohibido | `npm run test:live` (gasta fondos de devnet) · pushear cambios en `.github/workflows/` (la máquina de los agentes no puede: es un bloqueo) · producción y secretos |
 | riesgo alto | Dinero, permisos, seguridad, contrato on-chain y migraciones (tienen que funcionar con el código anterior) |
 

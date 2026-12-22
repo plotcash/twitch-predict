@@ -5,7 +5,7 @@ import type {AccountProfile} from '../identity.js';
 import type {ChampionVision} from '../lol/champion-vision.js';
 import type {RiotNameVision} from '../lol/riot-name-vision.js';
 import {DEFAULT_QUEUES, REMAKE_MAX_SECONDS} from '../lol/next-game.js';
-import {OpggLiveGame} from '../lol/opgg-live.js';
+import {OpggLiveGame,OpggLiveUnavailableError} from '../lol/opgg-live.js';
 import {Lolpros} from '../lol/lolpros.js';
 import {LOL_REGIONS,OpggMcpClient,parseRiotId,type LolMatch} from '../lol/opgg-mcp.js';
 import {OpggSummonerSearch,type LolCandidate} from '../lol/opgg-search.js';
@@ -241,7 +241,7 @@ export class LolCreation {
   const liveResults=await Promise.allSettled(accounts.map(account=>this.sources.live.status(account.player,account.region)));
   const live=liveResults.flatMap(result=>result.status==='fulfilled'?[result.value]:[]);
   const liveFailure=liveResults.find((result):result is PromiseRejectedResult=>result.status==='rejected');
-  if(liveFailure)return upstreamUnavailable('opgg',liveFailure.reason);
+  if(liveFailure)return liveFailure.reason instanceof OpggLiveUnavailableError?{status:'match_in_progress_or_unknown'}:upstreamUnavailable('opgg',liveFailure.reason);
   if(live.some(status=>status.inGame||!fresh(status.fetchedAt)))return {status:'match_in_progress_or_unknown'};
   const history=await Promise.allSettled(accounts.map(account=>this.sources.history.recentMatches(account.player,account.region,20)));
   const matches=history.flatMap(result=>result.status==='fulfilled'?result.value:[]);

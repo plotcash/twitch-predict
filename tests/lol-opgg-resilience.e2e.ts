@@ -16,11 +16,12 @@ test('the LoL operator reuses an open OP.GG breaker and verifies again after rec
    game_id:'live',created_at:started.toISOString(),game_map:'Mapa',game_type:{game_type:'SOLORANKED'},
    teamsData:{blue:{participants:[{game_name:'Player',tagline:'TAG',champion_name:'Vi',team_key:'blue'}]}},
   });
-  let healthy=false,transportCalls=0;
+  let mode:'down'|'unavailable'|'healthy'='down',transportCalls=0;
+  const unavailable=()=>rsc({unavailable:true});
   const live=new OpggLiveGame(async()=>{
    transportCalls++;
-   if(!healthy)throw new Error('OP.GG timed out');
-   return new Response(inGame(),{status:200,headers:{'content-type':'text/html'}});
+   if(mode==='down')throw new Error('OP.GG timed out');
+   return new Response(mode==='unavailable'?unavailable():inGame(),{status:200,headers:{'content-type':'text/html'}});
   },{failureThreshold:2,cooldownMs:3000,retryDelayMs:0,sleep:async()=>{},timeoutMs:1000});
   const sources:LolCreationSources={
    live,
@@ -56,11 +57,19 @@ test('the LoL operator reuses an open OP.GG breaker and verifies again after rec
    await page.getByRole('button',{name:'Usar nombre ingresado'}).click();
    await expect(searchForm.getByRole('status')).toContainText('No pudimos confirmar qué cuenta está jugando en el directo.');
    expect(transportCalls).toBe(2);
-   healthy=true;
+   mode='healthy';
    await page.waitForTimeout(3100);
    await page.getByRole('button',{name:'Usar nombre ingresado'}).click();
    await expect(page.getByRole('checkbox',{name:/Player#TAG.*OP\.GG: en partida con Vi/})).toBeVisible();
    expect(transportCalls).toBe(3);
+   mode='unavailable';
+   await page.getByRole('button',{name:'Usar nombre ingresado'}).click();
+   await expect(page.getByRole('checkbox',{name:/Player#TAG.*OP\.GG: no se pudo consultar/})).toBeVisible();
+   expect(transportCalls).toBe(4);
+   mode='healthy';
+   await page.getByRole('button',{name:'Usar nombre ingresado'}).click();
+   await expect(page.getByRole('checkbox',{name:/Player#TAG.*OP\.GG: en partida con Vi/})).toBeVisible();
+   expect(transportCalls).toBe(5);
    expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(360);
   }finally{await new Promise<void>(resolve=>server.close(()=>resolve()));}
  });

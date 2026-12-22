@@ -44,11 +44,22 @@ function jsonValueAt(source: string, start: number): string {
   throw new Error('JSON sin cerrar.');
 }
 
+/** OP.GG answered without a live game state yet: unknown, not an outage. */
+export class OpggLiveUnavailableError extends Error {
+  readonly retryable = false;
+  readonly transient = false;
+  constructor() {
+    super('OP.GG no tiene disponible el estado de la partida en vivo.');
+    this.name = 'OpggLiveUnavailableError';
+  }
+}
+
 export function parseLiveGamePayload(payload: string, player: RiotId): LiveStatus {
   const marker = '"initialResult":';
   const at = payload.indexOf(marker);
   if (at < 0) throw new Error('OP.GG no devolvió el estado de la partida en vivo.');
   const result = JSON.parse(jsonValueAt(payload, at + marker.length)) as { data?: unknown; fetchedAt?: unknown };
+  if (typeof result.data === 'object' && result.data !== null && (result.data as { unavailable?: unknown }).unavailable === true) throw new OpggLiveUnavailableError();
   const fetchedAt = new Date(typeof result.fetchedAt === 'number' ? result.fetchedAt : NaN);
   if (Number.isNaN(fetchedAt.getTime())) throw new Error('OP.GG no indicó cuándo consultó la partida.');
   if (result.data === '$undefined' || result.data === null || result.data === undefined) return { inGame: false, fetchedAt };

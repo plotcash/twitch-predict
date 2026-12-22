@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import { strict as assert } from 'node:assert';
-import { DEFAULT_OPGG_LIVE_TIMEOUT_MS, OpggLiveGame, opggLiveTimeoutMs } from '../src/lol/opgg-live.js';
+import { DEFAULT_OPGG_LIVE_TIMEOUT_MS, OpggLiveGame, OpggLiveUnavailableError, opggLiveTimeoutMs, parseLiveGamePayload } from '../src/lol/opgg-live.js';
 
 const player = { gameName: 'Jankos', tagLine: 'EUW' };
 const rscHtml = (initialResult: object) => `<script>self.__next_f.push([1,${JSON.stringify(JSON.stringify({ initialResult }))}])</script>`;
@@ -126,6 +126,64 @@ test('opens the breaker after repeated failures, fails fast, and recovers throug
   assert.equal(calls, 5);
   assert.equal((await live.status(player, 'EUW')).inGame, false);
   assert.equal(calls, 6, 'a successful probe closes the breaker');
+});
+
+test('parses not-in-game, complete and unavailable payload shapes', () => {
+  const payload = (initialResult: object) => JSON.stringify({ initialResult });
+  const idle = parseLiveGamePayload(payload({ data: '$undefined', fetchedAt: 1_000 }), player);
+  assert.equal(idle.inGame, false);
+  assert.equal(idle.fetchedAt.getTime(), 1_000);
+  const playing = parseLiveGamePayload(payload({
+    fetchedAt: 1_000,
+    data: {
+      game_id: 'live-1',
+      created_at: new Date(1_000).toISOString(),
+      game_map: 'Mapa',
+      game_type: { game_type: 'SOLORANKED' },
+      teamsData: { blue: { participants: [{ game_name: 'Jankos', tagline: 'EUW', champion_name: 'Viego', team_key: 'blue' }] } },
+    },
+  }), player);
+  assert.equal(playing.inGame, true);
+  if (playing.inGame) {
+    assert.equal(playing.game.id, 'live-1');
+    assert.equal(playing.game.gameType, 'SOLORANKED');
+    assert.equal(playing.game.participants[0].champion, 'Viego');
+  }
+  assert.throws(() => parseLiveGamePayload(payload({ data: { unavailable: true }, fetchedAt: 1_000 }), player), OpggLiveUnavailableError);
+});
+
+test('an unavailable payload is unknown, does not retry and never opens the breaker', async () => {
+  let unavailable = true, calls = 0;
+  const live = new OpggLiveGame(async () => {
+    calls++;
+    return htmlResponse(unavailable ? rscHtml({ data: { unavailable: true }, fetchedAt: Date.now() }) : idleHtml());
+  }, { failureThreshold: 1, cooldownMs: 30_000, retryDelayMs: 0, sleep: async () => {} });
+  for (let i = 0; i < 3; i++) await assert.rejects(live.status(player, 'EUW'), OpggLiveUnavailableError);
+  assert.equal(calls, 3, 'one request per tick, no retry');
+  unavailable = false;
+  assert.equal((await live.status(player, 'EUW')).inGame, false);
+  assert.equal(calls, 4, 'the breaker stayed closed');
+});
+
+test('an unavailable half-open probe closes the breaker', async () => {
+  let now = 1_000, calls = 0;
+  let mode: 'down' | 'unavailable' | 'healthy' = 'down';
+  const live = new OpggLiveGame(async () => {
+    calls++;
+    if (mode === 'down') throw new Error('opgg timeout');
+    if (mode === 'unavailable') return htmlResponse(rscHtml({ data: { unavailable: true }, fetchedAt: Date.now() }));
+    return htmlResponse();
+  }, { failureThreshold: 2, cooldownMs: 30_000, retryDelayMs: 0, now: () => now, sleep: async () => {} });
+  await assert.rejects(live.status(player, 'EUW'), /opgg timeout/);
+  assert.equal(calls, 2);
+  await assert.rejects(live.status(player, 'EUW'), /pausa/);
+  now += 30_000;
+  mode = 'unavailable';
+  await assert.rejects(live.status(player, 'EUW'), OpggLiveUnavailableError);
+  assert.equal(calls, 3);
+  mode = 'healthy';
+  assert.equal((await live.status(player, 'EUW')).inGame, false);
+  assert.equal(calls, 4, 'an unavailable probe does not keep the breaker open');
 });
 
 test('a 4xx half-open probe closes the breaker instead of reopening it', async () => {

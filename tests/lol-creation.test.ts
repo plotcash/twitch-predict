@@ -87,6 +87,23 @@ test('one OP.GG account error returns upstream_unavailable instead of throwing',
  assert.equal(result.status,'upstream_unavailable');assert.equal('source' in result&&result.source,'opgg');
 });
 
+test('an unavailable OP.GG payload skips the tick silently and keeps the breaker closed',async()=>{
+ const errors=spy('error'),warns=spy('warn');
+ let calls=0,unavailable=true;
+ const opgg=new OpggLiveGame(async()=>{
+  calls++;
+  const data=unavailable?{unavailable:true}:'$undefined';
+  return new Response(`<script>self.__next_f.push([1,${JSON.stringify(JSON.stringify({initialResult:{data,fetchedAt:Date.now()}}))}])</script>`,{status:200,headers:{'content-type':'text/html'}});
+ },{failureThreshold:1,cooldownMs:30_000,retryDelayMs:0,sleep:async()=>{}});
+ const creation=new LolCreation(fakeDatabase(['a']),sources({live:opgg}));
+ assert.deepEqual(await creation.create('a',true),{status:'match_in_progress_or_unknown'});
+ await creation.tick(run);
+ assert.equal(calls,2,'one request per tick, no retry');
+ assert.equal(errors.length,0);assert.equal(warns.length,0);
+ unavailable=false;
+ assert.equal((await opgg.status({gameName:'Jankos',tagLine:'EUW'},'EUW')).inGame,false,'the breaker stayed closed');
+});
+
 test('an open OP.GG breaker stops paying timeouts for every channel in a tick',async()=>{
  spy('warn');
  let calls=0;

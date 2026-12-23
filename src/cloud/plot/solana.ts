@@ -1,10 +1,10 @@
 /** Compatibility layer for Anchor program commit f6bb39d. Verify against generated IDL before deployment. */
 import {createHash} from 'node:crypto';
 import bs58 from 'bs58';
-import {Connection,PublicKey,SystemProgram,Transaction,TransactionInstruction,type AccountInfo,type Keypair} from '@solana/web3.js';
+import {Connection,PublicKey,SendTransactionError,SystemProgram,Transaction,TransactionInstruction,type AccountInfo,type Keypair} from '@solana/web3.js';
 import type {CreditReceipt,PlotChain} from './chain.js';
 import {twitchMarketHash,twitchOutcomeHash} from './identity.js';
-import type {ChainMarketState,ReconciledPlotMarketChain} from './twitch.js';
+import {ResolveRejectedError,type ChainMarketState,type ReconciledPlotMarketChain} from './twitch.js';
 import type {MarketReference,MarketView,MarketViewRead} from '../../markets/provider.js';
 import type {PlotAccount} from '../../plot/plot-account-client.js';
 
@@ -19,6 +19,16 @@ export function plotAddresses(program:PublicKey){
  const config=pda([Buffer.from('config')]);return {config,mintAuthority:pda([Buffer.from('mint_authority')]),payment:(key:string)=>pda([Buffer.from('payment'),config.toBuffer(),seed(key)]),position:(market:PublicKey,owner:PublicKey)=>pda([Buffer.from('position'),market.toBuffer(),owner.toBuffer()]),market:(identity:string)=>pda([Buffer.from('market'),config.toBuffer(),seed(identity)])};
 }
 export function token2022Ata(owner:PublicKey,mint:PublicKey){return PublicKey.findProgramAddressSync([owner.toBuffer(),TOKEN_2022.toBuffer(),mint.toBuffer()],ASSOCIATED_TOKEN)[0];}
+/** Extracts the custom error code when the PLOT program itself rejected the transaction. */
+export function plotProgramErrorCode(error:unknown,program:PublicKey){
+ if(!(error instanceof SendTransactionError))return null;
+ const logs=Array.isArray(error.logs)?error.logs:[];const prefix=`Program ${program.toBase58()} failed: custom program error: `;
+ for(const line of [error.message,...logs])if(typeof line==='string'&&line.includes(prefix)){
+  const code=line.slice(line.indexOf(prefix)+prefix.length).split(/[^0-9a-fA-Fx]/)[0];
+  if(/^0x[0-9a-fA-F]+$/.test(code))return code;
+ }
+ return null;
+}
 /** Associated Token Program idempotent creation; payer covers the Token-2022 ATA rent. */
 export function createToken2022AtaInstruction(payer:PublicKey,owner:PublicKey,mint:PublicKey){
  return new TransactionInstruction({programId:ASSOCIATED_TOKEN,keys:[meta(payer,true,true),meta(token2022Ata(owner,mint),false,true),meta(owner),meta(mint),meta(SystemProgram.programId),meta(TOKEN_2022)],data:Buffer.from([1])});
@@ -266,7 +276,20 @@ export class SolanaPlotAdapter implements PlotChain,ReconciledPlotMarketChain {
   const m=await this.market(broadcaster,prediction),expected=seed(m.binding.optionHashes[winner]??'');let option=-1;
   for(let i=0;i<m.count;i++)if(m.data.subarray(105+i*32,137+i*32).equals(expected)){option=i;break;}
   if(option<0)throw new Error('Winner mapping mismatch');
-  return this.transport.send(resolveInstruction({program:this.config.program,resolver:this.config.resolver,identity:m.binding.identity,mint:this.config.mint,treasury:new PublicKey(m.data.subarray(378,410)),streamer:new PublicKey(m.data.subarray(410,442)),winner:option}),'resolver');
+  const {sendMany}=this.transport;if(!sendMany)throw new Error('Atomic ATA and resolve transport required');
+  const treasury=new PublicKey(m.data.subarray(378,410)),streamer=new PublicKey(m.data.subarray(410,442)),mint=this.config.mint;
+  // The program pays the fees into existing token accounts: create both idempotently in the same transaction.
+  try{
+   return await sendMany([
+    createToken2022AtaInstruction(this.config.resolver,treasury,mint),
+    createToken2022AtaInstruction(this.config.resolver,streamer,mint),
+    resolveInstruction({program:this.config.program,resolver:this.config.resolver,identity:m.binding.identity,mint,treasury,streamer,winner:option}),
+   ],'resolver');
+  }catch(error){
+   const code=plotProgramErrorCode(error,this.config.program);
+   if(code)throw new ResolveRejectedError(`resolve_market rejected by the program (${code})`,code);
+   throw error;
+  }
  }
 }
 /** Explicit opt-in. Local RPC must be loopback; devnet requires its genesis hash. */

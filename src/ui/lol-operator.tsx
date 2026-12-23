@@ -35,6 +35,7 @@ function linkText(market:UnlinkedMarket){
  if(market.state==='canceled')return `Cerró sin vincularse y se canceló.${failure?` Último intento: ${failure}.`:''}`;
  return `${failure??'Todavía no se creó en Byte'}. Se reintenta cada 2 min hasta el cierre.`;
 }
+const linkable=(market:UnlinkedMarket)=>market.state==='retrying'||market.state==='ambiguous';
 const clock=(iso:string)=>new Date(iso).toLocaleTimeString('es-AR',{hour:'2-digit',minute:'2-digit',hourCycle:'h23'});
 const emptySettings:Settings={accounts:[],autoOpen:false,durationSeconds:60};
 const statusText:Record<string,string>={
@@ -93,7 +94,7 @@ function Operator(){
  const [message,setMessage]=useState(''),[error,setError]=useState(''),[busy,setBusy]=useState(false);
  const [password,setPassword]=useState('');
  const [verification,setVerification]=useState<Verification>();
- const [links,setLinks]=useState<UnlinkedMarket[]>();
+ const [links,setLinks]=useState<UnlinkedMarket[]>(),[linksError,setLinksError]=useState('');
  const loadChannels=async()=>setChannels((await request<{channels:Channel[]}>('/channels')).channels);
  function report(failure:unknown){
   if((failure as {status?:number}).status===401)setChannels(null);
@@ -109,13 +110,21 @@ function Operator(){
  },[]);
  const loggedIn=channels!==null;
  useEffect(()=>{
-  if(!loggedIn)return;
-  const load=()=>void request<{markets:UnlinkedMarket[]}>('/byte-links').then(data=>setLinks(data.markets),failure=>{if(failure.status===401)setChannels(null);});
+  if(!loggedIn){setLinks(undefined);setLinksError('');return;}
+  let active=true;
+  const load=()=>void request<{markets:UnlinkedMarket[]}>('/byte-links').then(
+   data=>{if(!active)return;setLinks(data.markets);setLinksError('');},
+   failure=>{
+    if(!active)return;
+    if(failure.status===401){setChannels(null);return;}
+    setLinks(undefined);
+    setLinksError(failure instanceof Error?failure.message:'El operador no está disponible.');
+   });
   load();
   const timer=setInterval(load,LINKS_INTERVAL_MS);
-  return ()=>clearInterval(timer);
+  return ()=>{active=false;clearInterval(timer);};
  },[loggedIn]);
- const pending=links?.filter(market=>market.state!=='canceled').length??0;
+ const pending=links?.filter(linkable).length??0;
  const submitLogin=(event:FormEvent)=>{
   event.preventDefault();
   const value=password;setPassword('');
@@ -225,9 +234,10 @@ function Operator(){
    <input id="lol-password" type="password" autoComplete="current-password" value={password} onChange={event=>setPassword(event.target.value)} required/>
    <button className="lol-button lol-primary" disabled={busy||!password}>Entrar</button>
   </form>:<div className="lol-list">
-   {links&&<section className="lol-card" aria-labelledby="lol-links-title">
+   {(links||linksError)&&<section className="lol-card" aria-labelledby="lol-links-title">
     <h2 id="lol-links-title">Vinculación con Byte</h2>
-    {!links.length?<p className="lol-detail">Todos los mercados de las últimas 24 h quedaron vinculados a Byte.</p>:<>
+    {linksError?<p role="alert" className="lol-warning"><strong>No se pudo actualizar la vinculación con Byte.</strong> {linksError} Reintentamos en 30 s.</p>
+     :!links?.length?<p className="lol-detail">Todos los mercados de las últimas 24 h quedaron vinculados a Byte.</p>:<>
      <p role="alert" className="lol-warning"><strong>Atención: {links.length===1?'1 mercado sin vincular':`${links.length} mercados sin vincular`} a Byte en las últimas 24 h.</strong> {pending?`${pending} todavía ${pending===1?'puede vincularse':'pueden vincularse'} antes del cierre.`:'Ninguno sigue abierto.'}</p>
      <ul className="lol-links">{links.map((market,index)=><li key={index}>
       <span>@{market.channel} · {market.title??'Mercado sin título'}</span>

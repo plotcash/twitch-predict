@@ -10,6 +10,17 @@ import {byteFixture} from './fixtures/byte-transport.js';
 import {withDatabase,testDatabaseUrl} from './fixtures/database.js';
 import {fixtureProvider} from './fixtures/provider.js';
 
+async function operatorServer(database:Parameters<typeof cloudApp>[0]){
+ const server=createServer();
+ await new Promise<void>(resolve=>server.listen(0,'127.0.0.1',resolve));
+ const base=`http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+ server.on('request',cloudApp(database,{
+  AUTH_ORIGIN:base,DATABASE_URL:testDatabaseUrl,PLOT_SERVE_WEB:'true',PLOT_WEB_ROOT:'dist/web',PLOT_E2E_LOCAL_ORIGIN:'true',PLOT_TEST_NETWORK:'localnet',
+  PLOT_LOL_CREATION_ENABLED:'true',PLOT_LOL_OPERATOR_PASSWORD:'fixture-master-password',
+ },fixtureProvider()));
+ return {base,close:()=>new Promise<void>(resolve=>server.close(()=>resolve()))};
+}
+
 test('the operator sees a Byte market refused by the partner quota until a retry links it',async({page})=>{
  test.skip(!testDatabaseUrl,'Requires disposable PostgreSQL');
  await withDatabase(async database=>{
@@ -30,13 +41,8 @@ test('the operator sees a Byte market refused by the partner quota until a retry
   await insert('lol-win','Will RaiderGO win their next LoL ranked game after close?');
   expect(await cycle('lol-win')).toMatchObject({status:429});
 
-  const server=createServer();
-  await new Promise<void>(resolve=>server.listen(0,'127.0.0.1',resolve));
-  const base=`http://127.0.0.1:${(server.address() as AddressInfo).port}`;
-  server.on('request',cloudApp(database,{
-   AUTH_ORIGIN:base,DATABASE_URL:testDatabaseUrl,PLOT_SERVE_WEB:'true',PLOT_WEB_ROOT:'dist/web',PLOT_E2E_LOCAL_ORIGIN:'true',PLOT_TEST_NETWORK:'localnet',
-   PLOT_LOL_CREATION_ENABLED:'true',PLOT_LOL_OPERATOR_PASSWORD:'fixture-master-password',
-  },fixtureProvider()));
+  const server=await operatorServer(database);
+  const base=server.base;
   const errors:string[]=[];
   page.on('pageerror',error=>errors.push(error.message));
   try{
@@ -68,6 +74,44 @@ test('the operator sees a Byte market refused by the partner quota until a retry
    await expect(links.getByRole('alert')).toHaveCount(0);
    await page.screenshot({path:'test-results/issue/byte-link-alert-linked-360.png',fullPage:true});
    expect(errors).toEqual([]);
-  }finally{await new Promise(resolve=>server.close(resolve));}
+  }finally{await server.close();}
+ });
+});
+
+test('the Byte links panel replaces stale data with a refresh error and counts only linkable markets',async({page})=>{
+ test.skip(!testDatabaseUrl,'Requires disposable PostgreSQL');
+ await withDatabase(async database=>{
+  const server=await operatorServer(database);
+  const errors:string[]=[];
+  page.on('pageerror',error=>errors.push(error.message));
+  let reply:{status:number;json:unknown}={status:200,json:{markets:[
+   {channel:'raidergo',title:'Still retrying',closesAt:new Date(Date.now()+900_000).toISOString(),state:'retrying',failure:{reason:'rejected',status:429}},
+   {channel:'raidergo',title:'Does not match',closesAt:new Date(Date.now()+900_000).toISOString(),state:'mismatch',failure:null},
+  ]}};
+  await page.route('**/api/lol/byte-links',route=>route.fulfill(reply));
+  try{
+   await page.clock.install();
+   await page.setViewportSize({width:360,height:740});
+   await page.goto(server.base+'/operador/lol');
+   await page.getByLabel('Contraseña maestra').fill('fixture-master-password');
+   await page.getByRole('button',{name:'Entrar'}).click();
+   const links=page.getByRole('region',{name:'Vinculación con Byte'});
+   await expect(links.getByRole('alert')).toContainText('Atención: 2 mercados sin vincular a Byte en las últimas 24 h. 1 todavía puede vincularse antes del cierre.');
+   await expect(links.getByRole('listitem')).toHaveCount(2);
+   await expect(links.getByRole('listitem').filter({hasText:'Does not match'})).toContainText('Byte creó un mercado que no coincide. No se vincula.');
+
+   reply={status:503,json:{error:'El operador no está disponible.'}};
+   await page.clock.runFor(30_000);
+   await expect(links.getByRole('alert')).toContainText('No se pudo actualizar la vinculación con Byte.');
+   await expect(links.getByRole('alert')).toContainText('El operador no está disponible.');
+   await expect(links.getByRole('listitem')).toHaveCount(0);
+   await expect(links.getByText('Todos los mercados de las últimas 24 h quedaron vinculados a Byte.')).toHaveCount(0);
+   await expect(links).toBeInViewport();
+   await page.screenshot({path:'test-results/issue/byte-link-refresh-error-360.png',fullPage:true});
+   await page.setViewportSize({width:320,height:740});
+   expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
+   await page.screenshot({path:'test-results/issue/byte-link-refresh-error-320.png',fullPage:true});
+   expect(errors).toEqual([]);
+  }finally{await server.close();}
  });
 });

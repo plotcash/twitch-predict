@@ -62,23 +62,27 @@ async function claim(pool:Pool,namespace:string,chain:ReconciledPlotMarketChain,
  const key=[namespace,m.broadcaster,m.prediction,operation];
  const {rows}=await pool.query<Command>('SELECT signature,sent_at::text AS sent,extract(epoch FROM now()-sent_at)::float8 AS age,submitted_at::text AS submitted,extract(epoch FROM now()-submitted_at)::float8 AS waiting FROM plot_private.plot_chain_commands WHERE namespace=$1 AND broadcaster=$2 AND prediction=$3 AND operation=$4',key);
  const prior=rows[0];
+ let failure:unknown=null;
  if(prior){
   if(prior.sent===null){
    // A process that claimed the command and died before stamping sent_at leaves it reserved with no signature. Give it the
    // same stale window (a create is never reclaimed: Byte's body changes with the window and needs its own resolution).
    if(operation==='create'||prior.waiting===null||prior.waiting<STALE_COMMAND_SECONDS)return false;
    // Compare-and-delete: if another process already re-claimed it, submitted_at changed and this deletes nothing.
-   await pool.query('DELETE FROM plot_private.plot_chain_commands WHERE namespace=$1 AND broadcaster=$2 AND prediction=$3 AND operation=$4 AND sent_at IS NULL AND submitted_at::text=$5',[...key,prior.submitted]);
+   const removed=await pool.query<{failure:unknown}>('DELETE FROM plot_private.plot_chain_commands WHERE namespace=$1 AND broadcaster=$2 AND prediction=$3 AND operation=$4 AND sent_at IS NULL AND submitted_at::text=$5 RETURNING failure',[...key,prior.submitted]);
+   failure=removed.rows[0]?.failure??null;
   }else{
    // Retry only with evidence: the send finished long enough ago for its blockhash to expire, and its signature, if any, never executed on-chain.
    if(prior.age===null||prior.age<STALE_COMMAND_SECONDS)return false;
    if(prior.signature){if(!chain.landed||await chain.landed(prior.signature))return false;}
    // Compare-and-delete: if another process already re-claimed it, sent_at changed and this deletes nothing.
-   await pool.query('DELETE FROM plot_private.plot_chain_commands WHERE namespace=$1 AND broadcaster=$2 AND prediction=$3 AND operation=$4 AND sent_at::text=$5',[...key,prior.sent]);
+   const removed=await pool.query<{failure:unknown}>('DELETE FROM plot_private.plot_chain_commands WHERE namespace=$1 AND broadcaster=$2 AND prediction=$3 AND operation=$4 AND sent_at::text=$5 RETURNING failure',[...key,prior.sent]);
+   failure=removed.rows[0]?.failure??null;
   }
  }
  // The primary key makes the API and the worker race safely: only one of them reserves and sends.
- const reserved=await pool.query('INSERT INTO plot_private.plot_chain_commands(namespace,broadcaster,prediction,operation,decision) VALUES($1,$2,$3,$4,$5) ON CONFLICT DO NOTHING RETURNING operation',[...key,decision]);
+ // A create retry keeps the last failed attempt's reason until the new attempt replaces it, so the panel never loses it.
+ const reserved=await pool.query('INSERT INTO plot_private.plot_chain_commands(namespace,broadcaster,prediction,operation,decision,failure) VALUES($1,$2,$3,$4,$5,$6::jsonb) ON CONFLICT DO NOTHING RETURNING operation',[...key,decision,operation==='create'&&failure!==null?JSON.stringify(failure):null]);
  return !!reserved.rowCount;
 }
 async function send(pool:Pool,namespace:string,m:MarketRow,operation:string,submit:()=>Promise<void|string>){

@@ -20,4 +20,4 @@ En el loop `twitch-chat-worker`, por cada canal conectado:
 
 ## Overlay
 
-`/overlay/twitch/:login` muestra arriba un ticker: símbolo, precio, variación de 24 h con flecha y texto ("Down 0.50% 24h"), el mercado de trading activo con su cuenta regresiva ("Bets close in 2:41" o "Bets closed · result after 15:35 UTC") y "Price data by CoinGecko". Lee `/api/trading/:login/context` cada 45 s; si el canal no tiene activo (404) o el flag está apagado, no se muestra.
+`/overlay/twitch/:login` muestra arriba un ticker: símbolo, precio, variación de 24 h con flecha y texto ("Down 0.50% 24h"), el mercado de trading activo con su cuenta regresiva ("Bets close in 2:41" o "Bets closed · result after 15:35 UTC") y "Price data by CoinGecko". Lee `/api/trading/:login/context` cada 45 s; si el canal no tiene activo (404), deja de mostrarlo y espera cada vez más (hasta 10 min) antes de volver a preguntar, y si el flag está apagado no pide nada.

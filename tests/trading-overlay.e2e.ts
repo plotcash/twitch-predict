@@ -98,3 +98,43 @@ test('the overlay shows the channel asset, its 24 h change in words and the trad
   expect(errors).toEqual([]);
  });
 });
+
+test('the overlay backs off when a channel has no trading asset and resumes when one is set',async({page})=>{
+ test.skip(!testDatabaseUrl,'Requires disposable PostgreSQL');
+ test.setTimeout(90_000);
+ await withDatabase(async database=>{
+  const {sources}=fixtureTradingSources();
+  const {base,close}=await serve(database,true,sources);
+  try{
+   const reads:string[]=[];
+   page.on('request',request=>{if(new URL(request.url()).pathname==='/api/trading/quiet_channel/context')reads.push(request.url());});
+   await page.clock.install();
+   const first=page.waitForResponse(response=>new URL(response.url()).pathname==='/api/trading/quiet_channel/context');
+   await page.goto(`${base}/overlay/twitch/quiet_channel`);
+   await expect(page.getByRole('heading',{name:'@quiet_channel'})).toBeVisible();
+   expect((await first).status()).toBe(404);
+   await expect(page.locator('.overlay-ticker')).toHaveCount(0);
+   await expect.poll(()=>reads.length).toBe(1);
+   await page.waitForTimeout(50);
+
+   await page.clock.fastForward(46_000);
+   expect(reads.length,'a 404 is not polled again on the next 45 s cycle').toBe(1);
+   const second=page.waitForResponse(response=>new URL(response.url()).pathname==='/api/trading/quiet_channel/context');
+   await page.clock.fastForward(50_000);
+   expect((await second).status()).toBe(404);
+   await expect.poll(()=>reads.length).toBe(2);
+   await page.waitForTimeout(50);
+
+   const channels=new TradingChannels(database,{...sources,stream:live});
+   await channels.setTradingAsset({login:'quiet_channel',twitchId:'789',displayName:'Quiet'},(await channels.resolve({kind:'coin',coingeckoId:'solana'}))!,'streamer');
+   const third=page.waitForResponse(response=>new URL(response.url()).pathname==='/api/trading/quiet_channel/context');
+   await page.clock.fastForward(190_000);
+   expect((await third).status()).toBe(200);
+   await expect(page.locator('.overlay-ticker')).toBeVisible();
+   await expect.poll(()=>reads.length).toBe(3);
+   await page.waitForTimeout(50);
+   await page.clock.fastForward(46_000);
+   await expect.poll(()=>reads.length).toBe(4);
+  }finally{await close();}
+ });
+});

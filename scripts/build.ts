@@ -37,7 +37,7 @@ await rm('dist', { recursive: true, force: true });
 await mkdir('dist', { recursive: true });
 await build({ entryPoints: ['src/server.ts'], outfile: 'dist/server.js', platform: 'node', format: 'esm', packages: 'external', bundle: true });
 
-await build({entryPoints:['src/cloud/server.ts','src/cloud/worker.ts','src/cloud/probe.ts'],outdir:'dist/cloud',platform:'node',format:'esm',packages:'external',bundle:true});
+await build({entryPoints:['src/cloud/server.ts','src/cloud/worker.ts','src/cloud/probe.ts','src/cloud/healthcheck.ts'],outdir:'dist/cloud',platform:'node',format:'esm',packages:'external',bundle:true});
 
 await cp('public','dist/web',{recursive:true});
 // Keep the public privacy policy in the web release.

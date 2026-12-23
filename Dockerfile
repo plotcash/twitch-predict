@@ -33,4 +33,7 @@ COPY migrations ./migrations
 COPY scripts/check-plot-idl.mjs ./scripts/check-plot-idl.mjs
 COPY programs/plot/idl/plot.json ./programs/plot/idl/plot.json
 USER node
-CMD ["sh", "-c", "node dist/cloud/${PLOT_PROCESS:-server}.js"]
+# Only the worker is judged (see src/cloud/healthcheck.ts); the API image exits 0. The env gate lets an unhealthy worker stop PID 1 after the start period so the restart policy restarts it.
+HEALTHCHECK --interval=15s --timeout=10s --start-period=90s --retries=3 CMD ["sh", "-c", "PLOT_WORKER_STOP_UNHEALTHY=1 exec node dist/cloud/healthcheck.js"]
+# exec makes node PID 1, so the SIGTERM the worker health check sends to PID 1 reaches it.
+CMD ["sh", "-c", "exec node dist/cloud/${PLOT_PROCESS:-server}.js"]

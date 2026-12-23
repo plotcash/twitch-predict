@@ -34,6 +34,7 @@ import {Analytics,marketFact,reportMarketCreated} from './analytics.js';
 import {requestLimits,type RequestLimits} from './request-limits.js';
 import {cacheConfig} from './config-cache.js';
 import {REVALIDATE,staticCacheControl} from './static-cache.js';
+import {workerHealth} from './worker-health.js';
 import {anonymousIdSchema,parseIntentEvent,type FactEvents} from '../analytics/events.js';
 import {solDaysLeft} from './plot/sol-balance-alert.js';
 /** Worker status, markets created 5 min to 24 h ago with no stored provider view, and the latest SOL balance per wallet. Always one row. */
@@ -154,9 +155,9 @@ export function cloudApp(documents:Database,env:NodeJS.ProcessEnv=process.env,ma
  });
  app.get('/live',(_req,res)=>res.json({ok:true}));
  app.get('/api/health',route(async(_req,res)=>{
-  const heartbeat=await documents.heartbeat(),{rows}=await documents.query(HEALTH_STATUS_SQL,[documents.namespace]);
+  const {worker}=await workerHealth(documents,env),{rows}=await documents.query(HEALTH_STATUS_SQL,[documents.namespace]);
   const solBalances=healthSolBalances((rows[0]?.sol_balances??[]) as SolBalanceHealthRow[]);
-  res.json({ok:true,service:'plot-mobile',marketMode:'plot',network:'devnet',protocol:'PLOT',worker:heartbeat?.active?'active':'idle',sourceError:rows[0]?.source_error??null,sourceCheckedAt:rows[0]?.checked_at??null,unlinkedMarkets:rows[0]?.unlinked??0,byteAccountAlert:rows[0]?.byte_account_alert??null,solBalanceAlert:Object.values(solBalances).some(wallet=>wallet.low),solBalances});
+  res.json({ok:true,service:'plot-mobile',marketMode:'plot',network:'devnet',protocol:'PLOT',worker,sourceError:rows[0]?.source_error??null,sourceCheckedAt:rows[0]?.checked_at??null,unlinkedMarkets:rows[0]?.unlinked??0,byteAccountAlert:rows[0]?.byte_account_alert??null,solBalanceAlert:Object.values(solBalances).some(wallet=>wallet.low),solBalances});
  }));
  const auth=new CloudAuth(accounts,documents,crossmintVerifier),twitch=new CloudTwitchAuth(accounts,documents,{clientId:env.TWITCH_CLIENT_ID??'',clientSecret:env.TWITCH_CLIENT_SECRET??'',origin:activeOrigin}),google=new CloudGoogleAuth(accounts,documents,{clientId:env.GOOGLE_CLIENT_ID??'',clientSecret:env.GOOGLE_CLIENT_SECRET,origin:activeOrigin});
  app.use((req,res,next)=>{

@@ -57,7 +57,7 @@ healthy(){ # container; waits up to 3 minutes
   done
   return 1
 }
-steady(){ # the worker has no health check: it must stay up for 20 s without restarting
+steady(){ # the worker must stay up for 20 s without restarting (its health check has a 90 s start period, so it cannot trigger a restart here)
   local id; id=$(docker inspect -f '{{.Id}}' "plot-worker-$service") || return 1
   sleep 20
   [ "$(docker inspect -f '{{.State.Running}} {{.RestartCount}}' "$id")" = 'true 0' ]

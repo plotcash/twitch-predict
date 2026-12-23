@@ -5,13 +5,18 @@ import type {Database} from '../src/cloud/database.js';
 import {reconcileTwitchMarkets,type ChainMarketState} from '../src/cloud/plot/twitch.js';
 import {TradingChannels,DEFAULT_TRADING_SETTINGS,type TradingCandidate} from '../src/cloud/trading-channels.js';
 import {TradingCreation,momentumTrigger,observationWindow,planTradingMarket,tradingWorkers,type SeriesPoint,type TradingCreationSources} from '../src/cloud/trading-creation.js';
-import {DATA_DELAY_MS,DATA_UNAVAILABLE_GRACE_MS,MIN_SOURCE_FAILURES,MISSING_POINT_GRACE_MS,TradingResolution,decideTradingMarket,fetchWindowSeries,type TradingMarketRule,type TradingSeries} from '../src/cloud/trading-resolution.js';
+import {DATA_DELAY_MS,DATA_UNAVAILABLE_GRACE_MS,MIN_SOURCE_FAILURES,MISSING_POINT_GRACE_MS,REFERENCE_RETRY_MS,TradingResolution,decideTradingMarket,fetchWindowSeries,publicTrading,referenceOf,windowRequest,type TradingMarketRule,type TradingSeries} from '../src/cloud/trading-resolution.js';
 import {readMarkets} from '../src/markets/read.js';
 import type {MarketProviders} from '../src/markets/registry.js';
 import {pickConfirmedPool} from '../src/trading/stats.js';
 import type {PoolStats,TradingAsset} from '../src/trading/types.js';
+import {CoinGeckoClient} from '../src/coingecko/client.js';
+import {coingeckoConfig} from '../src/coingecko/config.js';
+import {tradingBudget} from '../src/cloud/trading-budget.js';
+import type {QuotaPort} from '../src/coingecko/client.js';
+import {quotaPort} from '../src/cloud/trading-resolution.js';
 import {sqlOptions,withDatabase} from './fixtures/database.js';
-import {FIVE,MINUTE,seriesCoinGecko} from './fixtures/trading-series.js';
+import {FIVE,MINUTE,seriesCoinGecko,seriesFetch} from './fixtures/trading-series.js';
 import {ORCA_SOL_USDC,SOL_MINT,fixtureCoinGecko} from './fixtures/trading.js';
 
 const SOL:TradingAsset={kind:'coin',coingeckoId:'solana',symbol:'SOL',name:'Solana'};
@@ -175,6 +180,26 @@ test('a token resolves with the close of the 1-minute candle that ends at each t
  assert.ok(publicSeries.request.url!.startsWith(`https://api.geckoterminal.com/api/v2/networks/solana/pools/${BONK.pool}/ohlcv/minute?`));
 });
 
+test('the reference price is the exact window-start point of the resolution series, never a neighbour',async()=>{
+ const shownRequest={endpoint:request.endpoint,params:{vs_currency:'usd',from:'1',to:'2'}};
+ assert.deepEqual(referenceOf(series(59.55,null),T,shownRequest),{at:T,price:59.55,source:'coingecko_market_chart',request:shownRequest,fetchedAt:'2026-12-09T15:40:00.000Z'});
+ assert.equal(referenceOf(series(null,null),T,shownRequest),null,'a missing start point is never taken from a neighbour');
+ assert.equal(referenceOf({ok:false,reason:'rate_limited',request,counts:false},T,shownRequest),null);
+ assert.deepEqual(windowRequest(series(59.55,59.61)),shownRequest,'the published request carries no URL or plan of the shorter reference read');
+ const {client}=seriesCoinGecko({clock:()=>T+3*MINUTE,price:at=>(at-T)/MINUTE+100});
+ const token=referenceOf(await fetchWindowSeries({coingecko:client},BONK,T,T+15*MINUTE),T,{endpoint:'/onchain/networks/solana/pools/'+BONK.pool+'/ohlcv/minute',params:{}});
+ assert.deepEqual([token?.at,token?.price,token?.source],[T,100,'onchain_pool_ohlcv']);
+ assert.ok(!JSON.stringify(token).includes('CG-test'),'the key never shows up in the reference');
+ const stored={asset:SOL,template:'direction' as const,rule:'close_above_open' as const,windowStart:new Date(T).toISOString(),windowEnd:new Date(T+15*MINUTE).toISOString(),thresholdPct:null,source:'coingecko_market_chart' as const};
+ assert.equal(publicTrading({...stored,evidence:null}).reference,null);
+ const earlier={at:T,price:59.5,source:'coingecko_market_chart' as const,request,fetchedAt:'2026-12-09T15:22:00.000Z'};
+ assert.deepEqual(publicTrading({...stored,evidence:null,reference:earlier}).reference,earlier);
+ assert.equal(publicTrading({...stored,evidence:null,reference:earlier},{trading:false}).reference,null,'with the flag off the stored reference is hidden even with no evidence');
+ const decided=decideTradingMarket(rule(),series(59.55,59.61),after);
+ assert.ok(decided.phase==='resolved');
+ assert.deepEqual(publicTrading({...stored,evidence:decided.evidence,reference:earlier}).reference,{at:T,price:59.55,source:'coingecko_market_chart',request,fetchedAt:'2026-12-09T15:40:00.000Z'},'once decided, the evidence is the reference');
+});
+
 test('only a source that answered with an error counts as failing: never a 429, the local limit or a held-back call',async()=>{
  let reply:Response|undefined;
  const {client}=seriesCoinGecko({clock:()=>T+30*MINUTE,price:()=>100,fail:()=>reply});
@@ -274,7 +299,7 @@ test('resolution: never before the window ends, writes phase, winner, source and
   assert.equal(calls.length,0,'no request before the data can be there');
  }
  const [open]=await readMarkets(database,providers,{kind:'broadcaster',id:'123'});
- assert.deepEqual(open.trading,{asset:SOL,template:'direction',rule:'close_above_open',windowStart:new Date(windowStart).toISOString(),windowEnd:new Date(windowEnd).toISOString(),thresholdPct:null,source:'coingecko_market_chart',evidence:null});
+ assert.deepEqual(open.trading,{asset:SOL,template:'direction',rule:'close_above_open',windowStart:new Date(windowStart).toISOString(),windowEnd:new Date(windowEnd).toISOString(),thresholdPct:null,source:'coingecko_market_chart',evidence:null,reference:null});
 
  clock=windowEnd+DATA_DELAY_MS.coingecko_market_chart;
  const decided=await resolver.resolvePending(run);
@@ -300,6 +325,132 @@ test('resolution: never before the window ends, writes phase, winner, source and
  };
  for(let i=0;i<3;i++)await reconcileTwitchMarkets(database.pool,database.namespace,chain,clock);
  assert.deepEqual(sent,['0']);
+}));
+
+test('reference: the start price is stored once the source publishes it, during the window, and the API shows it',sqlOptions,()=>withDatabase(async database=>{
+ let clock=Math.floor(Date.now()/FIVE)*FIVE+30_000;
+ const windowStart=Math.ceil((clock+180_000+MINUTE)/FIVE)*FIVE,windowEnd=windowStart+15*MINUTE;
+ const missing=new Set([windowStart]);
+ const {client,calls}=seriesCoinGecko({clock:()=>clock,missing,price:at=>(at===windowStart?59.55:at===windowEnd?59.61:59+((at/FIVE)%3)/10)});
+ const {channels,channel}=await tradingChannel(database,SOL,{templates:['direction']});
+ await new TradingCreation(database,{channels,sources:{coingecko:client,stream:live},operatorWallet:WALLET,providerId:'solana-devnet',now:()=>clock}).create(channel);
+ const resolver=new TradingResolution(database,{coingecko:client},{now:()=>clock,coinGecko:client});
+ const providers={get:()=>({config:{asset:{}},marketIdentity:()=>'',marketView:async()=>{throw new Error('offline');}})} as unknown as MarketProviders;
+ const shown=async()=>(await readMarkets(database,providers,{kind:'broadcaster',id:'123'}))[0].trading;
+
+ for(const at of [windowStart-1,windowStart,windowStart+DATA_DELAY_MS.coingecko_market_chart-1]){
+  clock=at;calls.length=0;
+  assert.deepEqual(await resolver.recordReferences(),[]);
+  assert.equal(calls.length,0,'no request before the start point can be published');
+ }
+ clock=windowStart+DATA_DELAY_MS.coingecko_market_chart;
+ assert.deepEqual(await resolver.recordReferences(),[],'the start point is late: try again on the next pass');
+ assert.equal(calls.length,1);
+ assert.equal((await shown())?.reference,null);
+
+ missing.clear();clock+=MINUTE;calls.length=0;
+ const [recorded]=await resolver.recordReferences();
+ assert.deepEqual([recorded.reference.at,recorded.reference.price,recorded.reference.source],[windowStart,59.55,'coingecko_market_chart']);
+ const reference=(await shown())?.reference;
+ assert.deepEqual([reference?.at,reference?.price,reference?.request.endpoint,reference?.request.params],[windowStart,59.55,'/coins/solana/market_chart/range',{from:String((windowStart-FIVE)/1000),to:String((windowEnd+FIVE)/1000),vs_currency:'usd'}]);
+ assert.equal(reference?.request.url?.split('?')[0],'https://api.coingecko.com/api/v3/coins/solana/market_chart/range');
+ assert.ok(!JSON.stringify(reference).includes('CG-test'),'the key never shows up');
+ const [row]=await marketRows(database);
+ assert.deepEqual([row.phase,row.evidence],['open',null],'reading the reference decides nothing');
+
+ calls.length=0;clock+=MINUTE;
+ assert.deepEqual(await resolver.recordReferences(),[]);
+ assert.equal(calls.length,0,'stored once');
+
+ clock=windowEnd+DATA_DELAY_MS.coingecko_market_chart;
+ assert.equal((await resolver.resolvePending(run)).length,1);
+ const decided=await shown();
+ assert.deepEqual([decided?.reference?.price,decided?.reference?.fetchedAt],[59.55,decided?.evidence?.fetchedAt],'once decided, the reference comes from the evidence');
+}));
+
+test('an optional reference call never delays a due resolution, even when it is rate limited',sqlOptions,()=>withDatabase(async database=>{
+ let clock=Math.floor(Date.now()/FIVE)*FIVE+30_000;
+ const windowStart=Math.ceil((clock+180_000+MINUTE)/FIVE)*FIVE,windowEnd=windowStart+15*MINUTE;
+ const {client,calls}=seriesCoinGecko({clock:()=>clock,price:at=>(at===windowStart?59.55:at===windowEnd?59.61:59+((at/FIVE)%3)/10)});
+ const {channels,channel}=await tradingChannel(database,SOL,{templates:['direction']});
+ await new TradingCreation(database,{channels,sources:{coingecko:client,stream:live},operatorWallet:WALLET,providerId:'solana-devnet',now:()=>clock}).create(channel);
+ // The reference client is rate limited (its own 429): resolution must still go through on its own client.
+ let blocked=false;
+ const referenceClient=new CoinGeckoClient({config:coingeckoConfig({COINGECKO_API_KEY:'CG-test-secret-key-0123456789abcdef0123456789',COINGECKO_API_PLAN:'demo',COINGECKO_RPM:'1000'}),ttlMs:0,now:()=>clock,
+  fetch:(async()=>blocked?new Response('{}',{status:429,headers:{'retry-after':'600'}}):new Response('{}',{status:500})) as typeof fetch});
+ const resolver=new TradingResolution(database,{coingecko:client},{now:()=>clock,coinGecko:referenceClient});
+ const providers={get:()=>({config:{asset:{}},marketIdentity:()=>'',marketView:async()=>{throw new Error('offline');}})} as unknown as MarketProviders;
+
+ clock=windowStart+DATA_DELAY_MS.coingecko_market_chart;
+ calls.length=0;
+ await resolver.tick(run);
+ const openBefore=(await readMarkets(database,providers,{kind:'broadcaster',id:'123'}, {trading:true}))[0].trading;
+ assert.equal(openBefore?.reference,null,'the rate-limited reference client records nothing');
+
+ blocked=true;
+ clock=windowEnd+DATA_DELAY_MS.coingecko_market_chart;
+ const decisions=await resolver.resolvePending(run);
+ assert.equal(decisions.length,1,'the due market resolves in this tick');
+ assert.ok(calls.some(url=>url.pathname==='/api/v3/coins/solana/market_chart/range'),'the resolution asked its own client');
+ const [row]=await marketRows(database);
+ assert.deepEqual([row.phase,row.winner],['resolved','0']);
+}));
+
+test('a stored reference is hidden and never refetched with trading off, and the evidence survives',sqlOptions,()=>withDatabase(async database=>{
+ let clock=Math.floor(Date.now()/FIVE)*FIVE+30_000;
+ const windowStart=Math.ceil((clock+180_000+MINUTE)/FIVE)*FIVE,windowEnd=windowStart+15*MINUTE;
+ const {client,calls}=seriesCoinGecko({clock:()=>clock,price:at=>(at===windowStart?59.55:at===windowEnd?59.61:59+((at/FIVE)%3)/10)});
+ const {channels,channel}=await tradingChannel(database,SOL,{templates:['direction']});
+ await new TradingCreation(database,{channels,sources:{coingecko:client,stream:live},operatorWallet:WALLET,providerId:'solana-devnet',now:()=>clock}).create(channel);
+ const resolver=new TradingResolution(database,{coingecko:client},{now:()=>clock,coinGecko:client});
+ const providers={get:()=>({config:{asset:{}},marketIdentity:()=>'',marketView:async()=>{throw new Error('offline');}})} as unknown as MarketProviders;
+ const shown=async(trading:boolean)=>((await readMarkets(database,providers,{kind:'broadcaster',id:'123'},{trading}))[0]).trading;
+
+ clock=windowStart+DATA_DELAY_MS.coingecko_market_chart;
+ assert.equal((await resolver.recordReferences()).length,1);
+ const on=await shown(true);
+ assert.equal(on?.reference?.price,59.55);
+ assert.equal((await shown(false))?.reference,null,'with the flag off the stored reference is not published');
+ const [stored]=await marketRows(database);
+ assert.ok(stored.phase==='open');
+
+ // Turning the worker off (no tick at all) leaves the row alone and makes no request.
+ calls.length=0;
+ clock+=MINUTE;
+ assert.equal((await shown(false))?.reference,null);
+ assert.equal(calls.length,0,'the public read never asks the source');
+
+ clock=windowEnd+DATA_DELAY_MS.coingecko_market_chart;
+ assert.equal((await resolver.resolvePending(run)).length,1);
+ const decidedOff=await shown(false);
+ assert.ok(decidedOff?.evidence,'the historical evidence stays visible with the flag off');
+ assert.equal(decidedOff?.reference,null,'with the flag off the reference is still hidden once decided');
+ assert.equal(decidedOff?.evidence?.points.find(point=>point.at===windowStart)?.price,59.55,'the start price stays in the evidence');
+ const decidedOn=await shown(true);
+ assert.equal(decidedOn?.reference?.price,59.55,'once decided, the start price comes from the evidence');
+}));
+
+test('the reference and the evidence read the same window with the same request, and agree on the start point',sqlOptions,()=>withDatabase(async database=>{
+ let clock=Math.floor(Date.now()/FIVE)*FIVE+30_000;
+ const windowStart=Math.ceil((clock+180_000+MINUTE)/FIVE)*FIVE,windowEnd=windowStart+15*MINUTE;
+ const {client,calls}=seriesCoinGecko({clock:()=>clock,price:at=>(at===windowStart?59.55:at===windowEnd?59.61:59+((at/FIVE)%3)/10)});
+ const {channels,channel}=await tradingChannel(database,SOL,{templates:['direction']});
+ await new TradingCreation(database,{channels,sources:{coingecko:client,stream:live},operatorWallet:WALLET,providerId:'solana-devnet',now:()=>clock}).create(channel);
+ const resolver=new TradingResolution(database,{coingecko:client},{now:()=>clock,coinGecko:client});
+ const providers={get:()=>({config:{asset:{}},marketIdentity:()=>'',marketView:async()=>{throw new Error('offline');}})} as unknown as MarketProviders;
+ clock=windowStart+DATA_DELAY_MS.coingecko_market_chart;
+ const reference=(await resolver.recordReferences())[0].reference;
+ clock=windowEnd+DATA_DELAY_MS.coingecko_market_chart;
+ assert.equal((await resolver.resolvePending(run)).length,1);
+ const [shown]=await readMarkets(database,providers,{kind:'broadcaster',id:'123'});
+ const evidence=shown.trading?.evidence;
+ assert.ok(evidence);
+ assert.deepEqual(reference.request,evidence.request,'the reference asks exactly what the resolution asks');
+ assert.deepEqual(evidence.points.find(point=>point.at===windowStart),{at:reference.at,price:reference.price,source:reference.source});
+ assert.deepEqual(shown.trading?.reference,{...evidence.points.find(point=>point.at===windowStart),request:evidence.request,fetchedAt:evidence.fetchedAt});
+ assert.equal(reference.request.params.from,String((windowStart-FIVE)/1000));
+ assert.equal(reference.request.params.to,String((windowEnd+FIVE)/1000));
+ assert.ok(calls.some(url=>url.searchParams.get('to')===String((windowEnd+FIVE)/1000)),'the resolution asked the same range');
 }));
 
 test('resolution leaves a market someone already decided alone and cancels one whose point never shows up',sqlOptions,()=>withDatabase(async database=>{
@@ -380,4 +531,170 @@ test('a source that keeps failing cancels only after 5 failures over 2 hours fro
  const row=await failures();
  assert.deepEqual([row.source_failures,row.evidence.sourceFailures,row.evidence.request.plan],[MIN_SOURCE_FAILURES,{count:MIN_SOURCE_FAILURES,since:new Date(since).toISOString()},'demo']);
  assert.equal((await marketRows(database))[0].phase,'canceled');
+}));
+
+/** A provider shared by every client of one worker: 5 calls per rolling minute, then 429 with Retry-After. */
+function sharedProvider(clock:()=>number, price:(at:number)=>number, limited:()=>boolean){
+ const {fetchImpl}=seriesFetch({clock,price});
+ const accepted:number[]=[],rejected:number[]=[];
+ const fetch5=(async(input:string|URL|Request)=>{
+  const now=clock();
+  while(accepted.length&&accepted[0]<=now-MINUTE)accepted.shift();
+  if(limited()||accepted.length>=5){
+   rejected.push(now);
+   return new Response(JSON.stringify({status:{error_message:'rate limited'}}),{status:429,headers:{'retry-after':'30'}});
+  }
+  accepted.push(now);
+  return fetchImpl(input);
+ }) as typeof fetch;
+ let next:number|null=null;
+ const fetchWithRefusal=(async(input:string|URL|Request)=>{
+  if(next!==null){const status=next;next=null;rejected.push(clock());return new Response('{}',{status});}
+  return fetch5(input);
+ }) as typeof fetch;
+ return {fetch:fetchWithRefusal,accepted,rejected,failNext:(status:number)=>{next=status;}};
+}
+
+const MAX_REFERENCE_QUEUE_TICKS=12;
+const KEY='CG-test-secret-key-0123456789abcdef0123456789';
+const client=(provider:{fetch:typeof fetch}, clock:()=>number, port:QuotaPort, kind:'resolve'|'main'|'optional')=>
+ new CoinGeckoClient({config:coingeckoConfig({COINGECKO_API_KEY:KEY,COINGECKO_API_PLAN:'demo',COINGECKO_RPM:'1000'}),fetch:provider.fetch,ttlMs:0,now:clock,quota:[port],quotaKind:kind});
+
+/** Every market of a channel due at `t=0`, each with its own asset so each needs its own resolution request. */
+async function fiveDueMarkets(database:Database){
+ let clock=Math.floor(Date.now()/FIVE)*FIVE+30_000;
+ const windowStart=Math.ceil((clock+180_000+MINUTE)/FIVE)*FIVE,windowEnd=windowStart+15*MINUTE;
+ const {client:fixture}=seriesCoinGecko({clock:()=>clock,price:()=>100});
+ const {channels,channel}=await tradingChannel(database,SOL,{templates:['direction'],cadenceMinutes:5});
+ await new TradingCreation(database,{channels,sources:{coingecko:fixture,stream:live},operatorWallet:WALLET,providerId:'solana-devnet',now:()=>clock}).create(channel);
+ const assets=[SOL,{kind:'coin',coingeckoId:'bitcoin',symbol:'BTC',name:'Bitcoin'},{kind:'coin',coingeckoId:'ethereum',symbol:'ETH',name:'Ethereum'},{kind:'coin',coingeckoId:'tether',symbol:'USDT',name:'Tether'},{kind:'coin',coingeckoId:'dogecoin',symbol:'DOGE',name:'Dogecoin'}] as const;
+ const {rows}=await database.query<{broadcaster:string;prediction:string}>(`SELECT broadcaster,prediction FROM plot_private.trading_market_resolution WHERE namespace=$1`,[database.namespace]);
+ for(let i=1;i<assets.length;i++){
+  const broadcaster=String(200+i),prediction=`plot-due-${i}`;
+  await database.query(`INSERT INTO plot_private.plot_twitch_markets(namespace,broadcaster,prediction,title,outcomes,outcome_labels,phase,closes_at,timeout_at,wallet,operator_managed)
+   VALUES($1,$2,$3,'sample',$$["0","1"]$$::jsonb,'{"0":"Yes","1":"No"}'::jsonb,'open',$4,$5,$6,true)`,
+   [database.namespace,broadcaster,prediction,new Date(rows[0].prediction?windowStart-2*MINUTE:windowStart),new Date(windowEnd+86_400_000),WALLET]);
+  await database.query(`INSERT INTO plot_private.trading_market_resolution(namespace,broadcaster,prediction,login,asset,template,rule,window_start,window_end,threshold,data_source,opened_at,reference_due_at)
+   SELECT namespace,$2,$3,'other_streamer',$4::jsonb,template,rule,window_start,window_end,threshold,data_source,opened_at,reference_due_at FROM plot_private.trading_market_resolution WHERE namespace=$1 AND broadcaster=$5`,
+   [database.namespace,broadcaster,prediction,JSON.stringify(assets[i]),rows[0].broadcaster]);
+ }
+ return {windowStart,windowEnd,clock:()=>clock,setClock:(at:number)=>{clock=at;}};
+}
+
+test('five markets due at once at 5 RPM: every one resolves in the same tick without exceeding the minute',sqlOptions,()=>withDatabase(async database=>{
+ const due=await fiveDueMarkets(database);
+ const provider=sharedProvider(due.clock,()=>100,()=>false);
+ const budget=tradingBudget({rpm:5,now:due.clock});
+ const port=quotaPort(budget);
+ const main=client(provider,due.clock,port,'resolve');
+ const resolver=new TradingResolution(database,{coingecko:main},{now:due.clock,coinGecko:main,budget});
+ due.setClock(due.windowEnd+DATA_DELAY_MS.coingecko_market_chart);
+ const decisions=await resolver.resolvePending(run);
+ const rows=(await marketRows(database) as {evidence:unknown}[]).filter(row=>row.evidence).length;
+ assert.equal(decisions.length,5,'all five are decided');
+ assert.equal(rows,5);
+ assert.equal(provider.accepted.length,5,'and with exactly five calls, none refused by the provider');
+ assert.deepEqual(provider.rejected,[]);
+}));
+
+test('a reference answered 429 in the previous minute never costs a due resolution its call, and neither can creation or chat',sqlOptions,()=>withDatabase(async database=>{
+ const due=await fiveDueMarkets(database);
+ const provider=sharedProvider(due.clock,()=>100,()=>false);
+ const budget=tradingBudget({rpm:5,now:due.clock});
+ const port=quotaPort(budget);
+ const main=client(provider,due.clock,port,'resolve'),optional=client(provider,due.clock,port,'optional'),creation=client(provider,due.clock,port,'main');
+ const resolver=new TradingResolution(database,{coingecko:main},{now:due.clock,coinGecko:optional,budget});
+ // One reference goes out just before the tick and CoinGecko refuses it with a 429: its call still counts.
+ due.setClock(due.windowStart+DATA_DELAY_MS.coingecko_market_chart);
+ provider.failNext(429);
+ await resolver.resolvePending(run);
+ await database.query(`UPDATE plot_private.trading_market_resolution SET reference_due_at=$2 WHERE namespace=$1`,[database.namespace,new Date(due.clock())]);
+ await resolver.recordReferences();
+ assert.ok(provider.rejected.length>=1,'a reference was sent and the provider refused it with a 429');
+ // Creation and chat then use two more calls of the same minute, 1 ms before the resolution tick.
+ due.setClock(due.windowEnd+DATA_DELAY_MS.coingecko_market_chart-1);
+ await creation.coinMarkets(['solana']);
+ await creation.simplePrice('bitcoin');
+ due.setClock(due.windowEnd+DATA_DELAY_MS.coingecko_market_chart);
+ const refusedBefore=provider.rejected.length,acceptedBefore=provider.accepted.length;
+ const decisions=await resolver.resolvePending(run);
+ assert.equal(decisions.length,3,'the three places left of the minute still decide three markets');
+ assert.equal(provider.rejected.length,refusedBefore,'and none of the resolution calls was refused by the provider');
+ assert.equal(provider.accepted.length-acceptedBefore,3);
+}));
+
+test('reference reads: one request per window (both ends), a window without data backs off, and no window is starved',sqlOptions,()=>withDatabase(async database=>{
+ let clock=Math.floor(Date.now()/FIVE)*FIVE+30_000;
+ const windowStart=Math.ceil((clock+180_000+MINUTE)/FIVE)*FIVE,windowEnd=windowStart+15*MINUTE,longEnd=windowEnd+15*MINUTE;
+ const missing=new Set<number>([windowStart]);
+ const {client,calls}=seriesCoinGecko({clock:()=>clock,missing,price:at=>(at===windowStart?59.55:59.61)});
+ const {channels,channel}=await tradingChannel(database,SOL,{templates:['direction'],cadenceMinutes:5});
+ await new TradingCreation(database,{channels,sources:{coingecko:client,stream:live},operatorWallet:WALLET,providerId:'solana-devnet',now:()=>clock}).create(channel);
+ // A second market for the same asset and start but another end: it needs its own request.
+ await database.query(`INSERT INTO plot_private.plot_twitch_markets(namespace,broadcaster,prediction,title,outcomes,outcome_labels,phase,closes_at,timeout_at,wallet,operator_managed)
+  SELECT namespace,'456'::text,prediction,title,outcomes,outcome_labels,phase,closes_at,timeout_at,wallet,operator_managed FROM plot_private.plot_twitch_markets WHERE namespace=$1 AND broadcaster='123'`,[database.namespace]);
+ await database.query(`INSERT INTO plot_private.trading_market_resolution(namespace,broadcaster,prediction,login,asset,template,rule,window_start,window_end,threshold,data_source,opened_at)
+  SELECT namespace,'456'::text,prediction,'other_streamer'::text,asset,template,rule,window_start,$2::timestamptz,threshold,data_source,opened_at FROM plot_private.trading_market_resolution WHERE namespace=$1 AND broadcaster='123'`,
+  [database.namespace,new Date(longEnd)]);
+ const resolver=new TradingResolution(database,{coingecko:client},{now:()=>clock,coinGecko:client});
+ clock=windowStart+DATA_DELAY_MS.coingecko_market_chart;
+ calls.length=0;
+ assert.deepEqual(await resolver.recordReferences(),[],'no start point yet: nothing is stored');
+ assert.deepEqual(calls.map(url=>url.searchParams.get('to')).sort(),[String((windowEnd+FIVE)/1000),String((longEnd+FIVE)/1000)].sort(),'one request per window end');
+ missing.clear();
+ clock+=10_000;calls.length=0;
+ await resolver.recordReferences();
+ assert.equal(calls.length,0,'a window without data backs off before it is tried again');
+ clock+=REFERENCE_RETRY_MS;
+ assert.equal((await resolver.recordReferences()).length,2);
+ const {rows}=await database.query<{reference:{request:{params:{to:string}}};window_end:Date}>('SELECT r.reference,r.window_end FROM plot_private.trading_market_resolution r WHERE r.namespace=$1',[database.namespace]);
+ assert.equal(rows.find(row=>row.window_end.getTime()===windowEnd)!.reference.request.params.to,String((windowEnd+FIVE)/1000));
+ assert.equal(rows.find(row=>row.window_end.getTime()===longEnd)!.reference.request.params.to,String((longEnd+FIVE)/1000),'each reference publishes its own window request');
+}));
+
+test('the reference queue is walked in pages: five stuck windows never starve the sixth, nor the fifty-first',sqlOptions,()=>withDatabase(async database=>{
+ let clock=Math.floor(Date.now()/FIVE)*FIVE+30_000;
+ const stuckStart=Math.ceil((clock+180_000+MINUTE)/FIVE)*FIVE;
+ const stuckEnd=stuckStart+60*MINUTE;
+ // The stuck windows watch coins that never publish their start point; the good one watches SOL, which does.
+ const {client}=seriesCoinGecko({clock:()=>clock,price:at=>(at===stuckStart||at===stuckStart+10*MINUTE?59.55:59.6)});
+ const {client:stuck}=seriesCoinGecko({clock:()=>clock,missing:new Set<number>([stuckStart]),price:()=>1});
+ const {channels,channel}=await tradingChannel(database,SOL,{templates:['direction'],cadenceMinutes:5});
+ await new TradingCreation(database,{channels,sources:{coingecko:client,stream:live},operatorWallet:WALLET,providerId:'solana-devnet',now:()=>clock}).create(channel);
+ const providers={get:()=>({config:{asset:{}},marketIdentity:()=>'',marketView:async()=>{throw new Error('offline');}})} as unknown as MarketProviders;
+ // The good window starts after the stuck ones' backoff, so only paging past the fifty stuck rows can reach it.
+ const goodStart=stuckStart+10*MINUTE;
+ const insert=async(broadcaster:string,prediction:string,end:number,windowStart:number)=>{
+  await database.query(`INSERT INTO plot_private.plot_twitch_markets(namespace,broadcaster,prediction,title,outcomes,outcome_labels,phase,closes_at,timeout_at,wallet,operator_managed)
+   VALUES($1,$2,$3,'sample','["0","1"]'::jsonb,'{"0":"Yes","1":"No"}'::jsonb,'open',$4,$5,$6,true)`,[database.namespace,broadcaster,prediction,new Date(stuckStart-2*MINUTE),new Date(end+86_400_000),WALLET]);
+  await database.query(`INSERT INTO plot_private.trading_market_resolution(namespace,broadcaster,prediction,login,asset,template,rule,window_start,window_end,threshold,data_source,opened_at,reference_due_at)
+   VALUES($1,$2,$3,'other_streamer',$4::jsonb,'direction','close_above_open',$5,$6,NULL,'coingecko_market_chart',$5,$5)`,
+   [database.namespace,broadcaster,prediction,JSON.stringify(broadcaster==='999'?SOL:({kind:'coin',coingeckoId:`pepe${broadcaster}`,symbol:'PEPE',name:'Pepe'} as TradingAsset)),new Date(broadcaster==='999'?goodStart:windowStart),new Date(end)]);
+ };
+ // Fifty windows that never get their start point are in the queue ahead of one that has it: without pages the
+ // good one would never be asked (50 stuck windows, 5 requests a pass). Stuck windows of other windows keep the
+ // queue full; the good window's own window is one page and a bit long in the queue.
+ const backoffAt=stuckStart+5*MINUTE;
+ for(let i=0;i<50;i++)await insert(String(300+i),`plot-stuck-${i}`,stuckEnd+(i%2)*15*MINUTE,stuckStart-(i%3)*5*MINUTE);
+ await insert('999','plot-good',goodStart+15*MINUTE,goodStart);
+ // The stuck windows have already been tried once: their due time is after the good window's, so the good window
+ // is only reachable past the first page only if the queue pages through it.
+ await database.query(`UPDATE plot_private.trading_market_resolution SET reference_due_at=$2 WHERE namespace=$1 AND broadcaster<>'999'`,[database.namespace,new Date(backoffAt)]);
+ clock=goodStart+DATA_DELAY_MS.coingecko_market_chart;
+ const sources={coingecko:{marketChartRange:(id:string,from:number,to:number)=>id.startsWith('pepe')?stuck.marketChartRange(id,from,to):client.marketChartRange(id,from,to),poolOhlcvMinute:client.poolOhlcvMinute.bind(client),requestUrl:client.requestUrl.bind(client),plan:client.plan}};
+ const resolver=new TradingResolution(database,sources,{now:()=>clock,coinGecko:client});
+ for(let minute=0;minute<14;minute++){
+  clock=goodStart+DATA_DELAY_MS.coingecko_market_chart+minute*MINUTE;
+  await resolver.recordReferences();
+  const [seen]=await readMarkets(database,providers,{kind:'ids',ids:[{broadcaster:'999',prediction:'plot-good'}]});
+  if(seen.trading?.reference)break;
+ }
+ const [good]=await readMarkets(database,providers,{kind:'ids',ids:[{broadcaster:'999',prediction:'plot-good'}]});
+ assert.equal(good.trading?.reference?.price,59.55,'the window past the first page gets its point during its window');
+ assert.ok(clock<=goodStart+DATA_DELAY_MS.coingecko_market_chart+MAX_REFERENCE_QUEUE_TICKS*MINUTE,`within ${MAX_REFERENCE_QUEUE_TICKS} passes of the queue starting (${Math.round((clock-goodStart-DATA_DELAY_MS.coingecko_market_chart)/MINUTE)} min)`);
+ // And a stuck window was moved back, not retried every pass.
+ const {rows}=await database.query<{reference_due_at:Date}>
+  ('SELECT reference_due_at FROM plot_private.trading_market_resolution WHERE namespace=$1 AND broadcaster=$2 ORDER BY prediction LIMIT 1',[database.namespace,'300']);
+ // A stuck window that was tried has its next attempt in the future, so it no longer heads the queue.
+ assert.ok(rows[0].reference_due_at===null||rows[0].reference_due_at.getTime()>=clock,'a window without data waits its backoff instead of holding the queue');
 }));

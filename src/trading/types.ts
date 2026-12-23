@@ -54,6 +54,12 @@ export type TradingEvidence = {
   sourceFailures?: { count: number; since: string };
 };
 
+/**
+ * The start price of a window, shown while the window runs: the point at exactly `window_start` from the same
+ * source and request the resolution uses (never the key), and the ISO-8601 time of the response it came from.
+ */
+export type TradingReference = PricePoint & { request: TradingEvidence['request']; fetchedAt: string };
+
 export type TradingDecision =
   | { phase: 'resolved'; winner: TradingSide; evidence: TradingEvidence }
   | { phase: 'canceled'; reason: TradingCancelReason; evidence: TradingEvidence }

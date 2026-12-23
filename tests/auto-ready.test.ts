@@ -1,20 +1,23 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
-import {MARKER, commentBody, githubApi, onClosed, skipReason, sweep} from '../scripts/auto-ready.mjs';
+import {MARKER, commentBody, githubApi, onClosed, processBlocked, skipReason, sweep} from '../scripts/auto-ready.mjs';
 
-type Issue = {number: number; state: string; labels: (string | {name: string})[]; state_reason?: string; closed_at?: string; pull_request?: unknown};
+type Issue = {number: number; state: string; labels: (string | {name: string})[]; state_reason?: string; closed_at?: string; pull_request?: unknown; repository_url?: string};
 type Comment = {id: number; body?: string};
 type Write = [string, string, ({labels: string[]} | {body: string})?];
 
-const issue = (number: number, extra: Partial<Issue> = {}): Issue => ({number, state: 'open', labels: [], ...extra});
+const LOCAL = 'https://api.github.com/repos/plotcash/twitch-predict';
+const REMOTE = 'https://api.github.com/repos/other/repo';
+const issue = (number: number, extra: Partial<Issue> = {}): Issue => ({number, state: 'open', labels: [], repository_url: LOCAL, ...extra});
 const closed = (number: number, extra: Partial<Issue> = {}) => issue(number, {state: 'closed', state_reason: 'completed', closed_at: '2026-12-09T10:00:00Z', ...extra});
 
 // In-memory GitHub: issues by number, dependencies, comments. Records every write.
-function fakeApi({issues, blockedBy = {}, comments = {}}: {issues: Issue[]; blockedBy?: Record<number, number[]>; comments?: Record<number, Comment[]>}) {
+function fakeApi({issues, blockedBy = {}, blocking = {}, comments = {}}: {issues: Issue[]; blockedBy?: Record<number, (number | Issue)[]>; blocking?: Record<number, Issue[]>; comments?: Record<number, Comment[]>}) {
   const writes: Write[] = [];
   let nextId = 1000;
   const byNumber: Record<number, Issue> = Object.fromEntries(issues.map(i => [i.number, i]));
-  const blocking = (n: number) => issues.filter(i => (blockedBy[i.number] || []).includes(n));
+  const blockerOf = (dep: number | Issue) => (typeof dep === 'number' ? byNumber[dep] : dep);
+  const blockedIssues = (n: number) => blocking[n] ?? issues.filter(i => (blockedBy[i.number] || []).some(dep => dep === n));
   const match = (re: RegExp, path: string) => {
     const m = re.exec(path);
     return m && m.slice(1).map((part, i) => (i === 0 ? Number(part) : part)) as [number, string?];
@@ -28,8 +31,8 @@ function fakeApi({issues, blockedBy = {}, comments = {}}: {issues: Issue[]; bloc
     async list(path: string): Promise<unknown[]> {
       let m;
       if (path === 'issues?state=open') return issues.filter(i => i.state === 'open');
-      if ((m = match(/^issues\/(\d+)\/dependencies\/blocking$/, path))) return blocking(m[0]);
-      if ((m = match(/^issues\/(\d+)\/dependencies\/blocked_by$/, path))) return (blockedBy[m[0]] || []).map(n => byNumber[n]);
+      if ((m = match(/^issues\/(\d+)\/dependencies\/blocking$/, path))) return blockedIssues(m[0]);
+      if ((m = match(/^issues\/(\d+)\/dependencies\/blocked_by$/, path))) return (blockedBy[m[0]] || []).map(blockerOf);
       if ((m = match(/^issues\/(\d+)\/comments$/, path))) return (comments[m[0]] ||= []);
       throw new Error(`unexpected list ${path}`);
     },
@@ -128,6 +131,37 @@ test('a parallel run that commented first wins: the later comment is deleted', a
   const posted = api.writes.findIndex(w => w[1] === 'issues/184/comments');
   assert.ok(posted >= 0);
   assert.deepEqual(api.writes.at(-1), ['DELETE', `issues/comments/${1000 + posted}`]);
+});
+
+test('ignores cross-repo dependencies even when their number matches a local issue', async () => {
+  const remote = issue(184, {repository_url: REMOTE});
+  const api = fakeApi({issues: [closed(182), issue(184)], blocking: {182: [remote]}});
+  assert.deepEqual(await onClosed(api, 182, quiet), {});
+  assert.deepEqual(api.writes, []);
+});
+
+test('ignores blockers from another repo when deciding whether an issue is unblocked', async () => {
+  const remoteOpen = issue(900, {repository_url: REMOTE});
+  const api = fakeApi({issues: [closed(182), issue(184)], blockedBy: {184: [182, remoteOpen]}});
+  assert.deepEqual(await onClosed(api, 182, quiet), {184: 'labeled'});
+});
+
+test('skips an issue whose only blockers are in another repo', async () => {
+  const remoteClosed = closed(900, {repository_url: REMOTE});
+  const api = fakeApi({issues: [issue(184)], blockedBy: {184: [remoteClosed]}});
+  assert.equal(await processBlocked(api, 184, 900, quiet), 'skipped');
+  assert.deepEqual(api.writes, []);
+});
+
+test('the sweep ignores blockers from another repo', async () => {
+  const remoteOpen = issue(900, {repository_url: REMOTE});
+  const remoteClosed = closed(901, {repository_url: REMOTE});
+  const api = fakeApi({
+    issues: [closed(182), issue(184), issue(185)],
+    blockedBy: {184: [remoteClosed], 185: [182, remoteOpen]},
+  });
+  assert.deepEqual(await sweep(api, quiet), {185: 'labeled'});
+  assert.deepEqual(api.writes.at(-1)?.[2], {body: commentBody(182)});
 });
 
 test('the sweep labels open issues whose blockers are closed, naming the last one closed', async () => {
